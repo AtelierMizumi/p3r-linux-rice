@@ -6,10 +6,19 @@ license.workspace = true
 rust-version.workspace = true
 description = "Offline pure-Rust asset baker: merges 4-part P3R GLBs + AnmUI clips into .p3rbin and KTX2/BC7"
 
+[features]
+default = ["bake"]
+bake = ["dep:gltf", "dep:image", "dep:intel_tex_2", "dep:serde", "dep:serde_json"]
+
 [dependencies]
 bytemuck.workspace = true
 glam.workspace = true
-gltf.workspace = true
-serde.workspace = true
+gltf = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+intel_tex_2 = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 thiserror.workspace = true
-toml.workspace = true
+
+[dev-dependencies]
+ktx2.workspace = true

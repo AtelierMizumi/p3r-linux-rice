@@ -165,16 +165,20 @@ cmd_run() {
     return 2
   }
 
-  local stamp state_dir report_json bin_name
+  local stamp report_json bin_name
   stamp=$(date +%Y%m%d-%H%M%S)
-  state_dir=$(mktemp -d "${TMPDIR:-/tmp}/p3r-perf-gate.XXXXXX")
+  P3R_GATE_STATE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/p3r-perf-gate.XXXXXX")
+  local state_dir="$P3R_GATE_STATE_DIR"
   mkdir -p "$REPORT_DIR"
   report_json="$REPORT_DIR/perf-$stamp.json"
   bin_name=$(basename "$shell_bin")
 
   cleanup() {
-    P3R_DEV_STATE="$state_dir" bash "$NESTED" stop >/dev/null 2>&1 || true
-    rm -rf "$state_dir"
+    if [[ -n "${P3R_GATE_STATE_DIR:-}" ]]; then
+      P3R_DEV_STATE="$P3R_GATE_STATE_DIR" bash "$NESTED" stop >/dev/null 2>&1 || true
+      rm -rf "$P3R_GATE_STATE_DIR"
+      P3R_GATE_STATE_DIR=""
+    fi
   }
   trap cleanup EXIT
 

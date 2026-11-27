@@ -22,6 +22,7 @@ INTEL_ICD=${P3R_INTEL_ICD:-/usr/share/vulkan/icd.d/intel_icd.json}
 DRM_SYSFS=${P3R_DRM_SYSFS:-/sys/class/drm}
 BAKED_DIR=${P3R_BAKED_DIR:-$CACHE_HOME/p3r-rice/baked}
 EXTRACT_DIR=${P3R_EXTRACT_DIR:-$HOME/.local/state/agent-artifacts/p3r-re/2026-11/r2}
+MESA_CACHE_DIR=${MESA_SHADER_CACHE_DIR:-$BAKED_DIR/mesa-cache}
 
 usage() {
   echo "usage: nested-dev.sh start [cmd...] | stop | status | env | run <cmd...> | shot <name> | log [lines] | gpu-check" >&2
@@ -67,6 +68,7 @@ spawn_in_nested() {
   shift
   local sandbox
   sandbox=$(prepare_sandbox)
+  mkdir -p "$MESA_CACHE_DIR" 2>/dev/null || true
   NIRI_SOCKET="$socket" niri msg action spawn -- \
     env \
     HOME="$sandbox" \
@@ -75,6 +77,7 @@ spawn_in_nested() {
     XDG_DATA_HOME="$sandbox/.local/share" \
     XDG_CACHE_HOME="$sandbox/.cache" \
     XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+    MESA_SHADER_CACHE_DIR="$MESA_CACHE_DIR" \
     P3R_RICE=1 \
     VK_DRIVER_FILES="$INTEL_ICD" \
     P3R_BAKED_DIR="$BAKED_DIR" \
@@ -87,10 +90,11 @@ cmd_start() {
   [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] || die "no graphical display (WAYLAND_DISPLAY/DISPLAY) available"
   is_running && die "a nested session is already running (stop it first)"
   mkdir -p "$STATE/shots"
+  mkdir -p "$MESA_CACHE_DIR" 2>/dev/null || true
   rm -f "$STATE/env" "$STATE/niri.log"
   prepare_sandbox >/dev/null
 
-  P3R_DEV_STATE="$STATE" env -u NIRI_SOCKET setsid niri -c "$CONFIG" >"$STATE/niri.log" 2>&1 &
+  P3R_DEV_STATE="$STATE" MESA_SHADER_CACHE_DIR="$MESA_CACHE_DIR" env -u NIRI_SOCKET setsid niri -c "$CONFIG" >"$STATE/niri.log" 2>&1 &
   echo $! >"$STATE/niri.pid"
 
   local _

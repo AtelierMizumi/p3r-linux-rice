@@ -1,5 +1,105 @@
-//! Entrypoint for `p3r-shell` (Phase 0 scaffold; Phase 1 implements the Vulkan Layer-Shell spike).
+mod anim;
+mod capture;
+mod gpu;
+mod loader;
+mod telemetry;
+mod wayland;
+
+use crate::gpu::prebuild_gpu;
+use crate::loader::{default_baked_dir, load_baked_assets, load_theme_colors};
+use crate::wayland::{run_shell, socket_path};
+use std::env;
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::Instant;
+
+fn send_socket_command(cmd: &str) -> Result<(), String> {
+    let sock = socket_path();
+    let mut stream = UnixStream::connect(&sock)
+        .map_err(|e| format!("failed to connect to {}: {e}", sock.display()))?;
+    stream
+        .write_all(cmd.as_bytes())
+        .map_err(|e| format!("failed to send '{cmd}': {e}"))?;
+    Ok(())
+}
 
 fn main() {
-    println!("p3r-shell: Phase 0 workspace scaffold (Phase 1 spike pending)");
+    let boot_start = Instant::now();
+    let args: Vec<String> = env::args().collect();
+    let mut spike_bench = false;
+    let mut baked_dir = default_baked_dir();
+    let mut theme_path: Option<PathBuf> = None;
+    let mut socket_cmd: Option<&'static str> = None;
+
+    let mut idx = 1;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--spike-bench" => {
+                spike_bench = true;
+                idx += 1;
+            }
+            "--toggle" => {
+                socket_cmd = Some("toggle");
+                idx += 1;
+            }
+            "--show" => {
+                socket_cmd = Some("show");
+                idx += 1;
+            }
+            "--hide" => {
+                socket_cmd = Some("hide");
+                idx += 1;
+            }
+            "--quit" => {
+                socket_cmd = Some("quit");
+                idx += 1;
+            }
+            "--baked-dir" if idx + 1 < args.len() => {
+                baked_dir = PathBuf::from(&args[idx + 1]);
+                idx += 2;
+            }
+            "--theme" if idx + 1 < args.len() => {
+                theme_path = Some(PathBuf::from(&args[idx + 1]));
+                idx += 2;
+            }
+            other => {
+                eprintln!(
+                    "usage: p3r-shell [--spike-bench] [--baked-dir DIR] [--theme FILE] [--toggle|--show|--hide|--quit]\nunknown option: {other}"
+                );
+                std::process::exit(64);
+            }
+        }
+    }
+
+    if let Some(cmd) = socket_cmd {
+        if let Err(err) = send_socket_command(cmd) {
+            eprintln!("p3r-shell: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    let telemetry_out = env::var("P3R_TELEMETRY_OUT")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+
+    let load_dir = baked_dir.clone();
+    let assets_thread = std::thread::spawn(move || load_baked_assets(&load_dir, "PC0051"));
+    let theme = load_theme_colors(theme_path.as_deref());
+    let baked_dir_gpu = baked_dir.clone();
+    let theme_gpu = theme.clone();
+    let gpu_thread = std::thread::spawn(move || prebuild_gpu(assets_thread, &baked_dir_gpu, theme_gpu));
+
+    if let Err(err) = run_shell(
+        boot_start,
+        gpu_thread,
+        theme,
+        spike_bench,
+        telemetry_out,
+    ) {
+        eprintln!("p3r-shell: {err}");
+        std::process::exit(1);
+    }
 }
