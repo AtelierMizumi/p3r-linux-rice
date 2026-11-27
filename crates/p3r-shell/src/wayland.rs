@@ -1,5 +1,8 @@
 use crate::anim::SkeletonAnimator;
-use crate::camp_ui::{play_cue, CampTab, CampUiRenderer, CampUiState, ROOT_MENU_ITEMS};
+use crate::camp_ui::{
+    play_cue, sample_system_metrics, scan_desktop_apps, CampTab, CampUiRenderer, CampUiState,
+    DesktopAppEntry, SystemMetrics, ROOT_MENU_ITEMS,
+};
 use crate::capture::{handle_screencopy_frame_event, trigger_screencopy, ScreencopyHelper};
 use crate::gpu::{BackgroundGpuSurface, GpuRenderer, PrebuiltGpu, StartupTimings};
 use crate::hud::{current_moon_phase, local_clock_now, HudRenderer, HudState};
@@ -125,6 +128,8 @@ struct ShellApp {
     hud_renderer: Option<HudRenderer>,
     camp_ui: Option<CampUiState>,
     camp_renderer: Option<CampUiRenderer>,
+    pending_camp_renderer: Option<JoinHandle<CampUiRenderer>>,
+    bg_probe_rx: Option<Arc<Mutex<(Option<Vec<DesktopAppEntry>>, Option<SystemMetrics>)>>>,
     last_ui_version: u64,
     last_ui_upload_at: Instant,
     spike_bench: bool,
@@ -187,7 +192,7 @@ impl ShellApp {
                 }
             },
         );
-        if res.is_ok() {
+        if let Err(ref e) = res { eprintln!("p3r-shell render_frame error: {e}"); } if res.is_ok() {
             bg.frame_pending = scheduled;
             bg.static_rendered = true;
             bg.last_frame_at = Instant::now();
@@ -283,6 +288,21 @@ impl ShellApp {
     fn init_desktop_layers(&mut self, conn: &Connection, qh: &QueueHandle<Self>) {
         self.hud_renderer = Some(HudRenderer::new());
         self.mpris_rx = Some(spawn_mpris_watcher());
+        if !self.spike_bench && self.pending_camp_renderer.is_none() && self.camp_renderer.is_none() {
+            self.pending_camp_renderer = Some(std::thread::spawn(CampUiRenderer::new));
+        }
+        if !self.spike_bench && self.bg_probe_rx.is_none() {
+            let shared = Arc::new(Mutex::new((None, None)));
+            let bg = Arc::clone(&shared);
+            std::thread::spawn(move || {
+                let apps = scan_desktop_apps();
+                let slow = sample_system_metrics();
+                if let Ok(mut g) = bg.lock() {
+                    *g = (Some(apps), Some(slow));
+                }
+            });
+            self.bg_probe_rx = Some(shared);
+        }
         self.niri_snapshot = query_niri_snapshot().ok();
         let (pwr, cap) = read_sysfs_power_status(Path::new("/sys/class/power_supply"));
         self.gov_state.power_source = pwr;
@@ -443,7 +463,7 @@ impl ShellApp {
                 scheduled = true;
             }
         });
-        if res.is_ok() {
+        if let Err(ref e) = res { eprintln!("p3r-shell render_frame error: {e}"); } if res.is_ok() {
             self.frame_pending = scheduled;
             self.active_frame_samples_ms
                 .push(t0.elapsed().as_secs_f64() * 1000.0);
@@ -493,8 +513,18 @@ impl ShellApp {
         self.capture_backdrop(conn, qh, eq);
         if !self.spike_bench {
             if self.camp_renderer.is_none() {
-                self.camp_renderer = Some(CampUiRenderer::new());
+                if let Some(handle) = self.pending_camp_renderer.take() {
+                    if let Ok(r) = handle.join() {
+                        self.camp_renderer = Some(r);
+                    }
+                }
+                if self.camp_renderer.is_none() {
+                    self.camp_renderer = Some(CampUiRenderer::new());
+                }
             }
+            let bg_probe = self.bg_probe_rx.as_ref().and_then(|arc| {
+                arc.lock().ok().and_then(|g| g.1.clone().map(|m| (g.0.clone(), m)))
+            });
             if let Some(ui) = self.camp_ui.as_mut() {
                 ui.niri = self.niri_snapshot.clone();
                 ui.mpris = self
@@ -503,7 +533,14 @@ impl ShellApp {
                     .and_then(|arc| arc.lock().ok().and_then(|g| g.clone()));
                 ui.battery_pct = self.battery_pct;
                 ui.power_source = self.gov_state.power_source;
-                ui.refresh_dynamic();
+                if let Some((apps, slow)) = bg_probe {
+                    ui.merge_background_probe(apps, slow);
+                } else {
+                    if ui.apps.is_empty() {
+                        ui.apps = scan_desktop_apps();
+                    }
+                    ui.refresh_dynamic();
+                }
                 play_cue(ui.sfx_enabled, "0003_camp_open.wav");
             }
         }
@@ -725,6 +762,8 @@ pub fn run_shell(
         hud_renderer: None,
         camp_ui: None,
         camp_renderer: None,
+        pending_camp_renderer: None,
+        bg_probe_rx: None,
         last_ui_version: 0,
         last_ui_upload_at: Instant::now() - Duration::from_secs(1),
         spike_bench,

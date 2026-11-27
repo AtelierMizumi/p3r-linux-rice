@@ -152,8 +152,8 @@ impl CampUiState {
             battery_pct: None,
             mpris: None,
             niri: None,
-            apps: scan_desktop_apps(),
-            metrics: sample_system_metrics(),
+            apps: Vec::new(),
+            metrics: sample_fast_metrics(),
             bone_count,
             tri_count,
             vram_mb,
@@ -226,7 +226,27 @@ impl CampUiState {
     }
 
     pub fn refresh_dynamic(&mut self) {
-        self.metrics = sample_system_metrics();
+        self.metrics = sample_fast_metrics();
+        self.version = self.version.wrapping_add(1);
+    }
+
+    pub fn merge_background_probe(
+        &mut self,
+        apps: Option<Vec<DesktopAppEntry>>,
+        slow: SystemMetrics,
+    ) {
+        if let Some(a) = apps {
+            if self.apps.is_empty() {
+                self.apps = a;
+            }
+        }
+        let fast = sample_fast_metrics();
+        self.metrics = SystemMetrics {
+            cpu_pct: fast.cpu_pct,
+            ram_used_mb: fast.ram_used_mb,
+            ram_total_mb: fast.ram_total_mb,
+            ..slow
+        };
         self.version = self.version.wrapping_add(1);
     }
 
@@ -498,8 +518,13 @@ fn parse_desktop_file(path: &Path) -> Option<DesktopAppEntry> {
     })
 }
 
-pub fn sample_system_metrics() -> SystemMetrics {
-    let mut m = SystemMetrics::default();
+pub fn sample_fast_metrics() -> SystemMetrics {
+    let mut m = SystemMetrics {
+        brightness_pct: 80,
+        wifi_status: "Connected".to_string(),
+        bt_status: "Ready".to_string(),
+        ..SystemMetrics::default()
+    };
     if let Ok(mem) = fs::read_to_string("/proc/meminfo") {
         let mut total_kb = 0u64;
         let mut avail_kb = 0u64;
@@ -530,6 +555,11 @@ pub fn sample_system_metrics() -> SystemMetrics {
             m.cpu_pct = ((one_min / cpus) * 100.0).round().clamp(1.0, 100.0) as u8;
         }
     }
+    m
+}
+
+pub fn sample_system_metrics() -> SystemMetrics {
+    let mut m = sample_fast_metrics();
 
     if let Ok(out) = Command::new("wpctl")
         .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
@@ -644,9 +674,9 @@ impl CampUiRenderer {
                 self.draw_root_menu(&mut buf, w, h, sx, sy, state, pri, hi, bg, fg, muted, crimson, dark_ink);
             }
             CampTab::Skill => {
-                // Evoker-centered 4-beam clockwise crosshair behind UI drawers (normalized 948/1920, 256/1080)
-                let cx = (w as f32) * 0.494;
-                let cy = (h as f32) * 0.237;
+                // Evoker-centered 4-beam clockwise crosshair aligned to CampSkillLoop Makoto hand
+                let cx = (w as f32) * 0.502;
+                let cy = (h as f32) * 0.195;
                 draw_evoker_crosshair(&mut buf, w, h, cx, cy, elapsed_sec, hi);
                 self.draw_skill_panel(
                     &mut buf,
@@ -750,7 +780,27 @@ impl CampUiRenderer {
             0.0,
         );
 
-        // Top-right tab switcher strip + date/time badge
+        // Top-center quick tab breadcrumb bar (clear of both left CAMP banner & top-right date plate)
+        let tab_bar_x = 580.0 * sx;
+        let tab_bar_w = 720.0 * sx;
+        fill_parallelogram(buf, w, h, tab_bar_x, 32.0 * sy, tab_bar_w, 38.0 * sy, -14.0 * sx, bg, 224);
+        let tabs_line = "1:SKILL   2:ITEM   3:EQUIP   4:PERSONA   5:STATUS   6:SYSTEM";
+        self.draw_text(
+            buf,
+            w,
+            h,
+            tabs_line,
+            (tab_bar_x + 22.0 * sx) as i32,
+            (41.0 * sy) as i32,
+            (tab_bar_w - 36.0 * sx) as i32,
+            13.5 * sy,
+            Weight::BOLD,
+            Family::Name("JetBrains Mono"),
+            muted,
+            0.0,
+        );
+
+        // Top-right opaque date/time/moon badge covering underlying frozen Field HUD cleanly
         let clk = local_clock_now();
         let moon = current_moon_phase();
         let date_chip = format!(
@@ -763,39 +813,42 @@ impl CampUiRenderer {
             period_label_for_hour(clk.hour),
             moon.label
         );
-        let chip_w = 500.0 * sx;
-        let chip_x = (w as f32) - chip_w - (44.0 * sx);
-        fill_parallelogram(buf, w, h, chip_x, 28.0 * sy, chip_w, 46.0 * sy, -18.0 * sx, bg, 220);
-        fill_parallelogram(buf, w, h, chip_x, 28.0 * sy, 8.0 * sx, 46.0 * sy, -18.0 * sx, hi, 250);
+        let chip_w = 530.0 * sx;
+        let chip_x = (w as f32) - chip_w - (24.0 * sx);
+        fill_parallelogram(buf, w, h, chip_x - 24.0 * sx, 12.0 * sy, chip_w + 48.0 * sx, 152.0 * sy, -22.0 * sx, bg, 255);
+        fill_parallelogram(buf, w, h, chip_x, 26.0 * sy, chip_w, 48.0 * sy, -18.0 * sx, [9, 28, 62], 255);
+        fill_parallelogram(buf, w, h, chip_x, 26.0 * sy, 8.0 * sx, 48.0 * sy, -18.0 * sx, hi, 255);
         self.draw_text(
             buf,
             w,
             h,
             &date_chip,
-            (chip_x + 24.0 * sx) as i32,
-            (39.0 * sy) as i32,
-            (chip_w - 36.0 * sx) as i32,
-            16.5 * sy,
+            (chip_x + 22.0 * sx) as i32,
+            (38.0 * sy) as i32,
+            (chip_w - 34.0 * sx) as i32,
+            15.5 * sy,
             Weight::BOLD,
             Family::Name("JetBrains Mono"),
             fg,
             0.0,
         );
-
-        // Quick tab breadcrumb dots/labels below date chip
-        let tabs_line = "1:SKILL   2:ITEM   3:EQUIP   4:PERSONA   5:STATUS   6:SYSTEM";
+        let sys_chip = format!(
+            "TIER: {}  //  GPU: {}  //  MAKOTO BLUE",
+            quality_tier_label(state.quality_tier),
+            state.gpu_vendor
+        );
         self.draw_text(
             buf,
             w,
             h,
-            tabs_line,
-            (chip_x + 12.0 * sx) as i32,
-            (84.0 * sy) as i32,
-            (chip_w - 12.0 * sx) as i32,
-            12.5 * sy,
-            Weight::SEMIBOLD,
+            &sys_chip,
+            (chip_x + 18.0 * sx) as i32,
+            (92.0 * sy) as i32,
+            (chip_w - 28.0 * sx) as i32,
+            13.5 * sy,
+            Weight::BOLD,
             Family::Name("JetBrains Mono"),
-            muted,
+            hi,
             0.0,
         );
     }
@@ -817,37 +870,37 @@ impl CampUiRenderer {
         crimson: [u8; 3],
         dark_ink: [u8; 3],
     ) {
-        // Left diagonal backing rail behind ROOT menu items
+        // Center-left diagonal backing rail behind ROOT menu items (keeps Makoto unobstructed on left)
         fill_parallelogram(
             buf,
             w,
             h,
-            72.0 * sx,
-            195.0 * sy,
-            430.0 * sx,
+            560.0 * sx,
+            205.0 * sy,
+            500.0 * sx,
             560.0 * sy,
             -95.0 * sx,
             bg,
-            188,
+            208,
         );
         fill_parallelogram(
             buf,
             w,
             h,
-            64.0 * sx,
-            195.0 * sy,
+            552.0 * sx,
+            205.0 * sy,
             10.0 * sx,
             560.0 * sy,
             -95.0 * sx,
             pri,
-            235,
+            245,
         );
 
         for (idx, (_, label, desc)) in ROOT_MENU_ITEMS.iter().enumerate() {
             let active = idx == state.root_cursor;
-            let base_y = (224.0 + (idx as f32) * 82.0) * sy;
-            let base_x = (118.0 - (idx as f32) * 14.0) * sx;
-            let row_w = if active { 410.0 * sx } else { 355.0 * sx };
+            let base_y = (234.0 + (idx as f32) * 82.0) * sy;
+            let base_x = (615.0 - (idx as f32) * 14.0) * sx;
+            let row_w = if active { 435.0 * sx } else { 385.0 * sx };
             let row_h = if active { 64.0 * sy } else { 54.0 * sy };
 
             if active {
@@ -922,13 +975,13 @@ impl CampUiRenderer {
             );
         }
 
-        // Right-side summary Telemetry Card (non-occluding Makoto in center)
-        let card_x = 1350.0 * sx;
+        // Right-side summary Telemetry Card (clear of center ROOT menu and right edge)
+        let card_x = 1230.0 * sx;
         let card_y = 220.0 * sy;
-        let card_w = 510.0 * sx;
+        let card_w = 635.0 * sx;
         let card_h = 440.0 * sy;
-        fill_parallelogram(buf, w, h, card_x, card_y, card_w, card_h, -28.0 * sx, bg, 218);
-        fill_parallelogram(buf, w, h, card_x, card_y, 8.0 * sx, card_h, -28.0 * sx, hi, 245);
+        fill_parallelogram(buf, w, h, card_x, card_y, card_w, card_h, -28.0 * sx, bg, 226);
+        fill_parallelogram(buf, w, h, card_x, card_y, 8.0 * sx, card_h, -28.0 * sx, hi, 250);
 
         self.draw_text(
             buf,
@@ -949,29 +1002,31 @@ impl CampUiRenderer {
             .niri
             .as_ref()
             .and_then(|s| s.workspaces.iter().find(|ws| ws.is_focused))
-            .map(|ws| format!("ACTIVE WORKSPACE : WS {}", ws.idx))
-            .unwrap_or_else(|| "ACTIVE WORKSPACE : WS 1".to_string());
+            .map(|ws| format!("WORKSPACE  : WS {}", ws.idx))
+            .unwrap_or_else(|| "WORKSPACE  : WS 1".to_string());
         let tier_line = format!(
-            "QUALITY TIER     : {} ({})",
+            "TIER / GPU : {} ({})",
             quality_tier_label(state.quality_tier),
             state.gpu_vendor
         );
         let mem_line = format!(
-            "MEMORY USAGE     : {} / {} MiB  (CPU {}%)",
-            state.metrics.ram_used_mb, state.metrics.ram_total_mb, state.metrics.cpu_pct
+            "MEMORY     : {:.1} / {:.1} GiB  (CPU {}%)",
+            state.metrics.ram_used_mb as f32 / 1024.0,
+            state.metrics.ram_total_mb as f32 / 1024.0,
+            state.metrics.cpu_pct
         );
         let audio_line = format!(
-            "AUDIO / DISPLAY  : VOL {}%{}  //  BL {}%",
+            "AUDIO / BL : VOL {}%{}  //  BL {}%",
             state.metrics.volume_pct,
             if state.metrics.muted { " [MUTED]" } else { "" },
             state.metrics.brightness_pct
         );
-        let net_line = format!("NETWORK          : {}", state.metrics.wifi_status);
+        let net_line = format!("NETWORK    : {}", state.metrics.wifi_status);
         let media_line = state
             .mpris
             .as_ref()
             .map(format_track_line)
-            .unwrap_or_else(|| "AUDIO IDLE       : No MPRIS stream".to_string());
+            .unwrap_or_else(|| "AUDIO IDLE : No MPRIS stream".to_string());
 
         let rows = [
             ws_line,
@@ -1117,12 +1172,18 @@ impl CampUiRenderer {
                 title_col,
                 scroll,
             );
+            let exec_bin = app
+                .exec
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.rsplit('/').next())
+                .unwrap_or("");
             self.draw_text(
                 buf,
                 w,
                 h,
-                &app.exec.split_whitespace().next().unwrap_or(""),
-                (rx + rw - 190.0 * sx) as i32,
+                exec_bin,
+                (rx + rw - 185.0 * sx) as i32,
                 (ry + 18.0 * sy) as i32,
                 (165.0 * sx) as i32,
                 14.0 * sy,
@@ -1405,12 +1466,12 @@ impl CampUiRenderer {
         crimson: [u8; 3],
         dark_ink: [u8; 3],
     ) {
-        // Right -11.45 deg tilted Status Plate matching P3R Status grammar
-        let px = 1120.0 * sx;
+        // Left -11.45 deg tilted Status Plate so CampSTATUSLoop Makoto shines cleanly on the right
+        let px = 48.0 * sx;
         let py = 148.0 * sy;
-        let pw = 745.0 * sx;
+        let pw = 760.0 * sx;
         let ph = 815.0 * sy;
-        fill_parallelogram(buf, w, h, px, py, pw, ph, -34.0 * sx, bg, 226);
+        fill_parallelogram(buf, w, h, px, py, pw, ph, -34.0 * sx, bg, 228);
         fill_parallelogram(buf, w, h, px, py, 10.0 * sx, ph, -34.0 * sx, hi, 250);
 
         // Portrait badge top-right of Status card
