@@ -1,0 +1,15 @@
+[package]
+name = "p3r-baker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Offline pure-Rust asset baker: merges 4-part P3R GLBs + AnmUI clips into .p3rbin and KTX2/BC7"
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true
+gltf.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true

@@ -1,0 +1,28 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Baked and extracted binary assets (never commit P3R pak assets or GPU blobs)
+*.p3rbin
+*.ktx2
+*.glb
+*.gltf
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.wav
+*.ogg
+*.awb
+*.ttf
+*.otf
+*.woff2
+*.vrm
+
+# Local environment, caches, and backups
+.env
+.env.*
+.cache/
+__pycache__/
+*.pyc
+*.bak*

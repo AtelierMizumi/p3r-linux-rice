@@ -1,0 +1,41 @@
+// Nested Niri configuration for scripts/nested-dev.sh and scripts/perf-gate.sh.
+// Requires P3R_DEV_STATE to be exported by the harness before launching niri.
+
+input {
+    keyboard {
+        xkb {
+            layout "us"
+        }
+    }
+}
+
+layout {
+    gaps 12
+    focus-ring {
+        width 2
+        active-color "#008CFF"
+        inactive-color "#051633"
+    }
+}
+
+prefer-no-csd
+screenshot-path null
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+// Guard Layer::Overlay from appearing in its own One-Shot Freeze Capture.
+layer-rule {
+    match namespace="^p3r-shell-overlay$"
+    block-out-from "screen-capture"
+}
+
+// Publish the nested socket and display inside the isolated sandbox state dir.
+spawn-sh-at-startup "printenv NIRI_SOCKET WAYLAND_DISPLAY > \"$P3R_DEV_STATE/env\""
+
+// Emergency Escape Hatch stays owned directly by Niri.
+binds {
+    Mod+Return { spawn "ghostty"; }
+    Mod+Shift+E { quit skip-confirmation=true; }
+}

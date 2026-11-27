@@ -1,0 +1,156 @@
+[meta]
+schema = "p3r.theme/1"
+default_character = "makoto"
+generated_dir = "~/.cache/p3r-rice/generated"
+baked_dir = "~/.cache/p3r-rice/baked"
+extract_dir = "~/.local/state/agent-artifacts/p3r-re/2026-11/r2"
+hot_switch_budget_ms = 300
+
+[outputs]
+primary_preference = ["HDMI-A-1", "eDP-1"]
+overlay_follows_focus = true
+secondary_background_mode = "solid"
+
+[power]
+ac_fps = 60
+battery_fps = 30
+battery_static_background = false
+idle_pause_seconds = 60
+fullscreen_fps = 0
+hidden_overlay_fps = 0
+
+[fonts]
+display = ["FOT-SkipPro-E", "Amrys-Medium", "DFHSGothic"]
+ui = ["Be Vietnam Pro", "Noto Sans CJK JP"]
+code = ["JetBrains Mono", "Maple Mono"]
+
+[characters.makoto]
+id = "PC0051"
+label = "Makoto Blue"
+f_camp_mode = false
+
+[characters.makoto.shell]
+primary = "#008CFF"
+highlight = "#00E5FF"
+deep_bg = "#051633"
+secondary_solid = "#071C3D"
+water_light_a = "#29B6FF"
+water_light_b = "#0E5CE6"
+grad_a = "#0B4CE0"
+grad_b = "#04163A"
+outline_ink = "#040A16"
+cursor_fill = "#00E5FF"
+cursor_text = "#031024"
+text_primary = "#F4F8FF"
+text_muted = "#9BC2EB"
+
+[characters.makoto.ink]
+# Midnight Ink low-glare reading and code palette (APCA/WCAG tuned)
+bg = "#0C1320"
+bg_elevated = "#131D2E"
+bg_selection = "#1D3557"
+border = "#243652"
+fg = "#E4ECF7"
+fg_muted = "#9BB0C9"
+accent = "#56B4FF"
+accent_alt = "#7CE8FF"
+warning = "#F2C94C"
+danger = "#FF5C77"
+success = "#4AD295"
+
+[characters.makoto.materials]
+gradation_a = "#1876FF"
+gradation_b = "#072059"
+rim_light = "#5CD8FF"
+sphere_tint = "#0D3B8C"
+shadow_desaturation = 0.5
+
+[characters.kirijo]
+id = "PC0005"
+label = "Kirijo Crimson"
+f_camp_mode = true
+
+[characters.kirijo.shell]
+primary = "#C8102E"
+highlight = "#FF3355"
+deep_bg = "#1E070E"
+secondary_solid = "#280913"
+water_light_a = "#FF5270"
+water_light_b = "#960A24"
+grad_a = "#B80D2B"
+grad_b = "#240710"
+outline_ink = "#100308"
+cursor_fill = "#FF3355"
+cursor_text = "#1E050A"
+text_primary = "#FFF5F7"
+text_muted = "#E0B3BC"
+
+[characters.kirijo.ink]
+# Midnight Ink Crimson low-glare reading and code palette (APCA/WCAG tuned)
+bg = "#160E14"
+bg_elevated = "#22151E"
+bg_selection = "#4A1C2C"
+border = "#3E2430"
+fg = "#F4E9EE"
+fg_muted = "#C4A7B3"
+accent = "#F25F79"
+accent_alt = "#FF99AC"
+warning = "#E6B800"
+danger = "#FF6B6B"
+success = "#57D9A3"
+
+[characters.kirijo.materials]
+gradation_a = "#C8102E"
+gradation_b = "#2B0812"
+rim_light = "#FF6E88"
+sphere_tint = "#630B1D"
+shadow_desaturation = 0.5
+
+[targets.p3r_shell]
+artifact = "p3r-shell-theme.toml"
+reload = "p3r-shell-ipc reload-theme"
+
+[targets.niri]
+artifact = "niri/colors.kdl"
+shader_dir = "niri/shaders"
+reload = "niri msg action load-config-file"
+
+[targets.mako]
+artifact = "mako/config"
+reload = "makoctl reload"
+
+[targets.ghostty]
+artifact = "ghostty/theme"
+reload = "pkill -USR2 ghostty || true"
+
+[targets.fish]
+artifact = "fish/p3r-theme.fish"
+reload = "fish_universal_hook"
+
+[targets.btop]
+artifact = "btop/p3r.theme"
+reload = "on-next-start"
+
+[targets.fastfetch]
+artifact = "fastfetch/config.jsonc"
+reload = "on-next-start"
+
+[targets.yazi]
+artifact = "yazi/theme.toml"
+reload = "ya emit reload || true"
+
+[targets.gtk]
+artifact = "gtk/P3R-Reload/gtk-4.0/gtk.css"
+reload = "gsettings-noop-css"
+
+[targets.nvim]
+artifact = "nvim/p3r-palette.lua"
+reload = "nvim-server-broadcast"
+
+[targets.vscode]
+artifact = "vscode/p3r-color-theme.json"
+reload = "workbench-setting-sync"
+
+[targets.zen]
+artifact = "zen/chrome/p3r-tokens.css"
+reload = "live-css-file-watch"
