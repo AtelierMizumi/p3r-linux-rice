@@ -47,8 +47,9 @@ pub fn bake_pc0051_bundle_with_clips(
     let base_path = models_dir.join("SK_PC0051_BaseSkelton.glb");
     let (base_doc, base_buffers) = load_glb(&base_path)?;
 
+    type DecomposedNode = (String, [f32; 3], [f32; 4], [f32; 3]);
     let mut children_map: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut node_list: Vec<(String, [f32; 3], [f32; 4], [f32; 3])> = Vec::new();
+    let mut node_list: Vec<DecomposedNode> = Vec::new();
     let mut root_node_idx: Option<usize> = None;
 
     for node in base_doc.nodes() {
@@ -247,11 +248,7 @@ pub fn bake_pc0051_bundle_with_clips(
     }
 
     let mut primary_clip = load_anim_clip(primary_anim_glb, &bone_name_to_idx)?;
-    if primary_clip.name.is_empty() {
-        primary_clip.name = "top".to_string();
-    } else {
-        primary_clip.name = "top".to_string();
-    }
+    primary_clip.name = "top".to_string();
     let mut clips = vec![primary_clip];
     for &(clip_name, clip_path) in extra_named_clips {
         if clip_path.is_file() {

@@ -1437,7 +1437,7 @@ impl CampUiRenderer {
             format!("VULKAN ADAPTER : {} ({})", state.adapter_name, state.gpu_vendor),
             format!("QUALITY TIER   : {} (3D KTX2/BC7 + WGSL)", quality_tier_label(state.quality_tier)),
             format!("SKELETON RIG   : {} bones / {} triangles", state.bone_count, state.tri_count),
-            format!("CAMERA OPTICS  : Locked VFOV 21.52 deg (F_camp off)"),
+            "CAMERA OPTICS  : Locked VFOV 21.52 deg (F_camp off)".to_string(),
             format!("GPU MEMORY     : {:.1} MiB static+RT VRAM", state.vram_mb),
             format!("POWER STATE    : {:?} ({}%)", state.power_source, state.battery_pct.unwrap_or(100)),
         ];
@@ -1770,6 +1770,7 @@ fn draw_evoker_crosshair(
     draw_circle_ring(buf, w, h, cx, cy, (w as f32) * 0.056, 1.5, [255, 255, 255], 115);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_circle_ring(
     buf: &mut [u8],
     w: usize,
@@ -1802,6 +1803,7 @@ fn draw_circle_ring(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_p3r_bar(
     buf: &mut [u8],
     w: usize,
@@ -1819,6 +1821,7 @@ fn draw_p3r_bar(
     fill_parallelogram(buf, w, h, x, y, fw, bar_h, -8.0, fill_rgb, 245);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fill_parallelogram(
     buf: &mut [u8],
     w: usize,
@@ -1838,6 +1841,7 @@ fn fill_parallelogram(
     fill_quad(buf, w, h, p0, p1, p2, p3, rgb, alpha);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fill_quad(
     buf: &mut [u8],
     w: usize,
@@ -1923,6 +1927,7 @@ fn blit_rgba_scaled(
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn blend_straight_rgba(buf: &mut [u8], width: usize, x: usize, y: usize, r: u8, g: u8, b: u8, a: u8) {
     if a == 0 {
         return;

@@ -104,26 +104,24 @@ pub fn handle_screencopy_frame_event<D>(
 {
     match event {
         zwlr_screencopy_frame_v1::Event::Buffer {
-            format,
+            format: WEnum::Value(fmt),
             width,
             height,
             stride,
         } => {
-            if let WEnum::Value(fmt) = format {
-                if matches!(
-                    fmt,
-                    wl_shm::Format::Xrgb8888
-                        | wl_shm::Format::Argb8888
-                        | wl_shm::Format::Xbgr8888
-                        | wl_shm::Format::Abgr8888
-                ) {
-                    helper.pending_info = Some(PendingBufferInfo {
-                        format: fmt,
-                        width,
-                        height,
-                        stride,
-                    });
-                }
+            if matches!(
+                fmt,
+                wl_shm::Format::Xrgb8888
+                    | wl_shm::Format::Argb8888
+                    | wl_shm::Format::Xbgr8888
+                    | wl_shm::Format::Abgr8888
+            ) {
+                helper.pending_info = Some(PendingBufferInfo {
+                    format: fmt,
+                    width,
+                    height,
+                    stride,
+                });
             }
         }
         zwlr_screencopy_frame_v1::Event::BufferDone => {
@@ -157,10 +155,10 @@ pub fn handle_screencopy_frame_event<D>(
                 }
             }
         }
-        zwlr_screencopy_frame_v1::Event::Flags { flags } => {
-            if let WEnum::Value(f) = flags {
-                helper.y_invert = f.contains(zwlr_screencopy_frame_v1::Flags::YInvert);
-            }
+        zwlr_screencopy_frame_v1::Event::Flags {
+            flags: WEnum::Value(f),
+        } => {
+            helper.y_invert = f.contains(zwlr_screencopy_frame_v1::Flags::YInvert);
         }
         zwlr_screencopy_frame_v1::Event::Ready { .. } => {
             let elapsed_ms = helper

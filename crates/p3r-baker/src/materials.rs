@@ -93,8 +93,6 @@ pub fn classify_material_kind(mat_name: &str) -> Option<MaterialKind> {
         Some(MaterialKind::CaRtOp)
     } else if mat_name.contains("CaFiOp") {
         Some(MaterialKind::CaFiOp)
-    } else if mat_name.contains("CaBaOp") {
-        Some(MaterialKind::CaBaOp)
     } else {
         Some(MaterialKind::CaBaOp)
     }

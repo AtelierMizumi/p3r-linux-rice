@@ -97,6 +97,8 @@ struct HudLayerState {
     layer_surface: LayerSurface,
 }
 
+type BgProbeRx = Arc<Mutex<(Option<Vec<DesktopAppEntry>>, Option<SystemMetrics>)>>;
+
 struct ShellApp {
     registry_state: RegistryState,
     compositor: CompositorState,
@@ -129,7 +131,7 @@ struct ShellApp {
     camp_ui: Option<CampUiState>,
     camp_renderer: Option<CampUiRenderer>,
     pending_camp_renderer: Option<JoinHandle<CampUiRenderer>>,
-    bg_probe_rx: Option<Arc<Mutex<(Option<Vec<DesktopAppEntry>>, Option<SystemMetrics>)>>>,
+    bg_probe_rx: Option<BgProbeRx>,
     last_ui_version: u64,
     last_ui_upload_at: Instant,
     spike_bench: bool,
@@ -192,7 +194,10 @@ impl ShellApp {
                 }
             },
         );
-        if let Err(ref e) = res { eprintln!("p3r-shell render_frame error: {e}"); } if res.is_ok() {
+        if let Err(ref e) = res {
+            eprintln!("p3r-shell render_frame error: {e}");
+        }
+        if res.is_ok() {
             bg.frame_pending = scheduled;
             bg.static_rendered = true;
             bg.last_frame_at = Instant::now();
@@ -463,7 +468,10 @@ impl ShellApp {
                 scheduled = true;
             }
         });
-        if let Err(ref e) = res { eprintln!("p3r-shell render_frame error: {e}"); } if res.is_ok() {
+        if let Err(ref e) = res {
+            eprintln!("p3r-shell render_frame error: {e}");
+        }
+        if res.is_ok() {
             self.frame_pending = scheduled;
             self.active_frame_samples_ms
                 .push(t0.elapsed().as_secs_f64() * 1000.0);

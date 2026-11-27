@@ -372,6 +372,7 @@ fn linear_to_srgb_u8(lin: [f32; 3]) -> [u8; 3] {
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn put_premul_px(buf: &mut [u8], width: usize, x: usize, y: usize, r: u8, g: u8, b: u8, a: u8) {
     let i = (y * width + x) * 4;
     let af = a as u16;
@@ -381,6 +382,7 @@ fn put_premul_px(buf: &mut [u8], width: usize, x: usize, y: usize, r: u8, g: u8,
     buf[i + 3] = a;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn blend_argb_px(buf: &mut [u8], width: usize, x: usize, y: usize, r: u8, g: u8, b: u8, a: u8) {
     let i = (y * width + x) * 4;
     let sa = a as u32;
