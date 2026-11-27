@@ -1,4 +1,5 @@
 mod anim;
+mod camp_ui;
 mod capture;
 mod gpu;
 mod hud;
@@ -35,7 +36,7 @@ fn main() {
     let mut spike_bench = false;
     let mut baked_dir = default_baked_dir();
     let mut theme_path: Option<PathBuf> = None;
-    let mut socket_cmd: Option<&'static str> = None;
+    let mut socket_cmd: Option<String> = None;
 
     let mut idx = 1;
     while idx < args.len() {
@@ -45,20 +46,28 @@ fn main() {
                 idx += 1;
             }
             "--toggle" => {
-                socket_cmd = Some("toggle");
+                socket_cmd = Some("toggle".to_string());
                 idx += 1;
             }
             "--show" => {
-                socket_cmd = Some("show");
+                socket_cmd = Some("show".to_string());
                 idx += 1;
             }
             "--hide" => {
-                socket_cmd = Some("hide");
+                socket_cmd = Some("hide".to_string());
                 idx += 1;
             }
             "--quit" => {
-                socket_cmd = Some("quit");
+                socket_cmd = Some("quit".to_string());
                 idx += 1;
+            }
+            "--tab" if idx + 1 < args.len() => {
+                socket_cmd = Some(format!("tab:{}", args[idx + 1]));
+                idx += 2;
+            }
+            "--query" if idx + 1 < args.len() => {
+                socket_cmd = Some(format!("query:{}", args[idx + 1]));
+                idx += 2;
             }
             "--baked-dir" if idx + 1 < args.len() => {
                 baked_dir = PathBuf::from(&args[idx + 1]);
@@ -70,7 +79,7 @@ fn main() {
             }
             other => {
                 eprintln!(
-                    "usage: p3r-shell [--spike-bench] [--baked-dir DIR] [--theme FILE] [--toggle|--show|--hide|--quit]\nunknown option: {other}"
+                    "usage: p3r-shell [--spike-bench] [--baked-dir DIR] [--theme FILE] [--toggle|--show|--hide|--quit|--tab TAB|--query TEXT]\nunknown option: {other}"
                 );
                 std::process::exit(64);
             }
@@ -78,7 +87,7 @@ fn main() {
     }
 
     if let Some(cmd) = socket_cmd {
-        if let Err(err) = send_socket_command(cmd) {
+        if let Err(err) = send_socket_command(&cmd) {
             eprintln!("p3r-shell: {err}");
             std::process::exit(1);
         }

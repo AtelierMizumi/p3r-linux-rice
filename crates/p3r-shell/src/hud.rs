@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use crate::camp_ui::load_p3r_fonts_into;
 use crate::loader::CharacterTheme;
 use crate::mpris::{format_track_line, MprisState};
 use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
@@ -166,8 +167,10 @@ pub struct HudRenderer {
 
 impl HudRenderer {
     pub fn new() -> Self {
+        let mut font_system = FontSystem::new();
+        load_p3r_fonts_into(&mut font_system);
         Self {
-            font_system: FontSystem::new(),
+            font_system,
             swash_cache: SwashCache::new(),
         }
     }
@@ -249,8 +252,8 @@ impl HudRenderer {
             24,
             10,
             22.0,
-            Weight::BOLD,
-            Family::Name("Be Vietnam Pro"),
+            Weight::BLACK,
+            Family::Name("FOT-SkipPro-E"),
             fg_rgb,
         );
         self.draw_text(

@@ -16,7 +16,7 @@ pub struct CaptureResult {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct PendingBufferInfo {
+pub struct PendingBufferInfo {
     format: wl_shm::Format,
     width: u32,
     height: u32,
@@ -28,6 +28,7 @@ pub struct ScreencopyHelper {
     active_buffer: Option<wl_buffer::WlBuffer>,
     pending_info: Option<PendingBufferInfo>,
     y_invert: bool,
+    output_transform: wl_output::Transform,
     pub finished: bool,
     pub failed: bool,
     started_at: Option<Instant>,
@@ -41,6 +42,7 @@ impl ScreencopyHelper {
             active_buffer: None,
             pending_info: None,
             y_invert: false,
+            output_transform: wl_output::Transform::Normal,
             finished: false,
             failed: false,
             started_at: None,
@@ -48,10 +50,11 @@ impl ScreencopyHelper {
         }
     }
 
-    pub fn begin(&mut self) {
+    pub fn begin(&mut self, output_transform: wl_output::Transform) {
         self.cleanup_shm();
         self.pending_info = None;
         self.y_invert = false;
+        self.output_transform = output_transform;
         self.finished = false;
         self.failed = false;
         self.result = None;
@@ -167,10 +170,11 @@ pub fn handle_screencopy_frame_event<D>(
             if let (Some(info), Some(pool)) = (helper.pending_info, helper.pool.as_mut()) {
                 let needed = (info.stride as usize) * (info.height as usize);
                 let raw = &pool.mmap()[..needed];
-                let rgba = swizzle_shm_to_rgba(raw, info, helper.y_invert);
+                let (out_w, out_h, rgba) =
+                    swizzle_shm_to_rgba(raw, info, helper.y_invert, helper.output_transform);
                 helper.result = Some(CaptureResult {
-                    width: info.width,
-                    height: info.height,
+                    width: out_w,
+                    height: out_h,
                     rgba,
                     capture_ms: elapsed_ms,
                     used_fallback: false,
@@ -195,22 +199,28 @@ pub fn handle_screencopy_frame_event<D>(
 pub fn trigger_screencopy<D>(
     manager: &zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
     output: &wl_output::WlOutput,
+    output_transform: wl_output::Transform,
     qh: &QueueHandle<D>,
     conn: &Connection,
     helper: &mut ScreencopyHelper,
 ) where
     D: Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> + 'static,
 {
-    helper.begin();
+    helper.begin(output_transform);
     let _frame = manager.capture_output(0, output, qh, ());
     let _ = conn.flush();
 }
 
-fn swizzle_shm_to_rgba(raw: &[u8], info: PendingBufferInfo, y_invert: bool) -> Vec<u8> {
+pub fn swizzle_shm_to_rgba(
+    raw: &[u8],
+    info: PendingBufferInfo,
+    y_invert: bool,
+    transform: wl_output::Transform,
+) -> (u32, u32, Vec<u8>) {
     let w = info.width as usize;
     let h = info.height as usize;
     let stride = info.stride as usize;
-    let mut out = vec![0u8; w * h * 4];
+    let mut upright = vec![0u8; w * h * 4];
     let is_bgr = matches!(
         info.format,
         wl_shm::Format::Xrgb8888 | wl_shm::Format::Argb8888
@@ -219,7 +229,7 @@ fn swizzle_shm_to_rgba(raw: &[u8], info: PendingBufferInfo, y_invert: bool) -> V
     for y in 0..h {
         let src_y = if y_invert { h - 1 - y } else { y };
         let src_row = &raw[src_y * stride..src_y * stride + w * 4];
-        let dst_row = &mut out[y * w * 4..(y + 1) * w * 4];
+        let dst_row = &mut upright[y * w * 4..(y + 1) * w * 4];
         for x in 0..w {
             let s = x * 4;
             if is_bgr {
@@ -235,5 +245,146 @@ fn swizzle_shm_to_rgba(raw: &[u8], info: PendingBufferInfo, y_invert: bool) -> V
             }
         }
     }
-    out
+
+    match transform {
+        wl_output::Transform::Normal => (w as u32, h as u32, upright),
+        wl_output::Transform::_90 => {
+            let mut rotated = vec![0u8; w * h * 4];
+            for y in 0..h {
+                for x in 0..w {
+                    let dx = h - 1 - y;
+                    let dy = x;
+                    let src = (y * w + x) * 4;
+                    let dst = (dy * h + dx) * 4;
+                    rotated[dst..dst + 4].copy_from_slice(&upright[src..src + 4]);
+                }
+            }
+            (h as u32, w as u32, rotated)
+        }
+        wl_output::Transform::_180 => {
+            let mut rotated = vec![0u8; w * h * 4];
+            for y in 0..h {
+                for x in 0..w {
+                    let src = (y * w + x) * 4;
+                    let dst = ((h - 1 - y) * w + (w - 1 - x)) * 4;
+                    rotated[dst..dst + 4].copy_from_slice(&upright[src..src + 4]);
+                }
+            }
+            (w as u32, h as u32, rotated)
+        }
+        wl_output::Transform::_270 => {
+            let mut rotated = vec![0u8; w * h * 4];
+            for y in 0..h {
+                for x in 0..w {
+                    let dx = y;
+                    let dy = w - 1 - x;
+                    let src = (y * w + x) * 4;
+                    let dst = (dy * h + dx) * 4;
+                    rotated[dst..dst + 4].copy_from_slice(&upright[src..src + 4]);
+                }
+            }
+            (h as u32, w as u32, rotated)
+        }
+        wl_output::Transform::Flipped => {
+            let mut rotated = vec![0u8; w * h * 4];
+            for y in 0..h {
+                for x in 0..w {
+                    let src = (y * w + x) * 4;
+                    let dst = (y * w + (w - 1 - x)) * 4;
+                    rotated[dst..dst + 4].copy_from_slice(&upright[src..src + 4]);
+                }
+            }
+            (w as u32, h as u32, rotated)
+        }
+        wl_output::Transform::Flipped90 => {
+            let mut rotated = vec![0u8; w * h * 4];
+            for y in 0..h {
+                for x in 0..w {
+                    let dx = h - 1 - y;
+                    let dy = w - 1 - x;
+                    let src = (y * w + x) * 4;
+                    let dst = (dy * h + dx) * 4;
+                    rotated[dst..dst + 4].copy_from_slice(&upright[src..src + 4]);
+                }
+            }
+            (h as u32, w as u32, rotated)
+        }
+        wl_output::Transform::Flipped180 => {
+            // Vertical flip (what niri 26.04 winit backend emits with Flags::empty()).
+            let mut rotated = vec![0u8; w * h * 4];
+            for y in 0..h {
+                let src = &upright[y * w * 4..(y + 1) * w * 4];
+                let dst = &mut rotated[(h - 1 - y) * w * 4..(h - y) * w * 4];
+                dst.copy_from_slice(src);
+            }
+            (w as u32, h as u32, rotated)
+        }
+        wl_output::Transform::Flipped270 => {
+            let mut rotated = vec![0u8; w * h * 4];
+            for y in 0..h {
+                for x in 0..w {
+                    let dx = y;
+                    let dy = x;
+                    let src = (y * w + x) * 4;
+                    let dst = (dy * h + dx) * 4;
+                    rotated[dst..dst + 4].copy_from_slice(&upright[src..src + 4]);
+                }
+            }
+            (h as u32, w as u32, rotated)
+        }
+        _ => (w as u32, h as u32, upright),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_2x2_xrgb() -> Vec<u8> {
+        // Row 0: [Red, Green], Row 1: [Blue, White] in XRGB8888 (BGRX in memory)
+        vec![
+            0, 0, 255, 255, // (0,0) Red
+            0, 255, 0, 255, // (1,0) Green
+            255, 0, 0, 255, // (0,1) Blue
+            255, 255, 255, 255, // (1,1) White
+        ]
+    }
+
+    #[test]
+    fn swizzles_upright_across_flipped180_and_y_invert() {
+        let raw = make_2x2_xrgb();
+        let info = PendingBufferInfo {
+            format: wl_shm::Format::Xrgb8888,
+            width: 2,
+            height: 2,
+            stride: 8,
+        };
+
+        let (w, h, normal) = swizzle_shm_to_rgba(&raw, info, false, wl_output::Transform::Normal);
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(&normal[0..4], &[255, 0, 0, 255]); // Top-left = Red
+
+        // Flipped180 flips vertically: Row 0 becomes Blue, White
+        let (_, _, f180) = swizzle_shm_to_rgba(&raw, info, false, wl_output::Transform::Flipped180);
+        assert_eq!(&f180[0..4], &[0, 0, 255, 255]); // Top-left = Blue
+        assert_eq!(&f180[8..12], &[255, 0, 0, 255]); // Bottom-left = Red
+
+        // Flipped180 + y_invert cancel out on vertical axis
+        let (_, _, both) = swizzle_shm_to_rgba(&raw, info, true, wl_output::Transform::Flipped180);
+        assert_eq!(both, normal);
+
+        // 90 deg rotation preserves non-square swap
+        let rect_raw = vec![
+            0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, // row 0 (3px)
+            255, 255, 0, 255, 255, 0, 255, 255, 0, 255, 255, 255, // row 1 (3px)
+        ];
+        let rect_info = PendingBufferInfo {
+            format: wl_shm::Format::Xrgb8888,
+            width: 3,
+            height: 2,
+            stride: 12,
+        };
+        let (rw, rh, _) = swizzle_shm_to_rgba(&rect_raw, rect_info, false, wl_output::Transform::_90);
+        assert_eq!((rw, rh), (2, 3));
+    }
 }

@@ -1046,6 +1046,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "glam",
+ "image",
  "ktx2",
  "naga",
  "niri-ipc",
@@ -1072,7 +1073,6 @@ dependencies = [
  "serde",
  "thiserror",
  "toml",
- "tracing",
 ]
 
 [[package]]

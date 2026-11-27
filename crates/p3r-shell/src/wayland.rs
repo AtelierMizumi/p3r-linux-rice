@@ -1,15 +1,17 @@
 use crate::anim::SkeletonAnimator;
+use crate::camp_ui::{play_cue, CampTab, CampUiRenderer, CampUiState, ROOT_MENU_ITEMS};
 use crate::capture::{handle_screencopy_frame_event, trigger_screencopy, ScreencopyHelper};
 use crate::gpu::{BackgroundGpuSurface, GpuRenderer, PrebuiltGpu, StartupTimings};
 use crate::hud::{current_moon_phase, local_clock_now, HudRenderer, HudState};
 use crate::loader::{BakedAssets, ShellConfig};
-use crate::mpris::{spawn_mpris_watcher, MprisState};
+use crate::mpris::{send_mpris_command, spawn_mpris_watcher, MprisCommand, MprisState};
 use crate::niri::{
-    is_output_fullscreen_occluded, query_niri_snapshot, select_primary_output, NiriSnapshot,
+    focus_workspace, is_output_fullscreen_occluded, query_niri_snapshot, quit_niri,
+    reload_niri_config, select_primary_output, spawn_command, NiriSnapshot,
 };
 use crate::power::{
     effective_power_policy, read_sysfs_power_status, FramePacing, GovernorState, PowerGovernor,
-    PowerSource,
+    PowerSource, QualityTier,
 };
 use crate::telemetry::{
     count_nvidia_nodes_opened, percentile_95, read_self_rss_mb, write_telemetry_json, PerfTelemetry,
@@ -121,6 +123,11 @@ struct ShellApp {
     niri_snapshot: Option<NiriSnapshot>,
     primary_output_name: Option<String>,
     hud_renderer: Option<HudRenderer>,
+    camp_ui: Option<CampUiState>,
+    camp_renderer: Option<CampUiRenderer>,
+    last_ui_version: u64,
+    last_ui_upload_at: Instant,
+    spike_bench: bool,
     mpris_rx: Option<Arc<Mutex<Option<MprisState>>>>,
 
     width: u32,
@@ -393,8 +400,40 @@ impl ShellApp {
         };
         let t0 = Instant::now();
         let elapsed_sec = self.anim_start.elapsed().as_secs_f32();
-        let clip = assets.bundle.clips.first();
+        let active_clip_key = self
+            .camp_ui
+            .as_ref()
+            .map(|u| u.tab.clip_key())
+            .unwrap_or("top");
+        let clip = assets
+            .bundle
+            .clips
+            .iter()
+            .find(|c| c.name == active_clip_key)
+            .or_else(|| assets.bundle.clips.first());
         animator.evaluate(&assets.bundle.bones, clip, elapsed_sec);
+
+        if !self.spike_bench {
+            if let (Some(ui_state), Some(ui_renderer)) =
+                (self.camp_ui.as_mut(), self.camp_renderer.as_mut())
+            {
+                let needs_anim_tick = ui_state.tab == CampTab::Skill
+                    && self.last_ui_upload_at.elapsed() >= Duration::from_millis(66);
+                if ui_state.version != self.last_ui_version || needs_anim_tick {
+                    let active_char = self.config.active_character();
+                    let rgba = ui_renderer.render_rgba8(
+                        ui_state,
+                        &active_char,
+                        self.width,
+                        self.height,
+                        elapsed_sec,
+                    );
+                    gpu.upload_ui_overlay(self.width, self.height, &rgba);
+                    self.last_ui_version = ui_state.version;
+                    self.last_ui_upload_at = Instant::now();
+                }
+            }
+        }
 
         let wl_surf = self.layer_surface.wl_surface().clone();
         let mut scheduled = false;
@@ -419,7 +458,12 @@ impl ShellApp {
     ) {
         let target_out = self.output_state.outputs().next();
         if let (Some(mgr), Some(out)) = (self.screencopy_mgr.as_ref(), target_out.as_ref()) {
-            trigger_screencopy(mgr, out, qh, conn, &mut self.screencopy);
+            let output_transform = self
+                .output_state
+                .info(out)
+                .map(|i| i.transform)
+                .unwrap_or(wl_output::Transform::Normal);
+            trigger_screencopy(mgr, out, output_transform, qh, conn, &mut self.screencopy);
             let deadline = Instant::now() + Duration::from_millis(500);
             while !self.screencopy.finished && Instant::now() < deadline {
                 if eq.blocking_dispatch(self).is_err() {
@@ -447,6 +491,22 @@ impl ShellApp {
             return;
         }
         self.capture_backdrop(conn, qh, eq);
+        if !self.spike_bench {
+            if self.camp_renderer.is_none() {
+                self.camp_renderer = Some(CampUiRenderer::new());
+            }
+            if let Some(ui) = self.camp_ui.as_mut() {
+                ui.niri = self.niri_snapshot.clone();
+                ui.mpris = self
+                    .mpris_rx
+                    .as_ref()
+                    .and_then(|arc| arc.lock().ok().and_then(|g| g.clone()));
+                ui.battery_pct = self.battery_pct;
+                ui.power_source = self.gov_state.power_source;
+                ui.refresh_dynamic();
+                play_cue(ui.sfx_enabled, "0003_camp_open.wav");
+            }
+        }
         self.visible = true;
         self.anim_start = Instant::now();
         self.layer_surface
@@ -459,6 +519,11 @@ impl ShellApp {
         if !self.visible {
             return;
         }
+        if let Some(ui) = self.camp_ui.as_ref() {
+            if !self.spike_bench {
+                play_cue(ui.sfx_enabled, "0004_camp_close.wav");
+            }
+        }
         self.visible = false;
         self.frame_pending = false;
         self.layer_surface
@@ -467,6 +532,124 @@ impl ShellApp {
         wl_surf.attach(None, 0, 0);
         wl_surf.commit();
         let _ = conn.flush();
+    }
+
+    fn set_camp_tab(
+        &mut self,
+        tab: CampTab,
+        conn: &Connection,
+        qh: &QueueHandle<Self>,
+        eq: &mut EventQueue<Self>,
+    ) {
+        if let Some(ui) = self.camp_ui.as_mut() {
+            ui.set_tab(tab);
+        }
+        if !self.visible {
+            self.show(conn, qh, eq);
+        } else {
+            self.render_one_frame(qh, false);
+        }
+    }
+
+    fn execute_selected_action(&mut self, conn: &Connection) {
+        let Some(ui) = self.camp_ui.as_mut() else {
+            return;
+        };
+        let sfx = ui.sfx_enabled;
+        match ui.tab {
+            CampTab::Root => {
+                if let Some((next_tab, _, _)) = ROOT_MENU_ITEMS.get(ui.root_cursor).copied() {
+                    play_cue(sfx, "0001_ok_1.wav");
+                    ui.set_tab(next_tab);
+                }
+            }
+            CampTab::Skill => {
+                let apps = ui.filtered_apps();
+                if let Some(app) = apps.get(ui.list_cursor) {
+                    let argv = app.exec_argv.clone();
+                    play_cue(sfx, "0001_ok_1.wav");
+                    let _ = spawn_command(argv);
+                    self.hide(conn);
+                }
+            }
+            CampTab::Item => {
+                let idx = ui.list_cursor;
+                match idx {
+                    0 => {
+                        let _ = send_mpris_command(MprisCommand::Previous);
+                        play_cue(sfx, "0001_ok_1.wav");
+                    }
+                    1 => {
+                        let _ = send_mpris_command(MprisCommand::PlayPause);
+                        play_cue(sfx, "0001_ok_1.wav");
+                    }
+                    2 => {
+                        let _ = send_mpris_command(MprisCommand::Next);
+                        play_cue(sfx, "0001_ok_1.wav");
+                    }
+                    n => {
+                        if let Some(text) = ui.metrics.clipboard_items.get(n - 3).cloned() {
+                            let _ = std::process::Command::new("wl-copy").arg(text).spawn();
+                            play_cue(sfx, "0001_ok_1.wav");
+                            self.hide(conn);
+                        }
+                    }
+                }
+            }
+            CampTab::Equip => {
+                if ui.list_cursor == 1 {
+                    let _ = std::process::Command::new("wpctl")
+                        .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+                        .status();
+                    ui.refresh_dynamic();
+                    play_cue(sfx, "0001_ok_1.wav");
+                }
+            }
+            CampTab::Persona => {}
+            CampTab::Status => {
+                if let Some(snap) = &ui.niri {
+                    if let Some(ws) = snap.workspaces.get(ui.list_cursor) {
+                        let _ = focus_workspace(ws.idx);
+                        play_cue(sfx, "0001_ok_1.wav");
+                        self.hide(conn);
+                    }
+                }
+            }
+            CampTab::System => match ui.list_cursor {
+                0 => {
+                    let next_tier = match ui.quality_tier {
+                        QualityTier::Full => QualityTier::Balanced,
+                        QualityTier::Balanced => QualityTier::Lite,
+                        QualityTier::Lite => QualityTier::Full,
+                    };
+                    ui.quality_tier = next_tier;
+                    if let Some(gpu) = self.gpu.as_mut() {
+                        gpu.set_quality_tier(next_tier);
+                    }
+                    ui.version = ui.version.wrapping_add(1);
+                    play_cue(sfx, "0001_ok_1.wav");
+                }
+                1 => {
+                    let _ = reload_niri_config();
+                    play_cue(sfx, "0001_ok_1.wav");
+                }
+                2 => {
+                    ui.sfx_enabled = !ui.sfx_enabled;
+                    ui.version = ui.version.wrapping_add(1);
+                    play_cue(ui.sfx_enabled, "0001_ok_1.wav");
+                }
+                3 => {
+                    if ui.status_confirm_quit {
+                        let _ = quit_niri();
+                    } else {
+                        ui.status_confirm_quit = true;
+                        ui.version = ui.version.wrapping_add(1);
+                        play_cue(sfx, "0000_Sys_Cursor.wav");
+                    }
+                }
+                _ => {}
+            },
+        }
     }
 
     fn toggle(&mut self, conn: &Connection, qh: &QueueHandle<Self>, eq: &mut EventQueue<Self>) {
@@ -540,6 +723,11 @@ pub fn run_shell(
         niri_snapshot: None,
         primary_output_name: None,
         hud_renderer: None,
+        camp_ui: None,
+        camp_renderer: None,
+        last_ui_version: 0,
+        last_ui_upload_at: Instant::now() - Duration::from_secs(1),
+        spike_bench,
         mpris_rx: None,
         width: 1280,
         height: 720,
@@ -715,12 +903,28 @@ fn run_interactive(
         while let Ok((mut stream, _)) = listener.accept() {
             let mut cmd = String::new();
             let _ = stream.read_to_string(&mut cmd);
-            match cmd.trim() {
-                "toggle" => app.toggle(conn, qh, eq),
-                "show" => app.show(conn, qh, eq),
-                "hide" => app.hide(conn),
-                "quit" => app.exit_requested = true,
-                _ => {}
+            let trimmed = cmd.trim();
+            if let Some(tab_name) = trimmed.strip_prefix("tab:") {
+                if let Some(tab) = CampTab::parse(tab_name) {
+                    app.set_camp_tab(tab, conn, qh, eq);
+                }
+            } else if let Some(q) = trimmed.strip_prefix("query:") {
+                if let Some(ui) = app.camp_ui.as_mut() {
+                    ui.search_query = q.to_string();
+                    ui.list_cursor = 0;
+                    ui.version = ui.version.wrapping_add(1);
+                }
+                if app.visible {
+                    app.render_one_frame(qh, false);
+                }
+            } else {
+                match trimmed {
+                    "toggle" => app.toggle(conn, qh, eq),
+                    "show" => app.show(conn, qh, eq),
+                    "hide" => app.hide(conn),
+                    "quit" => app.exit_requested = true,
+                    _ => {}
+                }
             }
         }
         if app.exit_requested {
@@ -935,6 +1139,16 @@ impl LayerShellHandler for ShellApp {
                                 effective_power_policy(&self.config.power, gpu.resolved_quality_tier);
                             self.power_gov = PowerGovernor::new(eff);
                             self.animator = Some(SkeletonAnimator::new(assets.bundle.bones.len()));
+                            if !self.spike_bench {
+                                self.camp_ui = Some(CampUiState::new(
+                                    gpu.resolved_quality_tier,
+                                    gpu.gpu_vendor_hex.clone(),
+                                    gpu.adapter_name.clone(),
+                                    assets.bundle.bones.len(),
+                                    assets.bundle.indices.len() / 3,
+                                    gpu.vram_mb(),
+                                ));
+                            }
                             self.assets = Some(assets);
                             self.gpu = Some(gpu);
                             self.startup_timings = Some(timings);
@@ -1070,13 +1284,141 @@ impl KeyboardHandler for ShellApp {
     fn press_key(
         &mut self,
         conn: &Connection,
-        _qh: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
         _keyboard: &wl_keyboard::WlKeyboard,
         _serial: u32,
         event: KeyEvent,
     ) {
         if event.keysym == Keysym::Escape {
             self.hide(conn);
+            return;
+        }
+        if !self.visible {
+            return;
+        }
+        let Some(ui) = self.camp_ui.as_mut() else {
+            return;
+        };
+        let sfx = ui.sfx_enabled;
+        match event.keysym {
+            Keysym::Up | Keysym::KP_Up => {
+                ui.move_cursor(-1);
+                play_cue(sfx, "0000_Sys_Cursor.wav");
+                self.render_one_frame(qh, false);
+            }
+            Keysym::Down | Keysym::KP_Down => {
+                ui.move_cursor(1);
+                play_cue(sfx, "0000_Sys_Cursor.wav");
+                self.render_one_frame(qh, false);
+            }
+            Keysym::Left | Keysym::KP_Left => {
+                if ui.tab == CampTab::Equip {
+                    match ui.list_cursor {
+                        0 => {
+                            let _ = std::process::Command::new("wpctl")
+                                .args(["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"])
+                                .status();
+                        }
+                        2 => {
+                            let _ = std::process::Command::new("brightnessctl")
+                                .args(["set", "10%-"])
+                                .status();
+                        }
+                        _ => {}
+                    }
+                    ui.refresh_dynamic();
+                    play_cue(sfx, "0000_Sys_Cursor.wav");
+                    self.render_one_frame(qh, false);
+                }
+            }
+            Keysym::Right | Keysym::KP_Right => {
+                if ui.tab == CampTab::Equip {
+                    match ui.list_cursor {
+                        0 => {
+                            let _ = std::process::Command::new("wpctl")
+                                .args(["set-volume", "@DEFAULT_AUDIO_SINK@", "5%+"])
+                                .status();
+                        }
+                        2 => {
+                            let _ = std::process::Command::new("brightnessctl")
+                                .args(["set", "+10%"])
+                                .status();
+                        }
+                        _ => {}
+                    }
+                    ui.refresh_dynamic();
+                    play_cue(sfx, "0000_Sys_Cursor.wav");
+                    self.render_one_frame(qh, false);
+                }
+            }
+            Keysym::Return | Keysym::KP_Enter => {
+                self.execute_selected_action(conn);
+                if self.visible {
+                    self.render_one_frame(qh, false);
+                }
+            }
+            Keysym::BackSpace => {
+                if ui.tab == CampTab::Skill && !ui.search_query.is_empty() {
+                    ui.pop_search_char();
+                    play_cue(sfx, "0002_cancel.wav");
+                    self.render_one_frame(qh, false);
+                } else if ui.tab != CampTab::Root {
+                    ui.set_tab(CampTab::Root);
+                    play_cue(sfx, "0002_cancel.wav");
+                    self.render_one_frame(qh, false);
+                }
+            }
+            Keysym::_0 | Keysym::KP_0 => {
+                ui.set_tab(CampTab::Root);
+                play_cue(sfx, "0005_page.wav");
+                self.render_one_frame(qh, false);
+            }
+            Keysym::_1 | Keysym::KP_1 => {
+                ui.set_tab(CampTab::Skill);
+                play_cue(sfx, "0005_page.wav");
+                self.render_one_frame(qh, false);
+            }
+            Keysym::_2 | Keysym::KP_2 => {
+                ui.set_tab(CampTab::Item);
+                play_cue(sfx, "0005_page.wav");
+                self.render_one_frame(qh, false);
+            }
+            Keysym::_3 | Keysym::KP_3 => {
+                ui.set_tab(CampTab::Equip);
+                play_cue(sfx, "0005_page.wav");
+                self.render_one_frame(qh, false);
+            }
+            Keysym::_4 | Keysym::KP_4 => {
+                ui.set_tab(CampTab::Persona);
+                play_cue(sfx, "0005_page.wav");
+                self.render_one_frame(qh, false);
+            }
+            Keysym::_5 | Keysym::KP_5 => {
+                ui.set_tab(CampTab::Status);
+                play_cue(sfx, "0005_page.wav");
+                self.render_one_frame(qh, false);
+            }
+            Keysym::_6 | Keysym::KP_6 => {
+                ui.set_tab(CampTab::System);
+                play_cue(sfx, "0005_page.wav");
+                self.render_one_frame(qh, false);
+            }
+            Keysym::slash => {
+                ui.set_tab(CampTab::Skill);
+                ui.search_focused = true;
+                play_cue(sfx, "0005_page.wav");
+                self.render_one_frame(qh, false);
+            }
+            _ => {
+                if ui.tab == CampTab::Skill {
+                    if let Some(ch) = event.utf8.as_deref().and_then(|s| s.chars().next()) {
+                        if ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '-' | '_' | '.') {
+                            ui.push_search_char(ch);
+                            self.render_one_frame(qh, false);
+                        }
+                    }
+                }
+            }
         }
     }
     fn release_key(

@@ -10,6 +10,7 @@ description = "Three-layer Wayland Layer-Shell 3D desktop shell for Persona 3 Re
 bytemuck.workspace = true
 cosmic-text.workspace = true
 glam.workspace = true
+image.workspace = true
 ktx2.workspace = true
 niri-ipc.workspace = true
 p3r-baker = { path = "../p3r-baker", default-features = false }

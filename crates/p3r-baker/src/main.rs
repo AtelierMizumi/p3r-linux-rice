@@ -1,4 +1,4 @@
-use p3r_baker::glb::bake_pc0051_bundle;
+use p3r_baker::glb::bake_pc0051_bundle_with_clips;
 use p3r_baker::ktx2_writer::{encode_rgba8_to_bc7_ktx2, Bc7Mode};
 use p3r_baker::p3rbin::write_p3rbin;
 use serde::Serialize;
@@ -68,12 +68,25 @@ fn run_bake(character: &str, extract_dir: &Path, out_dir: &Path) -> Result<(), S
 
     let models_dir = extract_dir.join("raw/meshes/Xrd777/Characters/Player/PC0051/Models");
     let mat_json_dir = extract_dir.join("raw/json/Xrd777/Characters/Player/PC0051/Models");
-    let anim_glb = extract_dir.join(
-        "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0002_BASE_CampTopLoop.glb",
-    );
+    let anim_dir = extract_dir.join("raw/anims/Xrd777/Characters/Player/PC0051/AnmUI");
+    let anim_glb = anim_dir.join("A_PC0051_UIA0002_BASE_CampTopLoop.glb");
+    let skill_glb = anim_dir.join("A_PC0051_UIA0004_BASE_CampSkillLoop.glb");
+    let item_glb = anim_dir.join("A_PC0051_UIA0006_BASE_CampItemLoop.glb");
+    let equip_glb = anim_dir.join("A_PC0051_UIA0008_BASE_CampequipLoop.glb");
+    let status_glb = anim_dir.join("A_PC0051_UIA0010_BASE_CampSTATUSLoop.glb");
+    let system_glb = anim_dir.join("A_PC0051_UIA0012_BASE_CampQUESTLoop.glb");
 
-    let bundle = bake_pc0051_bundle(&models_dir, &mat_json_dir, &anim_glb)
-        .map_err(|e| format!("failed to bake PC0051 bundle: {e}"))?;
+    let extra_clips = [
+        ("skill", skill_glb.as_path()),
+        ("item", item_glb.as_path()),
+        ("equip", equip_glb.as_path()),
+        ("status", status_glb.as_path()),
+        ("system", system_glb.as_path()),
+    ];
+
+    let bundle =
+        bake_pc0051_bundle_with_clips(&models_dir, &mat_json_dir, &anim_glb, &extra_clips)
+            .map_err(|e| format!("failed to bake PC0051 bundle: {e}"))?;
 
     let p3rbin_path = out_dir.join("PC0051.p3rbin");
     {
@@ -146,11 +159,12 @@ fn run_bake(character: &str, extract_dir: &Path, out_dir: &Path) -> Result<(), S
         .map_err(|e| format!("failed to write manifest.json: {e}"))?;
 
     println!(
-        "p3r-baker: baked {} ({} bones, {} verts, {} tris, {} materials, {} KTX2/BC7 textures) into {} in {:.2}s",
+        "p3r-baker: baked {} ({} bones, {} verts, {} tris, {} clips, {} materials, {} KTX2/BC7 textures) into {} in {:.2}s",
         character,
         bundle.bones.len(),
         bundle.vertices.len(),
         bundle.indices.len() / 3,
+        bundle.clips.len(),
         bundle.materials.len(),
         manifest.textures.len(),
         out_dir.display(),

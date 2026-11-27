@@ -204,7 +204,11 @@ pub struct GpuRenderer {
 
     blit_mono_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
+    ui_overlay_pipeline: wgpu::RenderPipeline,
     blit_bgl: wgpu::BindGroupLayout,
+    ui_overlay_tex: Option<(u32, u32, wgpu::Texture)>,
+    ui_overlay_bg: Option<wgpu::BindGroup>,
+    ui_vram_bytes: u64,
 
     chara_camp_pipeline: wgpu::RenderPipeline,
     chara_olop_pipeline: wgpu::RenderPipeline,
@@ -251,6 +255,7 @@ pub struct PrebuiltGpu {
 
     blit_mono_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
+    ui_overlay_pipeline: wgpu::RenderPipeline,
     blit_shader: wgpu::ShaderModule,
     blit_pl: wgpu::PipelineLayout,
     blit_bgl: wgpu::BindGroupLayout,
@@ -579,7 +584,7 @@ pub fn prebuild_gpu(
 
     let (
         (mono_pipeline, wave_pipeline),
-        (blit_shader, blit_mono_pipeline, blit_pipeline),
+        (blit_shader, blit_mono_pipeline, blit_pipeline, ui_overlay_pipeline),
         (chara_shader, chara_camp_pipeline),
         (olop_shader, chara_olop_pipeline),
         (
@@ -714,7 +719,14 @@ pub fn prebuild_gpu(
                 });
             let blit_pipeline =
                 build_blit_pipeline(&device, &blit_pl, &blit_shader, swapchain_format, cache_ref);
-            (blit_shader, blit_mono_pipeline, blit_pipeline)
+            let ui_overlay_pipeline = build_ui_overlay_pipeline(
+                &device,
+                &blit_pl,
+                &blit_shader,
+                swapchain_format,
+                cache_ref,
+            );
+            (blit_shader, blit_mono_pipeline, blit_pipeline, ui_overlay_pipeline)
         });
 
         let h_chara = s.spawn(|| {
@@ -1058,6 +1070,7 @@ pub fn prebuild_gpu(
         caustics_view,
         blit_mono_pipeline,
         blit_pipeline,
+        ui_overlay_pipeline,
         blit_shader,
         blit_pl,
         blit_bgl,
@@ -1133,6 +1146,13 @@ impl GpuRenderer {
         if format != prebuilt.swapchain_format {
             let cache = prebuilt.pipeline_cache.as_ref();
             prebuilt.blit_pipeline = build_blit_pipeline(
+                &prebuilt.device,
+                &prebuilt.blit_pl,
+                &prebuilt.blit_shader,
+                format,
+                cache,
+            );
+            prebuilt.ui_overlay_pipeline = build_ui_overlay_pipeline(
                 &prebuilt.device,
                 &prebuilt.blit_pl,
                 &prebuilt.blit_shader,
@@ -1224,7 +1244,11 @@ impl GpuRenderer {
             water_light: None,
             blit_mono_pipeline: prebuilt.blit_mono_pipeline,
             blit_pipeline: prebuilt.blit_pipeline,
+            ui_overlay_pipeline: prebuilt.ui_overlay_pipeline,
             blit_bgl: prebuilt.blit_bgl,
+            ui_overlay_tex: None,
+            ui_overlay_bg: None,
+            ui_vram_bytes: 0,
             chara_camp_pipeline: prebuilt.chara_camp_pipeline,
             chara_olop_pipeline: prebuilt.chara_olop_pipeline,
             frame_uniform_buf: prebuilt.frame_uniform_buf,
@@ -1248,8 +1272,76 @@ impl GpuRenderer {
     }
 
     pub fn vram_mb(&self) -> f64 {
-        let total = self.static_vram_bytes + self.capture_vram_bytes + self.targets.rt_vram_bytes;
+        let total =
+            self.static_vram_bytes + self.capture_vram_bytes + self.ui_vram_bytes + self.targets.rt_vram_bytes;
         (total as f64) / (1024.0 * 1024.0)
+    }
+
+    pub fn upload_ui_overlay(&mut self, width: u32, height: u32, rgba: &[u8]) {
+        let w = width.max(1);
+        let h = height.max(1);
+        if rgba.len() < (w as usize) * (h as usize) * 4 {
+            return;
+        }
+        let need_alloc = match &self.ui_overlay_tex {
+            Some((cur_w, cur_h, _)) => *cur_w != w || *cur_h != h,
+            None => true,
+        };
+        if need_alloc {
+            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("camp-ui-overlay"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("camp-ui-overlay-bg"),
+                layout: &self.blit_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.clamp_sampler),
+                    },
+                ],
+            });
+            self.ui_vram_bytes = (w as u64) * (h as u64) * 4;
+            self.ui_overlay_tex = Some((w, h, tex));
+            self.ui_overlay_bg = Some(bg);
+        }
+        if let Some((_, _, ref tex)) = self.ui_overlay_tex {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &rgba[..(w as usize) * (h as usize) * 4],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
     }
 
     fn ensure_water_light_resources(&mut self, format: wgpu::TextureFormat) {
@@ -1775,6 +1867,12 @@ impl GpuRenderer {
                     }
                 }
             }
+
+            if let Some(ui_bg) = &self.ui_overlay_bg {
+                pass.set_pipeline(&self.ui_overlay_pipeline);
+                pass.set_bind_group(0, ui_bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
 
         self.queue.submit(Some(encoder.finish()));
@@ -1905,6 +2003,11 @@ impl GpuRenderer {
                     }
                 }
             }
+            if let Some(ui_bg) = &self.ui_overlay_bg {
+                pass.set_pipeline(&self.ui_overlay_pipeline);
+                pass.set_bind_group(0, ui_bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
 
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -1988,10 +2091,11 @@ fn perspective_rh_zo(fov_y_rad: f32, aspect: f32, z_near: f32, z_far: f32) -> Ma
     )
 }
 
+const LOCKED_CAMP_VFOV_DEG: f32 = 21.52;
+
 fn build_frame_uniforms(width: u32, height: u32, theme: &ShellThemeColors) -> FrameUniforms {
     let aspect = (width.max(1) as f32) / (height.max(1) as f32);
-    let hfov = 37.35f32.to_radians();
-    let vfov = 2.0 * ((hfov * 0.5).tan() / aspect).atan();
+    let vfov = LOCKED_CAMP_VFOV_DEG.to_radians();
     let proj = perspective_rh_zo(vfov, aspect, 0.05, 50.0);
     let view = Mat4::IDENTITY;
     let light_dir = Vec3::new(0.019, 0.8, 1.2).normalize();
@@ -2367,6 +2471,46 @@ fn build_blit_pipeline(
     })
 }
 
+fn build_ui_overlay_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    cache: Option<&wgpu::PipelineCache>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("ui-overlay-pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache,
+    })
+}
+
 fn build_chara_camp_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -2546,5 +2690,16 @@ mod tests {
 
         let amd_dgpu_only = vec![(wgpu::DeviceType::DiscreteGpu, 0x1002)];
         assert_eq!(select_adapter_index(&amd_dgpu_only, GpuPolicy::Auto), Some(0));
+    }
+
+    #[test]
+    fn locks_camp_vfov_across_square_and_ultrawide_viewports() {
+        let theme = ShellThemeColors::default();
+        let wide = build_frame_uniforms(1920, 1080, &theme);
+        let portrait = build_frame_uniforms(1280, 1376, &theme);
+        // Column 1 row 1 of projection matrix is f = 1 / tan(vfov / 2), independent of viewport aspect.
+        assert!((wide.view_proj[1][1] - portrait.view_proj[1][1]).abs() < 1e-5);
+        let expected_f = 1.0 / (0.5 * LOCKED_CAMP_VFOV_DEG.to_radians()).tan();
+        assert!((wide.view_proj[1][1] - expected_f).abs() < 1e-4);
     }
 }

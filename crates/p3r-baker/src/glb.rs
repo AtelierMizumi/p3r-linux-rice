@@ -35,6 +35,15 @@ pub fn bake_pc0051_bundle(
     material_json_dir: &Path,
     anim_glb_path: &Path,
 ) -> Result<CharacterBundle, GlbBakeError> {
+    bake_pc0051_bundle_with_clips(models_dir, material_json_dir, anim_glb_path, &[])
+}
+
+pub fn bake_pc0051_bundle_with_clips(
+    models_dir: &Path,
+    material_json_dir: &Path,
+    primary_anim_glb: &Path,
+    extra_named_clips: &[(&str, &Path)],
+) -> Result<CharacterBundle, GlbBakeError> {
     let base_path = models_dir.join("SK_PC0051_BaseSkelton.glb");
     let (base_doc, base_buffers) = load_glb(&base_path)?;
 
@@ -237,7 +246,21 @@ pub fn bake_pc0051_bundle(
         }
     }
 
-    let clip = load_anim_clip(anim_glb_path, &bone_name_to_idx)?;
+    let mut primary_clip = load_anim_clip(primary_anim_glb, &bone_name_to_idx)?;
+    if primary_clip.name.is_empty() {
+        primary_clip.name = "top".to_string();
+    } else {
+        primary_clip.name = "top".to_string();
+    }
+    let mut clips = vec![primary_clip];
+    for &(clip_name, clip_path) in extra_named_clips {
+        if clip_path.is_file() {
+            if let Ok(mut clip) = load_anim_clip(clip_path, &bone_name_to_idx) {
+                clip.name = clip_name.to_string();
+                clips.push(clip);
+            }
+        }
+    }
 
     Ok(CharacterBundle {
         bones,
@@ -245,7 +268,7 @@ pub fn bake_pc0051_bundle(
         indices,
         submeshes,
         materials,
-        clips: vec![clip],
+        clips,
     })
 }
 
