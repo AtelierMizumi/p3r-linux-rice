@@ -1,0 +1,134 @@
+// Production Niri compositor configuration for the `Niri — P3R` SDDM session.
+// Standalone-valid defaults below; scripts/p3r-session.sh overlays generated/niri/colors.kdl dynamically.
+
+input {
+    keyboard {
+        xkb {
+            layout "us"
+        }
+        numlock
+    }
+    touchpad {
+        tap
+        natural-scroll
+        dwt
+    }
+}
+
+layout {
+    gaps 12
+    center-focused-column "never"
+    background-color "transparent"
+
+    focus-ring {
+        width 2
+        active-gradient from="#00E5FF" to="#008CFF" angle=135
+        inactive-color "#243652"
+    }
+
+    border {
+        off
+    }
+
+    shadow {
+        on
+        softness 22
+        spread 3
+        offset x=0 y=6
+        color "#02081499"
+    }
+
+    preset-column-widths {
+        proportion 0.33333
+        proportion 0.5
+        proportion 0.66667
+        proportion 0.85
+    }
+
+    default-column-width {
+        proportion 0.5
+    }
+}
+
+prefer-no-csd
+screenshot-path "~/Pictures/Screenshots/P3R-%Y-%m-%d_%H-%M-%S.png"
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+animations {
+    slowdown 0.92
+}
+
+// Isolate Wayland Camp Menu overlay from its own One-Shot Freeze Capture.
+layer-rule {
+    match namespace="^p3r-shell-overlay$"
+    block-out-from "screen-capture"
+}
+
+layer-rule {
+    match namespace="^p3r-shell-background$"
+    place-within-backdrop true
+}
+
+// Core P3R Three-Layer Shell, session-scoped Mako notifications, shared IME & clipboard history.
+spawn-at-startup "p3r-shell" "--theme" "/usr/local/share/p3r-linux-rice/themes/p3r-theme.toml"
+spawn-sh-at-startup "mako -c \"$HOME/.cache/p3r-rice/generated/mako/config\""
+spawn-sh-at-startup "command -v fcitx5 >/dev/null && fcitx5 -d --replace || true"
+spawn-sh-at-startup "command -v cliphist >/dev/null && wl-paste --type text --watch cliphist store || true"
+
+binds {
+    // Camp Menu Overlay toggle + direct tab jumps
+    Mod+Space { spawn "p3r-shell" "--toggle"; }
+    Mod+Tab { spawn "p3r-shell" "--tab" "skill"; }
+
+    // Escape Hatches & P3R-themed core applications (never depend on shell daemon)
+    Mod+Return { spawn-sh "ghostty --config-file=\"$HOME/.cache/p3r-rice/generated/ghostty/theme\""; }
+    Mod+E { spawn-sh "ghostty --config-file=\"$HOME/.cache/p3r-rice/generated/ghostty/theme\" -e yazi"; }
+    Mod+B { spawn-sh "command -v zen-browser >/dev/null && zen-browser -P P3R || xdg-open https://github.com/AtelierMizumi/p3r-linux-rice"; }
+    Mod+Shift+E { quit; }
+
+    // Window & scrollable column management
+    Mod+Q { close-window; }
+    Mod+F { maximize-column; }
+    Mod+Shift+F { fullscreen-window; }
+    Mod+V { toggle-window-floating; }
+    Mod+O { toggle-overview; }
+
+    Mod+H { focus-column-left; }
+    Mod+L { focus-column-right; }
+    Mod+J { focus-window-down; }
+    Mod+K { focus-window-up; }
+    Mod+Left { focus-column-left; }
+    Mod+Right { focus-column-right; }
+    Mod+Down { focus-window-down; }
+    Mod+Up { focus-window-up; }
+
+    Mod+Shift+H { move-column-left; }
+    Mod+Shift+L { move-column-right; }
+    Mod+BracketLeft { consume-or-expel-window-left; }
+    Mod+BracketRight { consume-or-expel-window-right; }
+    Mod+Minus { set-column-width "-10%"; }
+    Mod+Equal { set-column-width "+10%"; }
+
+    // Workspaces
+    Mod+1 { focus-workspace 1; }
+    Mod+2 { focus-workspace 2; }
+    Mod+3 { focus-workspace 3; }
+    Mod+4 { focus-workspace 4; }
+    Mod+5 { focus-workspace 5; }
+    Mod+Shift+1 { move-column-to-workspace 1; }
+    Mod+Shift+2 { move-column-to-workspace 2; }
+    Mod+Shift+3 { move-column-to-workspace 3; }
+    Mod+Shift+4 { move-column-to-workspace 4; }
+    Mod+Shift+5 { move-column-to-workspace 5; }
+
+    // Hardware keys (also reflected in Camp EQUIP)
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%+"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-"; }
+    XF86AudioMute allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
+    XF86MonBrightnessUp allow-when-locked=true { spawn "brightnessctl" "set" "+10%"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "brightnessctl" "set" "10%-"; }
+    Print { screenshot; }
+}

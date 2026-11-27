@@ -1,18 +1,18 @@
 # Visual Isolation Map (`rice/`)
 
-All visual overrides remain strictly scoped to the `Niri — P3R` session (`P3R_RICE=1`), preserving `XDG_CONFIG_HOME=~/.config` and leaving `Niri — Mizu` and `KDE Plasma` untouched.
+All visual overrides remain strictly scoped to the `Niri — P3R` session (`P3R_RICE=1`), preserving `XDG_CONFIG_HOME=~/.config` (bookmarks, history, credentials, `fcitx5`) and leaving `Niri — Mizu` and `KDE Plasma` untouched.
 
-| Target | Isolation Mechanism | Generated Input (`~/.cache/p3r-rice/generated/`) | Phase |
+| Target | Isolation Mechanism | Generated Artifact (`~/.cache/p3r-rice/generated/`) | Status |
 |---|---|---|---|
-| `niri` | `niri -c ~/.config/p3r-rice/niri/config.kdl` | `niri/colors.kdl`, `niri/shaders/*.glsl` | Phase 0 (`nested-dev.kdl`) / Phase 3 |
-| `p3r-shell` | `VK_DRIVER_FILES=.../intel_icd.json` | `p3r-shell-theme.toml` | Phase 1–2 |
-| `gtk3/gtk4` (`nautilus`) | `GTK_THEME=P3R-Reload` (`~/.local/share/themes/P3R-Reload/`) | `gtk/P3R-Reload/gtk-4.0/gtk.css` | Phase 3 |
-| `ghostty` | `--config-file=...` | `ghostty/theme` | Phase 3 |
-| `mako` | `mako -c ...` | `mako/config` | Phase 3 |
-| `yazi` | `YAZI_CONFIG_HOME=...` | `yazi/theme.toml` | Phase 3 |
-| `fish` | `if set -q P3R_RICE` branch | `fish/p3r-theme.fish` | Phase 3 |
-| `nvim` | `if vim.env.P3R_RICE == "1"` branch | `nvim/p3r-palette.lua` | Phase 3 |
-| `btop` & `fastfetch` | CLI `--config` / `XDG` wrapper flags | `btop/p3r.theme`, `fastfetch/config.jsonc` | Phase 3 |
-| `code` / `antigravity` | Local extension `rice/vscode-theme/` + `--profile "P3R"` | `vscode/p3r-color-theme.json` | Phase 3 |
-| `zen-browser` | `zen-browser -P P3R` (`userChrome.css`, `userContent.css`) | `zen/chrome/p3r-tokens.css` | Phase 3 |
-| `sddm` | `/usr/share/wayland-sessions/niri-p3r.desktop` (human `sudo`) | N/A | Phase 3 |
+| `niri` | `niri -c rice/niri/p3r-session.kdl` | `niri/colors.kdl` | Active (`Makoto Blue v1`) |
+| `p3r-shell` | `VK_DRIVER_FILES` (`auto` / `intel_icd.json`) | `p3r-shell-theme.toml` | Active |
+| `gtk3/gtk4` | `GTK_THEME=P3R-Reload` | `gtk/P3R-Reload/gtk-4.0/gtk.css` | Active |
+| `ghostty` | `--config-file=.../ghostty/theme` | `ghostty/theme` | Active |
+| `mako` | `mako -c .../mako/config` | `mako/config` | Active |
+| `yazi` | `YAZI_CONFIG_HOME` / generated `theme.toml` | `yazi/theme.toml` | Active |
+| `fish` | `if set -q P3R_RICE` branch | `fish/p3r-theme.fish` | Active |
+| `btop` & `fastfetch` | Session CLI `--config` / generated configs | `btop/p3r.theme`, `fastfetch/config.jsonc` | Active |
+| `nvim` | `if vim.env.P3R_RICE == "1"` palette require | `nvim/p3r-palette.lua` | Active |
+| `vscode` | `vscode/p3r-color-theme.json` | `vscode/p3r-color-theme.json` | Generated |
+| `zen-browser` | `zen-browser -P P3R` | `zen/chrome/p3r-tokens.css` | Generated |
+| `sddm` | `/usr/share/wayland-sessions/p3r-niri.desktop` | Installed by `scripts/install-sddm.sh` | Manual `sudo` |

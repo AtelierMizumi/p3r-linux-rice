@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Niri — P3R
+Comment=Persona 3 Reload 3D Wayland Desktop Session (Makoto Blue)
+Exec=/usr/local/bin/p3r-session
+Type=Application
+DesktopNames=niri;P3R
