@@ -815,7 +815,7 @@ impl CampUiRenderer {
         );
         let chip_w = 530.0 * sx;
         let chip_x = (w as f32) - chip_w - (24.0 * sx);
-        fill_parallelogram(buf, w, h, chip_x - 24.0 * sx, 12.0 * sy, chip_w + 48.0 * sx, 152.0 * sy, -22.0 * sx, bg, 255);
+        fill_parallelogram(buf, w, h, chip_x - 28.0 * sx, 8.0 * sy, chip_w + 56.0 * sx, 166.0 * sy, -24.0 * sx, bg, 255);
         fill_parallelogram(buf, w, h, chip_x, 26.0 * sy, chip_w, 48.0 * sy, -18.0 * sx, [9, 28, 62], 255);
         fill_parallelogram(buf, w, h, chip_x, 26.0 * sy, 8.0 * sx, 48.0 * sy, -18.0 * sx, hi, 255);
         self.draw_text(
