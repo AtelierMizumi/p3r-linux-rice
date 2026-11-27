@@ -12,6 +12,7 @@ fn main() {
         "blit_backdrop",
         "chara_camp",
         "chara_olop",
+        "water_light",
     ];
 
     let mut validator = naga::valid::Validator::new(

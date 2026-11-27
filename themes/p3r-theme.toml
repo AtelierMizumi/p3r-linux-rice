@@ -19,6 +19,10 @@ idle_pause_seconds = 60
 fullscreen_fps = 0
 hidden_overlay_fps = 0
 
+[hardware]
+gpu_policy = "auto"
+quality_tier = "auto"
+
 [fonts]
 display = ["FOT-SkipPro-E", "Amrys-Medium", "DFHSGothic"]
 ui = ["Be Vietnam Pro", "Noto Sans CJK JP"]

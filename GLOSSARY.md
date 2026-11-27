@@ -46,6 +46,14 @@ _Avoid_: Live screencast, background stream
 The shell frame-pacing policy scaling render cadence across AC (`60 FPS`), battery (`30 FPS` or static), and paused states (`0 FPS` when hidden, idle, fullscreen-occluded, or DPMS-off).
 _Avoid_: FPS limiter, battery mode
 
+**GPU Policy**:
+The adapter-selection rule (`auto`, `strict-igpu`, or `prefer-discrete`) isolating hybrid laptops to the integrated GPU while supporting AMD APUs, Gen8–Gen11 Intel iGPUs (`intel_hasvk_icd.json`), and single-dGPU desktops cleanly.
+_Avoid_: GPU override, driver hack
+
+**Hardware Profile**:
+The effective rendering quality tier (`full`, `balanced`, or `lite`) resolved automatically from GPU class, system RAM, and CPU thread count—or set explicitly—to keep constrained machines (such as ThinkPad X280) cool and responsive.
+_Avoid_: Low mode, potato preset
+
 **Baked Asset Cache**:
 The pre-compiled `.p3rbin` geometry/animation bundle and `KTX2/BC7` GPU texture set stored outside git for sub-40 ms cold startup.
 _Avoid_: Raw models, asset dump

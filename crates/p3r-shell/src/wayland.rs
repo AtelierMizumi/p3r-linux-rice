@@ -1,11 +1,22 @@
 use crate::anim::SkeletonAnimator;
 use crate::capture::{handle_screencopy_frame_event, trigger_screencopy, ScreencopyHelper};
-use crate::gpu::{GpuRenderer, PrebuiltGpu, StartupTimings};
-use crate::loader::{BakedAssets, ShellThemeColors};
+use crate::gpu::{BackgroundGpuSurface, GpuRenderer, PrebuiltGpu, StartupTimings};
+use crate::hud::{current_moon_phase, local_clock_now, HudRenderer, HudState};
+use crate::loader::{BakedAssets, ShellConfig};
+use crate::mpris::{spawn_mpris_watcher, MprisState};
+use crate::niri::{
+    is_output_fullscreen_occluded, query_niri_snapshot, select_primary_output, NiriSnapshot,
+};
+use crate::power::{
+    effective_power_policy, read_sysfs_power_status, FramePacing, GovernorState, PowerGovernor,
+    PowerSource,
+};
 use crate::telemetry::{
     count_nvidia_nodes_opened, percentile_95, read_self_rss_mb, write_telemetry_json, PerfTelemetry,
 };
-use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, FrameCallbackData};
+use smithay_client_toolkit::compositor::{
+    CompositorHandler, CompositorState, FrameCallbackData, Region,
+};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::keyboard::{
@@ -17,7 +28,7 @@ use smithay_client_toolkit::shell::wlr_layer::{
     LayerSurfaceConfigure,
 };
 use smithay_client_toolkit::shell::WaylandSurface;
-use smithay_client_toolkit::shm::{Shm, ShmHandler};
+use smithay_client_toolkit::shm::{raw::RawPool, Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 use std::env;
 use std::fs;
@@ -27,15 +38,18 @@ use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use wayland_client::globals::registry_queue_init;
-use wayland_client::protocol::{wl_buffer, wl_keyboard, wl_output, wl_seat, wl_surface};
+use wayland_client::protocol::{wl_buffer, wl_keyboard, wl_output, wl_seat, wl_shm, wl_surface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1, zwlr_screencopy_manager_v1,
 };
+
+const HUD_WIDTH: u32 = 360;
+const HUD_HEIGHT: u32 = 136;
 
 #[repr(C)]
 struct PollFd {
@@ -55,22 +69,59 @@ pub fn socket_path() -> PathBuf {
     PathBuf::from(runtime).join("p3r-shell.sock")
 }
 
+struct BackgroundLayerState {
+    is_primary: bool,
+    width: u32,
+    height: u32,
+    gpu_surface: Option<BackgroundGpuSurface>,
+    shm_pool: Option<RawPool>,
+    shm_buf: Option<wl_buffer::WlBuffer>,
+    frame_pending: bool,
+    static_rendered: bool,
+    last_frame_at: Instant,
+    layer_surface: LayerSurface,
+}
+
+struct HudLayerState {
+    width: u32,
+    height: u32,
+    configured: bool,
+    shm_pool: Option<RawPool>,
+    shm_buf: Option<wl_buffer::WlBuffer>,
+    last_state: Option<HudState>,
+    layer_surface: LayerSurface,
+}
+
 struct ShellApp {
     registry_state: RegistryState,
+    compositor: CompositorState,
+    layer_shell: LayerShell,
     seat_state: SeatState,
     output_state: OutputState,
     shm: Shm,
     screencopy_mgr: Option<zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1>,
     screencopy: ScreencopyHelper,
-    layer_surface: LayerSurface,
     keyboard: Option<wl_keyboard::WlKeyboard>,
 
+    // Declare GPU holders before LayerSurfaces so Vulkan surfaces drop before wl_surface handles.
     pending_gpu: Option<JoinHandle<Result<PrebuiltGpu, String>>>,
+    bg_layers: Vec<BackgroundLayerState>,
     gpu: Option<GpuRenderer>,
+    hud_layer: Option<HudLayerState>,
+    layer_surface: LayerSurface,
+
     assets: Option<BakedAssets>,
     startup_timings: Option<StartupTimings>,
     startup_error: Option<String>,
     animator: Option<SkeletonAnimator>,
+    config: ShellConfig,
+    power_gov: PowerGovernor,
+    gov_state: GovernorState,
+    battery_pct: Option<u8>,
+    niri_snapshot: Option<NiriSnapshot>,
+    primary_output_name: Option<String>,
+    hud_renderer: Option<HudRenderer>,
+    mpris_rx: Option<Arc<Mutex<Option<MprisState>>>>,
 
     width: u32,
     height: u32,
@@ -82,9 +133,253 @@ struct ShellApp {
     active_frame_samples_ms: Vec<f64>,
     last_capture_ms: f64,
     anim_start: Instant,
+    bg_anim_start: Instant,
 }
 
 impl ShellApp {
+    fn bg_frame_interval(&self) -> Option<Duration> {
+        let mut st = self.gov_state.clone();
+        if let (Some(snap), Some(primary)) = (&self.niri_snapshot, &self.primary_output_name) {
+            st.fullscreen_occluded = is_output_fullscreen_occluded(snap, primary);
+        }
+        match self.power_gov.background_pacing(&st) {
+            FramePacing::Paused => None,
+            FramePacing::Fps(fps) => Some(Duration::from_secs_f64(1.0 / (fps.max(1) as f64))),
+        }
+    }
+
+    fn render_primary_background(&mut self, qh: &QueueHandle<Self>, bg_idx: usize) {
+        let interval_opt = self.bg_frame_interval();
+        let active_char = self.config.active_character();
+        let time_sec = self.bg_anim_start.elapsed().as_secs_f32();
+        let (Some(gpu), Some(bg)) = (self.gpu.as_mut(), self.bg_layers.get_mut(bg_idx)) else {
+            return;
+        };
+        if !bg.is_primary {
+            return;
+        }
+        if interval_opt.is_none() && bg.static_rendered {
+            return;
+        }
+        let Some(gpu_surf) = bg.gpu_surface.as_mut() else {
+            return;
+        };
+
+        let wl_surf = bg.layer_surface.wl_surface().clone();
+        let schedule_next = interval_opt.is_some();
+        let mut scheduled = false;
+        let res = gpu.render_background_frame(
+            gpu_surf,
+            time_sec,
+            active_char.water_light_a,
+            active_char.water_light_b,
+            || {
+                if schedule_next {
+                    wl_surf.frame(qh, FrameCallbackData(wl_surf.clone()));
+                    scheduled = true;
+                }
+            },
+        );
+        if res.is_ok() {
+            bg.frame_pending = scheduled;
+            bg.static_rendered = true;
+            bg.last_frame_at = Instant::now();
+        }
+    }
+
+    fn commit_secondary_solid_background(&mut self, qh: &QueueHandle<Self>, bg_idx: usize) {
+        let active_char = self.config.active_character();
+        let lin = active_char.secondary_solid;
+        let r = (lin[0].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+        let g = (lin[1].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+        let b = (lin[2].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+
+        let Some(bg) = self.bg_layers.get_mut(bg_idx) else {
+            return;
+        };
+        let w = bg.width.max(1);
+        let h = bg.height.max(1);
+        let mut pixels = vec![0u8; (w as usize) * (h as usize) * 4];
+        for px in pixels.chunks_exact_mut(4) {
+            px[0] = b;
+            px[1] = g;
+            px[2] = r;
+            px[3] = 255;
+        }
+        commit_shm_buffer(
+            &self.shm,
+            qh,
+            bg.layer_surface.wl_surface(),
+            &mut bg.shm_pool,
+            &mut bg.shm_buf,
+            w,
+            h,
+            &pixels,
+        );
+    }
+
+    fn build_hud_state(&self) -> HudState {
+        let ws_label = self
+            .niri_snapshot
+            .as_ref()
+            .and_then(|s| s.workspaces.iter().find(|w| w.is_focused))
+            .map(|w| match &w.name {
+                Some(name) if !name.is_empty() => format!("WS {} {}", w.idx, name),
+                _ => format!("WS {}", w.idx),
+            })
+            .unwrap_or_else(|| "WS 1".to_string());
+        let mpris = self
+            .mpris_rx
+            .as_ref()
+            .and_then(|arc| arc.lock().ok().and_then(|g| g.clone()));
+        HudState {
+            clock: local_clock_now(),
+            moon: current_moon_phase(),
+            workspace_label: ws_label,
+            mpris,
+            battery_pct: self.battery_pct,
+            on_ac: self.gov_state.power_source == PowerSource::Ac,
+        }
+    }
+
+    fn update_hud(&mut self, qh: &QueueHandle<Self>, force: bool) {
+        let Some(hud) = self.hud_layer.as_ref() else {
+            return;
+        };
+        if !hud.configured {
+            return;
+        }
+        let next_state = self.build_hud_state();
+        if !force && hud.last_state.as_ref() == Some(&next_state) {
+            return;
+        }
+        let active_char = self.config.active_character();
+        let (Some(renderer), Some(hud)) = (self.hud_renderer.as_mut(), self.hud_layer.as_mut()) else {
+            return;
+        };
+        let w = hud.width.max(1);
+        let h = hud.height.max(1);
+        let pixels = renderer.render_argb8888(&next_state, &active_char, w, h);
+        commit_shm_buffer(
+            &self.shm,
+            qh,
+            hud.layer_surface.wl_surface(),
+            &mut hud.shm_pool,
+            &mut hud.shm_buf,
+            w,
+            h,
+            &pixels,
+        );
+        hud.last_state = Some(next_state);
+    }
+
+    fn init_desktop_layers(&mut self, conn: &Connection, qh: &QueueHandle<Self>) {
+        self.hud_renderer = Some(HudRenderer::new());
+        self.mpris_rx = Some(spawn_mpris_watcher());
+        self.niri_snapshot = query_niri_snapshot().ok();
+        let (pwr, cap) = read_sysfs_power_status(Path::new("/sys/class/power_supply"));
+        self.gov_state.power_source = pwr;
+        self.battery_pct = cap;
+
+        self.primary_output_name = self.niri_snapshot.as_ref().and_then(|snap| {
+            select_primary_output(&snap.outputs, &self.config.outputs.primary_preference)
+                .map(ToString::to_string)
+        });
+
+        let wl_outputs: Vec<wl_output::WlOutput> = self.output_state.outputs().collect();
+        let mut assigned_primary = false;
+        let mut primary_wl_out: Option<wl_output::WlOutput> = None;
+
+        for out in wl_outputs {
+            let out_name = self.output_state.info(&out).and_then(|i| i.name);
+            let is_primary = match (&self.primary_output_name, &out_name) {
+                (Some(pref), Some(name)) => pref == name,
+                _ => !assigned_primary,
+            };
+            if is_primary {
+                assigned_primary = true;
+                primary_wl_out = Some(out.clone());
+            }
+
+            let surf = self.compositor.create_surface(qh);
+            let layer = self.layer_shell.create_layer_surface(
+                qh,
+                surf,
+                Layer::Background,
+                Some("p3r-shell-background"),
+                Some(&out),
+            );
+            layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+            layer.set_exclusive_zone(-1);
+            layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+            layer.commit();
+
+            self.bg_layers.push(BackgroundLayerState {
+                is_primary,
+                width: 1280,
+                height: 720,
+                gpu_surface: None,
+                shm_pool: None,
+                shm_buf: None,
+                frame_pending: false,
+                static_rendered: false,
+                last_frame_at: Instant::now() - Duration::from_secs(1),
+                layer_surface: layer,
+            });
+        }
+
+        let hud_surf = self.compositor.create_surface(qh);
+        if let Ok(empty_region) = Region::new(&self.compositor) {
+            hud_surf.set_input_region(Some(empty_region.wl_region()));
+        }
+        let hud_layer = self.layer_shell.create_layer_surface(
+            qh,
+            hud_surf,
+            Layer::Top,
+            Some("p3r-shell-hud"),
+            primary_wl_out.as_ref(),
+        );
+        hud_layer.set_anchor(Anchor::TOP | Anchor::RIGHT);
+        hud_layer.set_size(HUD_WIDTH, HUD_HEIGHT);
+        hud_layer.set_margin(16, 20, 0, 0);
+        hud_layer.set_exclusive_zone(0);
+        hud_layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        hud_layer.commit();
+
+        self.hud_layer = Some(HudLayerState {
+            width: HUD_WIDTH,
+            height: HUD_HEIGHT,
+            configured: false,
+            shm_pool: None,
+            shm_buf: None,
+            last_state: None,
+            layer_surface: hud_layer,
+        });
+
+        let _ = conn.flush();
+    }
+
+    fn refresh_system_telemetry(&mut self, qh: &QueueHandle<Self>) {
+        self.niri_snapshot = query_niri_snapshot().ok();
+        let (pwr, cap) = read_sysfs_power_status(Path::new("/sys/class/power_supply"));
+        self.gov_state.power_source = pwr;
+        self.battery_pct = cap;
+        self.update_hud(qh, false);
+
+        if let Some(interval) = self.bg_frame_interval() {
+            for idx in 0..self.bg_layers.len() {
+                let bg = &self.bg_layers[idx];
+                if bg.is_primary
+                    && bg.gpu_surface.is_some()
+                    && !bg.frame_pending
+                    && bg.last_frame_at.elapsed() >= interval
+                {
+                    self.render_primary_background(qh, idx);
+                }
+            }
+        }
+    }
+
     fn render_one_frame(&mut self, qh: &QueueHandle<Self>, request_next_frame: bool) {
         if !self.visible {
             return;
@@ -186,11 +481,10 @@ impl ShellApp {
 pub fn run_shell(
     boot_start: Instant,
     gpu_thread: JoinHandle<Result<PrebuiltGpu, String>>,
-    theme: ShellThemeColors,
+    config: ShellConfig,
     spike_bench: bool,
     telemetry_out: Option<PathBuf>,
 ) -> Result<(), String> {
-    let _ = theme;
     let conn =
         Connection::connect_to_env().map_err(|e| format!("Wayland connection failed: {e}"))?;
     let (globals, mut event_queue) =
@@ -219,21 +513,34 @@ pub fn run_shell(
     layer_surface.commit();
     let _ = conn.flush();
 
+    let power_gov = PowerGovernor::new(config.power.clone());
     let mut app = ShellApp {
         registry_state: RegistryState::new(&globals),
+        compositor,
+        layer_shell,
         seat_state: SeatState::new(&globals, &qh),
         output_state: OutputState::new(&globals, &qh),
         shm,
         screencopy_mgr,
         screencopy: ScreencopyHelper::new(),
-        layer_surface,
         keyboard: None,
         pending_gpu: Some(gpu_thread),
+        bg_layers: Vec::new(),
         gpu: None,
+        hud_layer: None,
+        layer_surface,
         assets: None,
         startup_timings: None,
         startup_error: None,
         animator: None,
+        config,
+        power_gov,
+        gov_state: GovernorState::default(),
+        battery_pct: None,
+        niri_snapshot: None,
+        primary_output_name: None,
+        hud_renderer: None,
+        mpris_rx: None,
         width: 1280,
         height: 720,
         configured: false,
@@ -244,6 +551,7 @@ pub fn run_shell(
         active_frame_samples_ms: Vec::new(),
         last_capture_ms: 0.0,
         anim_start: Instant::now(),
+        bg_anim_start: Instant::now(),
     };
 
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -396,6 +704,9 @@ fn run_interactive(
         .set_nonblocking(true)
         .map_err(|e| format!("failed to set nonblocking socket: {e}"))?;
 
+    app.init_desktop_layers(conn, qh);
+    let mut last_refresh = Instant::now();
+
     while !app.exit_requested {
         if toggle_flag.swap(false, Ordering::SeqCst) {
             app.toggle(conn, qh, eq);
@@ -416,6 +727,22 @@ fn run_interactive(
             break;
         }
 
+        if last_refresh.elapsed() >= Duration::from_secs(1) {
+            last_refresh = Instant::now();
+            app.refresh_system_telemetry(qh);
+        } else if let Some(interval) = app.bg_frame_interval() {
+            for idx in 0..app.bg_layers.len() {
+                let bg = &app.bg_layers[idx];
+                if bg.is_primary
+                    && bg.gpu_surface.is_some()
+                    && !bg.frame_pending
+                    && bg.last_frame_at.elapsed() >= interval
+                {
+                    app.render_primary_background(qh, idx);
+                }
+            }
+        }
+
         let _ = eq.dispatch_pending(app);
         let _ = conn.flush();
 
@@ -434,7 +761,7 @@ fn run_interactive(
                     revents: 0,
                 },
             ];
-            let ret = unsafe { poll(fds.as_mut_ptr(), 2, 25) };
+            let ret = unsafe { poll(fds.as_mut_ptr(), 2, 16) };
             if ret > 0 && (fds[0].revents & POLLIN) != 0 {
                 let _ = guard.read();
             } else {
@@ -443,6 +770,21 @@ fn run_interactive(
         }
         let _ = eq.dispatch_pending(app);
     }
+
+    for bg in &mut app.bg_layers {
+        if let Some(buf) = bg.shm_buf.take() {
+            buf.destroy();
+        }
+        bg.gpu_surface = None;
+    }
+    app.bg_layers.clear();
+    if let Some(hud) = &mut app.hud_layer {
+        if let Some(buf) = hud.shm_buf.take() {
+            buf.destroy();
+        }
+    }
+    app.hud_layer = None;
+    app.gpu = None;
 
     let _ = fs::remove_file(&sock);
     Ok(())
@@ -471,15 +813,31 @@ impl CompositorHandler for ShellApp {
         &mut self,
         _conn: &Connection,
         qh: &QueueHandle<Self>,
-        _surface: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         _time: u32,
     ) {
-        self.frame_pending = false;
-        if !self.visible {
-            self.hidden_frame_callbacks += 1;
+        if surface == self.layer_surface.wl_surface() {
+            self.frame_pending = false;
+            if !self.visible {
+                self.hidden_frame_callbacks += 1;
+                return;
+            }
+            self.render_one_frame(qh, true);
             return;
         }
-        self.render_one_frame(qh, true);
+
+        if let Some(bg_idx) = self
+            .bg_layers
+            .iter()
+            .position(|b| b.layer_surface.wl_surface() == surface)
+        {
+            self.bg_layers[bg_idx].frame_pending = false;
+            if let Some(interval) = self.bg_frame_interval() {
+                if self.bg_layers[bg_idx].last_frame_at.elapsed() >= interval {
+                    self.render_primary_background(qh, bg_idx);
+                }
+            }
+        }
     }
 
     fn surface_enter(
@@ -536,61 +894,122 @@ impl LayerShellHandler for ShellApp {
     fn configure(
         &mut self,
         conn: &Connection,
-        _qh: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
         layer: &LayerSurface,
         configure: LayerSurfaceConfigure,
         _serial: u32,
     ) {
-        let w = if configure.new_size.0 > 0 {
-            configure.new_size.0
-        } else {
-            1280
-        };
-        let h = if configure.new_size.1 > 0 {
-            configure.new_size.1
-        } else {
-            720
-        };
-        self.width = w;
-        self.height = h;
-        self.configured = true;
+        if layer == &self.layer_surface {
+            let w = if configure.new_size.0 > 0 {
+                configure.new_size.0
+            } else {
+                1280
+            };
+            let h = if configure.new_size.1 > 0 {
+                configure.new_size.1
+            } else {
+                720
+            };
+            self.width = w;
+            self.height = h;
+            self.configured = true;
 
-        if self.gpu.is_none() {
-            if let Some(gpu_thread) = self.pending_gpu.take() {
-                let prebuilt = match gpu_thread.join() {
-                    Ok(Ok(p)) => p,
-                    Ok(Err(err)) => {
-                        self.startup_error = Some(err);
-                        return;
-                    }
-                    Err(_) => {
-                        self.startup_error = Some("GPU prebuild thread panicked".to_string());
-                        return;
-                    }
-                };
-                let display_ptr = conn.backend().display_ptr() as *mut std::ffi::c_void;
-                let surface_ptr = layer.wl_surface().id().as_ptr() as *mut std::ffi::c_void;
-                match GpuRenderer::attach_surface(prebuilt, display_ptr, surface_ptr, w, h) {
-                    Ok((gpu, assets, timings)) => {
-                        self.animator = Some(SkeletonAnimator::new(assets.bundle.bones.len()));
-                        self.assets = Some(assets);
-                        self.gpu = Some(gpu);
-                        self.startup_timings = Some(timings);
-                    }
-                    Err(err) => {
-                        self.startup_error = Some(err);
-                        return;
+            if self.gpu.is_none() {
+                if let Some(gpu_thread) = self.pending_gpu.take() {
+                    let prebuilt = match gpu_thread.join() {
+                        Ok(Ok(p)) => p,
+                        Ok(Err(err)) => {
+                            self.startup_error = Some(err);
+                            return;
+                        }
+                        Err(_) => {
+                            self.startup_error = Some("GPU prebuild thread panicked".to_string());
+                            return;
+                        }
+                    };
+                    let display_ptr = conn.backend().display_ptr() as *mut std::ffi::c_void;
+                    let surface_ptr = layer.wl_surface().id().as_ptr() as *mut std::ffi::c_void;
+                    match GpuRenderer::attach_surface(prebuilt, display_ptr, surface_ptr, w, h) {
+                        Ok((gpu, assets, timings)) => {
+                            let eff =
+                                effective_power_policy(&self.config.power, gpu.resolved_quality_tier);
+                            self.power_gov = PowerGovernor::new(eff);
+                            self.animator = Some(SkeletonAnimator::new(assets.bundle.bones.len()));
+                            self.assets = Some(assets);
+                            self.gpu = Some(gpu);
+                            self.startup_timings = Some(timings);
+                        }
+                        Err(err) => {
+                            self.startup_error = Some(err);
+                            return;
+                        }
                     }
                 }
+            } else if let Some(gpu) = self.gpu.as_mut() {
+                gpu.resize_and_recover(w, h);
             }
-        } else if let Some(gpu) = self.gpu.as_mut() {
-            gpu.resize_and_recover(w, h);
+
+            if !self.visible {
+                let wl_surf = layer.wl_surface();
+                wl_surf.attach(None, 0, 0);
+                wl_surf.commit();
+            }
+            return;
         }
 
-        if !self.visible {
-            let wl_surf = layer.wl_surface();
-            wl_surf.attach(None, 0, 0);
-            wl_surf.commit();
+        if let Some(hud) = self.hud_layer.as_mut() {
+            if &hud.layer_surface == layer {
+                hud.width = if configure.new_size.0 > 0 {
+                    configure.new_size.0
+                } else {
+                    HUD_WIDTH
+                };
+                hud.height = if configure.new_size.1 > 0 {
+                    configure.new_size.1
+                } else {
+                    HUD_HEIGHT
+                };
+                hud.configured = true;
+                self.update_hud(qh, true);
+                return;
+            }
+        }
+
+        if let Some(bg_idx) = self
+            .bg_layers
+            .iter()
+            .position(|b| &b.layer_surface == layer)
+        {
+            let w = if configure.new_size.0 > 0 {
+                configure.new_size.0
+            } else {
+                1280
+            };
+            let h = if configure.new_size.1 > 0 {
+                configure.new_size.1
+            } else {
+                720
+            };
+            self.bg_layers[bg_idx].width = w;
+            self.bg_layers[bg_idx].height = h;
+            self.bg_layers[bg_idx].static_rendered = false;
+
+            if self.bg_layers[bg_idx].is_primary {
+                let display_ptr = conn.backend().display_ptr() as *mut std::ffi::c_void;
+                let surface_ptr = layer.wl_surface().id().as_ptr() as *mut std::ffi::c_void;
+                if let Some(gpu) = self.gpu.as_mut() {
+                    if let Some(bg_surf) = self.bg_layers[bg_idx].gpu_surface.as_mut() {
+                        gpu.resize_background_surface(bg_surf, w, h);
+                    } else if let Ok(created) =
+                        gpu.create_background_surface(display_ptr, surface_ptr, w, h)
+                    {
+                        self.bg_layers[bg_idx].gpu_surface = Some(created);
+                    }
+                }
+                self.render_primary_background(qh, bg_idx);
+            } else {
+                self.commit_secondary_solid_background(qh, bg_idx);
+            }
         }
     }
 }
@@ -743,3 +1162,37 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for ShellApp {
 
 delegate_registry!(ShellApp);
 smithay_client_toolkit::delegate_dispatch2!(ShellApp);
+
+#[allow(clippy::too_many_arguments)]
+fn commit_shm_buffer(
+    shm: &Shm,
+    qh: &QueueHandle<ShellApp>,
+    wl_surface: &wl_surface::WlSurface,
+    pool_slot: &mut Option<RawPool>,
+    buf_slot: &mut Option<wl_buffer::WlBuffer>,
+    w: u32,
+    h: u32,
+    pixels: &[u8],
+) {
+    let Ok(mut pool) = RawPool::new(pixels.len(), shm) else {
+        return;
+    };
+    pool.mmap()[..pixels.len()].copy_from_slice(pixels);
+    let buffer = pool.create_buffer(
+        0,
+        w as i32,
+        h as i32,
+        (w * 4) as i32,
+        wl_shm::Format::Argb8888,
+        (),
+        qh,
+    );
+    wl_surface.attach(Some(&buffer), 0, 0);
+    wl_surface.damage_buffer(0, 0, w as i32, h as i32);
+    wl_surface.commit();
+
+    if let Some(old) = buf_slot.replace(buffer) {
+        old.destroy();
+    }
+    *pool_slot = Some(pool);
+}

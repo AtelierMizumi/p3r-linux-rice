@@ -93,7 +93,11 @@ evaluate_json() {
   }
   python3 -I -B - "$json_path" <<'PY'
 import json
+import os
 import sys
+
+expected_vendor = os.environ.get("P3R_EXPECTED_GPU_VENDOR", "0x8086").lower()
+allow_nvidia_only = os.environ.get("P3R_ALLOW_NVIDIA_ONLY", "0") == "1"
 
 path = sys.argv[1]
 try:
@@ -131,8 +135,8 @@ checks = [
     ("gate2_vram", data["vram_mb"] < 64.0, f"vram_mb={data['vram_mb']} (< 64.0)"),
     ("gate3_frame_p95", data["active_frame_p95_ms"] < 16.67, f"active_frame_p95_ms={data['active_frame_p95_ms']} (< 16.67)"),
     ("gate3_capture", data["capture_ms"] < 16.0, f"capture_ms={data['capture_ms']} (< 16.0)"),
-    ("gate4_gpu_vendor", str(data["gpu_vendor"]).lower() == "0x8086", f"gpu_vendor={data['gpu_vendor']} (== 0x8086)"),
-    ("gate4_no_nvidia", int(data["nvidia_nodes_opened"]) == 0, f"nvidia_nodes_opened={data['nvidia_nodes_opened']} (== 0)"),
+    ("gate4_gpu_vendor", str(data["gpu_vendor"]).lower() == expected_vendor, f"gpu_vendor={data['gpu_vendor']} (== {expected_vendor})"),
+    ("gate4_no_nvidia", allow_nvidia_only or int(data["nvidia_nodes_opened"]) == 0, f"nvidia_nodes_opened={data['nvidia_nodes_opened']} (== 0)"),
     ("gate5_recovery", data["surface_recovery_ok"] is True, f"surface_recovery_ok={data['surface_recovery_ok']} (== true)"),
     (
         "gate5_rss_delta",

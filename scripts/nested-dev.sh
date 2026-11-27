@@ -107,6 +107,13 @@ cmd_start() {
 
   local socket
   socket=$(require_session)
+  for _ in $(seq 20); do
+    if NIRI_SOCKET="$socket" niri msg outputs >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.05
+  done
+  sleep 0.4
   if [[ $# -gt 0 ]]; then
     spawn_in_nested "$socket" "$@"
   fi

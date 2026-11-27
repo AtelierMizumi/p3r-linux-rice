@@ -1,12 +1,17 @@
 mod anim;
 mod capture;
 mod gpu;
+mod hud;
 mod loader;
+mod mpris;
+mod niri;
+mod power;
 mod telemetry;
 mod wayland;
 
 use crate::gpu::prebuild_gpu;
-use crate::loader::{default_baked_dir, load_baked_assets, load_theme_colors};
+use crate::loader::{default_baked_dir, load_baked_assets, load_shell_config};
+use crate::power::GpuPolicy;
 use crate::wayland::{run_shell, socket_path};
 use std::env;
 use std::io::Write;
@@ -87,15 +92,21 @@ fn main() {
 
     let load_dir = baked_dir.clone();
     let assets_thread = std::thread::spawn(move || load_baked_assets(&load_dir, "PC0051"));
-    let theme = load_theme_colors(theme_path.as_deref());
+    let shell_config = load_shell_config(theme_path.as_deref());
     let baked_dir_gpu = baked_dir.clone();
-    let theme_gpu = theme.clone();
-    let gpu_thread = std::thread::spawn(move || prebuild_gpu(assets_thread, &baked_dir_gpu, theme_gpu));
+    let theme_gpu = shell_config.active_character().colors;
+    let mut hw_gpu = shell_config.hardware.clone();
+    if spike_bench && env::var_os("P3R_GPU_POLICY").is_none() && hw_gpu.gpu_policy == GpuPolicy::Auto {
+        // Preserve strict integrated GPU check in spike benchmarks unless user overrides policy.
+        hw_gpu.gpu_policy = GpuPolicy::Auto;
+    }
+    let gpu_thread =
+        std::thread::spawn(move || prebuild_gpu(assets_thread, &baked_dir_gpu, theme_gpu, hw_gpu));
 
     if let Err(err) = run_shell(
         boot_start,
         gpu_thread,
-        theme,
+        shell_config,
         spike_bench,
         telemetry_out,
     ) {

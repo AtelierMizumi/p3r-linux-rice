@@ -8,8 +8,10 @@ description = "Three-layer Wayland Layer-Shell 3D desktop shell for Persona 3 Re
 
 [dependencies]
 bytemuck.workspace = true
+cosmic-text.workspace = true
 glam.workspace = true
 ktx2.workspace = true
+niri-ipc.workspace = true
 p3r-baker = { path = "../p3r-baker", default-features = false }
 pollster.workspace = true
 raw-window-handle.workspace = true
@@ -23,6 +25,7 @@ wayland-client.workspace = true
 wayland-protocols.workspace = true
 wayland-protocols-wlr.workspace = true
 wgpu.workspace = true
+zbus.workspace = true
 
 [build-dependencies]
 naga = { version = "30.0.2", features = ["wgsl-in", "spv-out"] }

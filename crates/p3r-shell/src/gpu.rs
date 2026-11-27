@@ -1,5 +1,8 @@
 use crate::anim::SkeletonAnimator;
 use crate::loader::{AssetLoadError, BakedAssets, DecodedKtx2, ShellThemeColors};
+use crate::power::{
+    read_system_ram_mb, resolve_quality_tier, GpuPolicy, HardwareConfig, QualityTier,
+};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
 use p3r_baker::p3rbin::{MaterialKind, SkinnedVertex};
@@ -24,6 +27,7 @@ pub struct StartupTimings {
 }
 
 const INTEL_VENDOR_ID: u32 = 0x8086;
+const AMD_VENDOR_ID: u32 = 0x1002;
 const MAX_BONES: usize = 512;
 const CAMP_COLOR_CURVE_ROW0_V: f32 = 0.5 / 64.0;
 const DEFAULT_SWAPCHAIN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
@@ -35,6 +39,33 @@ pub const WGSL_CAMP_WAVE: &str = include_str!("../shaders/camp_wave.wgsl");
 pub const WGSL_BLIT_BACKDROP: &str = include_str!("../shaders/blit_backdrop.wgsl");
 pub const WGSL_CHARA_CAMP: &str = include_str!("../shaders/chara_camp.wgsl");
 pub const WGSL_CHARA_OLOP: &str = include_str!("../shaders/chara_olop.wgsl");
+pub const WGSL_WATER_LIGHT: &str = include_str!("../shaders/water_light.wgsl");
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct WaterLightUniforms {
+    deep_bg: [f32; 3],
+    time: f32,
+    grad_a: [f32; 3],
+    _pad0: f32,
+    grad_b: [f32; 3],
+    _pad1: f32,
+    water_light_a: [f32; 3],
+    aspect: f32,
+    water_light_b: [f32; 3],
+    _pad2: f32,
+}
+
+struct WaterLightResources {
+    pipeline: wgpu::RenderPipeline,
+    uniform_buf: wgpu::Buffer,
+    bg: wgpu::BindGroup,
+}
+
+pub struct BackgroundGpuSurface {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -141,12 +172,19 @@ struct RenderTargets {
 }
 
 pub struct GpuRenderer {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    has_passthrough: bool,
+    pipeline_cache: Option<wgpu::PipelineCache>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
     surface_configured: bool,
     pub gpu_vendor_hex: String,
+    #[allow(dead_code)]
+    pub adapter_name: String,
+    pub resolved_quality_tier: QualityTier,
     sampler: wgpu::Sampler,
     clamp_sampler: wgpu::Sampler,
 
@@ -159,6 +197,10 @@ pub struct GpuRenderer {
     wave_pipeline: wgpu::RenderPipeline,
     wave_uniform_buf: wgpu::Buffer,
     wave_bg: wgpu::BindGroup,
+    warp0_view: wgpu::TextureView,
+    warp1_view: wgpu::TextureView,
+    caustics_view: wgpu::TextureView,
+    water_light: Option<WaterLightResources>,
 
     blit_mono_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
@@ -184,9 +226,12 @@ pub struct GpuRenderer {
 pub struct PrebuiltGpu {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
+    has_passthrough: bool,
     device: wgpu::Device,
     queue: wgpu::Queue,
     gpu_vendor_hex: String,
+    adapter_name: String,
+    resolved_quality_tier: QualityTier,
     sampler: wgpu::Sampler,
     clamp_sampler: wgpu::Sampler,
     pipeline_cache: Option<wgpu::PipelineCache>,
@@ -200,6 +245,9 @@ pub struct PrebuiltGpu {
     wave_pipeline: wgpu::RenderPipeline,
     wave_uniform_buf: wgpu::Buffer,
     wave_bg: wgpu::BindGroup,
+    warp0_view: wgpu::TextureView,
+    warp1_view: wgpu::TextureView,
+    caustics_view: wgpu::TextureView,
 
     blit_mono_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
@@ -232,10 +280,50 @@ pub struct PrebuiltGpu {
     timings: StartupTimings,
 }
 
+pub fn select_adapter_index(
+    adapters: &[(wgpu::DeviceType, u32)],
+    policy: GpuPolicy,
+) -> Option<usize> {
+    let preferred_igpu = || {
+        adapters
+            .iter()
+            .position(|&(ty, v)| {
+                ty == wgpu::DeviceType::IntegratedGpu
+                    && (v == INTEL_VENDOR_ID || v == AMD_VENDOR_ID)
+            })
+            .or_else(|| {
+                adapters
+                    .iter()
+                    .position(|&(ty, _)| ty == wgpu::DeviceType::IntegratedGpu)
+            })
+    };
+    let first_dgpu = || {
+        adapters
+            .iter()
+            .position(|&(ty, _)| ty == wgpu::DeviceType::DiscreteGpu)
+    };
+
+    match policy {
+        GpuPolicy::StrictIgpu => preferred_igpu(),
+        GpuPolicy::Auto => preferred_igpu()
+            .or_else(first_dgpu)
+            .or_else(|| {
+                adapters
+                    .iter()
+                    .position(|&(ty, _)| ty != wgpu::DeviceType::Other)
+            })
+            .or_else(|| (!adapters.is_empty()).then_some(0)),
+        GpuPolicy::PreferDiscrete => first_dgpu()
+            .or_else(preferred_igpu)
+            .or_else(|| (!adapters.is_empty()).then_some(0)),
+    }
+}
+
 pub fn prebuild_gpu(
     assets_thread: JoinHandle<Result<BakedAssets, AssetLoadError>>,
     baked_dir: &Path,
     theme: ShellThemeColors,
+    hardware: HardwareConfig,
 ) -> Result<PrebuiltGpu, String> {
     let t_vk = Instant::now();
     let mut inst_desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -243,43 +331,62 @@ pub fn prebuild_gpu(
     inst_desc.flags = wgpu::InstanceFlags::empty();
     let instance = wgpu::Instance::new(inst_desc);
 
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        ..Default::default()
-    }))
-    .ok()
-    .filter(|a| {
-        let info = a.get_info();
-        info.device_type == wgpu::DeviceType::IntegratedGpu && info.vendor == INTEL_VENDOR_ID
-    })
-    .or_else(|| {
-        pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
-            .into_iter()
-            .find(|a| {
-                let info = a.get_info();
-                info.device_type == wgpu::DeviceType::IntegratedGpu
-                    && info.vendor == INTEL_VENDOR_ID
-            })
-    })
-    .ok_or_else(|| {
-        "No Intel IntegratedGpu (0x8086) Vulkan adapter found; refusing discrete GPU fallback"
-            .to_string()
-    })?;
+    let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN));
+    let adapter_meta: Vec<(wgpu::DeviceType, u32)> = adapters
+        .iter()
+        .map(|a| {
+            let i = a.get_info();
+            (i.device_type, i.vendor)
+        })
+        .collect();
+    let selected_idx = select_adapter_index(&adapter_meta, hardware.gpu_policy);
+    let adapter = if let Some(idx) = selected_idx {
+        adapters.into_iter().nth(idx).ok_or_else(|| {
+            "Selected Vulkan adapter vanished during enumeration".to_string()
+        })?
+    } else if hardware.gpu_policy == GpuPolicy::StrictIgpu {
+        return Err(
+            "Strict iGPU policy blocked startup: no IntegratedGpu Vulkan adapter found".to_string(),
+        );
+    } else {
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .map_err(|e| format!("No Vulkan adapter available: {e}"))?
+    };
 
     let info = adapter.get_info();
-    assert_eq!(
-        info.device_type,
-        wgpu::DeviceType::IntegratedGpu,
-        "Intel iGPU isolation violated"
-    );
-    assert_eq!(info.vendor, INTEL_VENDOR_ID, "GPU vendor must be 0x8086");
+    if hardware.gpu_policy == GpuPolicy::StrictIgpu
+        && info.device_type != wgpu::DeviceType::IntegratedGpu
+    {
+        return Err(format!(
+            "Strict iGPU policy violated by {:?} (0x{:04x})",
+            info.device_type, info.vendor
+        ));
+    }
     let gpu_vendor_hex = format!("0x{:04x}", info.vendor);
+    let adapter_name = info.name.clone();
+    let total_ram_mb = read_system_ram_mb(Path::new("/proc/meminfo"));
+    let cpu_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let resolved_quality_tier = resolve_quality_tier(
+        hardware.quality_tier,
+        &adapter_name,
+        info.device_type,
+        total_ram_mb,
+        cpu_threads,
+    );
 
     let has_pipeline_cache = adapter.features().contains(wgpu::Features::PIPELINE_CACHE);
     let has_passthrough = adapter.features().contains(wgpu::Features::PASSTHROUGH_SHADERS);
-    let mut req_features = wgpu::Features::TEXTURE_COMPRESSION_BC;
+    let mut req_features = wgpu::Features::empty();
+    if adapter.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
+        req_features |= wgpu::Features::TEXTURE_COMPRESSION_BC;
+    }
     if has_pipeline_cache {
         req_features |= wgpu::Features::PIPELINE_CACHE;
     }
@@ -477,6 +584,9 @@ pub fn prebuild_gpu(
         (olop_shader, chara_olop_pipeline),
         (
             color_curve_view,
+            warp0_view,
+            warp1_view,
+            caustics_view,
             mono_uniform_buf,
             mono_bg,
             wave_uniform_buf,
@@ -891,6 +1001,9 @@ pub fn prebuild_gpu(
             olop,
             (
                 color_curve_view,
+                warp0_view,
+                warp1_view,
+                caustics_view,
                 mono_uniform_buf,
                 mono_bg,
                 wave_uniform_buf,
@@ -923,9 +1036,12 @@ pub fn prebuild_gpu(
     Ok(PrebuiltGpu {
         instance,
         adapter,
+        has_passthrough,
         device,
         queue,
         gpu_vendor_hex,
+        adapter_name,
+        resolved_quality_tier,
         sampler,
         clamp_sampler,
         pipeline_cache,
@@ -937,6 +1053,9 @@ pub fn prebuild_gpu(
         wave_pipeline,
         wave_uniform_buf,
         wave_bg,
+        warp0_view,
+        warp1_view,
+        caustics_view,
         blit_mono_pipeline,
         blit_pipeline,
         blit_shader,
@@ -1000,7 +1119,7 @@ impl GpuRenderer {
 
         let caps = surface.get_capabilities(&prebuilt.adapter);
         if caps.formats.is_empty() {
-            return Err("Intel IntegratedGpu (0x8086) does not support Wayland surface".to_string());
+            return Err("Selected Vulkan adapter does not support Wayland surface".to_string());
         }
 
         let format = caps
@@ -1077,12 +1196,18 @@ impl GpuRenderer {
         prebuilt.timings.surface_attach_ms = t_attach.elapsed().as_secs_f64() * 1000.0;
 
         let renderer = Self {
+            instance: prebuilt.instance,
+            adapter: prebuilt.adapter,
+            has_passthrough: prebuilt.has_passthrough,
+            pipeline_cache: prebuilt.pipeline_cache,
             device: prebuilt.device,
             queue: prebuilt.queue,
             surface,
             surface_config,
             surface_configured: false,
             gpu_vendor_hex: prebuilt.gpu_vendor_hex,
+            adapter_name: prebuilt.adapter_name,
+            resolved_quality_tier: prebuilt.resolved_quality_tier,
             sampler: prebuilt.sampler,
             clamp_sampler: prebuilt.clamp_sampler,
             mono_pipeline: prebuilt.mono_pipeline,
@@ -1093,6 +1218,10 @@ impl GpuRenderer {
             wave_pipeline: prebuilt.wave_pipeline,
             wave_uniform_buf: prebuilt.wave_uniform_buf,
             wave_bg: prebuilt.wave_bg,
+            warp0_view: prebuilt.warp0_view,
+            warp1_view: prebuilt.warp1_view,
+            caustics_view: prebuilt.caustics_view,
+            water_light: None,
             blit_mono_pipeline: prebuilt.blit_mono_pipeline,
             blit_pipeline: prebuilt.blit_pipeline,
             blit_bgl: prebuilt.blit_bgl,
@@ -1113,9 +1242,279 @@ impl GpuRenderer {
         Ok((renderer, prebuilt.assets, prebuilt.timings))
     }
 
+    #[allow(dead_code)]
+    pub fn set_quality_tier(&mut self, tier: QualityTier) {
+        self.resolved_quality_tier = tier;
+    }
+
     pub fn vram_mb(&self) -> f64 {
         let total = self.static_vram_bytes + self.capture_vram_bytes + self.targets.rt_vram_bytes;
         (total as f64) / (1024.0 * 1024.0)
+    }
+
+    fn ensure_water_light_resources(&mut self, format: wgpu::TextureFormat) {
+        if self.water_light.is_some() {
+            return;
+        }
+        let shader = load_shader_module(
+            &self.device,
+            self.has_passthrough,
+            "water_light",
+            WGSL_WATER_LIGHT,
+            wgpu::include_spirv_raw!(concat!(env!("OUT_DIR"), "/water_light.spv")),
+        );
+        let bgl = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("water-light-bgl"),
+                entries: &[
+                    bgl_uniform(0, wgpu::ShaderStages::FRAGMENT),
+                    bgl_texture(1, wgpu::ShaderStages::FRAGMENT),
+                    bgl_texture(2, wgpu::ShaderStages::FRAGMENT),
+                    bgl_texture(3, wgpu::ShaderStages::FRAGMENT),
+                    bgl_sampler(4, wgpu::ShaderStages::FRAGMENT),
+                ],
+            });
+        let pl = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("water-light-pl"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+        let pipeline = self
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("water-light-pipeline"),
+                layout: Some(&pl),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: self.pipeline_cache.as_ref(),
+            });
+        let init_u = WaterLightUniforms {
+            deep_bg: self.theme.deep_bg,
+            time: 0.0,
+            grad_a: self.theme.grad_a,
+            _pad0: 0.0,
+            grad_b: self.theme.grad_b,
+            _pad1: 0.0,
+            water_light_a: [0.02, 0.45, 1.0],
+            aspect: 16.0 / 9.0,
+            water_light_b: [0.01, 0.11, 0.78],
+            _pad2: 0.0,
+        };
+        let uniform_buf = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("water-light-uniforms"),
+                contents: bytemuck::bytes_of(&init_u),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let bg = self
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("water-light-bg"),
+                layout: &bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&self.warp0_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&self.warp1_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&self.caustics_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+        self.water_light = Some(WaterLightResources {
+            pipeline,
+            uniform_buf,
+            bg,
+        });
+    }
+
+    pub fn create_background_surface(
+        &mut self,
+        display_ptr: *mut c_void,
+        surface_ptr: *mut c_void,
+        width: u32,
+        height: u32,
+    ) -> Result<BackgroundGpuSurface, String> {
+        let raw_display_handle = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(
+            NonNull::new(display_ptr).expect("Wayland display pointer is null"),
+        ));
+        let raw_window_handle = RawWindowHandle::Wayland(WaylandWindowHandle::new(
+            NonNull::new(surface_ptr).expect("Wayland surface pointer is null"),
+        ));
+        // Safety: Wayland display and background wl_surface outlive BackgroundGpuSurface.
+        let surface = unsafe {
+            self.instance
+                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                    raw_display_handle: Some(raw_display_handle),
+                    raw_window_handle,
+                })
+                .map_err(|e| format!("failed to create wgpu background surface: {e}"))?
+        };
+        let caps = surface.get_capabilities(&self.adapter);
+        if caps.formats.is_empty() {
+            return Err("background Wayland surface has no supported formats".to_string());
+        }
+        let format = if caps.formats.contains(&self.surface_config.format) {
+            self.surface_config.format
+        } else {
+            caps.formats
+                .iter()
+                .copied()
+                .find(|f| *f == wgpu::TextureFormat::Bgra8UnormSrgb)
+                .or_else(|| caps.formats.iter().copied().find(|f| f.is_srgb()))
+                .unwrap_or(caps.formats[0])
+        };
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: width.max(1),
+            height: height.max(1),
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Srgb,
+        };
+        surface.configure(&self.device, &config);
+        self.ensure_water_light_resources(format);
+        Ok(BackgroundGpuSurface { surface, config })
+    }
+
+    pub fn resize_background_surface(
+        &self,
+        bg: &mut BackgroundGpuSurface,
+        width: u32,
+        height: u32,
+    ) {
+        let w = width.max(1);
+        let h = height.max(1);
+        if bg.config.width == w && bg.config.height == h {
+            return;
+        }
+        bg.config.width = w;
+        bg.config.height = h;
+        bg.surface.configure(&self.device, &bg.config);
+    }
+
+    pub fn render_background_frame(
+        &mut self,
+        bg: &mut BackgroundGpuSurface,
+        time_sec: f32,
+        water_a: [f32; 3],
+        water_b: [f32; 3],
+        present_callback: impl FnOnce(),
+    ) -> Result<(), String> {
+        let format = bg.config.format;
+        self.ensure_water_light_resources(format);
+
+        let aspect = (bg.config.width.max(1) as f32) / (bg.config.height.max(1) as f32);
+        let wl = self
+            .water_light
+            .as_ref()
+            .expect("water_light resources initialized");
+        let u = WaterLightUniforms {
+            deep_bg: self.theme.deep_bg,
+            time: time_sec,
+            grad_a: self.theme.grad_a,
+            _pad0: 0.0,
+            grad_b: self.theme.grad_b,
+            _pad1: 0.0,
+            water_light_a: water_a,
+            aspect,
+            water_light_b: water_b,
+            _pad2: 0.0,
+        };
+        self.queue
+            .write_buffer(&wl.uniform_buf, 0, bytemuck::bytes_of(&u));
+
+        let tex = match bg.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(tex) => tex,
+            wgpu::CurrentSurfaceTexture::Suboptimal(tex) => {
+                bg.surface.configure(&self.device, &bg.config);
+                tex
+            }
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                bg.surface.configure(&self.device, &bg.config);
+                match bg.surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(tex)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
+                    other => return Err(format!("background surface recovery failed: {other:?}")),
+                }
+            }
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                return Ok(());
+            }
+            other => return Err(format!("unexpected background surface status: {other:?}")),
+        };
+
+        let view = tex
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("p3r-background-frame"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("water-light-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&wl.pipeline);
+            pass.set_bind_group(0, &wl.bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.queue.submit(Some(encoder.finish()));
+        present_callback();
+        self.queue.present(tex);
+        Ok(())
     }
 
     pub fn upload_freeze_capture(&mut self, width: u32, height: u32, rgba: &[u8]) {
@@ -1315,9 +1714,11 @@ impl GpuRenderer {
             pass.set_bind_group(0, &self.targets.blit_mono_bg, &[]);
             pass.draw(0..3, 0..1);
 
-            pass.set_pipeline(&self.wave_pipeline);
-            pass.set_bind_group(0, &self.wave_bg, &[]);
-            pass.draw(0..3, 0..1);
+            if self.resolved_quality_tier != QualityTier::Lite {
+                pass.set_pipeline(&self.wave_pipeline);
+                pass.set_bind_group(0, &self.wave_bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
 
         // Pass 2: Present backdrop + SK_PC0051 Camp meshes + OlOpCamp outlines to swapchain
@@ -2108,6 +2509,7 @@ mod tests {
             ("blit_backdrop.wgsl", WGSL_BLIT_BACKDROP),
             ("chara_camp.wgsl", WGSL_CHARA_CAMP),
             ("chara_olop.wgsl", WGSL_CHARA_OLOP),
+            ("water_light.wgsl", WGSL_WATER_LIGHT),
         ];
         let mut validator = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
@@ -2120,5 +2522,29 @@ mod tests {
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("WGSL validation failed in {name}: {e:?}"));
         }
+    }
+
+    #[test]
+    fn selects_adapter_across_all_gpu_topologies() {
+        let hybrid_intel_nv = vec![
+            (wgpu::DeviceType::DiscreteGpu, 0x10de),
+            (wgpu::DeviceType::IntegratedGpu, 0x8086),
+        ];
+        assert_eq!(select_adapter_index(&hybrid_intel_nv, GpuPolicy::Auto), Some(1));
+        assert_eq!(select_adapter_index(&hybrid_intel_nv, GpuPolicy::StrictIgpu), Some(1));
+        assert_eq!(select_adapter_index(&hybrid_intel_nv, GpuPolicy::PreferDiscrete), Some(0));
+
+        let hybrid_amd_nv = vec![
+            (wgpu::DeviceType::DiscreteGpu, 0x10de),
+            (wgpu::DeviceType::IntegratedGpu, 0x1002),
+        ];
+        assert_eq!(select_adapter_index(&hybrid_amd_nv, GpuPolicy::Auto), Some(1));
+
+        let nvidia_only = vec![(wgpu::DeviceType::DiscreteGpu, 0x10de)];
+        assert_eq!(select_adapter_index(&nvidia_only, GpuPolicy::Auto), Some(0));
+        assert_eq!(select_adapter_index(&nvidia_only, GpuPolicy::StrictIgpu), None);
+
+        let amd_dgpu_only = vec![(wgpu::DeviceType::DiscreteGpu, 0x1002)];
+        assert_eq!(select_adapter_index(&amd_dgpu_only, GpuPolicy::Auto), Some(0));
     }
 }
