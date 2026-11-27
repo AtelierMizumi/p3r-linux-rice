@@ -26,3 +26,9 @@
 __pycache__/
 *.pyc
 *.bak*
+
+# Curated showcase media only (never copyrighted game assets)
+!docs/showcase/
+!docs/showcase/*.png
+!docs/showcase/*.webp
+!docs/showcase/*.gif

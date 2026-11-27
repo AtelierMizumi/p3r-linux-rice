@@ -1,0 +1,933 @@
+{
+  "meta": {
+    "schema": "p3r.ui-contract/1",
+    "design_width": 1920,
+    "design_height": 1080,
+    "reference_fps": 60,
+    "desktop_decisions": {
+      "q1_entry_screen": "root_with_instant_type_to_skill",
+      "q2_skill_layout_base": "item_layout_wide_list",
+      "q3_five_screens": [
+        "SKILL",
+        "EQUIP",
+        "ITEM",
+        "STATUS",
+        "SYSTEM"
+      ],
+      "q4_six_hero_poses": true,
+      "q5_lite_3d_mode": "3d_30fps_no_wave_optional_2d"
+    },
+    "parity": {
+      "source_repo_name": "p3r-reload-menu",
+      "source_commit": "a548f0f",
+      "delta_tier": "B",
+      "synced_items": [
+        "root_1920x1080_wedges_and_stencil_cursor",
+        "skill_wide_launcher_from_item_layout",
+        "equip_slot_and_group_layout",
+        "item_mpris_clipboard_layout",
+        "status_check_and_detail",
+        "system_top_and_config",
+        "skill_evoker_crosshair",
+        "desktop_hud_panel"
+      ],
+      "verification_status": "prototype-ready"
+    }
+  },
+  "colors": {
+    "white": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "black": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "unselected_cyan": [
+      0.459,
+      0.902,
+      1.0,
+      1.0
+    ],
+    "skill_cyan": [
+      0.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "item_cyan": [
+      0.16,
+      0.94,
+      1.0,
+      1.0
+    ],
+    "selected_red": [
+      0.99,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "cursor_pink": [
+      0.976,
+      0.176,
+      0.706,
+      1.0
+    ],
+    "top_num_grey": [
+      0.455,
+      0.455,
+      0.455,
+      1.0
+    ],
+    "help_shadow": [
+      0.0,
+      0.04,
+      0.16,
+      0.65
+    ],
+    "navy_panel": [
+      0.047,
+      0.122,
+      0.357,
+      1.0
+    ],
+    "pill_navy": [
+      0.039,
+      0.114,
+      0.365,
+      1.0
+    ],
+    "top_blue_arc": [
+      0.0,
+      0.039,
+      0.302,
+      0.96
+    ],
+    "config_board_navy": [
+      0.043,
+      0.075,
+      0.227,
+      0.96
+    ],
+    "grad_a_up": [
+      1.0,
+      1.0,
+      1.0,
+      0.0
+    ],
+    "grad_a_down": [
+      0.0,
+      0.4039,
+      0.9412,
+      1.0
+    ],
+    "grad_b_up": [
+      0.0471,
+      0.7882,
+      1.0,
+      0.502
+    ],
+    "water_light_a": [
+      0.8275,
+      1.0,
+      1.0,
+      0.294
+    ],
+    "water_light_b": [
+      0.0,
+      0.8314,
+      0.9451,
+      0.196
+    ]
+  },
+  "typography": {
+    "fonts_rel_dir": "raw/fonts/Xrd777/Font",
+    "primary_otf": "FOT-SkipPro-E.otf",
+    "fallback_otf": "Font_FOT-SkipStd-E.otf",
+    "display_otf": "Amrys-Medium.otf",
+    "italic_offset_px": 3.0,
+    "min_clamp_px": 14.0,
+    "overflow_policy": "single_line_hover_marquee",
+    "marquee_gap_px": 48,
+    "marquee_speed_px_s": 64,
+    "marquee_initial_delay_ms": 550,
+    "sizes_1080p": {
+      "root_item_title": 56,
+      "list_row": 31,
+      "equip_row": 32,
+      "desc_body": 27,
+      "desc_line_height": 38,
+      "party_name": 27,
+      "sub_label": 22,
+      "bumper_glyph": 72,
+      "keyhelp_label": 22
+    }
+  },
+  "curves": {
+    "CurveUp1": {
+      "type": "power-k",
+      "k": 1.155
+    },
+    "CurveUp2": {
+      "type": "hermite",
+      "m0": 2.2403,
+      "m1": 0.4957
+    },
+    "CurveUp3": {
+      "type": "piecewise-bezier",
+      "p1": 0.5381,
+      "p2": 0.8162
+    },
+    "CurveDown1": {
+      "type": "piecewise-bezier",
+      "p1": 0.2272,
+      "p2": 0.5085
+    },
+    "CurveDown2": {
+      "type": "hermite",
+      "m0": -0.3694,
+      "m1": -0.6877
+    },
+    "EaseInOut": {
+      "type": "hermite",
+      "m0": 2.2649,
+      "m1": 0.3927
+    },
+    "EaseOut1": {
+      "type": "piecewise-bezier",
+      "p1": 0.5639,
+      "p2": 0.8337
+    },
+    "Sin180": {
+      "type": "sin180"
+    }
+  },
+  "camera": {
+    "hfov_deg": 37.35,
+    "vfov_deg": 21.52,
+    "reference_aspect": 1.7777777777777777,
+    "poses": {
+      "ROOT": {
+        "clip": "A_PC0051_UIA0002_BASE_CampTopLoop",
+        "hero_offset_px": [
+          -10,
+          -20
+        ]
+      },
+      "SKILL": {
+        "clip": "A_PC0051_UIA0004_BASE_CampSkillLoop",
+        "hero_offset_px": [
+          0,
+          0
+        ]
+      },
+      "EQUIP": {
+        "clip": "A_PC0051_UIA0008_BASE_CampequipLoop",
+        "hero_offset_px": [
+          0,
+          0
+        ]
+      },
+      "ITEM": {
+        "clip": "A_PC0051_UIA0006_BASE_CampItemLoop",
+        "hero_offset_px": [
+          120,
+          60
+        ],
+        "render_mode": "itemSilhouette"
+      },
+      "STATUS": {
+        "clip": "A_PC0051_UIA0010_BASE_CampSTATUSLoop",
+        "hero_offset_px": [
+          0,
+          0
+        ]
+      },
+      "SYSTEM": {
+        "clip": "A_PC0051_UIA0024_BASE_SYSTEMTOPLOOP",
+        "hero_offset_px": [
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "screens": {
+    "root": {
+      "left_white_strip": [
+        0,
+        0,
+        225,
+        0,
+        225,
+        1080,
+        0,
+        1080
+      ],
+      "left_white_wedge": [
+        0,
+        0,
+        952,
+        0,
+        260,
+        1080,
+        0,
+        1080
+      ],
+      "telemetry_box": {
+        "x": 168,
+        "y": 56,
+        "w": 254,
+        "h": 99,
+        "border_px": 2
+      },
+      "menu_group_origin": [
+        898,
+        396
+      ],
+      "items": [
+        {
+          "id": "SKILL",
+          "dx": 0,
+          "dy": 0,
+          "angle_deg": -28,
+          "scale": 1.0,
+          "help": "App Launcher & fcitx5"
+        },
+        {
+          "id": "EQUIP",
+          "dx": 42,
+          "dy": 96,
+          "angle_deg": -18,
+          "scale": 0.96,
+          "help": "Audio, Display & Hardware"
+        },
+        {
+          "id": "ITEM",
+          "dx": 22,
+          "dy": 192,
+          "angle_deg": -14,
+          "scale": 0.95,
+          "help": "Media & Clipboard"
+        },
+        {
+          "id": "STATUS",
+          "dx": 64,
+          "dy": 288,
+          "angle_deg": -5,
+          "scale": 0.96,
+          "help": "System & Workspaces"
+        },
+        {
+          "id": "SYSTEM",
+          "dx": 44,
+          "dy": 388,
+          "angle_deg": 8,
+          "scale": 0.96,
+          "help": "Theme, Tier & Session"
+        }
+      ],
+      "timing": {
+        "enter_mask_frames": 18,
+        "item_stagger_frames": 2,
+        "cursor_white_delay_frames": 8,
+        "cursor_red_delay_frames": 10
+      }
+    },
+    "skill": {
+      "layout_mode": "item_wide_app_launcher",
+      "top_white_wedge": [
+        0,
+        0,
+        1920,
+        0,
+        1920,
+        203,
+        0,
+        203
+      ],
+      "pinned_panel": {
+        "start_y": 114,
+        "row_pitch_y": 90,
+        "row_height": 82,
+        "bar_right_top_x": 836,
+        "bar_right_bot_x": 822
+      },
+      "list": {
+        "visible_rows": 8,
+        "start_y": 248,
+        "row_pitch_y": 56,
+        "row_height": 58,
+        "slant_step_x": -9,
+        "cursor_left_x": 1058,
+        "cursor_right_x": 1920,
+        "cursor_red_height": 6,
+        "cursor_red_top_offset": -8,
+        "name_x": 1210,
+        "scrollbar_x": 1796,
+        "scrollbar_y": 296,
+        "scrollbar_width": 14,
+        "scrollbar_height": 334,
+        "scrollbar_skew_x": -40
+      },
+      "info_y": 745,
+      "info_desc_x": 1297,
+      "guide_y": 1010
+    },
+    "equip": {
+      "party_list_siro_ita": [
+        450,
+        0,
+        1185,
+        0,
+        1920,
+        735,
+        1920,
+        1080,
+        0,
+        1080,
+        0,
+        450
+      ],
+      "slot_ao_ita": [
+        438,
+        0,
+        855,
+        0,
+        1460,
+        720,
+        1340,
+        1080,
+        0,
+        1080,
+        0,
+        545
+      ],
+      "slot_siro_ita": [
+        1460,
+        720,
+        855,
+        0,
+        1065,
+        0,
+        1690,
+        720,
+        1545,
+        1080,
+        1340,
+        1080
+      ],
+      "slot_selected_bar": [
+        0,
+        266,
+        1177,
+        266,
+        1164,
+        353,
+        0,
+        353
+      ],
+      "slot_selected_red_border": [
+        0,
+        260,
+        1184,
+        260,
+        1170,
+        353,
+        0,
+        353
+      ],
+      "row_y0": 265,
+      "row_pitch_y": 100,
+      "row_height": 88,
+      "stagger_interval_frames": 1,
+      "stagger_slide_dist_px": -90
+    },
+    "item": {
+      "top_white_wedge": [
+        0,
+        0,
+        1920,
+        0,
+        1920,
+        203,
+        0,
+        203
+      ],
+      "list": {
+        "visible_rows": 8,
+        "start_y": 248,
+        "row_pitch_y": 56,
+        "row_height": 58,
+        "slant_step_x": -9,
+        "cursor_left_x": 1058,
+        "cursor_right_x": 1920,
+        "cursor_red_height": 6,
+        "scrollbar_skew_x": -40
+      },
+      "tabs": [
+        "NOW PLAYING",
+        "CLIPBOARD"
+      ]
+    },
+    "status": {
+      "detail_rotation_deg": -11.45,
+      "top_banner": {
+        "polygon": [
+          842,
+          48,
+          1920,
+          -170,
+          1920,
+          0,
+          882,
+          212
+        ],
+        "leftArrowX": 890,
+        "leftArrowY": 122,
+        "leftArrowScale": 0.68,
+        "leftArrowSpriteIndex": 604,
+        "leftArrowOutlineIndex": 605,
+        "lLabelX": 960,
+        "lLabelY": 100,
+        "rLabelX": 1365,
+        "rLabelY": 18,
+        "bumperFontSize": 74,
+        "titleText": "Check Status",
+        "titleX": 1110,
+        "titleY": 88,
+        "titleFontSize": 36,
+        "rightArrowX": 1490,
+        "rightArrowY": 18,
+        "rightArrowScale": 0.68,
+        "bumperOutlinePx": 3
+      },
+      "party_list": {
+        "start_y": 114,
+        "row_pitch_y": 90,
+        "row_height": 82,
+        "bar_right_top_x": 800,
+        "bar_right_bot_x": 786,
+        "selected_bar_right_top_x": 860,
+        "selected_bar_right_bot_x": 846,
+        "top_banner": {
+          "polygon": [
+            842,
+            48,
+            1920,
+            -170,
+            1920,
+            0,
+            882,
+            212
+          ],
+          "leftArrowX": 890,
+          "leftArrowY": 122,
+          "leftArrowScale": 0.68,
+          "leftArrowSpriteIndex": 604,
+          "leftArrowOutlineIndex": 605,
+          "lLabelX": 960,
+          "lLabelY": 100,
+          "rLabelX": 1365,
+          "rLabelY": 18,
+          "bumperFontSize": 74,
+          "titleText": "Check Status",
+          "titleX": 1110,
+          "titleY": 88,
+          "titleFontSize": 36,
+          "rightArrowX": 1490,
+          "rightArrowY": 18,
+          "rightArrowScale": 0.68,
+          "bumperOutlinePx": 3
+        },
+        "center_circle": {
+          "x": 1150,
+          "y": 420,
+          "bgScale": 1.38,
+          "senterScale": 0.92,
+          "statsScale": 0.88,
+          "outsideScale": 0.92
+        },
+        "glass_cutout": {
+          "polygon": [
+            1072,
+            266,
+            1488,
+            222,
+            1524,
+            358,
+            1004,
+            388
+          ],
+          "texX": 985,
+          "texY": 198,
+          "texW": 545,
+          "texH": 220,
+          "tint": [
+            0.78,
+            0.88,
+            1.0,
+            0.94
+          ]
+        },
+        "shards": [
+          {
+            "points": [
+              1626,
+              72,
+              1666,
+              48,
+              1656,
+              212,
+              1630,
+              178
+            ],
+            "tint": "blue"
+          },
+          {
+            "points": [
+              1518,
+              740,
+              1548,
+              772,
+              1564,
+              738
+            ],
+            "tint": "magenta"
+          },
+          {
+            "points": [
+              1232,
+              732,
+              1265,
+              765,
+              1244,
+              792
+            ],
+            "tint": "blue"
+          },
+          {
+            "points": [
+              1002,
+              920,
+              1068,
+              962,
+              1018,
+              988
+            ],
+            "tint": "blue"
+          },
+          {
+            "points": [
+              912,
+              976,
+              948,
+              1012,
+              922,
+              1026
+            ],
+            "tint": "blue"
+          }
+        ]
+      },
+      "character_detail": {
+        "left_white_card": [
+          0,
+          290,
+          1210,
+          48,
+          1010,
+          740,
+          0,
+          960
+        ],
+        "red_top_line": [
+          0,
+          282,
+          1215,
+          40,
+          1210,
+          48,
+          0,
+          290
+        ],
+        "upper_black_bar": [
+          330,
+          232,
+          1255,
+          45,
+          1210,
+          210,
+          330,
+          388
+        ],
+        "lower_black_bar": [
+          345,
+          466,
+          1140,
+          305,
+          1122,
+          360,
+          345,
+          518
+        ],
+        "dark_right_backdrop": [
+          1170,
+          0,
+          1920,
+          0,
+          1920,
+          1080,
+          470,
+          1080
+        ]
+      },
+      "left_white_card": [
+        0,
+        290,
+        1210,
+        48,
+        1010,
+        740,
+        0,
+        960
+      ],
+      "dark_right_backdrop": [
+        1170,
+        0,
+        1920,
+        0,
+        1920,
+        1080,
+        470,
+        1080
+      ]
+    },
+    "system": {
+      "menu_group_origin": [
+        1385,
+        128
+      ],
+      "blue_arc": {
+        "x": 960,
+        "y": 515,
+        "scale": 1.0
+      },
+      "white_arc": {
+        "x": 960,
+        "y": 515,
+        "scale": 1.0
+      },
+      "config": {
+        "search_enabled": true,
+        "blue_board": {
+          "x": 610,
+          "y": 540,
+          "scale": 1.15,
+          "angleDeg": 18
+        },
+        "white_board": {
+          "x": 0,
+          "y": 850,
+          "scale": 1.0
+        },
+        "config_plg": {
+          "x": 30,
+          "y": 852,
+          "scale": 1.04
+        },
+        "mp3_glow": {
+          "x": 1475,
+          "y": 745,
+          "radiusX": 240,
+          "radiusY": 170,
+          "opacity": 0.85
+        },
+        "shards": [
+          {
+            "points": [
+              1038,
+              265,
+              1112,
+              316,
+              1126,
+              262,
+              1085,
+              290
+            ],
+            "tint": "magenta"
+          },
+          {
+            "points": [
+              1495,
+              290,
+              1528,
+              340,
+              1554,
+              305
+            ],
+            "tint": "dark"
+          },
+          {
+            "points": [
+              1686,
+              232,
+              1732,
+              265,
+              1748,
+              218
+            ],
+            "tint": "dark"
+          },
+          {
+            "points": [
+              1325,
+              675,
+              1362,
+              702,
+              1348,
+              728
+            ],
+            "tint": "dark"
+          }
+        ],
+        "info": {
+          "badgeX": 152,
+          "badgeY": 80,
+          "badgeScale": 0.85,
+          "textX": 238,
+          "textY": 74,
+          "fontSize": 26,
+          "maxWidth": 900
+        },
+        "list": {
+          "start_y": 202,
+          "row_pitch_y": 72,
+          "pill_left_x": 0,
+          "pill_right_x": 686,
+          "detail_pill_right_x": 1190,
+          "pill_height": 70,
+          "corner_radius": 10,
+          "red_stripe_height": 6,
+          "slider_x": 760,
+          "slider_width": 220
+        }
+      },
+      "config_row_y0": 202,
+      "config_row_pitch_y": 72,
+      "red_stripe_height": 6,
+      "mp3_glow_pos": [
+        1475,
+        745
+      ]
+    }
+  },
+  "vfx_primitives": {
+    "skill_evoker_crosshair": {
+      "kind": "evoker_radial_beams",
+      "anchor": "makoto_evoker_trigger",
+      "pivot_1080p": [
+        948,
+        256
+      ],
+      "count": 4,
+      "base_angles_deg": [
+        -132.0,
+        -38.0,
+        48.0,
+        140.0
+      ],
+      "ray_lengths_px": [
+        520,
+        620,
+        740,
+        260
+      ],
+      "ray_base_width_px": 7.0,
+      "ray_tip_width_px": 1.2,
+      "rotation_delta_deg": 18.0,
+      "direction": "cw",
+      "curve": "CurveUp2",
+      "switch_duration_frames_60fps": 12,
+      "idle_uim_asset": "UIM_UI_Camp_Skill_Gun_Loop",
+      "idle_loop_frames": 201,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        0.94
+      ]
+    },
+    "root_stencil_cursor": {
+      "kind": "dual_triangle_stencil",
+      "white_fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "pink_shadow": [
+        0.976,
+        0.176,
+        0.706,
+        1.0
+      ],
+      "selected_text_inside": [
+        0.99,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "selected_text_outside": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "desktop_ecosystem": {
+    "mode": "p3r_field_hud_x_osu_lazer_overlays",
+    "exclusive_zone_px": 0,
+    "edge_toolbar": {
+      "height_px": 42,
+      "dwell_ms": 180,
+      "reveal_ms": 160,
+      "curve": "CurveUp2",
+      "pinnable": true
+    },
+    "field_calendar": {
+      "anchor": "top_right",
+      "auto_hide_fullscreen": true,
+      "reference_frame": "000030.png"
+    },
+    "notification_drawer": {
+      "anchor": "left",
+      "title": "TODAY'S New Message",
+      "includes_system_tray": true,
+      "hotkey": "Super+N"
+    },
+    "now_playing_card": {
+      "anchor": "bottom_right",
+      "hotkey": "Super+M"
+    },
+    "peripheral_osd": {
+      "auto_hide_ms": 1350,
+      "channels": [
+        "master",
+        "music",
+        "active_app"
+      ],
+      "events": [
+        "volume",
+        "brightness",
+        "workspace",
+        "fcitx5_ime"
+      ]
+    }
+  }
+}

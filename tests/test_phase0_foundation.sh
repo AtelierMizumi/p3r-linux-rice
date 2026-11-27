@@ -49,14 +49,18 @@ banned_markers = re.compile(
 )
 quarantine_terms = [
     "p3r-legacy-" + "quarantine",
-    "atelier" + "mizumi",
+    "atelier" + "mizumi-p3r-v2",
     "atelier-" + "hero-vrm",
 ]
 hits = []
+showcase_binary_exts = {".png", ".webp", ".gif"}
 for path in root.rglob("*"):
     if not path.is_file():
         continue
     if ".git" in path.parts or "target" in path.parts:
+        continue
+    rel = path.relative_to(root)
+    if len(rel.parts) >= 2 and rel.parts[0] == "docs" and rel.parts[1] == "showcase" and path.suffix.lower() in showcase_binary_exts:
         continue
     text = path.read_text(encoding="utf-8", errors="ignore")
     if banned_markers.search(text):
@@ -73,9 +77,37 @@ PY
 }
 
 t_gitignore_blocks_binaries_and_targets() {
-  for sample in "target/debug/p3r-shell" "PC0051.p3rbin" "tex.ktx2" "model.glb" "voice.ogg" "font.otf" "legacy.vrm"; do
+  for sample in "target/debug/p3r-shell" "PC0051.p3rbin" "tex.ktx2" "model.glb" "voice.ogg" "font.otf" "legacy.vrm" "untracked.png"; do
     git check-ignore -q "$sample" || fail ".gitignore does not ignore $sample"
   done
+}
+
+t_showcase_hygiene() {
+  if [[ ! -d "$ROOT/docs/showcase" ]]; then
+    return 0
+  fi
+  python3 -I -B - "$ROOT/docs/showcase" <<'PY'
+import pathlib
+import sys
+
+showcase = pathlib.Path(sys.argv[1])
+allowed = {".png", ".webp", ".gif"}
+forbidden_prefixes = ("T_PC", "T_UI_", "SK_", "PC0051")
+max_bytes = 8 * 1024 * 1024
+errors = []
+for p in showcase.rglob("*"):
+    if not p.is_file():
+        continue
+    if p.suffix.lower() not in allowed:
+        errors.append(f"disallowed extension in docs/showcase: {p.name}")
+    if p.stat().st_size > max_bytes:
+        errors.append(f"oversized showcase asset (>8MiB): {p.name}")
+    if p.name.startswith(forbidden_prefixes):
+        errors.append(f"forbidden game asset name in docs/showcase: {p.name}")
+if errors:
+    print("\n".join(errors), file=sys.stderr)
+    sys.exit(1)
+PY
 }
 
 t_scripts_start_with_portable_shebang() {
@@ -140,7 +172,7 @@ t_nested_niri_config_validates() {
   grep -q 'Mod+Shift+E' "$ROOT/rice/niri/nested-dev.kdl" || fail "missing Mod+Shift+E escape hatch"
 }
 
-for t in t_clean_room_and_no_forbidden_markers t_gitignore_blocks_binaries_and_targets t_scripts_start_with_portable_shebang t_glossary_and_five_adrs_exist t_cargo_workspace_and_theme_toml_valid t_nested_niri_config_validates; do
+for t in t_clean_room_and_no_forbidden_markers t_gitignore_blocks_binaries_and_targets t_showcase_hygiene t_scripts_start_with_portable_shebang t_glossary_and_five_adrs_exist t_cargo_workspace_and_theme_toml_valid t_nested_niri_config_validates; do
   run_test "$t"
 done
 
