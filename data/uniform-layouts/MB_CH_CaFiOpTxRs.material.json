@@ -1,0 +1,44 @@
+{
+ "_comment": "Material constant buffer of MB_CH_CaFiOpTxRs. Raw FUniformExpressionSet dump (tools/uniform-dump); slot rule: one vec4 per vector preshader, then scalar preshaders packed four per vec4.",
+ "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOpTxRs.uasset",
+ "constantBufferSize": 128,
+ "vectorParameters": [
+  "SelectionColor",
+  "ReflectionColor_RLS"
+ ],
+ "scalarParameters": [
+  "Offset_RLS",
+  "BokehWidth_RLS"
+ ],
+ "vectorDefaults": [
+  [
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  [
+   1.0,
+   1.0,
+   1.0,
+   0.0
+  ]
+ ],
+ "scalarDefaults": [
+  0.0,
+  1.0
+ ],
+ "vectorPreshaders": [
+  "040000",
+  "040100",
+  "0401002303000102FF",
+  "0400002303000102FF"
+ ],
+ "scalarPreshaders": [
+  "030000",
+  "030000020000804000008040000080400000804007",
+  "030100",
+  "030100026F12833A6F12833A6F12833A6F12833A0B",
+  "040000230103FFFFFF"
+ ]
+}

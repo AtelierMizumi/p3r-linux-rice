@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/p3r-data", "crates/p3r-pack", "crates/p3r-golden", "crates/p3r-render", "crates/p3r-ui", "crates/p3r-daemon", "crates/p3r-actions"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "1"
+tempfile = "3"
+png = "0.17"
+ash = "0.38"
+gltf = "1"
+glam = "0.29"

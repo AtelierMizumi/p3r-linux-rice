@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Throwaway research tool: dumps the FUniformExpressionSet of a cooked material
+    (parameter names and counts) so the "Material" constant buffer layout can be recovered.
+
+    It links against the assemblies the existing Extractor already built. It does not copy
+    the pak key or any game data into this repository; the provider is created by
+    Extractor.dll (ExtractorContext.CreateProvider).
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ExtractorBin>$(HOME)/Projects/Apps/p3r-reload-menu/extractor/bin/Release/net10.0</ExtractorBin>
+    <BaseOutputPath>$(HOME)/.local/state/agent-artifacts/p3r-desktop-fresh/uniform-dump-build/bin/</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(HOME)/.local/state/agent-artifacts/p3r-desktop-fresh/uniform-dump-build/obj/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Extractor"><HintPath>$(ExtractorBin)/Extractor.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CUE4Parse"><HintPath>$(ExtractorBin)/CUE4Parse.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(ExtractorBin)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+</Project>

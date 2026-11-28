@@ -1,0 +1,69 @@
+{
+  "_comment": "Layout of the 'Material' constant buffer (binding 3, 13 x vec4) of MM_CH_Camp_OpMk_Astrea pixel shaders. Recovered from the material's FUniformExpressionSet (dumped with tools/uniform-dump) and cross-checked against how the decompiled shader reads each slot. Engine is UE 4.27: one vec4 per vector preshader, in order; scalar preshaders are packed four per vec4 after them.",
+  "source": {
+    "material": "P3R/Content/Astrea/Characters/Common/MasterMaterials/MM_CH_Camp_OpMk_Astrea.uasset",
+    "engineVersion": "UE4.27 (EGame.GAME_UE4_27 in the extractor)",
+    "preshaderCounts": {
+      "vector": 8,
+      "scalar": 19
+    },
+    "vec4Count": 13,
+    "arithmetic": "8 vector slots + ceil(19 / 4) = 5 scalar slots = 13, equal to the cbuffer size in the GLSL",
+    "parameterCollection": "EF6B0F6F-4C2B25BD-2ECD4691-E57F4536 (equals the StateId of MPC_CampCharaLookAdjust)"
+  },
+  "decoding": "Preshader bytes '04 NN 00' = VectorParameter NN; '03 NN 00' = ScalarParameter NN; '04 NN 00 23 03 00 01 02 FF' = VectorParameter NN swizzled to (r, g, b, 0). Other preshaders are computed expressions.",
+  "vectors": {
+    "[0]": "SelectionColor",
+    "[1]": "Shadow2Color",
+    "[2]": "ShadowColor",
+    "[3]": "LightColor",
+    "[4]": "LightColor.rgb, 0",
+    "[5]": "ShadowColor.rgb, 0",
+    "[6]": "Shadow2Color.rgb, 0",
+    "[7]": "SelectionColor.rgb, 0"
+  },
+  "scalars": {
+    "[8].x": "ToonDarkness_TS",
+    "[8].y": "isFace",
+    "[8].z": "isHair",
+    "[8].w": "Bias",
+    "[9].x": "HeightOffset_SpN",
+    "[9].y": "DownwardVectorOffset_SpN",
+    "[9].z": "computed: DownwardVectorOffset_SpN * 0.5",
+    "[9].w": "SphereNormal_Toon",
+    "[10].x": "ToonThreshold_TS",
+    "[10].y": "computed: ToonDarkness_TS * -1",
+    "[10].z": "ToonSoftness_TS",
+    "[10].w": "computed: max(ToonSoftness_TS, 0.0001)",
+    "[11].x": "BaseSoftness_TS",
+    "[11].y": "computed: ToonDarkness_TS - BaseSoftness_TS",
+    "[11].z": "PaintIntensity_TS",
+    "[11].w": "Toon2Softness_TS",
+    "[12].x": "computed: ToonThreshold_TS + Toon2Softness_TS",
+    "[12].y": "computed: max(Toon2Softness_TS, 0.0001)",
+    "[12].z": "computed: SelectionColor.a",
+    "[12].w": "unused"
+  },
+  "verification": [
+    "Slots [4]..[7] are read only as .xyz in the shader, never .w, which matches the (r, g, b, 0) swizzle copies.",
+    "isFace at [8].y is the most-read component (6 reads) and isHair at [8].z is read 3 times, consistent with branching on face and hair.",
+    "SphereNormal_Toon at [9].w is read 3 times, once per colour channel.",
+    "The preshaders with 3 opcode bytes are exactly 12 in number, equal to the 12 scalar parameters, and their embedded indices run 0..11 in order."
+  ],
+  "notOpenYet": "Slots [11].y and [12].x depend on the inferred Add/Sub names. The other five computed slots are confirmed by their use in the shader.",
+  "opcodes": {
+    "verified": {
+      "02": "Constant (vec4 of floats follows)",
+      "03": "ScalarParameter (uint16 index follows)",
+      "04": "VectorParameter (uint16 index follows)",
+      "23": "ComponentSwizzle (count, c0..c3; 0xFF = unused)",
+      "07": "Mul (by the constants 0.5 and -1)",
+      "0B": "Max (by the constant 1e-4, result used as a divisor)"
+    },
+    "inferredFromOrdering": {
+      "05": "Add",
+      "06": "Sub"
+    },
+    "note": "Opcodes 05 and 06 are placed by the 5..11 sequence Add, Sub, Mul, Div, Fmod, Min, Max, whose positions 07 and 0B are independently confirmed. The names of 05 and 06 are therefore inferred, not observed."
+  }
+}

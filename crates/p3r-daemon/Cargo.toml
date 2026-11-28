@@ -1,0 +1,26 @@
+[package]
+name = "p3r-daemon"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+p3r-data = { path = "../p3r-data" }
+p3r-render = { path = "../p3r-render" }
+p3r-ui = { path = "../p3r-ui" }
+p3r-actions = { path = "../p3r-actions" }
+serde_json.workspace = true
+thiserror.workspace = true
+smithay-client-toolkit = "0.21"
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+rustix = { version = "1", features = ["event", "fs"] }
+memmap2 = "0.9"
+png.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+xkbcommon = "0.8"
+rustix = { version = "1", features = ["fs"] }

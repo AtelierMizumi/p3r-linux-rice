@@ -1,0 +1,96 @@
+{
+ "_comment": "Material constant buffer of MM_CH_Camp_OpMk (Xrd777), the master material of MB_CH_CaBaOp. Raw dump of its FUniformExpressionSet (tools/uniform-dump). Slot rule (UE 4.27, same as the Astrea camp material): one vec4 per vector preshader in order, then scalar preshaders packed four per vec4. Preshader bytes are evaluated by p3r-data, not interpreted by hand.",
+ "source": "P3R/Content/Xrd777/Characters/Common/MasterMaterials/MM_CH_Camp_OpMk.uasset",
+ "constantBufferSize": 256,
+ "vectorParameters": [
+  "SelectionColor",
+  "Shadow2Color",
+  "ShadowColor",
+  "LightColor",
+  "LightVectorOffset"
+ ],
+ "scalarParameters": [
+  "ToonDarkness_TS",
+  "HeightOffset_SpN",
+  "DownwardVectorOffset_SpN",
+  "SphereNormal_Toon",
+  "ToonThreshold_TS",
+  "ToonSoftness_TS",
+  "BaseSoftness_TS",
+  "PaintIntensity_TS",
+  "Toon2Softness_TS"
+ ],
+ "vectorPreshaders": [
+  "040000",
+  "040100",
+  "040200",
+  "040300",
+  "040400",
+  "0404002303000102FF",
+  "0403002303000102FF",
+  "0402002303000102FF",
+  "0401002303000102FF",
+  "0400002303000102FF"
+ ],
+ "scalarPreshaders": [
+  "030000",
+  "030100",
+  "030200",
+  "030200020000003F0000003F0000003F0000003F07",
+  "030300",
+  "030400",
+  "03000002000080BF000080BF000080BF000080BF07",
+  "030500",
+  "0305000217B7D13817B7D13817B7D13817B7D1380B",
+  "030600",
+  "03000003060006",
+  "030700",
+  "030800",
+  "03040003080005",
+  "0308000217B7D13817B7D13817B7D13817B7D1380B",
+  "040000230103FFFFFF"
+ ],
+ "vectorDefaults": [
+  [
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  [
+   0.679567,
+   0.964268,
+   0.973958,
+   0.0
+  ],
+  [
+   0.328145,
+   0.920217,
+   1.0,
+   0.0
+  ],
+  [
+   1.0,
+   1.0,
+   1.0,
+   0.0
+  ],
+  [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "scalarDefaults": [
+  0.3,
+  0.0,
+  0.75,
+  0.3,
+  0.0,
+  0.1,
+  0.1,
+  1.0,
+  0.1
+ ]
+}

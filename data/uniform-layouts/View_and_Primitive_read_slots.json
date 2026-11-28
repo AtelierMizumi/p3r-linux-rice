@@ -1,0 +1,62 @@
+{
+  "_comment": "View (327 vec4) and Primitive buffer slots that the Astrea camp character shaders actually read, with the role each plays in the shader maths. The full member layout of these two engine-defined buffers could NOT be recovered: Epic's public API page lists members alphabetically and shows the UE5 member set, so declaration order (which fixes offsets) is not available. Every entry below is therefore a role inferred from the arithmetic, graded by confidence. Not a layout.",
+  "source": "MM_CH_Camp_OpMk_Astrea pixel shaders (res0_shader6, 10, 11) and MB_CH_OlOpCamp_Astrea; decompiled GLSL under extract/glsl.",
+  "view": {
+    "[44]..[47]": {
+      "role": "SV_Position to translated-world transform (four columns of a 4x4)",
+      "evidence": "gl_FragCoord.z * [46] + gl_FragCoord.y * [45] + gl_FragCoord.x * [44] + [47], then divided by a w term",
+      "confidence": "high"
+    },
+    "[129].xy": {
+      "role": "view rect minimum in pixels",
+      "evidence": "(gl_FragCoord.x - [129].x) and (gl_FragCoord.y - [129].y)",
+      "confidence": "high"
+    },
+    "[130].zw": {
+      "role": "inverse view size (1 / width, 1 / height)",
+      "evidence": "the differences above are multiplied by [130].z and [130].w, producing a 0..1 screen UV",
+      "confidence": "high"
+    },
+    "[143].y": {
+      "role": "texture mip bias passed as the third argument of every texture() call",
+      "confidence": "high"
+    },
+    "[24]..[27]": {
+      "role": "affine 4x4 applied to a point: x * [24] + y * [25] + z * [26] + [27]; the point is the LookAdjust light-position vector from MaterialCollection0",
+      "candidates": "a view-to-translated-world matrix or its camera-view variant",
+      "confidence": "medium: role clear, exact member name not"
+    },
+    "[70].xyz": {
+      "role": "subtracted from the reconstructed translated-world position; likely the pre-view translation, giving an absolute world position",
+      "confidence": "medium"
+    },
+    "[67].xy(z)": {
+      "role": "camera origin: [67] minus the absolute world position gives the camera vector",
+      "confidence": "medium"
+    },
+    "[135].y": {
+      "role": "scalar multiplied into every output colour channel, most likely the pre-exposure factor",
+      "confidence": "medium"
+    },
+    "[140].x": {
+      "role": "gates a branch with 'if ([140].x > 0.0)'; meaning unknown",
+      "confidence": "none"
+    },
+    "[126]": {
+      "role": "read by the outline shader; meaning not examined",
+      "confidence": "none"
+    }
+  },
+  "primitive": {
+    "note": "The declared array size of a buffer in the decompiled GLSL is trimmed to the highest slot the shader reads (7 in one outline shader, 37 in the camp pixel shader), so it differs per shader and is not the struct size.",
+    "[5].xyz": {
+      "role": "subtracted from the reconstructed world position, so it is a position of the object; probably the object origin",
+      "confidence": "medium"
+    },
+    "[19].xyz": {
+      "role": "absolute value of a vec3 taken before use; likely a scale",
+      "confidence": "low"
+    }
+  },
+  "correction": "In data/uniform-layouts/*.material.json and the audit notes 2f to 2h the statement that the packed slot count 'equals the shader's buffer size' is weaker than worded: the shader array size is trimmed to the highest slot read. It still matches (the last slot is read in every case), but it is a consistency check, not proof of total size. The stronger evidence is the decoded opcode bytes and the shader usage checks."
+}

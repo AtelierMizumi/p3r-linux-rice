@@ -1,0 +1,17 @@
+[package]
+name = "p3r-render"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+ash.workspace = true
+thiserror.workspace = true
+glam.workspace = true
+unicode-segmentation = "1"
+ttf-parser = "0.25"
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig"] }
+p3r-data = { path = "../p3r-data" }
+
+[dev-dependencies]
+tempfile.workspace = true

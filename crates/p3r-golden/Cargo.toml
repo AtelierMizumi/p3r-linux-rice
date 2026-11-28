@@ -1,0 +1,18 @@
+[package]
+name = "p3r-golden"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+png.workspace = true
+glam.workspace = true
+p3r-data = { path = "../p3r-data" }
+p3r-render = { path = "../p3r-render" }
+p3r-ui = { path = "../p3r-ui" }
+serde_json.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

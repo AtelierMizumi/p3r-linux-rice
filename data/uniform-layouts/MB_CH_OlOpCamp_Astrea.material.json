@@ -1,0 +1,40 @@
+{
+  "_comment": "Layout of the 'Material' constant buffer (8 x vec4) of MB_CH_OlOpCamp_Astrea, the camp outline material. Recovered the same way as MM_CH_Camp_OpMk_Astrea: dumped FUniformExpressionSet plus decoded preshader bytes.",
+  "source": {
+    "material": "P3R/Content/Astrea/Characters/Common/BaseMaterials/MB_CH_OlOpCamp_Astrea.uasset",
+    "preshaderCounts": { "vector": 6, "scalar": 7 },
+    "vec4Count": 8,
+    "arithmetic": "6 vector slots + ceil(7 / 4) = 2 scalar slots = 8, equal to the Material cbuffer size in the decompiled GLSL (buffers 327, 7, 11, 8)",
+    "parameterCollections": [
+      "B1ADECAC-40D3063D-B8D75D9B-2FE879F9 (not yet identified)",
+      "EF6B0F6F-4C2B25BD-2ECD4691-E57F4536 (equals the StateId of MPC_CampCharaLookAdjust)"
+    ]
+  },
+  "vectors": {
+    "[0]": "SelectionColor",
+    "[1]": "FillColor",
+    "[2]": "BadStatusColor",
+    "[3]": "BadStatusColor.rgb, 0",
+    "[4]": "FillColor.rgb, 0",
+    "[5]": "SelectionColor.rgb, 0"
+  },
+  "scalars": {
+    "[6].x": "BadStatusColor.a",
+    "[6].y": "SelfEmissive",
+    "[6].z": "SelectionColor.a",
+    "[6].w": "LineWidthViewBias",
+    "[7].x": "LineWidthLightBias",
+    "[7].y": "LineWidthFar",
+    "[7].z": "LineWidthNear",
+    "[7].w": "unused"
+  },
+  "note": "The scalar preshaders embed parameter indices 0, 1, 2, 4, 3 in slot order. LineWidthFar (parameter 4) therefore sits before LineWidthNear (parameter 3). The layout follows the embedded indices, not the order of the parameter list; assuming list order would swap the two.",
+  "verified": [
+    "Slot count equals the shader buffer size.",
+    "Parameter-to-slot mapping is read from the opcode bytes (030000, 030100, 030200, 030400, 030300)."
+  ],
+  "notVerified": [
+    "How the shader uses [7].y and [7].z: a usage check against the outline vertex shader found no read, so the Near/Far assignment rests on the opcode bytes alone.",
+    "What the second parameter collection B1ADECAC... contains."
+  ]
+}

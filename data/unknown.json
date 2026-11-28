@@ -1,0 +1,268 @@
+[
+  {
+    "id": "camp.makoto.material_tree",
+    "question": "Does Camp use the Xrd777 or the Astrea material tree for Makoto? M1c could not decide it by render-and-compare (the Camp composition is not reproduced, so no footage comparison discriminates). Asset evidence is in docs/adr/0002-camp-material-tree.md; the Astrea Makoto materials and meshes are not in the extract, so they were never rendered."
+  },
+  {
+    "id": "camp.mat.slot11y_12x_opcodes",
+    "question": "Material slots [11].y and [12].x depend on inferred opcodes 05 (Add) and 06 (Sub); confirm them."
+  },
+  {
+    "id": "outline.near_far",
+    "question": "Outline LineWidthNear/Far assignment rests on opcode bytes only; no shader read confirms it."
+  },
+  {
+    "id": "outline.collection_b1adecac",
+    "question": "What does parameter collection B1ADECAC-40D3063D-B8D75D9B-2FE879F9 of the outline material contain?"
+  },
+  {
+    "id": "view_primitive.layout",
+    "question": "Full member layout of the View and Primitive constant buffers is not recoverable from public docs; only slot roles with confidence grades exist."
+  },
+  {
+    "id": "preshader.other_materials",
+    "question": "Preshader expressions of materials other than the camp and outline ones are not decoded."
+  },
+  {
+    "id": "deployed.item_equip_config_stats_capture",
+    "question": "Item, Equip, Config and Stats screens of the deployed port were not captured; its selection motion and splash were not measured."
+  },
+  {
+    "id": "cpp.timings_camera",
+    "question": "Behaviour only in compiled C++ (transition timings, camera choice) has no source except footage; measure into data/measured or leave unknown."
+  },
+  {
+    "id": "camera.projection",
+    "question": "Camera position and orientation of the Camp scene capture are not in any extracted table (DT_CampCameraTable has positions and rotations only, units unknown, its Item row all zeros). Known from assets (BP_Camp_Scene_Capture, RT_UI_CampSceneCapture2D): perspective capture, FOVAngle 37.35 degrees (horizontal), target 1920x1080 RGBA8, CaptureSource SCS_FinalToneCurveHDR, scene alpha written. The render-versus-footage camera fit (M1c) did not identify a camera on real footage (see docs/reports/m1c-render-compare.md), so none is recorded."
+  },
+  {
+    "id": "camera.item_clip_time",
+    "question": "Which time of A_PC0051_UIA0005/0006 shows at footage frame 640 is not known. The Item loop barely moves Makoto (millimetres), so a silhouette cannot recover the time; the Start clip is 3.33 s against about 200 video frames."
+  },
+  {
+    "id": "silhouette.footage_segmentation",
+    "question": "Makoto cannot be cleanly separated from the background by luma in the Skill and Item footage (blue jacket and navy water share tones, UI covers part of him), and the Item mask is about 1100 pixels of thin lines. A different measurement is needed: edge or landmark fitting, or judging by rendered-versus-footage comparison in M1c. Other confounds found by review (parked prop bones, uncropped render) were fixed and do not explain the remaining failure."
+  },
+  {
+    "id": "shader.permutation_cabaop",
+    "question": "Each Makoto material uses the one vertex module with ATTRIBUTE_3 and ATTRIBUTE_14 (skinned) and the pixel module without a usamplerBuffer (the two remaining pixel modules are byte-identical). That Camp selects these permutations rather than the primitive-id or static ones is inferred from the vertex input set only (scripts/select-shaders.py)."
+  },
+  {
+    "id": "descriptor.set_remap",
+    "question": "dxil-spirv output uses set 0 with colliding binding numbers across descriptor classes. The renderer remaps sets per stage and class (vertex uniform buffers 0, vertex texel buffers 1, pixel uniform buffers 2, pixel sampled images 3, pixel samplers 4); the original resource-class to heap mapping is not recorded anywhere."
+  },
+  {
+    "id": "view.neutral_slots",
+    "question": "View slots [127] (clip plane), [135].y (output scale), [140].x (debug-pattern switch) and [143].y (mip bias) are filled with neutral values (0, 1, 0, 0) because the shader arithmetic only fixes their role, not their in-game value. A wrong [135].y would scale the whole colour output."
+  },
+  {
+    "id": "primitive.bounds_and_scale_semantics",
+    "question": "Primitive [5].xyz is filled with the world-space centre and [19].xyz with the half-extent of the bind-pose mesh bounds in the shader's Z-up world, from the glb positions (the asset's own SK_PC0051_*.mesh.json bounds are not in the pack). The shader arithmetic supports a centre/half-extent pair; [4] holds inverse scale and determinant sign. Whether [19] is half-extent or full extent, and whether the game bounds are posed or bind-pose, is not established."
+  },
+  {
+    "id": "camp.xrd777.mat.opcodes_05_06",
+    "question": "Material slots [12].z/[12].w-style computed scalars ToonDarkness-BaseSoftness and ToonThreshold+Toon2Softness of MM_CH_Camp_OpMk (Xrd777) depend on opcodes 05 (Add) and 06 (Sub), whose names are inferred by ordering only. The pixel shader reads both slots."
+  },
+  {
+    "id": "mesh.influences_over_4",
+    "question": "The shipped skinned vertex shader supports 8 bone influences; the glb has JOINTS_0/WEIGHTS_0 only. It is assumed the exporter writes JOINTS_1 when a mesh has a second set, so Makoto is taken to use at most 4."
+  },
+  {
+    "id": "camp.compose_pass",
+    "question": "The Camp composition is not described by the extracted assets. data/camp-compose-audit.json shows RT_UI_CampSceneCapture2D is referenced only by BP_Camp_Scene_Capture and by BP_UIConfiguration 'Draw Hero Cap' (the Configuration screen: BPUICommand_SetPresetBlendState 7, BPUICommand_DrawTexture, SetBlendState, DrawRect 1920x1080 through the native UIDrawBaseActor). MM_UI_CampCustomStencil is referenced only by WBP_CampCustomStensilRendring; In the extract (data/camp-compose-audit.json, asset_users): MI_UI_P_Monochrome, MI_UI_P_CampHologram and MM_UI_Camp_Wave are referenced by no asset; MM_UI_P_Monochrome is referenced only by its instance and by BP_UIConfiguration (Configuration screen); RT_UI_Camp_Temp0/1/2 are referenced by no asset; MI_UI_Camp_Config_BG and MI_UI_Camp_PersonaStatus_BG are referenced by their screens' blueprints, no BG instance exists for Item.  The Item-screen chain (what draws Makoto, from which camera, with which tint) therefore lives in native xrd777 code or in assets not extracted; the blue tint seen in footage is not produced by the capture's own post-process (SceneColorTint is overridden but carries no value in the asset)."
+  },
+  {
+    "id": "camp.capture.output_encoding",
+    "question": "The capture target is RTF_RGBA8 with SRGB false and CaptureSource SCS_FinalToneCurveHDR with ToneCurve disabled in the show flags. Whether shader output is stored as linear or gamma-encoded values, and therefore whether textures should be sampled through an sRGB view, is not established; the renderer takes it as a parameter."
+  },
+  {
+    "id": "render.handedness_and_winding",
+    "question": "The glb is Unreal data converted to glTF space. The renderer rotates it to a Z-up world (the pixel shader's height and downward offsets act along world Z) but keeps glTF's right-handedness; Unreal is left-handed, so a horizontal mirror may be missing. Culling is off and View axes are built in that world; whether view-space light vectors keep their meaning is not verified."
+  },
+  {
+    "id": "shader.outline_not_rendered",
+    "question": "MI_PC0051_OlOpCamp (outline) has 68 vertex, 80 pixel and several geometry modules and no unique skinned permutation; no outline is drawn. Which permutation Camp selects, and how the outline pass is ordered against the body, is unknown."
+  },
+  {
+    "id": "material.extra_textures",
+    "question": "MI_PC0051_F000_00_CaEyOp's pixel module declares two sampled images and two samplers; only ColorTex (E000) is identified. The second texture's identity is unknown, so the eye section is not drawn."
+  },
+  {
+    "id": "material.carto_texture",
+    "question": "The CaRtOp pixel modules (C002 clothing, H000 hair) sample an image at screen-space coordinates ((fragcoord - View[129].xy) * View[130].zw), not mesh UVs. The texture is taken as the master's first referenced texture (T_CH_DummyBC7_00_Col); that it is the sampled one is not established and RenderReport.assumed_textures lists it."
+  },
+  {
+    "id": "render.chosen_constants",
+    "question": "Near and far planes (10 and 20000 cm) and the sampler (linear, repeat, no mip) are chosen, not read from an asset."
+  },
+  {
+    "id": "camera.table_semantics",
+    "question": "DT_CampCameraTable rows (CameraPos, CameraRot, CharaPos, CharaRot) have all-zero CameraPos/CameraRot for Top, Item, Persona (Skill has CameraPos.Z 5.0, Equip has only CharaPos set). Units, axis order and whether values are offsets from a base camera are not stated by the asset; the Item row cannot give a camera."
+  },
+  {
+    "id": "camp.capture_user_screen",
+    "question": "Whether the Camp screens (Item/Skill) use BP_Camp_Scene_Capture at all is not established: its only referencing asset is the Configuration hero-cap draw. M1c assumed the Camp 3D is this capture. The Item rows of DT_CampCameraTable are all zero, which says nothing about where the Camp camera comes from."
+  },
+  {
+    "id": "camp.lookadjust_scope",
+    "question": "Extracted 2026-11-28 (extract-m1d): MPC_CampCharaLookAdjust (Astrea) has parameters 00_LightPosition, 01_GradationColorA/B, 02_Sphere*, 03_RimLight*, 04_RTShadowColor* that match the columns of DT_CampCharaLookAdjust; MM_CH_Camp_OpMk_Astrea and MM_CH_CampOutline_OpMk_Astrea read that MPC. Astrea BP_CampCharaModel builds PC0062 (SK_PC0062_*), and Xrd777 MM_CH_Camp_OpMk has no MPC reference, so the look-adjust values are evidence for the Astrea (PC0062) Camp, not for Makoto PC0051 in the Xrd777 tree. Whether the footage build applies them to Makoto is not established. Remaining: which asset draws the blue tint on Makoto in frame 640; MM_UI_P_Hologram (MD_UI, extracted as JSON, shaders not extracted) is a candidate. Read 2026-11-28: MM_UI_P_Hologram is MD_UI with 32 parameters: TexA..TexD Start/End U, V, Rot and Scale (the columns of DT_CampHologramTable, which has an Item row), ColorID_Holo, ColorOffset_Holo, TransitionRate_Holo, ScaleGradient_Holo; it samples CA_UI_CampColorCurve and a mask texture (MI_UI_P_CampHologram: T_UI_HologramMask_00_Alp). From its parameter names and domain it looks like a background pattern layer driven per screen (inferred, its shaders are not extracted); nothing in the asset applies it to, or tints, the Makoto render, so the Makoto tint in footage is still unexplained."
+  },
+  {
+    "id": "camera.footage_fit",
+    "question": "Camera of the Item screen from footage is not identified. fit-camera-frames (chamfer score, frames 612..780 step 12, region 540,80,160,600, 200 null cameras): all-frames fit 0.980 with held-out 0.9805 against best null 0.958; first-half fit gives held-out 0.827 (below null) and a camera that differs from the second-half fit by 34 % in distance and 188 degrees in roll; FOV locked 37.35 and FOV free settle on different cameras. The score saturates on this edge-rich footage. Needs a measured character mask or a score that also penalises unexplained footage edges."
+  },
+  {
+    "id": "render.chosen_constants.m1d",
+    "question": "Constants chosen (not measured) in M1d: edge_chamfer edge threshold 40/255 gradient, distance cap 30 px, minimum 40 boundary pixels, scoring size 640x360; fit_camera_frames seeds (roll 90 and 270, distance 300/500/800 cm), initial steps (15 % of distance, 4/4/8 degrees, 0.1 s, 3 degrees FOV), at most 40 rounds and 6 step halvings, FOV clamp 15..70 degrees, null cameras 200 with the ranges in the code, centre time 1.0 s, RNG seed; criterion tolerances 5 % distance and 2 degrees per angle."
+  },
+  {
+    "id": "camp.hero_gauss_mask",
+    "question": "Textures/HeroGaussMask/T_UI_HeroGaussMaskItem (and Top, Skill, Equip, ...) are 1280x720 RGBA8 sRGB textures whose RGB is constant (127 to 128) and whose alpha spans 0..255 (mean 170.1 for Item), i.e. a screen-space alpha mask at footage resolution. No extracted asset references them (referenced by native code or not at all). Their role (hero blur mask, character stencil, light mask) and whether the Item one has Makoto's silhouette are not established; comparing its alpha with the Item footage has not been done."
+  },
+  {
+    "id": "ui.packed_colour_order",
+    "question": "Polygon vertex colours (PlgAsset Colors) and sprite corner colours (SprAsset RGBA, RGBA[1..3]) are packed u32 values (white is 4294967295). Their byte order (RGBA or ABGR/BGRA) and the alpha convention are native-code details not stated by the assets; the readers keep the raw u32."
+  },
+  {
+    "id": "ui.sprite_draw_state",
+    "question": "Which blend state, sampler and shader the native UIDrawBaseActor uses for sprites and polygons is not in the assets (the draw commands SetBlendState and SetPresetBlendState take byte codes). M2 renders with a parameter for the blend mode and reports every candidate."
+  },
+  {
+    "id": "ui.root_label_sources",
+    "question": "Which polygon of PLG_UI_Camp draws each Root entry's label is not in the assets. Rasterising polygons named Skill, Item, Equip, Persona and QUEST at their layout rows draws the letters SKILL, ITEM, EQUIP, PERSONA and QUEST (identified by looking at a spike render, not measured; Task 6 of M2 scores each against footage). The polygon named Commu draws COMMU while the English footage shows SOCIAL LINK; no polygon was identified for STATS, CALENDAR or SYSTEM (the polygon named SYSTEM is the giant word of the System screen, off-centre). Those four entries may be localised sprites from SPR_UI_Camp. They stay unbound (not drawn) until identified."
+  },
+  {
+    "id": "ui.plg_unit_scale",
+    "question": "Canvas pixels per polygon unit is not stated. A spike render suggested about 0.35 and the footage comparison (M2 report) did not select a value: Persona scores above its null at 0.28 to 0.36, Equip at 0.28 to 0.30, Skill at 0.40 to 0.42. The renderer takes it as a parameter; it needs a measuring method (a footage text mask) before it can be recorded."
+  },
+  {
+    "id": "ui.root_colours",
+    "question": "Colours of the Root labels (cyan unselected, white selected) and of the red wedge are not in the polygon data (their vertex colours are white). The renderer uses placeholders, [127,233,255] and [232,23,44], that are not measurements; they need to be measured from footage pixels with the method recorded."
+  },
+  {
+    "id": "ui.root_anchor",
+    "question": "The anchor of the Root layout rows (910, 420) and of the System rows (1410, 164) on the 1920x1080 canvas is not in the assets. Current values are a visual reading good to about 12 px (data/measured/reference-frames.json, reference.root_screen.anchor_reading), not a measurement."
+  },
+  {
+    "id": "ui.root_draw_order",
+    "question": "Draw order of Root elements is not in the data. The scene draws wedges first and labels after because the footage shows the selected label over its wedge (inspection). Other overlaps (labels over each other, Makoto, backdrop) are not established."
+  },
+  {
+    "id": "ui.root_geometry_conventions",
+    "question": "Inferred, not stated: a layout row's Angle is applied as a standard rotation in y-down canvas coordinates (positive turns clockwise on screen); the pivot is the polygon's own origin (Skill bounds -580..569 x -150..151, close to centred); a wedge's corners are offsets from anchor plus the selected entry's row (checked by overlay on frame 4300, STATS selected, not by a number)."
+  },
+  {
+    "id": "ui.top_in_menu_interval",
+    "question": "DT_CampParamTop TopInMenuInterval (2) may stagger the entries' appearance by 2 frames each, which would end the menu at 24 + 8 x 2 = 40; the assets do not say. Whether the table counts game frames or video frames is also unknown."
+  },
+  {
+    "id": "footage.frame_cadence",
+    "question": "The footage 4d6x1CIgLSc is not a clean 60 fps stream: over frames 100 to 231, 34 of 131 consecutive pairs are near-identical (mean difference under 0.3) in an uneven pattern. Frame counts read from it are video frames; the 60 fps assumed by M1d (clip time = offset + frame / 60) is approximate."
+  },
+  {
+    "id": "render.chosen_constants.m2",
+    "question": "Chosen (not measured) in M2: footage edge threshold 40, 'near' distance 8 px, refusal above 0.9 of unexplained edges, null shifts on a 24 px grid up to 96 px, departure fraction 0.9, settle rule 2 % held for 10 frames, label tints [127,233,255,255] and [255,255,255,255], red wedge [232,23,44,255], clear colour [0.04,0.16,0.63], UI sampler LINEAR with clamp, RGBA16F target, Texture.srgb ignored by the UI pass, default CLI anchor (910,420), unit-scale grid 0.28 to 0.42."
+  },
+  {
+    "id": "daemon.output_fit",
+    "question": "How should the 1920x1080 UI canvas map onto an output of another size or aspect (stretch, fit height and centre, fit width)? The game only ran at 16:9 render targets; nothing in the assets or footage states a rule.",
+    "blocks": "M3 present on outputs that are not 1920x1080",
+    "recommendation": "Fit to height, centred, backdrop fills the rest; owner to confirm."
+  },
+  {
+    "id": "daemon.backdrop_monochrome",
+    "question": "What is the game's monochrome backdrop pass (shader chain, constants) applied to the desktop snapshot? No recovered shader chain exists (see camp.compose_pass), so M3 shows the raw snapshot.",
+    "blocks": "M3 backdrop fidelity",
+    "recommendation": "Keep raw snapshot until the chain is found; do not tint by eye."
+  },
+  {
+    "id": "daemon.makoto_absent",
+    "question": "Makoto's 3D figure is not drawn in M3 because the Camp composition and camera are not recoverable (M1d). Should M3 ship without the figure, or wait?",
+    "blocks": "M3 Root appearance",
+    "recommendation": "Ship without; report the absence."
+  },
+  {
+    "id": "input.m3_temporary_keys",
+    "question": "M3 uses Up, Down, Escape as a temporary smoke-test key set; they are not the game's bindings. The real bindings come from DefaultInput.ini in M6.",
+    "blocks": "M3 input",
+    "recommendation": "Replace with DefaultInput.ini bindings plus alias layer in M6."
+  },
+  {
+    "id": "render.chosen_constants.m3",
+    "question": "Chosen (not measured) in M3: Root parameters are the M2 placeholders (anchor 910,420; unit scale 0.35; label tints [127,233,255] and white; red wedge [232,23,44]); UI canvas fitted inside the output, centred (contain); backdrop is the raw desktop snapshot; clear colour black; Up/Down wrap around the nine entries; the overlay covers the first output the compositor lists (no notion of the focused output); swapchain present mode FIFO, 8-bit UNORM, no sRGB conversion; draw waits for the GPU each frame.",
+    "blocks": "M3 Root appearance and behaviour",
+    "recommendation": "Replace each with a measured or asset value as the owner approves; output choice needs a rule for the focused output."
+  },
+  {
+    "id": "daemon.keys_end_to_end",
+    "question": "RESOLVED in M4 for the menu keys: a virtual keyboard (zwp_virtual_keyboard_v1 in the nested niri) drives Down, Up, Left, Right, Enter, Escape, Backspace and letters through the daemon end to end (crates/p3r-daemon/tests/nested_skill.rs). Still unverified: exclusive-keyboard behaviour on a real DRM output and key repeat (the seat keyboard is created without repeat, so held keys do not repeat).",
+    "blocks": "M3 input proof",
+    "recommendation": "Owner presses keys once on a real session."
+  },
+  {
+    "id": "skill.list_shapes",
+    "question": "No asset names the polygons or sprites of the Skill list rows, the COST header or the selected-row shape (data/skill-screen-audit.json: 3 of 7 drawables have a shape source). Candidates among PLG_UI_Camp: PersonaList_in/out/PERSONA, CampDetailBG, DetailBG, ScrollBarBase. How should the rows look: identify by footage overlay as for Root, or use plain shapes in the footage colours?",
+    "blocks": "M4 list appearance",
+    "recommendation": "Draw plain flat shapes at the table positions and label them placeholders until a polygon is identified; no look-alike by eye."
+  },
+  {
+    "id": "skill.crosshair_anchor",
+    "question": "Where the four-streak crosshair sits: measured streaks (51.9 and 141.0 degrees) intersect at x about 699 and y 159-177 in 1280x720 footage over frames 365-410, but y drifts and the geometry anchor of UIM_UI_Camp_Skill_Gun_Loop cannot be separated from the animation. Makoto and the Evoker are not drawn.",
+    "blocks": "M4 crosshair placement",
+    "recommendation": "Use x 699 and the mean y 170 (scaled to the canvas) as a labelled placeholder and keep the UIM's own animation; owner confirms."
+  },
+  {
+    "id": "skill.rotation_timing",
+    "question": "The crosshair rotates 90 degrees on selection change, but the footage has no selection change in the Skill span (frames 280-500), so the rotation cannot be measured. DT_CampParamSkill gives GunRefRotAnimType EaseInOut, GunRefInFrame 8, GunRefInWait 8, GunRefNextFrame 5: the names suggest 5 frames for the next-selection rotation, unverified, and the curve shape of EaseInOut is not given.",
+    "blocks": "M4 rotation",
+    "recommendation": "Use GunRefNextFrame (5 frames) with a smoothstep as a labelled placeholder; find another footage source with a selection change to measure."
+  },
+  {
+    "id": "skill.fonts",
+    "question": "Which font draws each Skill-screen element is not in the assets. Game fonts exist in the extract (Amrys-Medium, FOT-SkipPro-E, Font_FOT-SkipStd-E); their Vietnamese and Japanese coverage is unknown. Characters they lack need a fallback.",
+    "blocks": "M4 text",
+    "recommendation": "Game fonts first, then system fonts Be Vietnam Pro (Vietnamese) and Noto Sans CJK (Japanese); every fallback character is reported."
+  },
+  {
+    "id": "skill.colours",
+    "question": "Text and row colours on the Skill screen (cyan selected skill, white name, red selected bar) are not in the polygon data; footage shows them but they have not been measured.",
+    "blocks": "M4 colours",
+    "recommendation": "Reuse the M2 placeholders and mark them; measure from footage frame 380 in a later pass."
+  },
+  {
+    "id": "skill.icons",
+    "question": "Application icons: the game's list rows carry a skill-type glyph, not an application icon. Icon theme lookup and SVG rendering are out of scope for M4.",
+    "blocks": "M4 rows",
+    "recommendation": "Rows show the app name only in M4; decide on icons separately."
+  },
+  {
+    "id": "ui.anim_curves",
+    "question": "What the EOneAnimType curves compute (CurveUp1, CurveUp3, EaseInOut) is not in the assets.",
+    "blocks": "M4 transitions",
+    "recommendation": "Measure from footage where a transition is visible; otherwise label placeholders."
+  },
+  {
+    "id": "skill.gun_in_assets",
+    "question": "UIM_UI_Camp_Skill_Gun_S_In and _L_In (the crosshair's opening motions) are empty in the extract JSON (Properties {} , 431 bytes each); only the Loop motion (201 frames, 4 vertices, no UV) has data. Is the data absent in the pak, or did the extractor fail to deserialise it? The owner can re-extract the raw .uasset to check.",
+    "blocks": "M4 crosshair opening",
+    "recommendation": "Start the crosshair directly in its Loop motion and use DT_CampParamSkill GunRefInFrame/InWait only for timing; label it."
+  },
+  {
+    "id": "render.chosen_constants.m4",
+    "question": "Chosen (not measured) in M4: list and category geometry taken from the owner-approved mockup (canvas rects: list x 1110 w 720 y 129 row 60 step 69; categories x 0 w 780 y 105 h 78 step 91.5), flat row shapes in [5,20,90,153] and red [232,23,44]; text 30 px rows and 33 px categories, white and [232,246,255] colours; crosshair anchor (1048.5, 255) = footage x 699 and mean y 170 scaled by 1.5, scale 5.9 = GunRefOffset 150 / 25.35 (an interpretation of the parameter name); the four ticks are the Gun Loop quad turned 90 degrees apart; rotation 5 frames (GunRefNextFrame, name-based) with smoothstep, +90 degrees per selection change; the Loop motion runs one cycle (201 frames at 60 per second) after each input and then rests at its zero frame; marquee 40 px/s with 1 s rests, only on the selected row, other rows cut with an ellipsis; categories Recent / All apps / Games / Tools (Favourites dropped: no pin store); Up/Down wrap; Left/Right change category; Enter launches; Escape clears the filter, then goes back; launch failure banner 4 s in [255,214,122]; frames paced to 60 per second; swapchain acquire waits at most 100 ms. Added in the M4 fix pass: filter line 'Filter: ...' at canvas y 75, 27 px, [127,233,255]; empty-state colour [207,234,255]; text padding 84 and right margins 30/24; 8 visible rows; banner at canvas (60, 960), 30 px; line height 1.25 x size; launch watch 300 ms; launch error text cut to its last 160 characters; atlas 1024 x 1024, cleared when full.",
+    "blocks": "M4 appearance and behaviour",
+    "recommendation": "Replace each with a measured or asset value as the owner approves."
+  },
+  {
+    "id": "skill.gun_is_not_the_long_streaks",
+    "question": "UIM_UI_Camp_Skill_Gun_Loop is a tiny quad (about 0.8 by 0.6 units) at radius about 25 units that drifts by at most 2 units. The long thin white streaks seen in the footage (angles 51.9 and 141.0 degrees, hundreds of pixels) are therefore NOT this asset; their source (probably a 3D effect of the Camp scene) is unidentified.",
+    "blocks": "M4 crosshair look",
+    "recommendation": "Treat the four ticks as the crosshair and the long streaks as a separate unknown; do not draw them."
+  },
+  {
+    "id": "skill.ime",
+    "question": "Typing in the Skill search field uses the key's own text (xkb utf8). IME composition (fcitx5 Telex or Japanese) is NOT supported: text-input-v3 is not enabled, so fcitx5 never intercepts navigation keys, but composed input cannot reach the field either. No live fcitx5 was tried here.",
+    "blocks": "M4 fcitx5 requirement (spec 4.5)",
+    "recommendation": "Add text-input-v3 for the search field in a later pass and test it with a real fcitx5 in the nested session; owner decides priority."
+  }
+]

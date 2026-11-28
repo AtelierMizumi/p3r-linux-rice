@@ -1,0 +1,97 @@
+[
+  {
+    "id": "reference.item_screen.frames",
+    "value": {
+      "footage": "4d6x1CIgLSc",
+      "first": 610,
+      "last": 790,
+      "consumableTabFirst": 610,
+      "consumableTabLast": 658,
+      "referenceFrame": 640,
+      "toleranceFrames": 10
+    },
+    "sourceFrames": "4d6x1CIgLSc frames 560-910, every 10th",
+    "method": "visual identification of the screen from an ffmpeg contact sheet (identifies which screen a frame shows; measures no value). Bounds are good to the sampling step (10 frames). The Consumable Items tab shows from about 610 to 658 and changes to Order Obtained at 659 (checked by list-region SSIM). Makoto animates continuously, so no pixel-steady range exists; referenceFrame names the single frame M1b/M1c must use.",
+    "toolVersion": "ffmpeg version n9.1"
+  },
+  {
+    "id": "reference.skill_screen.frames",
+    "value": {
+      "footage": "4d6x1CIgLSc",
+      "first": 280,
+      "last": 500,
+      "toleranceFrames": 10,
+      "referenceFrame": 380,
+      "selectedAtReference": "Mediarama (first list row)",
+      "selectionChangesInRange": 0
+    },
+    "sourceFrames": "4d6x1CIgLSc frames 0-10030 every 10th (panel correlation), 300-500 every 5th (contact sheet), 380 full size",
+    "method": "identification only, measures no value: normalised correlation of a 56x56 greyscale thumbnail of the party-panel column (x 0-560, y 60-620) of every 10th frame against frame 380, threshold 0.85, spans joined when 30 frames or less apart; the only span is 280-500. Frame 380 chosen by eye as a steady frame with list and crosshair visible. No selection change occurs inside the span (selected row Mediarama throughout), so no crosshair rotation can be measured from this footage.",
+    "toolVersion": "python3 PIL 13.0.0 numpy 2.5.5"
+  },
+  {
+    "id": "reference.root_screen.frames",
+    "value": {
+      "footage": "4d6x1CIgLSc",
+      "first": 516,
+      "last": 588,
+      "referenceFrame": 543,
+      "selectedAtReference": "SKILL",
+      "selectionChangesToItemBetween": [
+        561,
+        570
+      ],
+      "toleranceFrames": 9
+    },
+    "sourceFrames": "4d6x1CIgLSc frames 480-606, every 9th (contact sheet)",
+    "method": "visual identification of the screen from a contact sheet (identifies which screen a frame shows; measures no value). Frames 480-498 are the Skill screen, 507 is the transition into the Root screen, 516-588 show the Root screen (SKILL highlighted until the frame at 561, ITEM at 570), 597 is the transition out to the Item screen. Bounds are good to the sampling step (9 frames). The same contact sheets show Makoto's large figure on the left, the nine entries centre-right and the wallet box top-left.",
+    "toolVersion": "PIL contact sheet (identification only)"
+  },
+  {
+    "id": "reference.root_screen.anchor_reading",
+    "value": {
+      "makotoSide": "left",
+      "menuAnchorCanvas1920": [
+        910,
+        420
+      ],
+      "anchorIsEntryCentre": true,
+      "systemMenuAnchorCanvas1920": [
+        1410,
+        164
+      ],
+      "toleranceCanvasPx": 12,
+      "kind": "visual reading, not a measurement"
+    },
+    "sourceFrames": "4d6x1CIgLSc frames 543 (Root) and 7200 (System)",
+    "method": "By eye: read from the frame at 640x360 against a 160x90 grid (about 12 canvas px per cell) and the table offsets of DT_UILayout_CampRoot and DT_UILayout_CampSystem (an entry's X,Y offset its label centre from the anchor). Candidate values only (ui.root_anchor); the overlay agreement is circular because the anchors were read from the same frames. Replace with a measuring tool before any claim finer than the tolerance.",
+    "toolVersion": "PIL contact sheet (identification and coarse reading)"
+  },
+  {
+    "id": "measured.skill.crosshair_streaks",
+    "value": {
+      "footage": "4d6x1CIgLSc",
+      "frames": "365..410 every 5th",
+      "streakAnglesDeg": [
+        51.9,
+        141.0
+      ],
+      "intersectionX": {
+        "min": 692.8,
+        "max": 699.4,
+        "mean": 698.7
+      },
+      "intersectionY": {
+        "frame365": 177.3,
+        "frame380": 176.2,
+        "frame400": 165.0,
+        "frame410": 159.2
+      },
+      "canvas": "1280x720 footage pixels",
+      "usableAsFixedCentre": false
+    },
+    "sourceFrames": "4d6x1CIgLSc frames 365-410 every 5th (frames 370 and 375 fit worse: 370 used a different line pair, 375 failed; frames from 420 on fail)",
+    "method": "thin bright ridge mask (pixel brightness minus its 11x11 local mean above 28, white-blob density below 0.3, party column, top 14 rows, text areas and everything below y 470 excluded), Hough over angles 30-70 and 110-160 degrees at 0.5 degree steps, total-least-squares refit of inliers within 1.5 px, intersection of the two strongest lines. Two near-orthogonal streaks (51.9 and 141.0 degrees, 89.1 apart) meet at x about 699 steadily, while y falls from 177 to 159 over frames 365-410, which exceeds the 1.5 px spread the plan required; a fixed centre is therefore NOT recorded. Probably the Loop animation's own motion, but the geometry's anchor cannot be separated from it.",
+    "toolVersion": "python3 PIL 13.0.0 numpy 2.5.5 (scripts/measure-crosshair-streaks.py)"
+  }
+]

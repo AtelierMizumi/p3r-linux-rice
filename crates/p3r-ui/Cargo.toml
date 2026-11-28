@@ -1,0 +1,10 @@
+[package]
+name = "p3r-ui"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+p3r-data = { path = "../p3r-data" }
+p3r-actions = { path = "../p3r-actions" }
+thiserror.workspace = true

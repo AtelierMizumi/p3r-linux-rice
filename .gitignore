@@ -1,0 +1,40 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Extracted / copyrighted binary game assets (NEVER commit)
+*.glb
+*.gltf
+*.p3rbin
+*.ktx2
+*.vrm
+*.fbx
+*.pmx
+*.pak
+*.ucas
+*.utoc
+*.otf
+*.ttf
+*.wav
+*.ogg
+*.mp3
+*.awb
+*.acb
+*.mp4
+*.mkv
+
+# Build & tool caches
+target/
+node_modules/
+dist/
+build/
+__pycache__/
+.pytest_cache/
+*.tmp
+*.bak*
+
+# .NET build output of research tools
+tools/**/obj/
+tools/**/bin/
+out/

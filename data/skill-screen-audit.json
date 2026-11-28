@@ -1,0 +1,72 @@
+{
+  "generatedBy": "scripts/audit-skill-screen.py",
+  "extractRoot": "r2 raw json",
+  "drawables": [
+    {
+      "name": "crosshair",
+      "source": "Xrd777/UI/Camp/Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop",
+      "position_source": "Xrd777/UI/Camp/Param/DT_CampParamSkill (GunRefPos, GunRefOffset: relative to an anchor the assets do not give)",
+      "candidates": [
+        "UIM_UI_Camp_Skill_Gun_S_In",
+        "UIM_UI_Camp_Skill_Gun_L_In",
+        "UIM_UI_Camp_Skill_Gun_Loop"
+      ]
+    },
+    {
+      "name": "party_panel",
+      "source": "Xrd777/UI/PartyPanel/SPR_UI_Camp_PartyPanel",
+      "position_source": "Xrd777/UI/Camp/Layout/DT_UILayout_PartyPanel"
+    },
+    {
+      "name": "help_line",
+      "source": "Xrd777/UI/KeyHelp/SPR_UI_Keyhelp_Camp",
+      "position_source": "Xrd777/UI/Camp/Layout/DT_UILayout_CampSkill (SKILL_HELP1..3, present: ['SKILL_HELP1', 'SKILL_HELP_TEXT1', 'SKILL_HELP2', 'SKILL_HELP_TEXT2', 'SKILL_HELP3', 'SKILL_HELP_TEXT3'])"
+    },
+    {
+      "name": "cost_header",
+      "source": null,
+      "position_source": "Xrd777/UI/Camp/Layout/DT_UILayout_CampSkill2 (SKILL_COST)",
+      "reason": "DT_UILayout_CampSkill2 gives SKILL_COST position (present) but no polygon or sprite is named for the header in any table"
+    },
+    {
+      "name": "list_rows",
+      "source": null,
+      "position_source": "Xrd777/UI/Camp/Layout/DT_UILayout_CampSkill",
+      "reason": "no table or polygon names the Skill list rows; the layout tables give text columns only (SKILL_NAME_TEXTCOL, SKILL_DETAIL_TEXTCOL)",
+      "candidates": [
+        "PersonaList_in",
+        "PersonaList_out",
+        "PersonaList_PERSONA",
+        "Status_SenterCircleBG",
+        "TUTRIALTopBG",
+        "TUTRIALUunderBG",
+        "ScrollBarBase",
+        "COMPLETE_BG",
+        "QUESTBG",
+        "QUESTREQUESTBG",
+        "QUESTMISSINGBG",
+        "MISSINGBG",
+        "MISSINGColourBG",
+        "CampDetailBG",
+        "DetailBG",
+        "DifficultyBG",
+        "EquipBG",
+        "JOBBG",
+        "CALENDARDetailBG"
+      ]
+    },
+    {
+      "name": "category_panel",
+      "source": null,
+      "position_source": null,
+      "reason": "the Skill screen has no category panel in the assets: the left column is the party panel; categories are the desktop's own design (mockup note)"
+    },
+    {
+      "name": "wedge",
+      "source": null,
+      "position_source": null,
+      "reason": "DT_UITriangularCursor tables exist only for Root and System (DT_UITriangularCursor_CampRoot.json, DT_UITriangularCursor_CampSystem.json); the Skill screen has none, so its selected-row red shape has no recovered source"
+    }
+  ],
+  "polygonSlotsNamed": 120
+}

@@ -1,0 +1,42 @@
+{
+  "_comment": "Recovered layout of the MaterialCollection0 constant buffer (binding 2, 11 x vec4) read by MM_CH_Camp_OpMk_Astrea pixel shaders. Derived from the MPC asset (Astrea/Characters/Common/MasterMaterials/MPC_CampCharaLookAdjust) and checked against how the decompiled shader uses each component. Scalars are packed four per vec4 first, then one vec4 per vector parameter.",
+  "source": {
+    "mpcAsset": "P3R/Content/Astrea/Characters/Common/MasterMaterials/MPC_CampCharaLookAdjust.uasset",
+    "shader": "P3R/Content/Astrea/Characters/Common/MasterMaterials/MM_CH_Camp_OpMk_Astrea.uasset, res0_shader6_e6_Pixel",
+    "bufferName": "MaterialCollection0",
+    "vec4Count": 11
+  },
+  "scalars": {
+    "[0].x": "02_SpherePosX",
+    "[0].y": "02_SpherePosY",
+    "[0].z": "02_SphereRadius",
+    "[0].w": "01_AngleAligned",
+    "[1].x": "02_SpherePower",
+    "[1].y": "01_AngleAlignedPower",
+    "[1].z": "01_GradationOFF",
+    "[1].w": "02_SphereReverse",
+    "[2].x": "03_RimLightWidthMin",
+    "[2].y": "03_RimLightWidthMax",
+    "[2].z": "04_RTShadowColor_Blend",
+    "[2].w": "02_ShpereHardness"
+  },
+  "vectors": {
+    "[3]": "04_RTShadowColor",
+    "[4]": "02_SphereColor",
+    "[5]": "01_GradationColorA",
+    "[6]": "01_GradationColorB",
+    "[7]": "03_RimLightColor",
+    "[8]": "00_LightPosition",
+    "[9]": "00_LightPositionAdjust",
+    "[10]": "00_LightPositionAdjustRim"
+  },
+  "verification": [
+    {"component": "[1].z", "name": "01_GradationOFF", "evidence": "((1.0 - g) * c + g) * v, a lerp from g to 1.0 by the parameter"},
+    {"component": "[0].w", "name": "01_AngleAligned", "evidence": "(c + 90.0) * 0.01745329, degrees to radians; the asset default is 90.0"},
+    {"component": "[2].w", "name": "02_ShpereHardness", "evidence": "1.0 - c; the asset default is 0.3"},
+    {"component": "[1].w and [1].x", "name": "02_SphereReverse, 02_SpherePower", "evidence": "((h - (1 - h)) * reverse - h) * power + 1.0"},
+    {"component": "[0].z", "name": "02_SphereRadius", "evidence": "used as a clamped reciprocal 1 / max(c, 1e-5)"},
+    {"component": "[8]..[10]", "name": "the three light-position vectors", "evidence": "only .xyz are ever read, three uses each (one per axis); .w is never read"}
+  ],
+  "rejected": "The alternative order (vectors first, then scalars) also gives 11 vec4 but leaves the .w of all three scalar vec4s unread and contradicts the checks above."
+}

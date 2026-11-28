@@ -1,0 +1,98 @@
+{
+ "_comment": "Material constant buffer of MB_CH_CaEyOp. Raw FUniformExpressionSet dump (tools/uniform-dump); slot rule: one vec4 per vector preshader, then scalar preshaders packed four per vec4.",
+ "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaEyOp.uasset",
+ "constantBufferSize": 272,
+ "vectorParameters": [
+  "SelectionColor",
+  "Shadow2Color",
+  "ShadowColor",
+  "LightColor",
+  "LightVectorOffset"
+ ],
+ "scalarParameters": [
+  "ParallaxRatio",
+  "ToonDarkness_TS",
+  "HeightOffset_SpN",
+  "DownwardVectorOffset_SpN",
+  "SphereNormal_Toon",
+  "ToonThreshold_TS",
+  "ToonSoftness_TS",
+  "BaseSoftness_TS",
+  "PaintIntensity_TS",
+  "Toon2Softness_TS"
+ ],
+ "vectorDefaults": [
+  [
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  [
+   0.679567,
+   0.964268,
+   0.973958,
+   0.0
+  ],
+  [
+   0.328145,
+   0.920217,
+   1.0,
+   0.0
+  ],
+  [
+   1.0,
+   1.0,
+   1.0,
+   0.0
+  ],
+  [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "scalarDefaults": [
+  0.5,
+  0.3,
+  0.0,
+  0.75,
+  0.3,
+  0.0,
+  0.1,
+  0.1,
+  1.0,
+  0.1
+ ],
+ "vectorPreshaders": [
+  "040000",
+  "040100",
+  "040200",
+  "040300",
+  "040400",
+  "0404002303000102FF",
+  "0403002303000102FF",
+  "0402002303000102FF",
+  "0401002303000102FF",
+  "0400002303000102FF"
+ ],
+ "scalarPreshaders": [
+  "030000",
+  "030100",
+  "030200",
+  "030300",
+  "030300020000003F0000003F0000003F0000003F07",
+  "030400",
+  "030500",
+  "03010002000080BF000080BF000080BF000080BF07",
+  "030600",
+  "0306000217B7D13817B7D13817B7D13817B7D1380B",
+  "030700",
+  "03010003070006",
+  "030900",
+  "03050003090005",
+  "0309000217B7D13817B7D13817B7D13817B7D1380B",
+  "040000230103FFFFFF"
+ ]
+}

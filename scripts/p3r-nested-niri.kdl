@@ -1,0 +1,13 @@
+// Config for the nested preview niri. It binds nothing that reaches the host and reads nothing from ~/.config.
+input {
+    keyboard {
+        xkb {
+            layout "us"
+        }
+    }
+}
+hotkey-overlay {
+    skip-at-startup
+}
+// Tells the launcher which Wayland socket this nested compositor serves.
+spawn-at-startup "sh" "-c" "echo $WAYLAND_DISPLAY > \"$P3R_NESTED_READY\""

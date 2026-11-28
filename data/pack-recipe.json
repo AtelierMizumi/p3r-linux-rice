@@ -1,0 +1,713 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/SK_PC0051_BaseSkelton.glb",
+      "from": "raw/meshes/Xrd777/Characters/Player/PC0051/Models/SK_PC0051_BaseSkelton.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/SK_PC0051_BaseSkelton.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/SK_PC0051_C002.glb",
+      "from": "raw/meshes/Xrd777/Characters/Player/PC0051/Models/SK_PC0051_C002.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/SK_PC0051_C002.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/SK_PC0051_F000.glb",
+      "from": "raw/meshes/Xrd777/Characters/Player/PC0051/Models/SK_PC0051_F000.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/SK_PC0051_F000.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/SK_PC0051_H000.glb",
+      "from": "raw/meshes/Xrd777/Characters/Player/PC0051/Models/SK_PC0051_H000.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/SK_PC0051_H000.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0005_BASE_CampItemStart.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0005_BASE_CampItemStart.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0005_BASE_CampItemStart.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0006_BASE_CampItemLoop.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0006_BASE_CampItemLoop.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0006_BASE_CampItemLoop.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0003_BASE_CampSkillStart.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0003_BASE_CampSkillStart.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0003_BASE_CampSkillStart.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0004_BASE_CampSkillLoop.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0004_BASE_CampSkillLoop.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0004_BASE_CampSkillLoop.uasset"
+    },
+    {
+      "id": "Astrea/UI/Camp/Param/DT_CampCameraTable.json",
+      "from": "json/Astrea/UI/Camp/Param/DT_CampCameraTable.json",
+      "class": "asset",
+      "source": "P3R/Content/Astrea/UI/Camp/Param/DT_CampCameraTable.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaBaOp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaBaOp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaBaOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaBaOp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaBaOp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaBaOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaRtOp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaRtOp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaRtOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaRtOp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaRtOp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaRtOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_01_CaFiOpTxRs.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_01_CaFiOpTxRs.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_01_CaFiOpTxRs.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_01_CaFiOpTxRs/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_01_CaFiOpTxRs/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_01_CaFiOpTxRs.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_02_CaFiOp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_02_CaFiOp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_02_CaFiOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_02_CaFiOp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_02_CaFiOp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_02_CaFiOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_03_CaFiOp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_03_CaFiOp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_03_CaFiOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_03_CaFiOp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_03_CaFiOp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_03_CaFiOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_04_CaFiOp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_04_CaFiOp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_04_CaFiOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_04_CaFiOp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_04_CaFiOp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_04_CaFiOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_05_CaFiOp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_05_CaFiOp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_05_CaFiOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_05_CaFiOp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_05_CaFiOp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_05_CaFiOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_06_CaFiOp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_06_CaFiOp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_06_CaFiOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_06_CaFiOp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_06_CaFiOp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_06_CaFiOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaBaOp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaBaOp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaBaOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaBaOp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaBaOp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaBaOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaEyOp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaEyOp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaEyOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaEyOp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaEyOp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaEyOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaBaOp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaBaOp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaBaOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaBaOp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaBaOp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaBaOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaRtOp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaRtOp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaRtOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaRtOp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaRtOp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaRtOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_OlOpCamp.json",
+      "from": "json/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_OlOpCamp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_OlOpCamp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/MI_PC0051_OlOpCamp/shadermap.json",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_OlOpCamp/shadermap.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_OlOpCamp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/T_PC0051_C002_00_Col.png",
+      "from": "textures/Xrd777/Characters/Player/PC0051/Models/T_PC0051_C002_00_Col.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/T_PC0051_C002_00_Col.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/T_PC0051_C002_00_Col.tex.json",
+      "from": "textures/Xrd777/Characters/Player/PC0051/Models/T_PC0051_C002_00_Col.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/T_PC0051_C002_00_Col.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/T_PC0051_E000_00_Col.png",
+      "from": "textures/Xrd777/Characters/Player/PC0051/Models/T_PC0051_E000_00_Col.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/T_PC0051_E000_00_Col.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/T_PC0051_E000_00_Col.tex.json",
+      "from": "textures/Xrd777/Characters/Player/PC0051/Models/T_PC0051_E000_00_Col.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/T_PC0051_E000_00_Col.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/T_PC0051_F000_00_Col.png",
+      "from": "textures/Xrd777/Characters/Player/PC0051/Models/T_PC0051_F000_00_Col.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/T_PC0051_F000_00_Col.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/Models/T_PC0051_F000_00_Col.tex.json",
+      "from": "textures/Xrd777/Characters/Player/PC0051/Models/T_PC0051_F000_00_Col.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/Models/T_PC0051_F000_00_Col.uasset"
+    },
+    {
+      "id": "shaders/MB_CH_CaBaOp/Vertex_fd0df1de34f7.spv",
+      "from": "shaders/MB_CH_CaBaOp/Vertex_fd0df1de34f7.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaBaOp.uasset"
+    },
+    {
+      "id": "shaders/MB_CH_CaBaOp/Pixel_6636ae1f0148.spv",
+      "from": "shaders/MB_CH_CaBaOp/Pixel_6636ae1f0148.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaBaOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_00_CaRtOp/res0_shader4_e4_Vertex.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaRtOp/res0_shader4_e4_Vertex.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaRtOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_00_CaRtOp/res0_shader12_e12_Pixel.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_00_CaRtOp/res0_shader12_e12_Pixel.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaRtOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_01_CaFiOpTxRs/res0_shader4_e4_Vertex.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_01_CaFiOpTxRs/res0_shader4_e4_Vertex.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOpTxRs.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_01_CaFiOpTxRs/res0_shader12_e12_Pixel.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_01_CaFiOpTxRs/res0_shader12_e12_Pixel.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOpTxRs.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_02_CaFiOp/res0_shader12_e12_Vertex.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_02_CaFiOp/res0_shader12_e12_Vertex.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_02_CaFiOp/res0_shader2_e2_Pixel.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_02_CaFiOp/res0_shader2_e2_Pixel.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_03_CaFiOp/res0_shader12_e12_Vertex.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_03_CaFiOp/res0_shader12_e12_Vertex.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_03_CaFiOp/res0_shader2_e2_Pixel.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_03_CaFiOp/res0_shader2_e2_Pixel.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_04_CaFiOp/res0_shader12_e12_Vertex.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_04_CaFiOp/res0_shader12_e12_Vertex.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_04_CaFiOp/res0_shader2_e2_Pixel.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_04_CaFiOp/res0_shader2_e2_Pixel.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_05_CaFiOp/res0_shader12_e12_Vertex.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_05_CaFiOp/res0_shader12_e12_Vertex.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_05_CaFiOp/res0_shader2_e2_Pixel.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_05_CaFiOp/res0_shader2_e2_Pixel.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_06_CaFiOp/res0_shader12_e12_Vertex.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_06_CaFiOp/res0_shader12_e12_Vertex.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_C002_06_CaFiOp/res0_shader2_e2_Pixel.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_C002_06_CaFiOp/res0_shader2_e2_Pixel.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaFiOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_F000_00_CaEyOp/res0_shader2_e2_Vertex.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaEyOp/res0_shader2_e2_Vertex.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaEyOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_F000_00_CaEyOp/res0_shader12_e12_Pixel.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_F000_00_CaEyOp/res0_shader12_e12_Pixel.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaEyOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_H000_00_CaRtOp/res0_shader4_e4_Vertex.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaRtOp/res0_shader4_e4_Vertex.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaRtOp.uasset"
+    },
+    {
+      "id": "shaders/MI_PC0051_H000_00_CaRtOp/res0_shader12_e12_Pixel.spv",
+      "from": "shaders/Xrd777/Characters/Player/PC0051/Models/MI_PC0051_H000_00_CaRtOp/res0_shader12_e12_Pixel.spv",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaRtOp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Common/Textures/T_CH_Black_00_Col.png",
+      "from": "textures/Xrd777/Characters/Common/Textures/T_CH_Black_00_Col.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/Textures/T_CH_Black_00_Col.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Common/Textures/T_CH_Black_00_Col.tex.json",
+      "from": "textures/Xrd777/Characters/Common/Textures/T_CH_Black_00_Col.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/Textures/T_CH_Black_00_Col.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Common/Textures/T_CH_DummyBC7_00_Col.png",
+      "from": "textures/Xrd777/Characters/Common/Textures/T_CH_DummyBC7_00_Col.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/Textures/T_CH_DummyBC7_00_Col.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Common/Textures/T_CH_DummyBC7_00_Col.tex.json",
+      "from": "textures/Xrd777/Characters/Common/Textures/T_CH_DummyBC7_00_Col.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/Textures/T_CH_DummyBC7_00_Col.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Common/Textures/T_CH_White_00_Col.png",
+      "from": "textures/Xrd777/Characters/Common/Textures/T_CH_White_00_Col.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/Textures/T_CH_White_00_Col.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Common/Textures/T_CH_White_00_Col.tex.json",
+      "from": "textures/Xrd777/Characters/Common/Textures/T_CH_White_00_Col.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Common/Textures/T_CH_White_00_Col.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/BP_Camp_Scene_Capture.json",
+      "from": "json/Xrd777/UI/Camp/BP_Camp_Scene_Capture.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/BP_Camp_Scene_Capture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Textures/RT_UI_CampSceneCapture2D.json",
+      "from": "json/Xrd777/UI/Camp/Textures/RT_UI_CampSceneCapture2D.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Textures/RT_UI_CampSceneCapture2D.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Plg/PLG_UI_Camp.json",
+      "from": "json/Xrd777/UI/Camp/Root/Plg/PLG_UI_Camp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Plg/PLG_UI_Camp.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/SPR_UI_Camp.json",
+      "from": "json/Xrd777/UI/Camp/Root/Texture/SPR_UI_Camp.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Texture/SPR_UI_Camp.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_In.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_In.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_In.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Cursor_On.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Cursor_On.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Cursor_On.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Cursor_In_Bounce.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Cursor_In_Bounce.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Cursor_In_Bounce.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Loop_L.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Loop_L.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Loop_L.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Txt_Cursor_On.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Txt_Cursor_On.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Txt_Cursor_On.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Layout/DT_UILayout_CampRoot.json",
+      "from": "json/Xrd777/UI/Camp/Layout/DT_UILayout_CampRoot.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Layout/DT_UILayout_CampRoot.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Layout/DT_UITriangularCursor_CampRoot.json",
+      "from": "json/Xrd777/UI/Camp/Layout/DT_UITriangularCursor_CampRoot.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Layout/DT_UITriangularCursor_CampRoot.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Param/DT_CampParamTop.json",
+      "from": "json/Xrd777/UI/Camp/Param/DT_CampParamTop.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Param/DT_CampParamTop.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_00_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_00_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_00_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_00_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_00_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_00_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_01_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_01_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_01_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_01_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_01_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_01_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_02_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_02_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_02_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_02_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_02_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_02_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_03_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_03_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_03_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_03_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_03_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_03_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_04_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_04_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_04_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_04_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_04_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_04_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_05_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_05_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_05_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_05_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_05_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_05_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_06_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_06_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_06_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_06_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_06_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_06_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_07_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_07_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_07_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_07_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_07_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_07_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_08_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_08_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_08_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_08_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_08_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_08_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_09_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_09_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_09_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_09_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_09_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_09_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_10_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_10_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_10_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_10_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_10_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_10_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_11_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_11_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_11_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_11_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_11_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_11_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_12_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_12_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_12_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_12_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_12_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_12_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_13_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_13_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_13_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_13_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_13_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_13_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_14_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_14_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_14_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_14_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_14_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_14_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_15_texture.png",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_15_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_15_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_15_texture.tex.json",
+      "from": "textures/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_15_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_15_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop.json",
+      "from": "json/Xrd777/UI/Camp/Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Param/DT_CampParamSkill.json",
+      "from": "json/Xrd777/UI/Camp/Param/DT_CampParamSkill.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Param/DT_CampParamSkill.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Layout/DT_UILayout_CampSkill.json",
+      "from": "json/Xrd777/UI/Camp/Layout/DT_UILayout_CampSkill.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Layout/DT_UILayout_CampSkill.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Layout/DT_UILayout_CampSkill2.json",
+      "from": "json/Xrd777/UI/Camp/Layout/DT_UILayout_CampSkill2.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Layout/DT_UILayout_CampSkill2.uasset"
+    },
+    {
+      "id": "Xrd777/Font/Amrys-Medium.otf",
+      "from": "fonts/Xrd777/Font/Amrys-Medium.otf",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Font/Amrys-Medium.ufont"
+    },
+    {
+      "id": "Xrd777/Font/FOT-SkipPro-E.otf",
+      "from": "fonts/Xrd777/Font/FOT-SkipPro-E.otf",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Font/FOT-SkipPro-E.ufont"
+    },
+    {
+      "id": "Xrd777/Font/Font_FOT-SkipStd-E.otf",
+      "from": "fonts/Xrd777/Font/Font_FOT-SkipStd-E.otf",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Font/Font_FOT-SkipStd-E.ufont"
+    }
+  ]
+}

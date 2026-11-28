@@ -1,0 +1,967 @@
+{
+ "asset_users": {
+  "CA_UI_CampColorCurve": [
+   "Xrd777/UI/Camp/Material/MI_UI_P_CampHologram.json",
+   "Xrd777/UI/Camp/Material/MI_UI_P_Monochrome.json",
+   "Xrd777/UI/Camp/Material/MM_UI_P_Monochrome.json",
+   "Xrd777/UI/Common/3D/BaseMaterials/MB_UI_P_Hologram.json"
+  ],
+  "CRV_UI_Monochrome_00": [
+   "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve.json"
+  ],
+  "MI_UI_Camp_Calendar_BG": [],
+  "MI_UI_Camp_Commu_BG": [],
+  "MI_UI_Camp_Config_BG": [
+   "Xrd777/Blueprints/UI/Configuration/BP_UIConfiguration.json"
+  ],
+  "MI_UI_Camp_Missing_BG": [],
+  "MI_UI_Camp_PersonaStatus_BG": [
+   "Xrd777/Blueprints/UI/PersonaStatus/BP_PersonaStatusDraw.json"
+  ],
+  "MI_UI_Camp_Quest_BG": [],
+  "MI_UI_Camp_Theurgia_BG": [],
+  "MI_UI_P_CampHologram": [],
+  "MI_UI_P_Monochrome": [],
+  "MM_UI_AllMask": [],
+  "MM_UI_CampCustomStencil": [
+   "Xrd777/UI/Camp/WBP_CampCustomStensilRendring.json"
+  ],
+  "MM_UI_Camp_Wave": [],
+  "MM_UI_OneMask": [],
+  "MM_UI_P_Monochrome": [
+   "Xrd777/Blueprints/UI/Configuration/BP_UIConfiguration.json",
+   "Xrd777/UI/Camp/Material/MI_UI_P_Monochrome.json"
+  ],
+  "MM_UI_P_Simple_Copy": []
+ },
+ "camera_sources": {
+  "camp_camera_table": {
+   "Calender": {
+    "CameraPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CameraRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    },
+    "CharaPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CharaRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    }
+   },
+   "Commu": {
+    "CameraPos": {
+     "X": 0.0,
+     "Y": 0.420382,
+     "Z": 0.0
+    },
+    "CameraRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    },
+    "CharaPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CharaRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    }
+   },
+   "Equip": {
+    "CameraPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CameraRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    },
+    "CharaPos": {
+     "X": 22.110437,
+     "Y": -2.424381,
+     "Z": 0.706703
+    },
+    "CharaRot": {
+     "Pitch": 0.0,
+     "Roll": -1.0,
+     "Yaw": -6.872659
+    }
+   },
+   "Item": {
+    "CameraPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CameraRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    },
+    "CharaPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CharaRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    }
+   },
+   "Persona": {
+    "CameraPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CameraRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    },
+    "CharaPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CharaRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    }
+   },
+   "Quest": {
+    "CameraPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CameraRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    },
+    "CharaPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CharaRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    }
+   },
+   "Skill": {
+    "CameraPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 5.0
+    },
+    "CameraRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    },
+    "CharaPos": {
+     "X": 6.868873,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CharaRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": -2.0
+    }
+   },
+   "Status": {
+    "CameraPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CameraRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    },
+    "CharaPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CharaRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    }
+   },
+   "System": {
+    "CameraPos": {
+     "X": 14.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CameraRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    },
+    "CharaPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CharaRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    }
+   },
+   "Top": {
+    "CameraPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CameraRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    },
+    "CharaPos": {
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0
+    },
+    "CharaRot": {
+     "Pitch": 0.0,
+     "Roll": 0.0,
+     "Yaw": 0.0
+    }
+   }
+  },
+  "camp_camera_table_files": [
+   "Xrd777/UI/Camp/Param/DT_CampCameraTable.json"
+  ],
+  "capture_component": {
+   "capture_source": "SCS_FinalToneCurveHDR",
+   "disabled_show_flags": [
+    "AmbientCubemap",
+    "AmbientOcclusion",
+    "Atmosphere",
+    "BSP",
+    "Bloom",
+    "Decals",
+    "DeferredLighting",
+    "DistanceFieldAO",
+    "DynamicShadows",
+    "EyeAdaptation",
+    "Fog",
+    "Game",
+    "InstancedFoliage",
+    "InstancedGrass",
+    "InstancedStaticMeshes",
+    "Landscape",
+    "LightFunctions",
+    "LightShafts",
+    "Lighting",
+    "Paper2DSprites",
+    "Particles",
+    "ReflectionEnvironment",
+    "ScreenSpaceReflections",
+    "SkyLighting",
+    "StaticMeshes",
+    "TextRender",
+    "TexturedLightProfiles",
+    "ToneCurve",
+    "VolumetricFog"
+   ],
+   "fov": 37.35,
+   "post_process_overridden": [
+    "AmbientCubemapIntensity",
+    "AmbientOcclusionIntensity",
+    "AutoExposureBias",
+    "AutoExposureMaxBrightness",
+    "AutoExposureMinBrightness",
+    "BloomDirtMaskIntensity",
+    "BloomIntensity",
+    "BlueCorrection",
+    "ColorGradingIntensity",
+    "ExpandGamut",
+    "IndirectLightingIntensity",
+    "LPVDiffuseOcclusionIntensity",
+    "LPVDirectionalOcclusionIntensity",
+    "LPVEmissiveInjectionIntensity",
+    "LPVIntensity",
+    "LPVSecondaryBounceIntensity",
+    "LPVSecondaryOcclusionIntensity",
+    "LPVSpecularOcclusionIntensity",
+    "LensFlareIntensity",
+    "MotionBlurAmount",
+    "RayTracingAOIntensity",
+    "SceneColorTint",
+    "SceneFringeIntensity",
+    "ScreenSpaceReflectionIntensity",
+    "ToneCurveAmount",
+    "VignetteIntensity"
+   ],
+   "post_process_values": {
+    "AmbientCubemapIntensity": 0.0,
+    "AmbientOcclusionIntensity": 0.0,
+    "AutoExposureBias": 0.0,
+    "AutoExposureMaxBrightness": 0.0,
+    "AutoExposureMinBrightness": 0.0,
+    "BloomIntensity": 0.0,
+    "BlueCorrection": 0.0,
+    "ColorGradingIntensity": 0.0,
+    "ExpandGamut": 0.0,
+    "IndirectLightingIntensity": 0.0,
+    "LPVDiffuseOcclusionIntensity": 0.0,
+    "LPVEmissiveInjectionIntensity": 0.0,
+    "LPVIntensity": 0.0,
+    "LPVSpecularOcclusionIntensity": 0.0,
+    "LensFlareIntensity": 0.0,
+    "MotionBlurAmount": 0.0,
+    "RayTracingAOIntensity": 0.0,
+    "ScreenSpaceReflectionIntensity": 0.0,
+    "ToneCurveAmount": 0.0,
+    "VignetteIntensity": 0.0
+   },
+   "primitive_render_mode": "ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList",
+   "relative_location": null,
+   "relative_rotation": null,
+   "scene_capture_mode": "ASCM_WriteSceneAlpha"
+  }
+ },
+ "capture_users": {
+  "RT_UI_CampSceneCapture2D": [
+   "Xrd777/Blueprints/UI/Configuration/BP_UIConfiguration.json",
+   "Xrd777/UI/Camp/BP_Camp_Scene_Capture.json"
+  ]
+ },
+ "materials": {
+  "CA_UI_CampColorCurve": {
+   "file": "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve.json",
+   "type": "CurveLinearColorAtlas"
+  },
+  "CRV_UI_Monochrome_00": {
+   "file": "Xrd777/UI/Camp/Material/CRV_UI_Monochrome_00.json",
+   "type": "CurveLinearColor"
+  },
+  "MI_UI_Camp_Calendar_BG": {
+   "ScalarParameterValues": [
+    {
+     "ExpressionGUID": "49F43C02-4CE5DD59-7ABDFCA8-D4528E07",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "A_Threshold"
+     },
+     "ParameterValue": 0.928275
+    },
+    {
+     "ExpressionGUID": "0F8D95DF-442A5BA2-E028E18D-4EA87AA9",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "B_Threshold"
+     },
+     "ParameterValue": 0.061907
+    },
+    {
+     "ExpressionGUID": "E964BF28-46C42A1A-99E2D99C-FA4201E0",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "Blur"
+     },
+     "ParameterValue": 0.002
+    },
+    {
+     "ExpressionGUID": "1B792473-4EE9836E-A314C9A6-653F34AA",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "C_Threshold"
+     },
+     "ParameterValue": 0.28958
+    },
+    {
+     "ExpressionGUID": "C1EEFD4B-49C6392A-0CC522A2-2C625627",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "Contrast"
+     },
+     "ParameterValue": 0.199999
+    },
+    {
+     "ExpressionGUID": "002A379C-4A3F1E24-9AB0D1B2-54E1DD8E",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "D_Threshold"
+     },
+     "ParameterValue": 0.109993
+    },
+    {
+     "ExpressionGUID": "A313A5C4-40F781E1-7574029B-63BD8C9B",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "E_Threshold"
+     },
+     "ParameterValue": 0.66685
+    },
+    {
+     "ExpressionGUID": "00000000-00000000-00000000-00000000",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "RefractionDepthBias"
+     },
+     "ParameterValue": 0.0
+    }
+   ],
+   "VectorParameterValues": [
+    {
+     "ExpressionGUID": "0721CF73-4B014B98-5ACD869A-6CB88728",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "GradationA"
+     },
+     "ParameterValue": {
+      "A": 0.0,
+      "B": 0.595833,
+      "G": 0.433802,
+      "Hex": "82B0CB",
+      "R": 0.223882
+     }
+    },
+    {
+     "ExpressionGUID": "DC3D6EF5-454B7F88-2B1FC7B3-329C8B23",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "GradationB"
+     },
+     "ParameterValue": {
+      "A": 1.0,
+      "B": 0.308333,
+      "G": 0.008021,
+      "Hex": "001697",
+      "R": 0.0
+     }
+    },
+    {
+     "ExpressionGUID": "5133B1C0-465EFD2D-482186B5-FCC65F74",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "MultipleBulePanel"
+     },
+     "ParameterValue": {
+      "A": 0.8,
+      "B": 1.0,
+      "G": 0.720229,
+      "Hex": "CC9FDDFF",
+      "R": 0.343992
+     }
+    }
+   ],
+   "file": "Xrd777/UI/Camp/Material/Instance/MI_UI_Camp_Calendar_BG.json",
+   "parent": "Material'MM_UI_Camp_Calendar_BG'",
+   "type": "MaterialInstanceConstant"
+  },
+  "MI_UI_Camp_Commu_BG": {
+   "ScalarParameterValues": [
+    {
+     "ExpressionGUID": "00000000-00000000-00000000-00000000",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "RefractionDepthBias"
+     },
+     "ParameterValue": 0.0
+    }
+   ],
+   "file": "Xrd777/UI/Camp/Material/Instance/MI_UI_Camp_Commu_BG.json",
+   "parent": "Material'MM_UI_Camp_Commu_BG'",
+   "type": "MaterialInstanceConstant"
+  },
+  "MI_UI_Camp_Config_BG": {
+   "ScalarParameterValues": [
+    {
+     "ExpressionGUID": "00000000-00000000-00000000-00000000",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "RefractionDepthBias"
+     },
+     "ParameterValue": 0.0
+    }
+   ],
+   "file": "Xrd777/UI/Camp/Material/Instance/MI_UI_Camp_Config_BG.json",
+   "parent": "Material'MM_UI_Camp_Config_BG'",
+   "type": "MaterialInstanceConstant"
+  },
+  "MI_UI_Camp_Missing_BG": {
+   "ScalarParameterValues": [
+    {
+     "ExpressionGUID": "00000000-00000000-00000000-00000000",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "RefractionDepthBias"
+     },
+     "ParameterValue": 0.0
+    }
+   ],
+   "VectorParameterValues": [
+    {
+     "ExpressionGUID": "19B2B5FC-445B993E-71FD1D8F-53A047EE",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "GradationA"
+     },
+     "ParameterValue": {
+      "A": 0.0,
+      "B": 0.545724,
+      "G": 0.313989,
+      "Hex": "0498C3",
+      "R": 0.001214
+     }
+    },
+    {
+     "ExpressionGUID": "D3C66A59-4D4866EA-7E2016A6-CA7D3990",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "GradationB"
+     },
+     "ParameterValue": {
+      "A": 0.0,
+      "B": 0.871367,
+      "G": 0.135633,
+      "Hex": "0067F0",
+      "R": 0.0
+     }
+    },
+    {
+     "ExpressionGUID": "8B1F0B3D-45A53D08-15CF0D9B-43DC61DA",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "MultipleBulePanel"
+     },
+     "ParameterValue": {
+      "A": 0.8,
+      "B": 0.533276,
+      "G": 0.031896,
+      "Hex": "CC0032C1",
+      "R": 0.0
+     }
+    }
+   ],
+   "file": "Xrd777/UI/Camp/Material/Instance/MI_UI_Camp_Missing_BG.json",
+   "parent": "Material'MM_UI_Camp_Missing_BG'",
+   "type": "MaterialInstanceConstant"
+  },
+  "MI_UI_Camp_PersonaStatus_BG": {
+   "ScalarParameterValues": [
+    {
+     "ExpressionGUID": "00000000-00000000-00000000-00000000",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "RefractionDepthBias"
+     },
+     "ParameterValue": 0.0
+    }
+   ],
+   "TextureParameterValues": [
+    {
+     "ExpressionGUID": "390E4AE0-4CE47B32-A75E1087-2BBEE973",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "Texture"
+     },
+     "ParameterValue": {
+      "ObjectName": "Texture2D'T_UI_Common_Dummy_00'",
+      "ObjectPath": "/Game/Xrd777/UI/Common/Material/T_UI_Common_Dummy_00.0"
+     }
+    }
+   ],
+   "VectorParameterValues": [
+    {
+     "ExpressionGUID": "A67B9C01-40B01A71-84A0DE84-10C92E47",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "GradationA"
+     },
+     "ParameterValue": {
+      "A": 0.0,
+      "B": 0.545724,
+      "G": 0.313989,
+      "Hex": "0498C3",
+      "R": 0.001214
+     }
+    },
+    {
+     "ExpressionGUID": "42AB2EDF-4A2820F5-2BE3D78F-5522DCB5",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "GradationB"
+     },
+     "ParameterValue": {
+      "A": 0.0,
+      "B": 0.871367,
+      "G": 0.135633,
+      "Hex": "0067F0",
+      "R": 0.0
+     }
+    },
+    {
+     "ExpressionGUID": "CA2BB072-42E09E1B-1D1F1E86-3EA24DAA",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "MultipleBulePanel"
+     },
+     "ParameterValue": {
+      "A": 0.662745,
+      "B": 0.533276,
+      "G": 0.031896,
+      "Hex": "A90032C1",
+      "R": 0.0
+     }
+    }
+   ],
+   "file": "Xrd777/UI/Camp/Material/Instance/MI_UI_Camp_PersonaStatus_BG.json",
+   "parent": "Material'MM_UI_Camp_PersonaStatus_BG'",
+   "type": "MaterialInstanceConstant"
+  },
+  "MI_UI_Camp_Quest_BG": {
+   "ScalarParameterValues": [
+    {
+     "ExpressionGUID": "F4338F0C-49FB9A93-C5684DBA-68A325A0",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "PlusBlue"
+     },
+     "ParameterValue": 1.0
+    },
+    {
+     "ExpressionGUID": "00000000-00000000-00000000-00000000",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "RefractionDepthBias"
+     },
+     "ParameterValue": 0.0
+    }
+   ],
+   "TextureParameterValues": [
+    {
+     "ExpressionGUID": "390E4AE0-4CE47B32-A75E1087-2BBEE973",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "Texture"
+     },
+     "ParameterValue": {
+      "ObjectName": "Texture2D'T_UI_Common_Dummy_00_Alp'",
+      "ObjectPath": "/Game/Xrd777/UI/Common/Material/T_UI_Common_Dummy_00_Alp.0"
+     }
+    }
+   ],
+   "VectorParameterValues": [
+    {
+     "ExpressionGUID": "6BE0EF3C-42026074-7F88E0AF-1F658C26",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "GradationA"
+     },
+     "ParameterValue": {
+      "A": 0.0,
+      "B": 0.545725,
+      "G": 0.313989,
+      "Hex": "0498C3",
+      "R": 0.001214
+     }
+    },
+    {
+     "ExpressionGUID": "A6B51F8A-4F6D0542-35DF45A3-F8204276",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "GradationB"
+     },
+     "ParameterValue": {
+      "A": 0.0,
+      "B": 0.692708,
+      "G": 0.068967,
+      "Hex": "004AD9",
+      "R": 0.0
+     }
+    },
+    {
+     "ExpressionGUID": "94768451-4791823A-3771A58B-CD586765",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "MultipleBulePanel"
+     },
+     "ParameterValue": {
+      "A": 0.8,
+      "B": 0.413541,
+      "G": 0.02417,
+      "Hex": "CC002BAC",
+      "R": 0.0
+     }
+    }
+   ],
+   "file": "Xrd777/UI/Camp/Material/Instance/MI_UI_Camp_Quest_BG.json",
+   "parent": "Material'MM_UI_Camp_Quest_BG'",
+   "type": "MaterialInstanceConstant"
+  },
+  "MI_UI_Camp_Theurgia_BG": {
+   "ScalarParameterValues": [
+    {
+     "ExpressionGUID": "00000000-00000000-00000000-00000000",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "RefractionDepthBias"
+     },
+     "ParameterValue": 0.0
+    }
+   ],
+   "file": "Xrd777/UI/Camp/Material/Instance/MI_UI_Camp_Theurgia_BG.json",
+   "parent": "Material'MM_UI_Camp_Theurgia_BG'",
+   "type": "MaterialInstanceConstant"
+  },
+  "MI_UI_P_CampHologram": {
+   "ScalarParameterValues": [
+    {
+     "ExpressionGUID": "F3D1EF88-448EF6F2-3A0C5AB3-57553887",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "ColorOffset_Holo"
+     },
+     "ParameterValue": 0.0
+    },
+    {
+     "ExpressionGUID": "D02F7022-44F2BE84-E555CA97-3BEB4A2C",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "TransitionRate_Holo"
+     },
+     "ParameterValue": 0.0
+    },
+    {
+     "ExpressionGUID": "00000000-00000000-00000000-00000000",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "RefractionDepthBias"
+     },
+     "ParameterValue": 0.0
+    }
+   ],
+   "TextureParameterValues": [
+    {
+     "ExpressionGUID": "93F720E5-4F9A0A09-BF541DBB-FB10B359",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "MaskTex_Holo"
+     },
+     "ParameterValue": {
+      "ObjectName": "Texture2D'T_UI_HologramMask_00_Alp'",
+      "ObjectPath": "/Game/Xrd777/UI/Camp/Textures/T_UI_HologramMask_00_Alp.0"
+     }
+    }
+   ],
+   "file": "Xrd777/UI/Camp/Material/MI_UI_P_CampHologram.json",
+   "parent": "MaterialInstanceConstant'MB_UI_P_Hologram'",
+   "type": "MaterialInstanceConstant"
+  },
+  "MI_UI_P_Monochrome": {
+   "ScalarParameterValues": [
+    {
+     "ExpressionGUID": "B3722226-436D6B6B-0992BDAA-D3C78359",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "A_Threshold"
+     },
+     "ParameterValue": 0.4
+    },
+    {
+     "ExpressionGUID": "3F080ED3-460EF7B7-D9E89984-7747362E",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "B_Threshold"
+     },
+     "ParameterValue": 0.14
+    },
+    {
+     "ExpressionGUID": "FEC19325-48E0CF4C-F3690B8A-D3013B9C",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "C_Threshold"
+     },
+     "ParameterValue": 0.176
+    },
+    {
+     "ExpressionGUID": "20F134F0-41CACC1B-50E88BA1-53CA1FC2",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "Contrast"
+     },
+     "ParameterValue": 0.0
+    },
+    {
+     "ExpressionGUID": "5F0365DF-4EC7608B-E93FAA85-37C81520",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "D_Threshold"
+     },
+     "ParameterValue": 0.026
+    },
+    {
+     "ExpressionGUID": "68CDBEDD-4C23F482-644DFDAE-FFCFBE70",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "E_Threshold"
+     },
+     "ParameterValue": 0.36
+    },
+    {
+     "ExpressionGUID": "09FC9E17-49B9F1F1-9711F1BC-4D750ED9",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "TexSize_X"
+     },
+     "ParameterValue": 512.0
+    },
+    {
+     "ExpressionGUID": "C45B1742-4E1EE384-CF83A39B-1107611B",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "TexSize_Y"
+     },
+     "ParameterValue": 512.0
+    },
+    {
+     "ExpressionGUID": "C212FC23-49C8E98D-2D705681-C24002CD",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "LineWidth"
+     },
+     "ParameterValue": 0.5
+    },
+    {
+     "ExpressionGUID": "00000000-00000000-00000000-00000000",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "RefractionDepthBias"
+     },
+     "ParameterValue": 0.0
+    }
+   ],
+   "TextureParameterValues": [
+    {
+     "ExpressionGUID": "390E4AE0-4CE47B32-A75E1087-2BBEE973",
+     "ParameterInfo": {
+      "Association": "GlobalParameter",
+      "Index": -1,
+      "Name": "Texture"
+     },
+     "ParameterValue": {
+      "ObjectName": "Texture2D'T_UI_Common_Dummy_00_Alp'",
+      "ObjectPath": "/Game/Xrd777/UI/Common/Material/T_UI_Common_Dummy_00_Alp.0"
+     }
+    }
+   ],
+   "file": "Xrd777/UI/Camp/Material/MI_UI_P_Monochrome.json",
+   "parent": "Material'MM_UI_P_Monochrome'",
+   "type": "MaterialInstanceConstant"
+  },
+  "MM_UI_AllMask": {
+   "blend_mode": "BLEND_AlphaHoldout",
+   "domain": "MD_UI",
+   "file": "Xrd777/UI/Camp/Root/Material/MM_UI_AllMask.json",
+   "type": "Material"
+  },
+  "MM_UI_CampCustomStencil": {
+   "blend_mode": "BLEND_Translucent",
+   "domain": "MD_UI",
+   "file": "Xrd777/UI/Camp/Material/MM_UI_CampCustomStencil.json",
+   "shading_model": "MSM_Unlit",
+   "type": "Material"
+  },
+  "MM_UI_Camp_Wave": {
+   "blend_mode": "BLEND_Translucent",
+   "domain": "MD_UI",
+   "file": "Xrd777/UI/Camp/Root/Material/MM_UI_Camp_Wave.json",
+   "type": "Material"
+  },
+  "MM_UI_OneMask": {
+   "blend_mode": "BLEND_AlphaHoldout",
+   "domain": "MD_UI",
+   "file": "Xrd777/UI/Camp/Root/Material/MM_UI_OneMask.json",
+   "shading_model": "MSM_Unlit",
+   "type": "Material"
+  },
+  "MM_UI_P_Monochrome": {
+   "domain": "MD_PostProcess",
+   "file": "Xrd777/UI/Camp/Material/MM_UI_P_Monochrome.json",
+   "shading_model": "MSM_Unlit",
+   "type": "Material"
+  },
+  "MM_UI_P_Simple_Copy": {
+   "blend_mode": "BLEND_Translucent",
+   "domain": "MD_UI",
+   "file": "Xrd777/UI/Camp/Material/MM_UI_P_Simple_Copy.json",
+   "shading_model": "MSM_Unlit",
+   "type": "Material"
+  }
+ }
+}

@@ -1,0 +1,25 @@
+{
+ "_comment": "Material constant buffer of MB_CH_CaRtOp. Raw FUniformExpressionSet dump (tools/uniform-dump); slot rule: one vec4 per vector preshader, then scalar preshaders packed four per vec4.",
+ "source": "P3R/Content/Xrd777/Characters/Common/BaseMaterials/MB_CH_CaRtOp.uasset",
+ "constantBufferSize": 80,
+ "vectorParameters": [
+  "SelectionColor"
+ ],
+ "scalarParameters": [],
+ "vectorDefaults": [
+  [
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ]
+ ],
+ "scalarDefaults": [],
+ "vectorPreshaders": [
+  "040000",
+  "0400002303000102FF"
+ ],
+ "scalarPreshaders": [
+  "040000230103FFFFFF"
+ ]
+}
