@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Builds the pack-recipe entries for the Camp Root screen from the extracted assets.
+"""Builds the pack-recipe entries for the Camp UI screens from the extracted assets.
 
-Textures come from the sprite atlas's texture list. A texture is taken from L10N/en when that variant exists
-(the footage is English), else from the unlocalised path; one that exists in neither makes the script fail naming it.
-With --copy-to the chosen files are copied into the dev extract. Entries are written to --out as JSON."""
+Textures come from the sprite atlas's texture list. Localized textures and L10N-preferred JSON tables are taken
+from L10N/en when that variant exists (the footage is English), else from the unlocalised path; missing files
+make the script fail naming them.
+With --copy-to the chosen files are copied into the dev extract. Entries are written to --out as JSON (or merged
+into an existing {"schema": 1, "entries": [...]} recipe when --merge is passed)."""
 import argparse, json, os, shutil, sys
 
 CAMP = "Xrd777/UI/Camp"
 JSON_ASSETS = [
-    "Root/Plg/PLG_UI_Camp", "Root/Texture/SPR_UI_Camp",
+    "Root/Plg/PLG_UI_Camp",
     "Root/Uim/UIM_UI_Camp_In", "Root/Uim/UIM_UI_Camp_Cursor_On", "Root/Uim/UIM_UI_Camp_Cursor_In_Bounce",
     "Root/Uim/UIM_UI_Camp_Loop_L", "Root/Uim/UIM_UI_Camp_Txt_Cursor_On",
     "Layout/DT_UILayout_CampRoot", "Layout/DT_UITriangularCursor_CampRoot", "Param/DT_CampParamTop",
@@ -16,8 +18,41 @@ JSON_ASSETS = [
     "Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop", "Param/DT_CampParamSkill", "Layout/DT_UILayout_CampSkill", "Layout/DT_UILayout_CampSkill2",
 ]
 
+# JSON assets that prefer L10N/en when present, falling back to the unlocalised path.
+L10N_PREFER_JSON_ASSETS = [
+    "Root/Texture/SPR_UI_Camp",
+    "Layout/DT_UILayout_CampSystem",
+    "Layout/DT_UITriangularCursor_CampSystem",
+    "Layout/DT_UILayout_CampConfig",
+    "Layout/DT_UILayout_CampConfigTextCollision",
+    "Param/DT_CampParamSystem",
+]
+
 # Game fonts (the first is the primary family of the text pass).
 FONTS = ["Amrys-Medium", "FOT-SkipPro-E", "Font_FOT-SkipStd-E"]
+
+
+def resolve_l10n_json(raw_dir, rel):
+    en_from = f"json/L10N/en/{CAMP}/{rel}.json"
+    if os.path.exists(os.path.join(raw_dir, en_from)):
+        return en_from, f"P3R/Content/L10N/en/{CAMP}/{rel}.uasset"
+    return f"json/{CAMP}/{rel}.json", f"P3R/Content/{CAMP}/{rel}.uasset"
+
+
+def merge_recipe(existing, new_entries):
+    by_id = {e["id"]: e for e in new_entries}
+    merged = []
+    seen = set()
+    for e in existing["entries"]:
+        if e["id"] in by_id:
+            merged.append(by_id[e["id"]])
+        else:
+            merged.append(e)
+        seen.add(e["id"])
+    for e in new_entries:
+        if e["id"] not in seen:
+            merged.append(e)
+    return {"schema": existing["schema"], "entries": merged}
 
 
 def main():
@@ -25,6 +60,7 @@ def main():
     ap.add_argument("--raw", required=True, help="extract directory (holds json/ and textures/)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--copy-to", help="dev extract directory to copy the chosen files into")
+    ap.add_argument("--merge", action="store_true", help="merge into existing {\"schema\": 1, \"entries\": [...]} at --out")
     a = ap.parse_args()
 
     entries, copies, problems = [], [], []
@@ -39,23 +75,33 @@ def main():
     for rel in JSON_ASSETS:
         add(f"{CAMP}/{rel}.json", f"json/{CAMP}/{rel}.json", f"P3R/Content/{CAMP}/{rel}.uasset")
 
+    spr_from = None
+    for rel in L10N_PREFER_JSON_ASSETS:
+        chosen_from, source = resolve_l10n_json(a.raw, rel)
+        if rel == "Root/Texture/SPR_UI_Camp":
+            spr_from = chosen_from
+        add(f"{CAMP}/{rel}.json", chosen_from, source)
+
     for f in FONTS:
         add(f"Xrd777/Font/{f}.otf", f"fonts/Xrd777/Font/{f}.otf", f"P3R/Content/Xrd777/Font/{f}.ufont")
 
-    spr = json.load(open(os.path.join(a.raw, f"json/{CAMP}/Root/Texture/SPR_UI_Camp.json")))
-    names = [t["ObjectName"].split("'")[1] for t in next(e for e in spr["exports"] if e["Type"] == "SprAsset")["Properties"]["mTexArray"]]
-    for n in names:
-        en = f"textures/L10N/en/{CAMP}/Root/Texture/{n}"
-        base = f"textures/{CAMP}/Root/Texture/{n}"
-        if os.path.exists(os.path.join(a.raw, en + ".png")):
-            chosen, source = en, f"P3R/Content/L10N/en/{CAMP}/Root/Texture/{n}.uasset"
-        elif os.path.exists(os.path.join(a.raw, base + ".png")):
-            chosen, source = base, f"P3R/Content/{CAMP}/Root/Texture/{n}.uasset"
-        else:
-            problems.append(f"texture {n} exists in neither L10N/en nor the unlocalised path")
-            continue
-        for ext in ("png", "tex.json"):
-            add(f"{CAMP}/Root/Texture/{n}.{ext}", f"{chosen}.{ext}", source)
+    spr_path = os.path.join(a.raw, spr_from)
+    if os.path.exists(spr_path):
+        with open(spr_path) as fp:
+            spr = json.load(fp)
+        names = [t["ObjectName"].split("'")[1] for t in next(e for e in spr["exports"] if e["Type"] == "SprAsset")["Properties"]["mTexArray"]]
+        for n in names:
+            en = f"textures/L10N/en/{CAMP}/Root/Texture/{n}"
+            base = f"textures/{CAMP}/Root/Texture/{n}"
+            if os.path.exists(os.path.join(a.raw, en + ".png")):
+                chosen, source = en, f"P3R/Content/L10N/en/{CAMP}/Root/Texture/{n}.uasset"
+            elif os.path.exists(os.path.join(a.raw, base + ".png")):
+                chosen, source = base, f"P3R/Content/{CAMP}/Root/Texture/{n}.uasset"
+            else:
+                problems.append(f"texture {n} exists in neither L10N/en nor the unlocalised path")
+                continue
+            for ext in ("png", "tex.json"):
+                add(f"{CAMP}/Root/Texture/{n}.{ext}", f"{chosen}.{ext}", source)
 
     if problems:
         sys.exit("\n".join(problems))
@@ -64,7 +110,18 @@ def main():
             dst = os.path.join(a.copy_to, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copyfile(os.path.join(a.raw, rel), dst)
-    json.dump(entries, open(a.out, "w"), indent=1)
+    if a.merge:
+        with open(a.out) as fp:
+            existing = json.load(fp)
+        payload = merge_recipe(existing, entries)
+        with open(a.out, "w") as fp:
+            json.dump(payload, fp, indent=2)
+            fp.write("\n")
+    else:
+        with open(a.out, "w") as fp:
+            json.dump(entries, fp, indent=1)
+            fp.write("\n")
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -1,22 +1,35 @@
-//! The resident process: connects the compositor, the command socket, the renderer and the Root scene.
+//! The resident process: connects the compositor, the command socket, the renderer and the UI scenes.
 use crate::input::intent_from;
 use crate::ipc::{socket_path, IpcError, Listener};
 use crate::policy::{Action, Controller, Screen};
+pub use crate::screens::{
+    backdrop_item, build_config_items, build_root_items, build_shortcuts_items, build_skill_items,
+    build_system_items, fit_viewport, identified_bindings, placeholder_crosshair, placeholder_params,
+    text_specs, to_output, CANVAS,
+};
 use crate::snapshot::SnapshotImage;
 use crate::surface::{Surface, SurfaceError, Wl};
 use p3r_actions::desktop::{scan, xdg_app_dirs, App};
 use p3r_actions::recents::Recents;
-use p3r_data::{CampParamSkill, Pack, Plg, Texture, TriangularCursor, UiLayout, Uim};
+use p3r_actions::runner::{ActionError, CmdRunner, OsRunner};
+use p3r_actions::settings::{
+    read_all_settings, set_brightness, set_power_profile, set_volume, set_wifi, toggle_mute,
+};
+use p3r_actions::system::run_power_action;
+use p3r_data::{
+    CampParamSkill, CampParamSystem, Pack, Plg, Spr, Texture, TriangularCursor, UiLayout, Uim,
+};
 use p3r_render::present::{PresentError, PresentTarget};
-use p3r_render::text::{FontSet, TextSpec};
-use p3r_render::{Blend, Policy, Renderer, UiItem, UiVertex};
-use p3r_ui::{categories_from, skill_scene, ColourOrder, CrosshairParams, RootBindings, RootData, RootEntry, RootParams, SkillData, SkillScene, SkillState};
+use p3r_render::text::FontSet;
+use p3r_render::{Policy, Renderer};
+use p3r_ui::{
+    categories_from, ConfigCommand, ConfigData, ConfirmChoice, RootData, SkillData, SkillState,
+    SystemData, SystemParams,
+};
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// UI canvas the layout tables are written for.
-pub const CANVAS: [f32; 2] = [1920.0, 1080.0];
 const CAMP: &str = "Xrd777/UI/Camp";
 
 #[derive(Debug, thiserror::Error)]
@@ -39,123 +52,88 @@ pub struct Config {
     pub recents_file: Option<PathBuf>,
 }
 
-/// Crosshair placement: placeholders (`skill.crosshair_anchor`): x and mean y measured from the footage's long
-/// streaks (699, 170 of 1280x720) scaled to the 1920x1080 canvas; the scale is `GunRefOffset` (150) over the Loop
-/// tick's radius (about 25.35 units), an interpretation of the parameter's name, not a measurement.
-pub fn placeholder_crosshair(param: &CampParamSkill) -> CrosshairParams {
-    CrosshairParams { anchor: [699.0 * 1.5, 170.0 * 1.5], scale: param.gun_offset / 25.35 }
-}
-
-/// Placeholders, not measurements: every number is listed in data/unknown.json
-/// (`ui.plg_unit_scale`, `ui.root_anchor`, `ui.root_colours`, `render.chosen_constants.m3`).
-pub fn placeholder_params() -> RootParams {
-    RootParams {
-        anchor: [910.0, 420.0],
-        plg_unit_scale: 0.35,
-        colour_order: ColourOrder::Rgba,
-        label_tint: [127, 233, 255, 255],
-        label_tint_selected: [255, 255, 255, 255],
-        wedge_white: [255, 255, 255, 255],
-        wedge_red: [232, 23, 44, 255],
-    }
-}
-
-/// Labels identified by a spike render only (`ui.root_label_sources`); the other entries are not drawn.
-pub fn identified_bindings() -> RootBindings {
-    RootBindings::from_pairs(&[(RootEntry::Skill, "Skill"), (RootEntry::Item, "Item"), (RootEntry::Equip, "Equip"), (RootEntry::Persona, "Persona"), (RootEntry::Quest, "QUEST")])
-}
-
 pub fn load_root(pack: &Pack) -> Result<RootData, AppError> {
     let read = |id: String| pack.read(&id).map_err(|e| AppError::Pack(format!("{id}: {e}")));
     Ok(RootData {
-        plg: Plg::from_json(&read(format!("{CAMP}/Root/Plg/PLG_UI_Camp.json"))?).map_err(|e| AppError::Pack(e.to_string()))?,
-        layout: UiLayout::from_json(&read(format!("{CAMP}/Layout/DT_UILayout_CampRoot.json"))?).map_err(|e| AppError::Pack(e.to_string()))?,
-        cursors: TriangularCursor::from_json(&read(format!("{CAMP}/Layout/DT_UITriangularCursor_CampRoot.json"))?).map_err(|e| AppError::Pack(e.to_string()))?,
+        plg: Plg::from_json(&read(format!("{CAMP}/Root/Plg/PLG_UI_Camp.json"))?)
+            .map_err(|e| AppError::Pack(e.to_string()))?,
+        layout: UiLayout::from_json(&read(format!("{CAMP}/Layout/DT_UILayout_CampRoot.json"))?)
+            .map_err(|e| AppError::Pack(e.to_string()))?,
+        cursors: TriangularCursor::from_json(&read(format!(
+            "{CAMP}/Layout/DT_UITriangularCursor_CampRoot.json"
+        ))?)
+        .map_err(|e| AppError::Pack(e.to_string()))?,
     })
 }
 
-/// Canvas to output mapping: the whole canvas fits inside the output, centred (`daemon.output_fit`, chosen).
-/// Returns the viewport `[x, y, w, h]` in output pixels.
-pub fn fit_viewport(out: (u32, u32)) -> [f32; 4] {
-    let s = (out.0 as f32 / CANVAS[0]).min(out.1 as f32 / CANVAS[1]);
-    let (w, h) = (CANVAS[0] * s, CANVAS[1] * s);
-    [(out.0 as f32 - w) / 2.0, (out.1 as f32 - h) / 2.0, w, h]
+pub fn load_system(pack: &Pack, plg: Plg) -> Result<SystemData, AppError> {
+    let read = |id: String| pack.read(&id).map_err(|e| AppError::Pack(format!("{id}: {e}")));
+    Ok(SystemData {
+        plg,
+        layout: UiLayout::from_json(&read(format!("{CAMP}/Layout/DT_UILayout_CampSystem.json"))?)
+            .map_err(|e| AppError::Pack(e.to_string()))?,
+        cursors: TriangularCursor::from_json(&read(format!(
+            "{CAMP}/Layout/DT_UITriangularCursor_CampSystem.json"
+        ))?)
+        .map_err(|e| AppError::Pack(e.to_string()))?,
+        param: CampParamSystem::from_json(&read(format!("{CAMP}/Param/DT_CampParamSystem.json"))?)
+            .map_err(|e| AppError::Pack(e.to_string()))?,
+    })
 }
 
-/// A quad textured with the desktop snapshot that covers the whole output, in output pixels.
-pub fn backdrop_item(snap: &SnapshotImage, out: (u32, u32)) -> UiItem {
-    let (w, h) = (out.0 as f32, out.1 as f32);
-    let v = |x, y, u, t| UiVertex { pos: [x, y], uv: [u, t], rgba: [255; 4] };
-    UiItem {
-        vertices: vec![v(0.0, 0.0, 0.0, 0.0), v(w, 0.0, 1.0, 0.0), v(w, h, 1.0, 1.0), v(0.0, h, 0.0, 1.0)],
-        indices: vec![0, 1, 2, 0, 2, 3],
-        texture: Texture { width: snap.width, height: snap.height, srgb: false, rgba8: snap.rgba.clone() },
-        texture_id: None,
-        blend: Blend::Alpha,
+pub fn load_config(pack: &Pack, plg: Plg) -> Result<ConfigData, AppError> {
+    let read = |id: String| pack.read(&id).map_err(|e| AppError::Pack(format!("{id}: {e}")));
+    Ok(ConfigData {
+        plg,
+        layout: UiLayout::from_json(&read(format!("{CAMP}/Layout/DT_UILayout_CampConfig.json"))?)
+            .map_err(|e| AppError::Pack(e.to_string()))?,
+    })
+}
+
+fn run_config_command(
+    cmd: &ConfigCommand,
+    runner: &dyn CmdRunner,
+    sysfs_root: &Path,
+) -> Result<(), ActionError> {
+    match cmd {
+        ConfigCommand::SetVolume(pct) => set_volume(*pct, runner),
+        ConfigCommand::ToggleMute => toggle_mute(runner),
+        ConfigCommand::SetBrightness(pct) => set_brightness(*pct, runner),
+        ConfigCommand::SetWifi(on) => set_wifi(*on, runner),
+        ConfigCommand::SetPowerProfile(profile) => set_power_profile(sysfs_root, profile),
+        ConfigCommand::Refresh => Ok(()),
     }
 }
 
-/// Canvas position to output pixel, for the viewport from `fit_viewport`.
-pub fn to_output(pos: [f32; 2], viewport: [f32; 4]) -> [f32; 2] {
-    let s = viewport[2] / CANVAS[0];
-    [pos[0] * s + viewport[0], pos[1] * s + viewport[1]]
-}
-
-fn scene_items(data: &RootData, params: &RootParams, sel: RootEntry, white: &Texture, viewport: [f32; 4]) -> Result<Vec<UiItem>, AppError> {
-    let scene = p3r_ui::root_scene(data, params, &identified_bindings(), sel).map_err(|e| AppError::Render(e.to_string()))?;
-    Ok(scene
-        .items
-        .iter()
-        .map(|i| UiItem {
-            vertices: i.vertices.iter().map(|v| UiVertex { pos: to_output(v.pos, viewport), uv: v.uv, rgba: v.rgba }).collect(),
-            indices: i.indices.clone(),
-            texture: white.clone(),
-            texture_id: Some(1),
-            blend: Blend::Alpha,
-        })
-        .collect())
-}
-
-fn skill_shape_items(scene: &SkillScene, white: &Texture, viewport: [f32; 4]) -> Vec<UiItem> {
-    scene
-        .shapes
-        .iter()
-        .map(|i| UiItem {
-            vertices: i.vertices.iter().map(|v| UiVertex { pos: to_output(v.pos, viewport), uv: v.uv, rgba: v.rgba }).collect(),
-            indices: i.indices.clone(),
-            texture: white.clone(),
-            texture_id: Some(1),
-            blend: Blend::Alpha,
-        })
-        .collect()
-}
-
-/// Text runs of a scene as specs in output pixels: centred vertically in their box, the selected row scrolling when
-/// it is too long, the others cut with an ellipsis.
-fn text_specs(scene: &SkillScene, viewport: [f32; 4], clock: f32, banner: Option<&str>) -> Vec<TextSpec> {
-    let s = viewport[2] / CANVAS[0];
-    let mut v: Vec<TextSpec> = scene
-        .texts
-        .iter()
-        .map(|t| {
-            let [x, y] = to_output([t.x, t.y + (t.h - t.px * 1.25) / 2.0], viewport);
-            TextSpec { text: t.text.clone(), x, y, max_width: t.max_width * s, px: t.px * s, color: t.color, marquee_t: (t.role == "row" && t.selected).then_some(clock) }
-        })
-        .collect();
-    if let Some(m) = banner {
-        let [x, y] = to_output([60.0, 960.0], viewport);
-        v.push(TextSpec { text: m.to_string(), x, y, max_width: 1800.0 * s, px: 30.0 * s, color: [255, 214, 122, 255], marquee_t: None });
-    }
-    v
-}
-
-fn write_stats(path: &Option<PathBuf>, device: &str, frames: u64, ctl: &Controller, focus: bool, fallback: &str) {
+fn write_stats(
+    path: &Option<PathBuf>,
+    device: &str,
+    frames: u64,
+    ctl: &Controller,
+    focus: bool,
+    fallback: &str,
+) {
     if let Some(p) = path {
         let screen = match ctl.screen {
             Screen::Root => "root",
             Screen::Skill => "skill",
+            Screen::System => "system",
+            Screen::Config => "config",
+            Screen::Shortcuts => "shortcuts",
         };
-        let selected = ctl.skill.as_ref().and_then(|s| s.selected().map(|i| s.visible()[i].id.clone()));
+        let selected = ctl
+            .skill
+            .as_ref()
+            .and_then(|s| s.selected().map(|i| s.visible()[i].id.clone()));
+        let system_selected = ctl.system.as_ref().map(|s| s.selected_entry().label);
+        let system_confirm = ctl.system.as_ref().and_then(|s| s.pending_confirm()).map(|c| {
+            match c.choice {
+                ConfirmChoice::Cancel => "Cancel",
+                ConfirmChoice::Confirm => "Confirm",
+            }
+        });
+        let config_group = ctl.config.as_ref().map(|c| c.selected_group().label());
+        let config_detail = ctl.config.as_ref().is_some_and(|c| c.in_detail());
         let v = serde_json::json!({
             "device": device,
             "frames_presented": frames,
@@ -168,6 +146,10 @@ fn write_stats(path: &Option<PathBuf>, device: &str, frames: u64, ctl: &Controll
             "skill_category": ctl.skill.as_ref().map(|s| s.category_name().to_string()),
             "skill_filter": ctl.skill.as_ref().map(|s| s.filter().to_string()),
             "skill_selected": selected,
+            "system_selected": system_selected,
+            "system_confirm": system_confirm,
+            "config_group": config_group,
+            "config_detail": config_detail,
         });
         // Written whole and renamed so a reader never sees half a file.
         let tmp = p.with_extension("tmp");
@@ -178,15 +160,25 @@ fn write_stats(path: &Option<PathBuf>, device: &str, frames: u64, ctl: &Controll
 }
 
 fn langs() -> Vec<String> {
-    let l = std::env::var("LC_ALL").or_else(|_| std::env::var("LC_MESSAGES")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
+    let l = std::env::var("LC_ALL")
+        .or_else(|_| std::env::var("LC_MESSAGES"))
+        .or_else(|_| std::env::var("LANG"))
+        .unwrap_or_default();
     let base = l.split('.').next().unwrap_or("").to_string();
     let short = base.split('_').next().unwrap_or("").to_string();
-    [base, short].into_iter().filter(|s| !s.is_empty() && s != "C" && s != "POSIX").collect()
+    [base, short]
+        .into_iter()
+        .filter(|s| !s.is_empty() && s != "C" && s != "POSIX")
+        .collect()
 }
 
 fn recents_path(cfg: &Config) -> PathBuf {
     cfg.recents_file.clone().unwrap_or_else(|| {
-        let base = std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state"))).unwrap_or_default();
+        let base = std::env::var_os("XDG_STATE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+            .unwrap_or_default();
         base.join("p3r-desktop/recents")
     })
 }
@@ -200,24 +192,45 @@ fn load_apps(cfg: &Config) -> Vec<App> {
 }
 
 pub fn run(cfg: Config) -> Result<(), AppError> {
-    let listener = Listener::bind(&socket_path()?)?;
+    let sock = socket_path()?;
+    if sock.exists() && std::os::unix::net::UnixStream::connect(&sock).is_ok() {
+        return Err(IpcError::AlreadyRunning.into());
+    }
     let pack = Pack::open(&cfg.pack).map_err(|e| AppError::Pack(format!("{}: {e}", cfg.pack.display())))?;
     let data = load_root(&pack)?;
+    let system_data = load_system(&pack, data.plg.clone())?;
+    let config_data = load_config(&pack, data.plg.clone())?;
     let read = |id: &str| pack.read(id).map_err(|e| AppError::Pack(format!("{id}: {e}")));
-    let param = CampParamSkill::from_json(&read(&format!("{CAMP}/Param/DT_CampParamSkill.json"))?).map_err(|e| AppError::Pack(e.to_string()))?;
-    let gun_loop = Uim::from_json(&read(&format!("{CAMP}/Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop.json"))?).map_err(|e| AppError::Pack(e.to_string()))?;
+    let spr = Spr::from_json(&read(&format!("{CAMP}/Root/Texture/SPR_UI_Camp.json"))?)
+        .map_err(|e| AppError::Pack(e.to_string()))?;
+    let tex12 = Texture::from_png_and_meta(
+        &read(&format!("{CAMP}/Root/Texture/T_UI_Camp_12_texture.png"))?,
+        &read(&format!("{CAMP}/Root/Texture/T_UI_Camp_12_texture.tex.json"))?,
+    )
+    .map_err(|e| AppError::Pack(e.to_string()))?;
+    let param = CampParamSkill::from_json(&read(&format!("{CAMP}/Param/DT_CampParamSkill.json"))?)
+        .map_err(|e| AppError::Pack(e.to_string()))?;
+    let gun_loop = Uim::from_json(&read(&format!("{CAMP}/Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop.json"))?)
+        .map_err(|e| AppError::Pack(e.to_string()))?;
     let skill_data = SkillData { crosshair: placeholder_crosshair(&param), param, gun_loop };
-    let font_bytes: Result<Vec<Vec<u8>>, AppError> = ["Amrys-Medium", "FOT-SkipPro-E", "Font_FOT-SkipStd-E"].iter().map(|n| read(&format!("Xrd777/Font/{n}.otf"))).collect();
+    let font_bytes: Result<Vec<Vec<u8>>, AppError> = ["Amrys-Medium", "FOT-SkipPro-E", "Font_FOT-SkipStd-E"]
+        .iter()
+        .map(|n| read(&format!("Xrd777/Font/{n}.otf")))
+        .collect();
     let mut fonts = FontSet::load(font_bytes?).map_err(|e| AppError::Render(e.to_string()))?;
     let params = placeholder_params();
+    let sys_params = SystemParams::default();
     let white = Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] };
     let rec_path = recents_path(&cfg);
 
     let mut wl = Wl::connect()?;
     // SAFETY: the display pointer belongs to `wl`, which outlives the renderer (declared later, dropped first).
-    let renderer = unsafe { Renderer::new_for_present(Policy::intel_igpu(), wl.display_ptr()) }.map_err(|e| AppError::Render(e.to_string()))?;
+    let renderer = unsafe { Renderer::new_for_present(Policy::intel_igpu(), wl.display_ptr()) }
+        .map_err(|e| AppError::Render(e.to_string()))?;
     let device = renderer.device_info().name.clone();
-    eprintln!("p3r-daemon: device {device}; placeholder Root and Skill parameters in use (see data/unknown.json: ui.plg_unit_scale, ui.root_anchor, skill.crosshair_anchor, render.chosen_constants.m4)");
+    eprintln!(
+        "p3r-daemon: device {device}; placeholder Root/Skill/System/Config parameters in use (see data/unknown.json)"
+    );
 
     let mut apps: Vec<App> = Vec::new();
     let mut ctl = Controller::default();
@@ -228,6 +241,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut last_focus = false;
     // Characters no game font has, drawn from a system font: each is reported once (skill.fonts).
     let mut fallback_chars = String::new();
+    // Bind only after assets, fonts, Wayland, and Vulkan are ready so clients waiting on the socket can show immediately.
+    let listener = Listener::bind(&sock)?;
     write_stats(&cfg.stats_file, &device, 0, &ctl, false, &fallback_chars);
 
     loop {
@@ -286,12 +301,19 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 }
                 Action::Launch(id) => {
                     let result = match apps.iter().find(|a| a.id == id) {
-                        Some(a) => p3r_actions::launch::launch(a).map_err(|e| format!("Could not start {}: {e}", a.name)),
+                        Some(a) => p3r_actions::launch::launch(a)
+                            .map_err(|e| format!("Could not start {}: {e}", a.name)),
                         None => Err(format!("{id} is no longer installed")),
                     };
                     if result.is_ok() {
                         let mut r = Recents::load(&rec_path);
-                        r.record(&id, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+                        r.record(
+                            &id,
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0),
+                        );
                         if let Err(e) = r.save() {
                             eprintln!("p3r-daemon: cannot save recents: {e}");
                         }
@@ -302,6 +324,33 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         ctl.hidden();
                     }
                 }
+                Action::OpenSystem => {
+                    ctl.open_system(Instant::now());
+                }
+                Action::OpenConfig(group) => {
+                    let snap = read_all_settings(&OsRunner, Path::new("/sys"));
+                    ctl.open_config(group, snap, Instant::now());
+                }
+                Action::OpenShortcuts => {
+                    ctl.open_shortcuts();
+                }
+                Action::ExecutePower(power) => {
+                    let res = run_power_action(power, &OsRunner).map_err(|e| e.to_string());
+                    if ctl.finish_action(res, true, Instant::now()) == Action::Hide {
+                        present = None;
+                        wl.hide();
+                        ctl.hidden();
+                    }
+                }
+                Action::RunConfig(cmd) => {
+                    let res =
+                        run_config_command(&cmd, &OsRunner, Path::new("/sys")).map_err(|e| e.to_string());
+                    let snap = read_all_settings(&OsRunner, Path::new("/sys"));
+                    if let Some(cfg_state) = ctl.config.as_mut() {
+                        cfg_state.update_snapshot(snap);
+                    }
+                    let _ = ctl.finish_action(res, false, Instant::now());
+                }
                 Action::None => {}
             }
         }
@@ -309,7 +358,14 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         let focus = wl.has_keyboard_focus();
         if had_actions || focus != last_focus {
             last_focus = focus;
-            write_stats(&cfg.stats_file, &device, frames_total, &ctl, wl.has_keyboard_focus(), &fallback_chars);
+            write_stats(
+                &cfg.stats_file,
+                &device,
+                frames_total,
+                &ctl,
+                wl.has_keyboard_focus(),
+                &fallback_chars,
+            );
         }
 
         // Draw only when the policy says so.
@@ -323,31 +379,81 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     let out = t.extent();
                     let vp = fit_viewport(out);
                     let mut items = vec![backdrop_item(snap, out)];
-                    match ctl.screen {
-                        Screen::Root => items.extend(scene_items(&data, &params, ctl.selection, &white, vp)?),
+                    let banner = ctl.banner(now);
+                    let specs = match ctl.screen {
+                        Screen::Root => {
+                            items.extend(build_root_items(
+                                &data,
+                                &spr,
+                                &tex12,
+                                &params,
+                                ctl.selection,
+                                &white,
+                                vp,
+                            )?);
+                            None
+                        }
                         Screen::Skill => {
-                            let Some(sk) = ctl.skill.as_ref() else { break Err(PresentError::Other("skill screen without state".into())) };
+                            let Some(sk) = ctl.skill.as_ref() else {
+                                break Err(PresentError::Other("skill screen without state".into()));
+                            };
                             let (clock, loop_t) = ctl.skill_time(now);
-                            let scene = skill_scene(sk, &skill_data, clock, loop_t).map_err(|e| AppError::Render(e.to_string()))?;
-                            items.extend(skill_shape_items(&scene, &white, vp));
-                            let specs = text_specs(&scene, vp, clock, ctl.banner(now));
-                            let (text_item, report) = fonts.build(&specs).map_err(|e| AppError::Render(e.to_string()))?;
-                            items.extend(text_item);
-                            scrolling = report.scrolling > 0;
-                            for c in report.fallback_chars {
-                                if !fallback_chars.contains(c) {
-                                    fallback_chars.push(c);
-                                    eprintln!("p3r-daemon: no game font has {c:?} (U+{:04X}); drawn from a system font", c as u32);
-                                }
+                            let (built, specs) =
+                                build_skill_items(sk, &skill_data, clock, loop_t, banner, &white, vp)?;
+                            items.extend(built);
+                            Some(specs)
+                        }
+                        Screen::System => {
+                            let Some(sys) = ctl.system.as_ref() else {
+                                break Err(PresentError::Other("system screen without state".into()));
+                            };
+                            let (built, specs) =
+                                build_system_items(sys, &system_data, &sys_params, banner, &white, vp)?;
+                            items.extend(built);
+                            Some(specs)
+                        }
+                        Screen::Config => {
+                            let Some(cfg_state) = ctl.config.as_ref() else {
+                                break Err(PresentError::Other("config screen without state".into()));
+                            };
+                            let (built, specs) =
+                                build_config_items(cfg_state, &config_data, banner, &white, vp)?;
+                            items.extend(built);
+                            Some(specs)
+                        }
+                        Screen::Shortcuts => {
+                            let (built, specs) =
+                                build_shortcuts_items(&config_data, banner, &white, vp)?;
+                            items.extend(built);
+                            Some(specs)
+                        }
+                    };
+                    if let Some(specs) = specs {
+                        let (text_item, report) =
+                            fonts.build(&specs).map_err(|e| AppError::Render(e.to_string()))?;
+                        items.extend(text_item);
+                        scrolling = report.scrolling > 0;
+                        for c in report.fallback_chars {
+                            if !fallback_chars.contains(c) {
+                                fallback_chars.push(c);
+                                eprintln!(
+                                    "p3r-daemon: no game font has {c:?} (U+{:04X}); drawn from a system font",
+                                    c as u32
+                                );
                             }
-                            if let Some(old) = atlas_id.replace(fonts.atlas_texture_id()) {
-                                if old != fonts.atlas_texture_id() {
-                                    renderer.forget_ui_texture(old);
-                                }
+                        }
+                        if let Some(old) = atlas_id.replace(fonts.atlas_texture_id()) {
+                            if old != fonts.atlas_texture_id() {
+                                renderer.forget_ui_texture(old);
                             }
                         }
                     }
-                    let r = t.draw_and_present([out.0 as f32, out.1 as f32], [0.0, 0.0, out.0 as f32, out.1 as f32], [0.0, 0.0, 0.0, 1.0], &items);
+                    let r = t.draw_and_present(
+                        [out.0 as f32, out.1 as f32],
+                        [0.0, 0.0, out.0 as f32, out.1 as f32],
+                        [0.0, 0.0, 0.0, 1.0],
+                        &items,
+                    );
                     if matches!(r, Err(PresentError::OutOfDate)) && attempt < 2 {
                         attempt += 1;
                         let (w, h) = wl.size().unwrap_or(out);
@@ -367,7 +473,14 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             // Measured from the end of the frame: a slow present must not let the deadline lapse.
                             ctl.policy.animate_until(done + Duration::from_millis(100));
                         }
-                        write_stats(&cfg.stats_file, &device, frames_total, &ctl, wl.has_keyboard_focus(), &fallback_chars);
+                        write_stats(
+                            &cfg.stats_file,
+                            &device,
+                            frames_total,
+                            &ctl,
+                            wl.has_keyboard_focus(),
+                            &fallback_chars,
+                        );
                     }
                     Err(PresentError::Lost) => {
                         present = None;
@@ -418,23 +531,41 @@ mod tests {
         let wide = fit_viewport((2560, 1080));
         assert_eq!(wide, [320.0, 0.0, 1920.0, 1080.0]);
         let tall = fit_viewport((1920, 1200));
-        assert_eq!(tall, [0.0, 60.0, 1920.0, 1080.0]);
+        assert!(
+            (tall[0] - (-106.666_664)).abs() < 1e-2
+                && tall[1] == 0.0
+                && (tall[2] - 2133.333_3).abs() < 1e-2
+                && tall[3] == 1200.0,
+            "{tall:?}"
+        );
         let small = fit_viewport((942, 1010));
-        assert!(small[2] <= 942.0 && small[3] <= 1010.0 && (small[2] / small[3] - 16.0 / 9.0).abs() < 1e-3);
+        assert!(
+            (small[0] - (-426.777_77)).abs() < 1e-2
+                && small[1] == 0.0
+                && (small[2] - 1795.555_5).abs() < 1e-2
+                && small[3] == 1010.0,
+            "{small:?}"
+        );
     }
 
     #[test]
     fn backdrop_covers_the_output_and_scene_points_land_inside_the_viewport() {
         let snap = SnapshotImage { width: 2, height: 2, rgba: vec![0; 16] };
-        for out in [(1920u32, 1080u32), (2560, 1080), (942, 1010)] {
+        for out in [(1920u32, 1080u32), (2560, 1080), (1920, 1200), (942, 1010)] {
             let item = backdrop_item(&snap, out);
             assert_eq!(item.vertices[0].pos, [0.0, 0.0]);
             assert_eq!(item.vertices[2].pos, [out.0 as f32, out.1 as f32]);
             let vp = fit_viewport(out);
             let (a, b) = (to_output([0.0, 0.0], vp), to_output(CANVAS, vp));
             assert!((a[0] - vp[0]).abs() < 1e-3 && (a[1] - vp[1]).abs() < 1e-3);
-            assert!((b[0] - (vp[0] + vp[2])).abs() < 1e-2 && (b[1] - (vp[1] + vp[3])).abs() < 1e-2, "{out:?}: {b:?} vs {vp:?}");
-            assert!(b[0] <= out.0 as f32 + 0.01 && b[1] <= out.1 as f32 + 0.01);
+            assert!(
+                (b[0] - (vp[0] + vp[2])).abs() < 1e-2 && (b[1] - (vp[1] + vp[3])).abs() < 1e-2,
+                "{out:?}: {b:?} vs {vp:?}"
+            );
+            assert!(
+                (vp[3] - out.1 as f32).abs() < 1e-3
+                    && ((vp[0] + vp[2] / 2.0) - out.0 as f32 / 2.0).abs() < 1e-2
+            );
         }
     }
 }

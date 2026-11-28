@@ -260,7 +260,7 @@ mod layout {
     pub const CAT_PX: f32 = 33.0;
 }
 
-fn rect(name: String, x: f32, y: f32, w: f32, h: f32, rgba: [u8; 4]) -> SceneItem {
+pub(crate) fn rect(name: String, x: f32, y: f32, w: f32, h: f32, rgba: [u8; 4]) -> SceneItem {
     let v = |px, py| SceneVertex { pos: [px, py], uv: [0.0, 0.0], rgba };
     SceneItem { name, vertices: vec![v(x, y), v(x + w, y), v(x, y + h), v(x + w, y + h)], indices: vec![0, 1, 2, 2, 1, 3] }
 }

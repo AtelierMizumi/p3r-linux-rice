@@ -5,6 +5,7 @@ edition = "2021"
 license = "MIT"
 
 [dependencies]
+serde_json.workspace = true
 thiserror.workspace = true
 rustix = { version = "1", features = ["process"] }
 

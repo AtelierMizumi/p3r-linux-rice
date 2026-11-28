@@ -1,7 +1,12 @@
 //! When a frame may be drawn, and what a command or key does. Pure: no Wayland, no GPU.
 use crate::input::Intent;
 use crate::ipc::Command;
-use p3r_ui::{RootEntry, SkillEvent, SkillOutcome, SkillState};
+use p3r_actions::settings::SettingsSnapshot;
+use p3r_actions::system::PowerAction;
+use p3r_ui::{
+    ConfigCommand, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState, RootEntry, SkillEvent,
+    SkillOutcome, SkillState, SystemEvent, SystemOutcome, SystemState,
+};
 use std::time::{Duration, Instant};
 
 /// Decides whether the daemon draws. Nothing is drawn while hidden or while nothing changed.
@@ -34,6 +39,11 @@ impl FramePolicy {
     /// Frames are wanted until `t` (a transition owns this timer).
     pub fn animate_until(&mut self, t: Instant) {
         self.animating_until = Some(self.animating_until.map_or(t, |old| old.max(t)));
+    }
+
+    /// Clears any active transition animation timer (e.g., when returning to an idle screen).
+    pub fn clear_animation(&mut self) {
+        self.animating_until = None;
     }
 
     /// True while visible and something changed or an animation has not yet drawn its closing frame.
@@ -75,15 +85,28 @@ pub enum Action {
     OpenSkill,
     /// Start this application (a desktop file id); report with `finish_launch`.
     Launch(String),
+    /// Enter on SYSTEM: open the System menu.
+    OpenSystem,
+    /// Open the Config screen (optionally pre-selecting a group such as `Network`).
+    OpenConfig(Option<ConfigGroup>),
+    /// Open the read-only Shortcuts overlay.
+    OpenShortcuts,
+    /// Run a confirmed power action (`loginctl` / `systemctl` / `niri`); report with `finish_action(..., true, now)`.
+    ExecutePower(PowerAction),
+    /// Run a Config setting mutation (`wpctl` / `brightnessctl` / `nmcli` / sysfs); report with `finish_action(..., false, now)`.
+    RunConfig(ConfigCommand),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Root,
     Skill,
+    System,
+    Config,
+    Shortcuts,
 }
 
-/// How long a launch failure stays on screen.
+/// How long an error banner stays on screen.
 pub const BANNER_SECONDS: f32 = 4.0;
 /// Frames the crosshair's Loop motion (201 frames at 60 per second) runs after each input; at its end the motion is
 /// back at its rest pose, so the screen can go idle there.
@@ -96,6 +119,8 @@ pub struct Controller {
     pub selection: RootEntry,
     pub screen: Screen,
     pub skill: Option<SkillState>,
+    pub system: Option<SystemState>,
+    pub config: Option<ConfigState>,
     banner: Option<(String, Instant)>,
     opened: Option<Instant>,
     last_input: Option<Instant>,
@@ -103,7 +128,17 @@ pub struct Controller {
 
 impl Default for Controller {
     fn default() -> Self {
-        Controller { policy: FramePolicy::default(), selection: RootEntry::ALL[0], screen: Screen::Root, skill: None, banner: None, opened: None, last_input: None }
+        Controller {
+            policy: FramePolicy::default(),
+            selection: RootEntry::ALL[0],
+            screen: Screen::Root,
+            skill: None,
+            system: None,
+            config: None,
+            banner: None,
+            opened: None,
+            last_input: None,
+        }
     }
 }
 
@@ -135,6 +170,8 @@ impl Controller {
         self.policy.hide();
         self.screen = Screen::Root;
         self.skill = None;
+        self.system = None;
+        self.config = None;
         self.banner = None;
         self.opened = None;
         self.last_input = None;
@@ -145,11 +182,61 @@ impl Controller {
         self.hidden();
     }
 
+    fn return_to_root(&mut self) {
+        self.banner = None;
+        self.screen = Screen::Root;
+        self.skill = None;
+        self.system = None;
+        self.config = None;
+        self.opened = None;
+        self.last_input = None;
+        self.policy.clear_animation();
+        self.policy.mark_dirty();
+    }
+
+    fn return_to_system(&mut self) {
+        if self.system.is_none() {
+            self.system = Some(SystemState::new());
+        }
+        self.config = None;
+        self.banner = None;
+        self.screen = Screen::System;
+        self.policy.clear_animation();
+        self.policy.mark_dirty();
+    }
+
     pub fn open_skill(&mut self, state: SkillState, now: Instant) {
         self.skill = Some(state);
         self.screen = Screen::Skill;
         self.opened = Some(now);
         self.touch(now);
+    }
+
+    pub fn open_system(&mut self, _now: Instant) {
+        self.system = Some(SystemState::new());
+        self.config = None;
+        self.banner = None;
+        self.screen = Screen::System;
+        self.policy.clear_animation();
+        self.policy.mark_dirty();
+    }
+
+    pub fn open_config(&mut self, group: Option<ConfigGroup>, snapshot: SettingsSnapshot, _now: Instant) {
+        self.config = Some(match group {
+            Some(g) => ConfigState::open_group(snapshot, g),
+            None => ConfigState::new(snapshot),
+        });
+        self.banner = None;
+        self.screen = Screen::Config;
+        self.policy.clear_animation();
+        self.policy.mark_dirty();
+    }
+
+    pub fn open_shortcuts(&mut self) {
+        self.banner = None;
+        self.screen = Screen::Shortcuts;
+        self.policy.clear_animation();
+        self.policy.mark_dirty();
     }
 
     /// An input happened: redraw, and let the crosshair loop run one cycle from here.
@@ -166,10 +253,19 @@ impl Controller {
         (clock, if l > LOOP_SECONDS { 0.0 } else { l })
     }
 
-    /// The launch result: success hides the menu, failure shows a message and keeps the menu open.
-    pub fn finish_launch(&mut self, result: Result<(), String>, now: Instant) -> Action {
+    /// Completes a launch, power action, or config command: `Ok(())` hides if `hide_on_ok`, otherwise stays
+    /// open and redraws; `Err(msg)` displays an error banner and never hides the menu.
+    pub fn finish_action(&mut self, result: Result<(), String>, hide_on_ok: bool, now: Instant) -> Action {
         match result {
-            Ok(()) => Action::Hide,
+            Ok(()) if hide_on_ok => Action::Hide,
+            Ok(()) => {
+                self.banner = None;
+                if self.screen != Screen::Skill {
+                    self.policy.clear_animation();
+                }
+                self.policy.mark_dirty();
+                Action::None
+            }
             Err(msg) => {
                 let until = now + Duration::from_secs_f32(BANNER_SECONDS);
                 self.banner = Some((msg, until));
@@ -178,6 +274,11 @@ impl Controller {
                 Action::None
             }
         }
+    }
+
+    /// The launch result: success hides the menu, failure shows a message and keeps the menu open.
+    pub fn finish_launch(&mut self, result: Result<(), String>, now: Instant) -> Action {
+        self.finish_action(result, true, now)
     }
 
     pub fn banner(&self, now: Instant) -> Option<&str> {
@@ -204,6 +305,9 @@ impl Controller {
         match self.screen {
             Screen::Root => self.key_root(intent),
             Screen::Skill => self.key_skill(intent, now),
+            Screen::System => self.key_system(intent),
+            Screen::Config => self.key_config(intent),
+            Screen::Shortcuts => self.key_shortcuts(intent),
         }
     }
 
@@ -223,6 +327,7 @@ impl Controller {
                 Action::None
             }
             Intent::Confirm if self.selection == RootEntry::Skill => Action::OpenSkill,
+            Intent::Confirm if self.selection == RootEntry::System => Action::OpenSystem,
             _ => Action::None,
         }
     }
@@ -250,12 +355,7 @@ impl Controller {
         match outcome {
             SkillOutcome::Launch(id) => Action::Launch(id),
             SkillOutcome::Back => {
-                self.banner = None;
-                self.screen = Screen::Root;
-                self.skill = None;
-                self.opened = None;
-                self.last_input = None;
-                self.policy.mark_dirty();
+                self.return_to_root();
                 Action::None
             }
             SkillOutcome::None => {
@@ -263,5 +363,63 @@ impl Controller {
                 Action::None
             }
         }
+    }
+
+    fn key_system(&mut self, intent: Intent) -> Action {
+        let Some(system) = self.system.as_mut() else { return Action::None };
+        let event = match intent {
+            Intent::Up => SystemEvent::Up,
+            Intent::Down => SystemEvent::Down,
+            Intent::Left => SystemEvent::Left,
+            Intent::Right => SystemEvent::Right,
+            Intent::Confirm => SystemEvent::Confirm,
+            Intent::Cancel => SystemEvent::Back,
+            Intent::Backspace | Intent::Text(_) => return Action::None,
+        };
+        match system.apply(event) {
+            SystemOutcome::Back => {
+                self.return_to_root();
+                Action::None
+            }
+            SystemOutcome::OpenConfig => Action::OpenConfig(None),
+            SystemOutcome::OpenNetwork => Action::OpenConfig(Some(ConfigGroup::Network)),
+            SystemOutcome::OpenShortcuts => Action::OpenShortcuts,
+            SystemOutcome::ExecutePower(a) => Action::ExecutePower(a),
+            SystemOutcome::None => {
+                self.policy.mark_dirty();
+                Action::None
+            }
+        }
+    }
+
+    fn key_config(&mut self, intent: Intent) -> Action {
+        let Some(config) = self.config.as_mut() else { return Action::None };
+        let event = match intent {
+            Intent::Up => ConfigEvent::Up,
+            Intent::Down => ConfigEvent::Down,
+            Intent::Left => ConfigEvent::Left,
+            Intent::Right => ConfigEvent::Right,
+            Intent::Confirm => ConfigEvent::Confirm,
+            Intent::Cancel => ConfigEvent::Back,
+            Intent::Backspace | Intent::Text(_) => return Action::None,
+        };
+        match config.apply(event) {
+            ConfigOutcome::Back => {
+                self.return_to_system();
+                Action::None
+            }
+            ConfigOutcome::Run(cmd) => Action::RunConfig(cmd),
+            ConfigOutcome::None => {
+                self.policy.mark_dirty();
+                Action::None
+            }
+        }
+    }
+
+    fn key_shortcuts(&mut self, intent: Intent) -> Action {
+        if intent == Intent::Cancel {
+            self.return_to_system();
+        }
+        Action::None
     }
 }

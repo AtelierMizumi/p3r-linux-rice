@@ -38,3 +38,5 @@ pub mod spr;
 pub use spr::{Spr, Sprite};
 pub mod ui_tables;
 pub use ui_tables::{AnimType, CampParamSkill, CampParamTop, LayoutRow, TriangularCursor, UiLayout};
+pub mod system_tables;
+pub use system_tables::{root_label_sprite, CampParamSystem, SystemSlot, ROOT_SPRITE_INDICES};

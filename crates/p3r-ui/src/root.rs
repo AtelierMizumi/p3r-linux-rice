@@ -133,13 +133,13 @@ pub enum SceneError {
     UnknownAnim(String),
 }
 
-fn unpack(c: u32, order: ColourOrder) -> [u8; 4] {
+pub(crate) fn unpack(c: u32, order: ColourOrder) -> [u8; 4] {
     match order {
         ColourOrder::Rgba => [(c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8, c as u8],
         ColourOrder::Abgr => [c as u8, (c >> 8) as u8, (c >> 16) as u8, (c >> 24) as u8],
     }
 }
-fn mul(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
+pub(crate) fn mul(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
     let m = |x: u8, y: u8| ((x as u32 * y as u32 + 127) / 255) as u8;
     [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2]), m(a[3], b[3])]
 }

@@ -1,6 +1,7 @@
 //! Starting an application: detached in its own session, errors that matter shown to the user.
 use crate::desktop::App;
 use crate::exec::{expand_exec, ExecError};
+use crate::runner::strip_daemon_env;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -9,8 +10,6 @@ use std::time::{Duration, Instant};
 
 /// How long a launch waits to see whether the program dies at once.
 const WATCH: Duration = Duration::from_millis(300);
-/// Environment of the daemon itself that must not reach the programs it starts.
-const PRIVATE_ENV: [&str; 3] = ["P3R_APPS_DIR", "P3R_RECENTS", "P3R_PACK"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
@@ -91,14 +90,7 @@ pub fn launch_in(app: &App, log_dir: &Path) -> Result<(), LaunchError> {
     if let Some(p) = &app.path {
         cmd.current_dir(p);
     }
-    for k in PRIVATE_ENV {
-        cmd.env_remove(k);
-    }
-    if let (Ok(marker), Ok(vk)) = (std::env::var("P3R_DRIVER_RESTRICTED"), std::env::var("VK_DRIVER_FILES")) {
-        if marker == vk {
-            cmd.env_remove("VK_DRIVER_FILES").env_remove("P3R_DRIVER_RESTRICTED");
-        }
-    }
+    strip_daemon_env(&mut cmd);
     // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
     unsafe {
         cmd.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(std::io::Error::from));

@@ -76,6 +76,7 @@ impl VirtualKeyboard {
         file.write_all(text.as_bytes()).unwrap();
         file.write_all(&[0]).unwrap();
         kbd.keymap(1, file.as_fd(), text.len() as u32 + 1);
+        kbd.modifiers(0, 0, 0, 0);
         queue.roundtrip(&mut St).unwrap();
         VirtualKeyboard { _conn: conn, queue, kbd, t0: Instant::now() }
     }
@@ -102,6 +103,11 @@ pub struct Daemon {
 impl Daemon {
     /// Starts `p3r-daemon run` with a private command socket, the given application directory and recents file.
     pub fn start(apps_dir: &Path, recents: &Path) -> Daemon {
+        Self::start_with_env(apps_dir, recents, &[])
+    }
+
+    /// Starts `p3r-daemon run` with additional environment overrides (for stubbed CLIs on `PATH`, etc.).
+    pub fn start_with_env(apps_dir: &Path, recents: &Path, extra_env: &[(&str, &str)]) -> Daemon {
         require_nested();
         let runtime = tempfile::tempdir().unwrap();
         let display = std::env::var("WAYLAND_DISPLAY").expect("WAYLAND_DISPLAY");
@@ -109,12 +115,16 @@ impl Daemon {
         std::os::unix::fs::symlink(real, runtime.path().join(&display)).unwrap();
         let stats = runtime.path().join("stats.json");
         let bin = PathBuf::from(option_env!("CARGO_BIN_EXE_p3r-daemon").expect("Daemon::start is for integration tests"));
-        let child = Command::new(&bin)
-            .args(["run", "--stats-file"])
+        let mut cmd = Command::new(&bin);
+        cmd.args(["run", "--stats-file"])
             .arg(&stats)
             .env("XDG_RUNTIME_DIR", runtime.path())
             .env("P3R_APPS_DIR", apps_dir)
-            .env("P3R_RECENTS", recents)
+            .env("P3R_RECENTS", recents);
+        for (k, v) in extra_env {
+            cmd.env(k, v);
+        }
+        let child = cmd
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()

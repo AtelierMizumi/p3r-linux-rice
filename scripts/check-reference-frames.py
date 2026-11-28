@@ -7,7 +7,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = os.path.join(HERE, "..", "data", "measured", "reference-frames.json")
 FRAMES = os.path.expanduser(os.environ.get(
     "P3R_FRAMES", "~/.local/state/agent-artifacts/p3r-re/2026-11/r2/ground-truth/4d6x1CIgLSc/frames"))
-REQUIRED = ["reference.item_screen.frames", "reference.skill_screen.frames", "reference.root_screen.frames"]
+REQUIRED = [
+    "reference.item_screen.frames",
+    "reference.skill_screen.frames",
+    "reference.root_screen.frames",
+    "reference.system_screen.frames",
+    "reference.config_screen.frames",
+]
 
 entries = {e["id"]: e for e in json.load(open(PATH))}
 errors = []

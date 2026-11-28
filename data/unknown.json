@@ -129,7 +129,7 @@
   },
   {
     "id": "ui.root_label_sources",
-    "question": "Which polygon of PLG_UI_Camp draws each Root entry's label is not in the assets. Rasterising polygons named Skill, Item, Equip, Persona and QUEST at their layout rows draws the letters SKILL, ITEM, EQUIP, PERSONA and QUEST (identified by looking at a spike render, not measured; Task 6 of M2 scores each against footage). The polygon named Commu draws COMMU while the English footage shows SOCIAL LINK; no polygon was identified for STATS, CALENDAR or SYSTEM (the polygon named SYSTEM is the giant word of the System screen, off-centre). Those four entries may be localised sprites from SPR_UI_Camp. They stay unbound (not drawn) until identified."
+    "question": "PLG_UI_Camp polygons named Skill, Item, Equip, Persona and QUEST draw SKILL, ITEM, EQUIP, PERSONA and QUEST (identified by spike render; M2 scores against footage). The 4 remaining Root entries (STATS, SOCIAL LINK, SYSTEM, CALENDAR) are now bound to sprites [1041, 1043, 1044, 1045] on T_UI_Camp_12_texture from L10N/en/SPR_UI_Camp.json (624x144 sprite quads; opaque glyph bboxes 351x104, 610x100, 445x101, 602x104 px vs PLG Skill 1149x300.6 * plg_unit_scale 0.35 = 402.2x105.2 px, ratio 0.95..0.99; frame 543 SYSTEM bottom-half IoU peaks at 1.00 * row.scale = 0.619 vs 0.297 at 0.65 * row.scale, so sprite_scale = row.scale). Remaining: exact plg_unit_scale vs sprite scale ratio and whether selected Root entries scale up via UIM_UI_Camp_Txt_Cursor_On."
   },
   {
     "id": "ui.plg_unit_scale",
@@ -165,7 +165,7 @@
   },
   {
     "id": "daemon.output_fit",
-    "question": "How should the 1920x1080 UI canvas map onto an output of another size or aspect (stretch, fit height and centre, fit width)? The game only ran at 16:9 render targets; nothing in the assets or footage states a rule.",
+    "question": "RESOLVED in M5: fit to height, centred; backdrop covers the whole output (`screens::fit_viewport`).",
     "blocks": "M3 present on outputs that are not 1920x1080",
     "recommendation": "Fit to height, centred, backdrop fills the rest; owner to confirm."
   },
@@ -264,5 +264,47 @@
     "question": "Typing in the Skill search field uses the key's own text (xkb utf8). IME composition (fcitx5 Telex or Japanese) is NOT supported: text-input-v3 is not enabled, so fcitx5 never intercepts navigation keys, but composed input cannot reach the field either. No live fcitx5 was tried here.",
     "blocks": "M4 fcitx5 requirement (spec 4.5)",
     "recommendation": "Add text-input-v3 for the search field in a later pass and test it with a real fcitx5 in the nested session; owner decides priority."
+  },
+  {
+    "id": "system.labels_proposal",
+    "question": "No polygon or sprite set in the extract names all 7 SYSTEM entry labels (TUTORIAL, CONFIG, DICTIONARY, LOAD DATA, SAVE DATA, REWIND, RETURN to TITLE): PLG_UI_Camp contains only TUTRIAL [100] and DICTIONARY [99], while DT_UILayout_CampSystem and DT_CampParamSystem supply positions, angles, and scales for 7 entries whose desktop labels must map to real Linux actions (e.g. Lock, Config, Appearance, Reload, Save/Snapshot, Power, Quit/Exit).",
+    "blocks": "M5 SYSTEM entry labels and desktop action mapping",
+    "recommendation": "Propose clean desktop-native labels mapped 1:1 to the 7 SYSTEM_ITEM_* slots and mark them as proposed desktop labels until owner confirms."
+  },
+  {
+    "id": "system.plg_transforms",
+    "question": "PLG_UI_Camp slots SYSTEM [130], white [131], blue [132], CONFIG [143], WhiteBoard [142], and BlueBoard [144] exist in the extract, but no DataTable stores their screen-space position, scale, or rotation (their placement transforms live in native xrd777 code).",
+    "blocks": "M5 SYSTEM and Config background/title polygon placement",
+    "recommendation": "Fit or measure the 2D canvas transforms of those 6 polygons against frames 7200 and 7950 (or label initial estimates explicitly as chosen placeholders)."
+  },
+  {
+    "id": "system.colours",
+    "question": "Polygon vertex colours in PLG_UI_Camp (SYSTEM, white, blue, CONFIG, WhiteBoard, BlueBoard) are packed white or unstyled in the asset, and the SYSTEM/Config label, selected-row, wedge, and backdrop colours are not stored in DT_CampParamSystem or layout tables.",
+    "blocks": "M5 SYSTEM and Config colour palette",
+    "recommendation": "Use pixel samples from reference frames 7200 and 7950 (e.g., Config measured.config.row_bounds.sampledColoursRgb: white bar [255,255,255], red stripe [250,29,73], cyan text [101,253,252], blue board [22,34,73]) and measure SYSTEM frame 7200 colours explicitly before locking."
+  },
+  {
+    "id": "config.rows_proposal",
+    "question": "No asset defines the 5 Config category names or subscreen items for desktop settings (the game's 5 rows in frame 7950 are Game System Settings, Sound Settings, Graphics Settings, Display Settings, Key Configuration Settings; DT_ConfigContents has 47 game-specific rows). Which 5 desktop settings categories and controls should populate Config?",
+    "blocks": "M5 Config screen categories and controls",
+    "recommendation": "Propose 5 desktop-relevant categories matching the 5 measured row slots (e.g. Audio/Sound, Display, Input/Keybinds, Appearance/Power, System) and get owner confirmation."
+  },
+  {
+    "id": "config.subscreen_layout",
+    "question": "DT_UILayout_CampConfig and DT_UILayout_CampConfigTextCollision supply only relative offsets (PLAYLIST_POS, SET_POS, INFO_POS, BUTTON_TEXT_POS, AUDIO_DEVICE_BASELINE) and collision box sizes; the widgets inside Config subscreens (sliders, toggles, choice arrows, keybind table) have no named UI polygons or absolute row coordinates in the extract, and footage 4d6x1CIgLSc never enters a Config subscreen.",
+    "blocks": "M5 Config subscreen control layout",
+    "recommendation": "Lay out subscreen controls cleanly within the measured Config content region and label widget dimensions/positions as chosen constants."
+  },
+  {
+    "id": "config.makoto_pose",
+    "question": "Makoto animation clips for SYSTEM and Config exist in raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/ (A_PC0051_UIA0019_BASE_SYSTEMTOP 14.000s, UIA0024_BASE_SYSTEMTOPLOOP 1.000s, UIA0020_BASE_SYSTEMCONFIG 0.500s, UIA0021_BASE_SYSTEMCONFIGLOOP 6.667s, UIA0022/23/26 BGM clips) and match frames 7310-7464 and 7950 visually, but full 3D pose, camera, lighting, and hero-mask (T_UI_HeroGaussMaskSystem/Config) verification remains blocked by camp.compose_pass.",
+    "blocks": "M5 Makoto 3D figure in SYSTEM and Config",
+    "recommendation": "Ship M5 UI layers without the 3D Makoto figure (same decision as M3/M4 daemon.makoto_absent) until camp.compose_pass is resolved."
+  },
+  {
+    "id": "render.chosen_constants.m5",
+    "question": "Chosen (not measured) in M5: SYSTEM menu_anchor (1410, 164), plg_unit_scale 1.0 (1:1 PLG_PLACEMENTS: blue [1410, 420] tint [14,28,76,245], white [1345, 425] tint [255,255,255,255], SYSTEM [1410, -180] tint [10,15,30,255]), system:backdrop [12,24,68,200], system:white_left (x 0..340), system:white_bottom (y 1015..1080), BASE_ITEM_PX 44, BASE_HELP_PX 24, system:help_bar y 927..969 (RIGHT_MARGIN 36, pad 16x6, [12,22,56,235]), label tints [127,233,255,255] / white, wedges white / [232,23,44,255], and confirm modal (560, 340, 800x380; buttons y 560, 280x72 at x 640 / 1000). Config PLG_PLACEMENTS: BlueBoard [400, 690] scale [0.44, 0.31] tint [22,34,73,235], WhiteBoard [0, 880] scale [1.0, 1.0] tint [255,255,255,245], CONFIG [28, 868] scale [0.92, 0.92] tint [22,34,73,255]; INFO_ANCHOR (114, 48) with info_bar w 720, px 26; row labels x 140, px 34, dark selected text [15,22,42,255]; detail/shortcuts panel (760, 140, 1080x680, pad 44), sliders 640x20. Error banner backdrop moved below system:help_bar to x 44..1876, y 980..1040 ([12,20,48,235]), banner text at (60, 992), px 30, [255,214,122,255].",
+    "blocks": "M5 SYSTEM and Config rendering fidelity",
+    "recommendation": "Record every chosen M5 constant explicitly when implementing M5 screens and replace each with footage measurements or owner-approved values."
   }
 ]

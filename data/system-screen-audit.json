@@ -1,0 +1,372 @@
+{
+  "generatedBy": "scripts/audit-system-screen.py",
+  "extractRoot": "r2 raw json",
+  "polygonSlotsNamed": 120,
+  "plgSlots": {
+    "SYSTEM": {
+      "present": true,
+      "index": 130,
+      "vertexCount": 848,
+      "triangleIndexCount": 3810,
+      "bounds": {
+        "minX": -1256.0863,
+        "maxX": 336.4863,
+        "minY": 560.7689,
+        "maxY": 1461.4863
+      },
+      "matchesEnL10n": true
+    },
+    "white": {
+      "present": true,
+      "index": 131,
+      "vertexCount": 302,
+      "triangleIndexCount": 1353,
+      "bounds": {
+        "minX": -1017.5,
+        "maxX": 1013.5,
+        "minY": -609.5001,
+        "maxY": 593.5
+      },
+      "matchesEnL10n": true
+    },
+    "blue": {
+      "present": true,
+      "index": 132,
+      "vertexCount": 694,
+      "triangleIndexCount": 3117,
+      "bounds": {
+        "minX": -561.0607,
+        "maxX": 1081.0607,
+        "minY": -627.0607,
+        "maxY": 691.0607
+      },
+      "matchesEnL10n": true
+    },
+    "CONFIG": {
+      "present": true,
+      "index": 143,
+      "vertexCount": 1314,
+      "triangleIndexCount": 5895,
+      "bounds": {
+        "minX": -27.5309,
+        "maxX": 1077.6632,
+        "minY": -1.7049,
+        "maxY": 215.8489
+      },
+      "matchesEnL10n": true
+    },
+    "WhiteBoard": {
+      "present": true,
+      "index": 142,
+      "vertexCount": 8,
+      "triangleIndexCount": 30,
+      "bounds": {
+        "minX": -1.0607,
+        "maxX": 2099.0605,
+        "minY": -1.0607,
+        "maxY": 555.0605
+      },
+      "matchesEnL10n": true
+    },
+    "BlueBoard": {
+      "present": true,
+      "index": 144,
+      "vertexCount": 49,
+      "triangleIndexCount": 216,
+      "bounds": {
+        "minX": -899.2773,
+        "maxX": 699.2773,
+        "minY": -2197.287,
+        "maxY": 1197.2872
+      },
+      "matchesEnL10n": true
+    }
+  },
+  "comparisons": {
+    "campSystemLayoutL10nDiffs": {
+      "SYSTEM_HELP_BACKTOTITLE": {
+        "baseX": 1594.0,
+        "enX": 1449.0,
+        "Y": 933.0
+      },
+      "SYSTEM_HELP_CONFIG": {
+        "baseX": 1623.0,
+        "enX": 1531.0,
+        "Y": 933.0
+      },
+      "SYSTEM_HELP_DATALOAD": {
+        "baseX": 1565.0,
+        "enX": 1596.0,
+        "Y": 933.0
+      },
+      "SYSTEM_HELP_DATASAVE": {
+        "baseX": 1586.0,
+        "enX": 1607.0,
+        "Y": 933.0
+      },
+      "SYSTEM_HELP_DICTIONARY": {
+        "baseX": 1641.0,
+        "enX": 1600.0,
+        "Y": 933.0
+      },
+      "SYSTEM_HELP_ROLLBACK": {
+        "baseX": 1674.0,
+        "enX": 1605.0,
+        "Y": 933.0
+      },
+      "SYSTEM_HELP_TUTORIAL": {
+        "baseX": 1575.0,
+        "enX": 1626.0,
+        "Y": 933.0
+      }
+    },
+    "campSystemCursorDiffs": {
+      "baseTypoRows": [
+        "SYSTEM_CONIG_R",
+        "SYSTEM_CONIG_W"
+      ],
+      "enFixedRows": [
+        "SYSTEM_CONFIG_R",
+        "SYSTEM_CONFIG_W"
+      ],
+      "differingCommonRows": [
+        "SYSTEM_ROLLBACK_R",
+        "SYSTEM_ROLLBACK_W"
+      ]
+    },
+    "campConfigTextCollisionDiffRows": [
+      "BGM_TEXT_COLLISION",
+      "BUTTON_TEXT_COLLISION",
+      "CHOICE_TEXT_COLLISION",
+      "DETAIL_TEXT_COLLISION",
+      "ITEM_TEXT_COLLISION"
+    ],
+    "campParamSystemTiming": {
+      "SystemTopInAoItaAnimType": "EOneAnimType::CurveUp2",
+      "SystemTopInAoItaFrame": 12,
+      "SystemTopInAoItaWait": 0,
+      "SystemTopInTitleAnimType": "EOneAnimType::CurveUp2",
+      "SystemTopInTitleFrame": 12,
+      "SystemTopInTitleWait": 0,
+      "SystemTopInMenuDist": -50.0
+    },
+    "bmdCampSystemMessageIds": [
+      "MND_SKILL_NOT_CHANGE",
+      "MSG_SKILL_CHANGE",
+      "SEL_SKILL_CHANGE",
+      "SYS_ACTIVITY_DATA_NOT_MA",
+      "SYS_APPLY_INIT_NAME_NETW",
+      "SYS_APPLY_INIT_NAME_STOR",
+      "SYS_APP_QUIT",
+      "SYS_BIRTH_CONCEPTION",
+      "SYS_CONF_CLOSE_CHECK",
+      "SYS_CONF_CONNECTING",
+      "SYS_CONF_CONNECT_ERROR",
+      "SYS_CONF_DIFF_CHANGED",
+      "SYS_CONF_DIFF_CHECK",
+      "SYS_CONF_DISPLAY_CHECK",
+      "SYS_DIFFICULTY_CHECK",
+      "SYS_DIFFICULTY_DESC_EASY",
+      "SYS_DIFFICULTY_DESC_HARD",
+      "SYS_DIFFICULTY_DESC_LUNA",
+      "SYS_DIFFICULTY_DESC_NORM",
+      "SYS_DIFFICULTY_DESC_SAFE",
+      "SYS_DIFFICULTY_INFO_EASY",
+      "SYS_DIFFICULTY_INFO_HARD",
+      "SYS_DIFFICULTY_INFO_LUNA",
+      "SYS_DIFFICULTY_INFO_NORM",
+      "SYS_DIFFICULTY_INFO_SAFE",
+      "SYS_GAMEDATA_INSTALL",
+      "SYS_GAMEDATA_INSTALL_OK",
+      "SYS_INPUT_DEVICE_LOST",
+      "SYS_KEYCONFIG_ASSIGN",
+      "SYS_KEYCONFIG_FINISH",
+      "SYS_KEYCONFIG_NOT_SET",
+      "SYS_KEYCONFIG_OVERWRITE",
+      "SYS_KEYCONFIG_RESET_GAME",
+      "SYS_KEYCONFIG_RESET_KEYB",
+      "SYS_KEYCONFIG_RESET_MOUS",
+      "SYS_NETWORK_CONNECT_CHEC",
+      "SYS_NETWORK_CONNECT_NO",
+      "SYS_NETWORK_CONNECT_YES",
+      "SYS_NETWORK_VOICE_ERROR",
+      "SYS_NO_EFFECT_INCENSE",
+      "SYS_PARTY_FIXED_MEMBER_0",
+      "SYS_PARTY_MEMBEROVER_0_0",
+      "SYS_PERSONA_DROP",
+      "SYS_PERSONA_DROP_NG",
+      "SYS_PERSONA_EQUIPED",
+      "SYS_PERSONA_SET",
+      "SYS_RECHECK_BACK_TO_TITL",
+      "SYS_REMEMBER_CONF",
+      "SYS_SAVE_LOAD_CHECK",
+      "SYS_SAVE_LOAD_OK",
+      "SYS_SAVE_NETWORK_BROKEN",
+      "SYS_SAVE_NETWORK_INVALID",
+      "SYS_SAVE_NETWORK_LOAD",
+      "SYS_SAVE_NETWORK_LOAD_ER",
+      "SYS_SAVE_NETWORK_LOAD_OK",
+      "SYS_SAVE_NETWORK_NOTEXIS",
+      "SYS_SAVE_NETWORK_UP",
+      "SYS_SAVE_NETWORK_UP_ERRO",
+      "SYS_SAVE_NETWORK_UP_OK",
+      "SYS_SAVE_NO_SPACE",
+      "SYS_SAVE_OK",
+      "SYS_SAVE_OVERWRITE_CHECK",
+      "SYS_SAVE_ROLLBACK_CHECK",
+      "SYS_SKILLCARD_ALREADY",
+      "SYS_SKILL_CHANGE",
+      "SYS_SKILL_FORGET",
+      "SYS_SKILL_FULL",
+      "SYS_SYSTEM_BACK_TO_TITLE",
+      "SYS_TITL_DONT_USE_NETWOR",
+      "SYS_TITL_USE_NETWORK"
+    ]
+  },
+  "drawables": [
+    {
+      "screen": "system",
+      "name": "title_system",
+      "source": "Xrd777/UI/Camp/Root/Plg/PLG_UI_Camp (slot 'SYSTEM')",
+      "position_source": null,
+      "candidates": [
+        "SYSTEM"
+      ]
+    },
+    {
+      "screen": "system",
+      "name": "circle_blue",
+      "source": "Xrd777/UI/Camp/Root/Plg/PLG_UI_Camp (slot 'blue')",
+      "position_source": null,
+      "candidates": [
+        "blue"
+      ]
+    },
+    {
+      "screen": "system",
+      "name": "circle_white",
+      "source": "Xrd777/UI/Camp/Root/Plg/PLG_UI_Camp (slot 'white')",
+      "position_source": null,
+      "candidates": [
+        "white"
+      ]
+    },
+    {
+      "screen": "system",
+      "name": "entry_column",
+      "source": null,
+      "position_source": "L10N/en/Xrd777/UI/Camp/Layout/DT_UILayout_CampSystem (SYSTEM_ITEM_ON_*, SYSTEM_ITEM_OFF_*) & Xrd777/UI/Camp/Param/DT_CampParamSystem (SystemTop*On/OffPos/Rot, Edit_CursorOn_*_Text_Scale)",
+      "reason": "No polygon or sprite set names all 7 SYSTEM entry labels (TUTORIAL, CONFIG, DICTIONARY, LOAD DATA, SAVE DATA, REWIND, RETURN to TITLE); PLG_UI_Camp has only TUTRIAL [100] and DICTIONARY [99] while remaining entries lack named polygons and are rendered via sprites/text in native code",
+      "candidates": [
+        "TUTRIAL",
+        "DICTIONARY"
+      ]
+    },
+    {
+      "screen": "system",
+      "name": "cursor_wedge",
+      "source": null,
+      "position_source": "L10N/en/Xrd777/UI/Camp/Layout/DT_UITriangularCursor_CampSystem (SYSTEM_*_W/_R; base Xrd777 has typo SYSTEM_CONIG_W/_R) & Xrd777/UI/Camp/Param/DT_CampParamSystem (Edit_CursorOn_*_Cursor_Scale/Angle)",
+      "reason": "Procedural 2-triangle wedge (white foreground + pink/red shadow) defined by vertex offsets X0..Y2 per entry in DT_UITriangularCursor_CampSystem rather than a named polygon or sprite asset"
+    },
+    {
+      "screen": "system",
+      "name": "help_line",
+      "source": "Xrd777/UI/KeyHelp/SPR_UI_Keyhelp_Camp",
+      "position_source": "L10N/en/Xrd777/UI/Camp/Layout/DT_UILayout_CampSystem (SYSTEM_HELP_TUTORIAL..BACKTOTITLE; Y=933.0, X differs from base Xrd777)"
+    },
+    {
+      "screen": "system",
+      "name": "makoto_system",
+      "source": null,
+      "position_source": null,
+      "reason": "3D character render (SK_PC0051_* with A_PC0051_UIA0019_BASE_SYSTEMTOP 14.000s / A_PC0051_UIA0024_BASE_SYSTEMTOPLOOP 1.000s); Camp scene capture camera and compose pass live in native xrd777 code / unextracted assets (camp.compose_pass). Makoto is off-frame at 7200 and appears hanging on the '9' in 7310-7464 and 8636-8696",
+      "candidates": [
+        "A_PC0051_UIA0019_BASE_SYSTEMTOP",
+        "A_PC0051_UIA0024_BASE_SYSTEMTOPLOOP"
+      ]
+    },
+    {
+      "screen": "system",
+      "name": "confirm_dialog",
+      "source": null,
+      "position_source": "Xrd777/UI/Dialog/Layout/DT_UILayout_DialogTextCol (rows: ['MAIN_TEXT', 'TITLE_TEXT'])",
+      "reason": "Confirmation dialog box shape has no named polygon or sprite in PLG_UI_Camp/SPR_UI_Camp; message strings live in L10N/en/Xrd777/UI/Camp/BMD_CampSystem (70 message IDs including SYS_RECHECK_BACK_TO_TITL, SYS_CONF_CLOSE_CHECK, SYS_SAVE_OVERWRITE_CHECK)"
+    },
+    {
+      "screen": "config",
+      "name": "title_config",
+      "source": "Xrd777/UI/Camp/Root/Plg/PLG_UI_Camp (slot 'CONFIG')",
+      "position_source": null,
+      "candidates": [
+        "CONFIG"
+      ]
+    },
+    {
+      "screen": "config",
+      "name": "blue_board",
+      "source": "Xrd777/UI/Camp/Root/Plg/PLG_UI_Camp (slot 'BlueBoard')",
+      "position_source": null,
+      "candidates": [
+        "BlueBoard"
+      ]
+    },
+    {
+      "screen": "config",
+      "name": "white_board",
+      "source": "Xrd777/UI/Camp/Root/Plg/PLG_UI_Camp (slot 'WhiteBoard')",
+      "position_source": null,
+      "candidates": [
+        "WhiteBoard"
+      ]
+    },
+    {
+      "screen": "config",
+      "name": "info_bar",
+      "source": null,
+      "position_source": "Xrd777/UI/Camp/Layout/DT_UILayout_CampConfig (INFO_POS={'X': -54.0, 'Y': 16.0, 'Angle': 0.0, 'Scale': 1.0}, INFO_TEXT_POS={'X': 0.0, 'Y': 0.0, 'Angle': 0.0, 'Scale': 1.0}) & L10N/en/Xrd777/UI/Camp/Layout/DT_UILayout_CampConfigTextCollision (DETAIL_TEXT_COLLISION={'X': 890.0, 'Y': 110.0, 'Angle': 0.0, 'Scale': 1.0})",
+      "reason": "No polygon or sprite is named for the Info badge pill or bar background; only relative layout/collision offsets exist"
+    },
+    {
+      "screen": "config",
+      "name": "category_rows",
+      "source": null,
+      "position_source": "data/measured/reference-frames.json (measured.config.row_bounds); collision box in L10N/en/Xrd777/UI/Camp/Layout/DT_UILayout_CampConfigTextCollision (ITEM_TEXT_COLLISION={'X': 450.0, 'Y': 50.0, 'Angle': 0.0, 'Scale': 1.0})",
+      "reason": "No polygon, sprite, or absolute-Y layout table defines the 5 Config category rows (Game System Settings, Sound Settings, Graphics Settings, Display Settings, Key Configuration Settings); positions come from frame 7950 measurement"
+    },
+    {
+      "screen": "config",
+      "name": "selected_row_bar",
+      "source": null,
+      "position_source": "data/measured/reference-frames.json (measured.config.row_bounds.selectedRowBar)",
+      "reason": "No polygon or sprite in PLG_UI_Camp or SPR_UI_Camp is named for the white rounded selected-row bar and its red top accent stripe; bounds measured from frame 7950"
+    },
+    {
+      "screen": "config",
+      "name": "help_line",
+      "source": "Xrd777/UI/KeyHelp/SPR_UI_Keyhelp_Camp",
+      "position_source": "Xrd777/UI/Camp/Layout/DT_UILayout_CampHelpOthers (CONFIG_HELP={'X': 1616.0, 'Y': 932.0, 'Angle': 0.0, 'Scale': 1.0}, CONFIG_BGM_HELP={'X': 1616.0, 'Y': 932.0, 'Angle': 0.0, 'Scale': 1.0})"
+    },
+    {
+      "screen": "config",
+      "name": "makoto_config",
+      "source": null,
+      "position_source": null,
+      "reason": "3D character render (SK_PC0051_* with Prop_Headphones, Prop_MP3Player, A_PC0051_UIA0020_BASE_SYSTEMCONFIG 0.500s / A_PC0051_UIA0021_BASE_SYSTEMCONFIGLOOP 6.667s); Camp 3D scene capture camera and compose pass live in native xrd777 code (camp.compose_pass). T_UI_HeroGaussMaskConfig exists (1280x720) with no referencing JSON asset",
+      "candidates": [
+        "A_PC0051_UIA0020_BASE_SYSTEMCONFIG",
+        "A_PC0051_UIA0021_BASE_SYSTEMCONFIGLOOP"
+      ]
+    },
+    {
+      "screen": "config",
+      "name": "subscreen_controls",
+      "source": null,
+      "position_source": "Xrd777/UI/Camp/Layout/DT_UILayout_CampConfig (PLAYLIST_POS, SET_POS, BUTTON_TEXT_POS, AUDIO_DEVICE_BASELINE) & L10N/en/Xrd777/UI/Camp/Layout/DT_UILayout_CampConfigTextCollision (BUTTON_TEXT_COLLISION, CHOICE_TEXT_COLLISION, BGM_TEXT_COLLISION, SET_BGM_TEXT_COLLISION)",
+      "reason": "Subscreen widgets (toggles, sliders, choice arrows, keybind table, BGM playlist) lack named row/slider polygons; partial assets exist in DT_ConfigContents (47 entries), PLG_UI_Camp slot 'BGM' [145], and Xrd777/UI/Configuration/ (brightness preview & equalizer textures/materials)",
+      "candidates": [
+        "BGM"
+      ]
+    }
+  ]
+}

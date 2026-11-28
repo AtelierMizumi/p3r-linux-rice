@@ -423,9 +423,9 @@
     },
     {
       "id": "Xrd777/UI/Camp/Root/Texture/SPR_UI_Camp.json",
-      "from": "json/Xrd777/UI/Camp/Root/Texture/SPR_UI_Camp.json",
+      "from": "json/L10N/en/Xrd777/UI/Camp/Root/Texture/SPR_UI_Camp.json",
       "class": "asset",
-      "source": "P3R/Content/Xrd777/UI/Camp/Root/Texture/SPR_UI_Camp.uasset"
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Root/Texture/SPR_UI_Camp.uasset"
     },
     {
       "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_In.json",
@@ -708,6 +708,36 @@
       "from": "fonts/Xrd777/Font/Font_FOT-SkipStd-E.otf",
       "class": "asset",
       "source": "P3R/Content/Xrd777/Font/Font_FOT-SkipStd-E.ufont"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Layout/DT_UILayout_CampSystem.json",
+      "from": "json/L10N/en/Xrd777/UI/Camp/Layout/DT_UILayout_CampSystem.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Layout/DT_UILayout_CampSystem.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Layout/DT_UITriangularCursor_CampSystem.json",
+      "from": "json/L10N/en/Xrd777/UI/Camp/Layout/DT_UITriangularCursor_CampSystem.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Layout/DT_UITriangularCursor_CampSystem.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Layout/DT_UILayout_CampConfig.json",
+      "from": "json/L10N/en/Xrd777/UI/Camp/Layout/DT_UILayout_CampConfig.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Layout/DT_UILayout_CampConfig.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Layout/DT_UILayout_CampConfigTextCollision.json",
+      "from": "json/L10N/en/Xrd777/UI/Camp/Layout/DT_UILayout_CampConfigTextCollision.json",
+      "class": "asset",
+      "source": "P3R/Content/L10N/en/Xrd777/UI/Camp/Layout/DT_UILayout_CampConfigTextCollision.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Param/DT_CampParamSystem.json",
+      "from": "json/Xrd777/UI/Camp/Param/DT_CampParamSystem.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Param/DT_CampParamSystem.uasset"
     }
   ]
 }

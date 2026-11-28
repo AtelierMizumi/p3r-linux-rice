@@ -4,6 +4,7 @@ pub mod input;
 pub mod snapshot;
 pub mod surface;
 pub mod policy;
+pub mod screens;
 pub mod app;
 pub mod capture;
 pub mod gpucheck;

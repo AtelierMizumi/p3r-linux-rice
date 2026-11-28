@@ -1,0 +1,257 @@
+//! Controller flow for System, Config, and Shortcuts screens (pure). End-to-end flows are in `nested_system.rs`.
+use p3r_actions::desktop::App;
+use p3r_actions::settings::{
+    AudioState, DisplayState, InputState, NetworkState, PowerState, SettingsSnapshot,
+};
+use p3r_actions::system::PowerAction;
+use p3r_daemon::input::Intent;
+use p3r_daemon::policy::{Action, Controller, Screen};
+use p3r_ui::{categories_from, ConfigCommand, ConfigGroup, ConfirmChoice, RootEntry, SkillState};
+use std::time::{Duration, Instant};
+
+fn ok_snapshot() -> SettingsSnapshot {
+    SettingsSnapshot {
+        audio: Ok(AudioState {
+            volume_pct: 50,
+            muted: false,
+            sink_name: "Stub Sink".into(),
+        }),
+        display: Ok(DisplayState {
+            brightness_pct: Some(80),
+            outputs: vec!["eDP-1 (1920x1080)".into()],
+        }),
+        network: Ok(NetworkState {
+            wifi_enabled: Some(true),
+            active_connections: vec!["HomeWiFi (wlan0)".into()],
+        }),
+        power: Ok(PowerState {
+            profile: Some("balanced".into()),
+            choices: vec!["low-power".into(), "balanced".into(), "performance".into()],
+            battery_summary: Some("90% (Discharging)".into()),
+        }),
+        input: Ok(InputState {
+            ime_status: "latin".into(),
+            keyboard_layout: "English (US)".into(),
+        }),
+    }
+}
+
+fn dummy_skill() -> SkillState {
+    let app = App {
+        id: "a.desktop".into(),
+        name: "Alpha".into(),
+        comment: None,
+        icon: None,
+        categories: vec![],
+        exec: "/bin/true".into(),
+        try_exec: None,
+        terminal: false,
+        path: None,
+        desktop_file: "/x".into(),
+    };
+    SkillState::new(categories_from(&[app], &[]), 8)
+}
+
+#[test]
+fn enter_on_root_system_opens_system_and_escape_returns_to_root_idle() {
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.policy.after_present(t);
+    assert!(!c.policy.wants_frame(t));
+
+    // Verify returning from Skill clears the LOOP_SECONDS animation timer on Root (M4 deferred minor).
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::OpenSkill);
+    c.open_skill(dummy_skill(), t);
+    c.policy.after_present(t);
+    assert!(c.policy.wants_frame(t), "Skill starts crosshair loop animation");
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!(c.screen, Screen::Root);
+    assert!(c.policy.wants_frame(t), "one frame wanted to draw Root");
+    c.policy.after_present(t);
+    assert!(
+        !c.policy.wants_frame(t + Duration::from_millis(50)),
+        "Root must be idle after one present (no lingering Skill animation timer)"
+    );
+
+    // Navigate up once from Skill to wrap to System, open System, then return to Root and verify idle.
+    assert_eq!(c.key_at(Some(Intent::Up), t), Action::None);
+    assert_eq!(c.selection, RootEntry::System);
+    c.policy.after_present(t);
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::OpenSystem);
+    c.open_system(t);
+    assert_eq!(c.screen, Screen::System);
+    assert!(c.system.is_some());
+    assert!(c.policy.wants_frame(t));
+    c.policy.after_present(t);
+    assert!(!c.policy.wants_frame(t));
+
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!(c.screen, Screen::Root);
+    assert!(c.system.is_none());
+    assert!(c.policy.wants_frame(t));
+    c.policy.after_present(t);
+    assert!(!c.policy.wants_frame(t + Duration::from_millis(50)));
+}
+
+#[test]
+fn power_action_requires_confirm_and_failure_keeps_menu_open_with_banner() {
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.key_at(Some(Intent::Up), t); // System
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::OpenSystem);
+    c.open_system(t);
+
+    // Move down 3 slots from SHORTCUTS -> CONFIG -> NETWORK -> LOCK.
+    for _ in 0..3 {
+        assert_eq!(c.key_at(Some(Intent::Down), t), Action::None);
+    }
+    assert_eq!(c.system.as_ref().unwrap().selected_entry().label, "LOCK");
+
+    // Enter opens confirm modal defaulting to Cancel; second Enter cancels safely.
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
+    assert_eq!(
+        c.system.as_ref().unwrap().pending_confirm().unwrap().choice,
+        ConfirmChoice::Cancel
+    );
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
+    assert!(c.system.as_ref().unwrap().pending_confirm().is_none());
+
+    // Enter -> Right -> Enter produces ExecutePower(Lock).
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
+    assert_eq!(c.key_at(Some(Intent::Right), t), Action::None);
+    assert_eq!(
+        c.system.as_ref().unwrap().pending_confirm().unwrap().choice,
+        ConfirmChoice::Confirm
+    );
+    assert_eq!(
+        c.key_at(Some(Intent::Confirm), t),
+        Action::ExecutePower(PowerAction::Lock)
+    );
+
+    // Failure keeps SYSTEM open with an error banner.
+    c.policy.after_present(t);
+    assert_eq!(
+        c.finish_action(Err("loginctl failed (exit 1): denied".into()), true, t),
+        Action::None
+    );
+    assert!(c.is_visible());
+    assert_eq!(c.screen, Screen::System);
+    assert!(c.banner(t).unwrap().contains("loginctl failed"));
+    assert!(c.policy.wants_frame(t));
+
+    // Success hides menu.
+    assert_eq!(c.finish_action(Ok(()), true, t), Action::Hide);
+}
+
+#[test]
+fn config_command_failure_shows_banner_and_keeps_config_open() {
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_system(t);
+    c.key_at(Some(Intent::Down), t); // CONFIG
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::OpenConfig(None));
+    c.open_config(None, ok_snapshot(), t);
+    assert_eq!(c.screen, Screen::Config);
+    assert_eq!(c.config.as_ref().unwrap().selected_group(), ConfigGroup::Audio);
+
+    // Enter detail, press Right -> SetVolume(55).
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
+    assert!(c.config.as_ref().unwrap().in_detail());
+    assert_eq!(
+        c.key_at(Some(Intent::Right), t),
+        Action::RunConfig(ConfigCommand::SetVolume(55))
+    );
+
+    // Failure shows banner and keeps Config open.
+    c.policy.after_present(t);
+    assert_eq!(
+        c.finish_action(Err("wpctl failed (exit 1): sink missing".into()), false, t),
+        Action::None
+    );
+    assert!(c.is_visible());
+    assert_eq!(c.screen, Screen::Config);
+    assert!(c.banner(t).unwrap().contains("wpctl failed"));
+    assert!(c.policy.wants_frame(t));
+
+    // Subsequent success clears banner and keeps Config open without lingering animation timer.
+    c.policy.after_present(t);
+    assert_eq!(c.finish_action(Ok(()), false, t), Action::None);
+    assert!(c.is_visible());
+    assert_eq!(c.screen, Screen::Config);
+    assert!(c.banner(t).is_none());
+    assert!(c.policy.wants_frame(t));
+    c.policy.after_present(t);
+    assert!(!c.policy.wants_frame(t + Duration::from_millis(50)));
+}
+
+#[test]
+fn escape_walks_config_detail_to_list_to_system_to_root_to_hide() {
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_system(t);
+    c.key_at(Some(Intent::Down), t); // CONFIG
+    c.key_at(Some(Intent::Down), t); // NETWORK
+    assert_eq!(
+        c.key_at(Some(Intent::Confirm), t),
+        Action::OpenConfig(Some(ConfigGroup::Network))
+    );
+    c.open_config(Some(ConfigGroup::Network), ok_snapshot(), t);
+    assert_eq!(c.config.as_ref().unwrap().selected_group(), ConfigGroup::Network);
+    assert!(!c.config.as_ref().unwrap().in_detail());
+
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
+    assert!(c.config.as_ref().unwrap().in_detail());
+
+    // Escape 1: detail -> list
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!(c.screen, Screen::Config);
+    assert!(!c.config.as_ref().unwrap().in_detail());
+
+    // Escape 2: Config list -> System
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!(c.screen, Screen::System);
+    assert!(c.config.is_none());
+    assert!(c.system.is_some());
+
+    // Escape 3: System -> Root
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!(c.screen, Screen::Root);
+    assert!(c.system.is_none());
+
+    // Escape 4: Root -> Hide
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide);
+    c.hidden();
+    assert!(!c.is_visible());
+    assert_eq!(c.screen, Screen::Root);
+}
+
+#[test]
+fn shortcuts_screen_returns_to_system_on_escape() {
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_system(t);
+    assert_eq!(c.system.as_ref().unwrap().selected_entry().label, "SHORTCUTS");
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::OpenShortcuts);
+
+    c.open_shortcuts();
+    assert_eq!(c.screen, Screen::Shortcuts);
+    assert!(c.policy.wants_frame(t));
+    c.policy.after_present(t);
+    assert!(!c.policy.wants_frame(t));
+
+    // Other intents are no-ops on Shortcuts.
+    for intent in [Intent::Up, Intent::Down, Intent::Left, Intent::Right, Intent::Confirm] {
+        assert_eq!(c.key_at(Some(intent), t), Action::None);
+        assert_eq!(c.screen, Screen::Shortcuts);
+    }
+
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!(c.screen, Screen::System);
+    assert!(c.system.is_some());
+    assert!(c.policy.wants_frame(t));
+}

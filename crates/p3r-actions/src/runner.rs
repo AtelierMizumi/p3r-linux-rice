@@ -1,0 +1,119 @@
+//! Process execution abstraction and environment sanitization for OS actions.
+use std::process::{Command, Stdio};
+
+/// Daemon-private environment variables that must not leak into spawned commands or launched apps.
+const PRIVATE_ENV: [&str; 3] = ["P3R_APPS_DIR", "P3R_RECENTS", "P3R_PACK"];
+
+/// Maximum number of characters preserved from command stderr for UI error banners.
+const MAX_STDERR_CHARS: usize = 160;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CmdOutput {
+    pub status: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ActionError {
+    #[error("cannot start {program}: {message}")]
+    Spawn { program: String, message: String },
+    #[error("{program} failed ({}){}", format_exit_code(*code), format_stderr_suffix(stderr))]
+    Failed {
+        program: String,
+        code: Option<i32>,
+        stderr: String,
+    },
+    #[error("{0}")]
+    Parse(String),
+    #[error("{0}")]
+    Io(String),
+    #[error("{0}")]
+    Unavailable(String),
+}
+
+fn format_exit_code(code: Option<i32>) -> String {
+    match code {
+        Some(c) => format!("exit {c}"),
+        None => "signal".to_string(),
+    }
+}
+
+fn format_stderr_suffix(stderr: &str) -> String {
+    if stderr.is_empty() {
+        String::new()
+    } else {
+        format!(": {stderr}")
+    }
+}
+
+/// Collapses control characters and whitespace into a single trimmed line, UTF-8 safely capped.
+fn single_line_stderr(raw: &[u8]) -> String {
+    let text = String::from_utf8_lossy(raw);
+    let normalized: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let joined = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.chars().count() > MAX_STDERR_CHARS {
+        let mut out: String = joined.chars().take(MAX_STDERR_CHARS).collect();
+        out.push('…');
+        out
+    } else {
+        joined
+    }
+}
+
+/// Removes daemon-private environment variables and daemon-imposed Vulkan restrictions from `cmd`.
+/// User-chosen `VK_DRIVER_FILES` values (where `P3R_DRIVER_RESTRICTED != VK_DRIVER_FILES`) are kept.
+pub(crate) fn strip_daemon_env(cmd: &mut Command) {
+    for key in PRIVATE_ENV {
+        cmd.env_remove(key);
+    }
+    if let (Some(marker), Some(vk)) = (
+        std::env::var_os("P3R_DRIVER_RESTRICTED"),
+        std::env::var_os("VK_DRIVER_FILES"),
+    ) {
+        if marker == vk {
+            cmd.env_remove("VK_DRIVER_FILES")
+                .env_remove("P3R_DRIVER_RESTRICTED");
+        }
+    }
+}
+
+/// Runs an OS command directly without invoking a shell.
+pub trait CmdRunner {
+    fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError>;
+}
+
+/// Real OS process runner using `std::process::Command`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct OsRunner;
+
+impl CmdRunner for OsRunner {
+    fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
+        let mut cmd = Command::new(program);
+        cmd.args(args).stdin(Stdio::null());
+        strip_daemon_env(&mut cmd);
+
+        let output = cmd.output().map_err(|e| ActionError::Spawn {
+            program: program.to_string(),
+            message: e.to_string(),
+        })?;
+
+        let code = output.status.code();
+        if !output.status.success() {
+            return Err(ActionError::Failed {
+                program: program.to_string(),
+                code,
+                stderr: single_line_stderr(&output.stderr),
+            });
+        }
+
+        Ok(CmdOutput {
+            status: code,
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    }
+}

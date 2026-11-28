@@ -93,5 +93,276 @@
     "sourceFrames": "4d6x1CIgLSc frames 365-410 every 5th (frames 370 and 375 fit worse: 370 used a different line pair, 375 failed; frames from 420 on fail)",
     "method": "thin bright ridge mask (pixel brightness minus its 11x11 local mean above 28, white-blob density below 0.3, party column, top 14 rows, text areas and everything below y 470 excluded), Hough over angles 30-70 and 110-160 degrees at 0.5 degree steps, total-least-squares refit of inliers within 1.5 px, intersection of the two strongest lines. Two near-orthogonal streaks (51.9 and 141.0 degrees, 89.1 apart) meet at x about 699 steadily, while y falls from 177 to 159 over frames 365-410, which exceeds the 1.5 px spread the plan required; a fixed centre is therefore NOT recorded. Probably the Loop animation's own motion, but the geometry's anchor cannot be separated from it.",
     "toolVersion": "python3 PIL 13.0.0 numpy 2.5.5 (scripts/measure-crosshair-streaks.py)"
+  },
+  {
+    "id": "reference.system_screen.frames",
+    "value": {
+      "footage": "4d6x1CIgLSc",
+      "first": 7098,
+      "last": 7464,
+      "referenceFrame": 7200,
+      "selectedAtReference": "TUTORIAL",
+      "toleranceFrames": 10
+    },
+    "sourceFrames": "4d6x1CIgLSc frames 7080-8720 every 10th, plus fine transition sheets (7080-7118, 7460-7498, 7770-7864, 8065-8149, 8295-8319, 8435-8473, 8615-8719)",
+    "method": "visual identification from PIL contact sheets (identifies which screen a frame shows; measures no value). Records the primary contiguous SYSTEM span covering referenceFrame 7200: entry wipe from Root spans 7080-7096, steady SYSTEM screen (TUTORIAL selected throughout; Makoto off-frame at 7100-7300 then swinging on the '9' across 7310-7464) spans 7098-7464, and exit wipe to Tutorial spans 7466-7488. Full 7080-8720 map: System sub-span 1 (7098-7464, TUTORIAL) -> Tutorial (7488-7770) -> System sub-span 2 (7786-7846, TUTORIAL->CONFIG) -> Config (7863-8047) -> System sub-span 3 (8064-8118, CONFIG->DICTIONARY) -> Dictionary (8148-8295) -> System sub-span 4 (8306-8438, DICTIONARY->LOAD->SAVE->REWIND) -> Rewind (8470-8623) -> System sub-span 5 (8636-8696, REWIND, Makoto+'9' visible) -> Root return (8715+).",
+    "toolVersion": "python3 PIL 13.0.0 contact sheet (identification only)"
+  },
+  {
+    "id": "reference.config_screen.frames",
+    "value": {
+      "footage": "4d6x1CIgLSc",
+      "first": 7863,
+      "last": 8047,
+      "referenceFrame": 7950,
+      "selectedAtReference": "Game System Settings",
+      "selectionChangesInRange": 0,
+      "toleranceFrames": 5
+    },
+    "sourceFrames": "4d6x1CIgLSc frames 7870-8060 every 5th, plus 1-frame boundary sheets 7855-7889 and 8045-8069",
+    "method": "visual identification from PIL contact sheets (identifies which screen a frame shows; measures no value). Wipe-in from SYSTEM runs 7855-7862 (SYSTEM circle still fading at 7862); Config is completely settled across 7863-8047 with Game System Settings selected throughout; exit wipe back to SYSTEM starts at 8048 and finishes around 8063.",
+    "toolVersion": "python3 PIL 13.0.0 contact sheet (identification only)"
+  },
+  {
+    "id": "measured.config.row_bounds",
+    "value": {
+      "footage": "4d6x1CIgLSc",
+      "frame": 7950,
+      "sourceResolution": [
+        1280,
+        720
+      ],
+      "canvasResolution": [
+        1920,
+        1080
+      ],
+      "scaleFactor": 1.5,
+      "selectedRowBar": {
+        "whiteBodySrcY": [
+          134,
+          181
+        ],
+        "whiteBodyCanvasY": [
+          201.0,
+          271.5
+        ],
+        "whiteBodyHeightSrcPx": 48,
+        "whiteBodyHeightCanvasPx": 72.0,
+        "whiteCornerAntiAliasedBottomSrcY": 182,
+        "redTopStripeSrcY": [
+          129,
+          131
+        ],
+        "redTopStripeCanvasY": [
+          193.5,
+          196.5
+        ],
+        "combinedBarSrcY": [
+          129,
+          182
+        ],
+        "combinedBarCanvasY": [
+          193.5,
+          273.0
+        ],
+        "srcX": [
+          0,
+          457
+        ],
+        "canvasX": [
+          0.0,
+          685.5
+        ],
+        "widthSrcPx": 458,
+        "widthCanvasPx": 687.0,
+        "centreCanvasY": 236.25
+      },
+      "rowsCanvas": [
+        {
+          "index": 0,
+          "label": "Game System Settings",
+          "selected": true,
+          "yBounds": [
+            219.0,
+            256.5
+          ],
+          "heightPx": 39.0,
+          "yMidpoint": 237.75,
+          "yCog": 237.53,
+          "xBounds": [
+            177.0,
+            567.0
+          ]
+        },
+        {
+          "index": 1,
+          "label": "Sound Settings",
+          "selected": false,
+          "yBounds": [
+            298.5,
+            334.5
+          ],
+          "heightPx": 37.5,
+          "yMidpoint": 316.5,
+          "yCog": 315.43,
+          "xBounds": [
+            304.5,
+            568.5
+          ]
+        },
+        {
+          "index": 2,
+          "label": "Graphics Settings",
+          "selected": false,
+          "yBounds": [
+            375.0,
+            412.5
+          ],
+          "heightPx": 39.0,
+          "yMidpoint": 393.75,
+          "yCog": 393.5,
+          "xBounds": [
+            261.0,
+            568.5
+          ]
+        },
+        {
+          "index": 3,
+          "label": "Display Settings",
+          "selected": false,
+          "yBounds": [
+            453.0,
+            490.5
+          ],
+          "heightPx": 39.0,
+          "yMidpoint": 471.75,
+          "yCog": 471.44,
+          "xBounds": [
+            286.5,
+            568.5
+          ]
+        },
+        {
+          "index": 4,
+          "label": "Key Configuration Settings",
+          "selected": false,
+          "yBounds": [
+            531.0,
+            568.5
+          ],
+          "heightPx": 39.0,
+          "yMidpoint": 549.75,
+          "yCog": 549.55,
+          "xBounds": [
+            121.5,
+            568.5
+          ]
+        }
+      ],
+      "verticalSpacingCanvasPx": {
+        "cogSteps": [
+          77.9,
+          78.07,
+          77.94,
+          78.11
+        ],
+        "cogMean": 78.01,
+        "cogSpreadPlusMinus": 0.11,
+        "midpointSteps": [
+          78.75,
+          77.25,
+          78.0,
+          78.0
+        ]
+      },
+      "sampledColoursRgb": {
+        "whiteBarMedian": [
+          255,
+          255,
+          255
+        ],
+        "redTopStripeMedian": [
+          250,
+          29,
+          73
+        ],
+        "cyanText95thPercentile": [
+          101,
+          253,
+          252
+        ],
+        "blueBoardBackground": [
+          22,
+          34,
+          73
+        ]
+      },
+      "uncertaintyCanvasPx": 1.5
+    },
+    "sourceFrames": "4d6x1CIgLSc frame 007950.png (1280x720 scaled x1.5 to 1920x1080)",
+    "method": "Python PIL/NumPy threshold measurement on 007950.png: (1) bright white bar detected at R,G,B > 230 with > 200 px per row in x=0..600, y=100..250 (y=134..181 src, red top stripe R>180, G<80, B<100 at y=129..131 src); (2) Row 0 dark text inside white bar detected by mean RGB < 120 in x=40..420, y=134..181 (y=146..171 src) with darkness-weighted CoG; (3) Rows 1..4 cyan text detected by G>100 and B>140 over per-row median background in x=40..380, y=185..420 with green-excess-weighted CoG. Uncertainty +/- 1.5 canvas px equals 1 source pixel.",
+    "toolVersion": "python3 PIL 13.0.0 numpy 2.5.5"
+  },
+  {
+    "id": "reference.system_config.makoto_clips",
+    "value": {
+      "assetDir": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/",
+      "clips": [
+        {
+          "name": "A_PC0051_UIA0019_BASE_SYSTEMTOP",
+          "numFrames": 421,
+          "framesPerSecond": 30.0,
+          "durationSec": 14.0,
+          "footageObservation": "SYSTEM screen frames 7098-7464 (off-frame at 7200; Makoto swings/hangs on the giant '9' in 7310-7464)"
+        },
+        {
+          "name": "A_PC0051_UIA0024_BASE_SYSTEMTOPLOOP",
+          "numFrames": 31,
+          "framesPerSecond": 30.0,
+          "durationSec": 1.0,
+          "footageObservation": "SYSTEM idle loop candidate after SYSTEMTOP; not separated from SYSTEMTOP in 4d6x1CIgLSc (Makoto visible in 8636-8696 on return from Rewind)"
+        },
+        {
+          "name": "A_PC0051_UIA0020_BASE_SYSTEMCONFIG",
+          "numFrames": 16,
+          "framesPerSecond": 30.0,
+          "durationSec": 0.5,
+          "footageObservation": "Config entry transition (footage frames 7855-7862)"
+        },
+        {
+          "name": "A_PC0051_UIA0021_BASE_SYSTEMCONFIGLOOP",
+          "numFrames": 201,
+          "framesPerSecond": 30.0,
+          "durationSec": 6.667,
+          "footageObservation": "Config idle loop (footage frames 7863-8047, referenceFrame 7950: Makoto lying sideways with Prop_Headphones and Prop_MP3Player)"
+        },
+        {
+          "name": "A_PC0051_UIA0022_BASE_SYSTEMCONFIGBGM",
+          "numFrames": 21,
+          "framesPerSecond": 30.0,
+          "durationSec": 0.667,
+          "footageObservation": "Config BGM subscreen entry (not visited in 4d6x1CIgLSc)"
+        },
+        {
+          "name": "A_PC0051_UIA0023_BASE_SYSTEMCONFIGBGMLOOP",
+          "numFrames": 201,
+          "framesPerSecond": 30.0,
+          "durationSec": 6.667,
+          "footageObservation": "Config BGM subscreen loop (not visited in 4d6x1CIgLSc)"
+        },
+        {
+          "name": "A_PC0051_UIA0026_BASE_SYSTEMCONFIGBGMCancel",
+          "numFrames": 21,
+          "framesPerSecond": 30.0,
+          "durationSec": 0.667,
+          "footageObservation": "Config BGM subscreen cancel (not visited in 4d6x1CIgLSc)"
+        }
+      ],
+      "full3dPoseCameraVerified": false,
+      "blockedBy": "camp.compose_pass"
+    },
+    "sourceFrames": "4d6x1CIgLSc frames 7200, 7300-7450, 7855-8060 (7950) and raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/*.anim.json",
+    "method": "Cross-checked .anim.json sequence metadata (numFrames, framesPerSecond, durationSec, Root/Jnt_C_Center_00 tracks) against 4d6x1CIgLSc frames 7200, 7300-7450, and 7950. Clip names and durations match the SYSTEM and Config sequences, while full 3D pose/camera verification remains blocked by camp.compose_pass (the Camp scene capture camera and composition chain live in native xrd777 code / unextracted assets).",
+    "toolVersion": "python3 json + PIL 13.0.0"
   }
 ]

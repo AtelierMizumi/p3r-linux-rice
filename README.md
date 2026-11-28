@@ -3,7 +3,7 @@
 A Persona 3 Reload–inspired Linux desktop menu, rebuilt from the game's own data.
 Rust + Vulkan (Intel iGPU), running as a layer-shell overlay on [niri](https://github.com/YaLTeR/niri), with a selectable SDDM Wayland session planned (`p3r-niri`).
 
-> **Status: work in progress (milestones M0–M4 done, M5–M6 pending).**
+> **Status: work in progress (milestones M0–M5 done, M6 pending).**
 > Unofficial fan project. Not affiliated with, endorsed by, or sponsored by ATLUS, SEGA or Microsoft.
 > *Persona 3 Reload* and all related assets are the property of their owners.
 
@@ -23,8 +23,8 @@ This repository contains **no game assets** (no models, textures, fonts, audio, 
 | M2 | Root menu screen from the game's UI layout/PLG/UIM data |
 | M3 | niri layer-shell overlay daemon, screencopy backdrop, unix-socket IPC, Intel-only Vulkan policy |
 | M4 | Skill screen as app launcher: desktop entries, launch + recents, game-font text with marquee |
-| M5 (next) | SYSTEM and Config screens |
-| M6 | SDDM session, PipeWire cues, key bindings, crash restart, IME (fcitx5), HiDPI |
+| M5 | SYSTEM and Config screens (power actions with confirmation gate, Audio/Display/Network/Power/Input controls, full Root sprite labels) |
+| M6 (next) | SDDM session, PipeWire cues, key bindings, crash restart, IME (fcitx5), HiDPI |
 
 Reports with the measurements and open unknowns are in [`docs/reports/`](docs/reports/); the design spec is in [`docs/superpowers/specs/`](docs/superpowers/specs/).
 
@@ -69,7 +69,7 @@ P3R_REQUIRE_WAYLAND=1 scripts/in-nested-niri.sh --client "kitty -e sh -c 'sleep 
   cargo test --release -p p3r-daemon -- --test-threads=1
 ```
 
-Last run: 399 workspace tests and 50 nested daemon tests pass.
+Last run: 438 workspace tests and 60 nested daemon tests (3 consecutive runs) pass.
 
 ## Coexistence
 

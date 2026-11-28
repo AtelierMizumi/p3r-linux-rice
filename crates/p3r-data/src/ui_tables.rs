@@ -1,14 +1,14 @@
 //! DataTables of the Camp UI: layout rows, triangular cursors and the Root opening parameters.
 use crate::ui_error::UiDataError;
 
-fn rows(bytes: &[u8]) -> Result<serde_json::Map<String, serde_json::Value>, UiDataError> {
+pub(crate) fn rows(bytes: &[u8]) -> Result<serde_json::Map<String, serde_json::Value>, UiDataError> {
     let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| UiDataError::Json(e.to_string()))?;
     v["exports"].as_array().and_then(|a| a.iter().find(|e| e["Type"] == "DataTable")).and_then(|e| e["Rows"].as_object()).cloned().ok_or_else(|| UiDataError::Missing("DataTable.Rows".into()))
 }
-fn num(row: &serde_json::Value, key: &str, name: &str) -> Result<f32, UiDataError> {
+pub(crate) fn num(row: &serde_json::Value, key: &str, name: &str) -> Result<f32, UiDataError> {
     row[key].as_f64().map(|n| n as f32).ok_or_else(|| UiDataError::Missing(format!("{key} in row {name}")))
 }
-fn int(row: &serde_json::Value, key: &str) -> Result<u32, UiDataError> {
+pub(crate) fn int(row: &serde_json::Value, key: &str) -> Result<u32, UiDataError> {
     row[key].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| UiDataError::Missing(key.into()))
 }
 
@@ -139,15 +139,17 @@ mod tests {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnimType {
     CurveUp1,
+    CurveUp2,
     CurveUp3,
     EaseInOut,
     Other(String),
 }
 
 impl AnimType {
-    fn parse(s: &str) -> AnimType {
+    pub(crate) fn parse(s: &str) -> AnimType {
         match s.strip_prefix("EOneAnimType::").unwrap_or(s) {
             "CurveUp1" => AnimType::CurveUp1,
+            "CurveUp2" => AnimType::CurveUp2,
             "CurveUp3" => AnimType::CurveUp3,
             "EaseInOut" => AnimType::EaseInOut,
             other => AnimType::Other(other.to_string()),
