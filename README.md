@@ -28,6 +28,16 @@ This repository contains **no game assets** (no models, textures, fonts, audio, 
 
 Reports with the measurements and open unknowns are in [`docs/reports/`](docs/reports/); the design spec is in [`docs/superpowers/specs/`](docs/superpowers/specs/).
 
+## Screenshots (work in progress)
+
+Captures from the throw-away nested niri used for testing, not showcase frames: the window on the left is a stand-in client, Makoto is not composed into the scene yet (camera recovery is an open unknown), and some elements are placeholders listed in `data/unknown.json`. Real showcase captures and a demo video come after M5–M6.
+
+| Root | Skill (app launcher) |
+|---|---|
+| ![Root screen](docs/screenshots/root-nested.png) | ![Skill screen](docs/screenshots/skill-nested.png) |
+
+Note: these frames show game UI sprites and fonts rendered from locally extracted assets.
+
 ## Layout
 
 ```
@@ -67,4 +77,6 @@ The project does not modify KDE Plasma or an existing niri configuration. Instal
 
 ## License
 
-No license has been chosen yet; all rights reserved until one is added.
+The code in this repository is licensed under the MIT License; see [LICENSE](LICENSE).
+
+Extracted Persona 3 Reload game assets are not included and remain the property of their respective owners (ATLUS / SEGA / Microsoft).
