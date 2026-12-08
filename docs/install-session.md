@@ -1,0 +1,96 @@
+# Installing the `P3R Desktop (Niri)` SDDM Sessions & Theme
+
+The repository never runs `sudo` or modifies your existing `KDE Plasma`, `Niri — Mizu` (`p3r-niri-legacy.desktop`), default `niri` (`niri.desktop`), `/etc/sddm.conf.d/10-theme.conf`, or `~/.config/niri`. Installing the SDDM bundle is an explicit owner-run step.
+
+## What Gets Installed
+
+- **Binary & session entrypoint:** `/usr/local/bin/p3r-daemon`, `/usr/local/bin/p3r-niri-session` (`scripts/p3r-niri-session.sh`)
+- **Isolated desktop assets (`/usr/local/share/p3r-desktop/`):**
+  - `p3r-niri.kdl` (`session/p3r-niri.kdl`) — isolated `niri` compositor config (layout, cyan focus ring, keybindings, spawn-at-startup)
+  - `p3r-mako.conf` (`session/p3r-mako.conf`) & `p3r-kitty.conf` (`session/p3r-kitty.conf`) — isolated P3R-styled notifications and terminal
+  - `wallpaper.png` — procedural 1920x1080 P3R wallpaper generated via `scripts/render-desktop-wallpaper.py`
+  - `p3r-shell/` (`shell/p3r-shell/`) — Quickshell (`0.3.2`) desktop layer providing the wallpaper (`WallpaperLayer.qml`), top P3R HUD (`HudBar.qml`), volume/brightness OSD (`OsdOverlay.qml`), and PAM lock screen (`LockScreen.qml`)
+- **Wayland login options (`/usr/share/wayland-sessions/`):**
+  - `p3r-niri.desktop` → **`P3R Desktop (Niri)`** (starts `niri --session -c /usr/local/share/p3r-desktop/p3r-niri.kdl`: `fcitx5` + `polkit` + `mako`, IME/Wayland env sync to `dbus`/`systemd --user`, Intel-only `p3r-shell`, crash-loop `p3r-daemon` supervisor, and optional `~/.config/p3r-desktop/startup.sh` hook)
+  - *(Optional, `--with-safe-mode`)* `p3r-niri-safe.desktop` → **`P3R Desktop (Niri — Safe Mode)`** (`--safe` recovery session: omitted by default to keep SDDM clean, and any previously managed `p3r-niri-safe.desktop` is removed automatically when installing without `--with-safe-mode`)
+- **SDDM Qt6 theme (`p3r-reload`):** `/usr/share/sddm/themes/p3r-reload/` (`QtVersion=6`, pure QtQuick using measured P3R footage colours; zero idle 60fps loop)
+- **SDDM drop-in options:** `/etc/sddm.conf.d/20-p3r-sddm.conf` (`Current=p3r-reload`, `CursorTheme=breeze_cursors`, `Numlock=on`, `RememberLastUser=true`, `RememberLastSession=true`)
+
+## Prerequisites & Local Visual Preview (No `sudo`)
+
+1. Build the release daemon and pack your local assets (see [`docs/install-assets.md`](install-assets.md)):
+
+```bash
+cargo build --release -p p3r-daemon
+# Optional UI sound cues: pass --audio-cues "$P3R_EXTRACT_DIR/audio/cues" to scripts/install-assets.sh
+```
+
+2. Verify the live desktop stack (wallpaper + HUD + Kitty + Camp Menu), headless nested tests, and SDDM greeter locally before installing:
+
+```bash
+scripts/preview-desktop.sh --interactive      # Interactive nested desktop (Mod = Alt)
+scripts/preview-desktop.sh --capture-dir out  # Captures 6 PNGs & checks 0 NVIDIA fds / 0 QML errors
+scripts/preview-nested.sh
+scripts/preview-sddm.sh
+```
+
+`scripts/preview-sddm.sh` launches `sddm-greeter-qt6 --test-mode --theme sddm/p3r-reload` inside a throw-away nested `niri`, checks for zero QML errors, and writes `out/sddm-preview-1080p.png`.
+
+## Startup Initialization, Logs & Custom User Hook
+
+When `P3R Desktop (Niri)` starts:
+
+- Prepends `/usr/local/bin` and `~/.local/bin` to `PATH`, exports `XDG_CURRENT_DESKTOP=niri`, `XDG_SESSION_TYPE=wayland`, `GTK_IM_MODULE=fcitx`, `QT_IM_MODULE=fcitx`, `XMODIFIERS=@im=fcitx`, `SDL_IM_MODULE=fcitx`, `QT_QPA_PLATFORM="wayland;xcb"`, `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`, and `ELECTRON_OZONE_PLATFORM_HINT=auto`.
+- Runs `niri --session` on real TTY/SDDM login so portal and systemd user services track the session cleanly.
+- Runs `p3r-niri-session --startup-init` to import these variables into `dbus-update-activation-environment --systemd` and `systemctl --user import-environment`, launch `polkit-kde-authentication-agent-1`, `fcitx5 -d --replace`, isolated `mako -c .../p3r-mako.conf`, and optional `${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/startup.sh`.
+- Runs `p3r-niri-session --shell` (Intel Vulkan ICD + Mesa EGL isolation so `quickshell` touches `0` NVIDIA devices) and `p3r-niri-session --supervise` (`p3r-daemon`), persisting logs under `${XDG_STATE_HOME:-$HOME/.local/state}/p3r-desktop/` (`startup.log`, `shell.log`, `daemon.log`). If `p3r-niri-session --toggle` fails to open the overlay, it sends a visible `notify-send` / `mako` alert pointing to `daemon.log`.
+
+## Install (Owner-Run)
+
+Inspect the exact actions first with `--dry-run`:
+
+```bash
+scripts/install-session.sh --dry-run
+```
+
+Then install everything:
+
+```bash
+sudo scripts/install-session.sh
+```
+
+Optional installer flags:
+
+- `--no-sddm-theme` — install only the `P3R Desktop (Niri)` Wayland session without touching `/etc/sddm.conf.d/` or `/usr/share/sddm/themes/`
+- `--with-safe-mode` — also install `P3R Desktop (Niri — Safe Mode)` (`p3r-niri-safe.desktop`) into `/usr/share/wayland-sessions/` (omitted by default to keep SDDM clean)
+- `--numlock off` — set `Numlock=off` in `20-p3r-sddm.conf` (default: `on`)
+- `--background /path/to/wallpaper.png` — copy a custom wallpaper into the installed `p3r-reload` theme and set `Background=` in the installed `theme.conf`
+- `--font-dir /path/to/fonts` — copy `.ttf`/`.otf` fonts into the installed `p3r-reload/fonts/`
+
+Notes for `fish` shell users: all scripts start with `#!/usr/bin/env bash` and run directly via `sudo scripts/install-session.sh`.
+
+## Recovery & Hybrid GPU / NVIDIA Suspend Check
+
+- `p3r-niri-session --supervise` restarts `p3r-daemon` with bounded exponential backoff (`1s`, `2s`, `4s`). If the asset pack is missing/corrupt or the daemon crashes 3 times within `15s`, it opens `p3r-daemon fallback` (Retry / Open Terminal / Exit Session).
+- If a custom `~/.config/p3r-desktop/startup.sh` breaks login, run `p3r-niri-session --safe` from a TTY (or reinstall with `--with-safe-mode` to restore **`P3R Desktop (Niri — Safe Mode)`** in SDDM).
+- During an active `P3R Desktop (Niri)` session, verify GPU isolation:
+
+```bash
+scripts/check-nvidia-suspend.sh
+```
+
+## Rollback / Uninstall (Owner-Run)
+
+Instant fallback to `breeze` greeter without removing sessions:
+
+```bash
+sudo rm -f /etc/sddm.conf.d/20-p3r-sddm.conf
+```
+
+- Remove every `p3r-desktop-fresh` managed file cleanly (preserves `plasma.desktop`, `niri.desktop`, `p3r-niri-legacy.desktop`, `10-theme.conf`, and `~/.config`):
+
+```bash
+sudo scripts/uninstall-session.sh
+```
+
+For customizing the **Limine 12 boot menu** to match SDDM, see [`docs/install-limine.md`](install-limine.md).

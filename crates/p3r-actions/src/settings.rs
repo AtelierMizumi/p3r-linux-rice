@@ -76,7 +76,7 @@ fn parse_wpctl_volume(stdout: &str) -> Result<(u8, bool), ActionError> {
     let val: f64 = val_str
         .parse()
         .map_err(|_| ActionError::Parse(format!("invalid wpctl volume value: {val_str:?}")))?;
-    if !val.is_finite() || val < 0.0 {
+    if val_str.starts_with('-') || !val.is_finite() || val < 0.0 {
         return Err(ActionError::Parse(format!(
             "invalid wpctl volume value: {val_str:?}"
         )));
@@ -260,7 +260,7 @@ pub fn read_network(runner: &dyn CmdRunner) -> Result<NetworkState, ActionError>
     })
 }
 
-fn split_nmcli_terse_line(line: &str) -> Vec<String> {
+pub(crate) fn split_nmcli_terse_line(line: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut cur = String::new();
     let mut chars = line.chars();
@@ -320,7 +320,7 @@ pub fn read_power(sysfs_root: &Path) -> Result<PowerState, ActionError> {
     })
 }
 
-fn read_optional_trimmed(path: &Path) -> Result<Option<String>, ActionError> {
+pub(crate) fn read_optional_trimmed(path: &Path) -> Result<Option<String>, ActionError> {
     match std::fs::read_to_string(path) {
         Ok(content) => {
             let trimmed = content.trim();
@@ -335,7 +335,7 @@ fn read_optional_trimmed(path: &Path) -> Result<Option<String>, ActionError> {
     }
 }
 
-fn find_battery_dir(sysfs_root: &Path) -> Option<PathBuf> {
+pub(crate) fn find_battery_dir(sysfs_root: &Path) -> Option<PathBuf> {
     let supply_dir = sysfs_root.join("class/power_supply");
     let bat0 = supply_dir.join("BAT0");
     if bat0.is_dir() {
@@ -449,5 +449,269 @@ pub fn read_all_settings(runner: &dyn CmdRunner, sysfs_root: &Path) -> SettingsS
         network: read_network(runner).map_err(|e| e.to_string()),
         power: read_power(sysfs_root).map_err(|e| e.to_string()),
         input: read_input(runner).map_err(|e| e.to_string()),
+    }
+}
+
+/// Compact top-left live desktop telemetry captured on Show / Config exit (zero idle polling).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusBadgeSnapshot {
+    pub clock_line: String,
+    pub telemetry_line: String,
+}
+
+fn format_compact_battery(sysfs_root: &Path) -> Option<String> {
+    let bat_dir = find_battery_dir(sysfs_root)?;
+    let cap = read_optional_trimmed(&bat_dir.join("capacity")).ok().flatten()?;
+    let status = read_optional_trimmed(&bat_dir.join("status")).ok().flatten();
+    match status.as_deref() {
+        Some("Charging" | "Full" | "Not charging") => Some(format!("BAT {cap}% (AC)")),
+        _ => Some(format!("BAT {cap}%")),
+    }
+}
+
+/// Captures local date/time, battery, and audio volume in <= 2 quick probes without idle polling.
+pub fn read_status_badge(sysfs_root: &Path, runner: &dyn CmdRunner) -> StatusBadgeSnapshot {
+    let clock_line = runner
+        .run("date", &["+%a %m/%d  %H:%M"])
+        .ok()
+        .map(|o| o.stdout.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "P3R DESKTOP".to_string());
+
+    let mut parts = Vec::new();
+    if let Some(bat) = format_compact_battery(sysfs_root) {
+        parts.push(bat);
+    }
+    if let Ok(vol_out) = runner.run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]) {
+        if let Ok((pct, muted)) = parse_wpctl_volume(&vol_out.stdout) {
+            if muted {
+                parts.push("MUTE".to_string());
+            } else {
+                parts.push(format!("VOL {pct}%"));
+            }
+        }
+    }
+    let telemetry_line = if parts.is_empty() {
+        "READY".to_string()
+    } else {
+        parts.join(" · ")
+    };
+
+    StatusBadgeSnapshot {
+        clock_line,
+        telemetry_line,
+    }
+}
+
+/// Adaptive animation pacing budget for the overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MotionMode {
+    /// Continuous 60 fps while visible (`16_667` us).
+    Full,
+    /// 60 fps for 2 s after input, 30 fps for 2.5 s more, then sleeps at 0 fps until input.
+    #[default]
+    Balanced,
+    /// Only draws on state change or transition deadlines; rests at 0 fps otherwise.
+    Reduced,
+}
+
+impl MotionMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Full => Self::Balanced,
+            Self::Balanced => Self::Reduced,
+            Self::Reduced => Self::Full,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "Full (60 fps)",
+            Self::Balanced => "Balanced (Adaptive 60->30->0 fps)",
+            Self::Reduced => "Reduced (Event-driven 0 fps)",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Balanced => "balanced",
+            Self::Reduced => "reduced",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "full" => Some(Self::Full),
+            "balanced" => Some(Self::Balanced),
+            "reduced" => Some(Self::Reduced),
+            _ => None,
+        }
+    }
+}
+
+pub fn settings_path_from_env(xdg_config_home: Option<&str>, home: Option<&str>) -> PathBuf {
+    let base = xdg_config_home
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            home.filter(|s| !s.is_empty())
+                .map(|h| PathBuf::from(h).join(".config"))
+                .unwrap_or_else(|| PathBuf::from("."))
+        });
+    base.join("p3r-desktop/settings.json")
+}
+
+pub fn default_settings_path() -> PathBuf {
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    settings_path_from_env(xdg.as_deref(), home.as_deref())
+}
+
+pub fn load_motion_mode(path: &Path) -> MotionMode {
+    if let Ok(env) = std::env::var("P3R_MOTION_MODE") {
+        if let Some(m) = MotionMode::parse(&env) {
+            return m;
+        }
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return MotionMode::default();
+    };
+    serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .and_then(|v| v.get("motion_mode").and_then(Value::as_str).and_then(MotionMode::parse))
+        .unwrap_or_default()
+}
+
+pub fn save_motion_mode(path: &Path, mode: MotionMode) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let mut obj = std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    obj.insert("motion_mode".to_string(), Value::String(mode.as_str().to_string()));
+    let body = serde_json::to_vec_pretty(&Value::Object(obj)).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", path.display())
+    })
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn motion_mode_round_trips_and_defaults_to_balanced() {
+        assert_eq!(
+            settings_path_from_env(Some(""), Some("/home/u")),
+            PathBuf::from("/home/u/.config/p3r-desktop/settings.json")
+        );
+        assert_eq!(
+            settings_path_from_env(Some("/custom/cfg"), Some("/home/u")),
+            PathBuf::from("/custom/cfg/p3r-desktop/settings.json")
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "p3r-motion-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("settings.json");
+
+        if std::env::var_os("P3R_MOTION_MODE").is_none() {
+            assert_eq!(load_motion_mode(&path), MotionMode::Balanced);
+        }
+        save_motion_mode(&path, MotionMode::Full).unwrap();
+        if std::env::var_os("P3R_MOTION_MODE").is_none() {
+            assert_eq!(load_motion_mode(&path), MotionMode::Full);
+        }
+        save_motion_mode(&path, MotionMode::Reduced).unwrap();
+        if std::env::var_os("P3R_MOTION_MODE").is_none() {
+            assert_eq!(load_motion_mode(&path), MotionMode::Reduced);
+        }
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.get("motion_mode").and_then(Value::as_str), Some("reduced"));
+        assert_eq!(MotionMode::Full.next(), MotionMode::Balanced);
+        assert_eq!(MotionMode::Balanced.next(), MotionMode::Reduced);
+        assert_eq!(MotionMode::Reduced.next(), MotionMode::Full);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod status_badge_tests {
+    use super::*;
+    use crate::runner::CmdOutput;
+
+    struct StubRunner {
+        date_out: Result<String, ActionError>,
+        vol_out: Result<String, ActionError>,
+    }
+
+    impl CmdRunner for StubRunner {
+        fn run(&self, program: &str, _args: &[&str]) -> Result<CmdOutput, ActionError> {
+            let res = match program {
+                "date" => &self.date_out,
+                "wpctl" => &self.vol_out,
+                other => {
+                    return Err(ActionError::Spawn {
+                        program: other.into(),
+                        message: "unexpected call".into(),
+                    })
+                }
+            };
+            res.clone().map(|stdout| CmdOutput {
+                status: Some(0),
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn read_status_badge_formats_clock_battery_and_volume() {
+        let dir = std::env::temp_dir().join(format!("p3r-badge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bat = dir.join("class/power_supply/BAT0");
+        std::fs::create_dir_all(&bat).unwrap();
+        std::fs::write(bat.join("capacity"), "88\n").unwrap();
+        std::fs::write(bat.join("status"), "Charging\n").unwrap();
+
+        let runner = StubRunner {
+            date_out: Ok("Thu 12/03  05:25\n".into()),
+            vol_out: Ok("Volume: 0.50\n".into()),
+        };
+        let snap = read_status_badge(&dir, &runner);
+        assert_eq!(snap.clock_line, "THU 12/03  05:25");
+        assert_eq!(snap.telemetry_line, "BAT 88% (AC) · VOL 50%");
+
+        let runner_mute = StubRunner {
+            date_out: Ok("Thu 12/03  05:25\n".into()),
+            vol_out: Ok("Volume: 0.42 [MUTED]\n".into()),
+        };
+        let snap_mute = read_status_badge(&dir, &runner_mute);
+        assert_eq!(snap_mute.telemetry_line, "BAT 88% (AC) · MUTE");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let snap_empty = read_status_badge(
+            &dir,
+            &StubRunner {
+                date_out: Err(ActionError::Unavailable("no date".into())),
+                vol_out: Err(ActionError::Unavailable("no audio".into())),
+            },
+        );
+        assert_eq!(snap_empty.clock_line, "P3R DESKTOP");
+        assert_eq!(snap_empty.telemetry_line, "READY");
     }
 }

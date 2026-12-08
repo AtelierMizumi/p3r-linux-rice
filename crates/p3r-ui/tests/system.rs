@@ -292,7 +292,11 @@ fn system_scene_uses_table_on_off_offsets_wedges_and_help_y_933() {
     assert_eq!(sc.shapes[white_idx].vertices[0].rgba, [255, 255, 255, 255]);
     assert_eq!(sc.shapes[white_left_idx].vertices[0].rgba, [255, 255, 255, 255]);
     assert_eq!(sc.shapes[white_bottom_idx].vertices[0].rgba, [255, 255, 255, 255]);
-    assert_eq!(sc.shapes[system_idx].vertices[0].rgba, [10, 15, 30, 255]);
+    assert_eq!(sc.shapes[system_idx].vertices[0].rgba, [0, 0, 0, 255]);
+    assert_eq!(p.label_tint, [106, 248, 253, 255]);
+    assert_eq!(p.label_tint_selected, [254, 0, 0, 255]);
+    assert_eq!(p.wedge_white, [255, 255, 255, 255]);
+    assert_eq!(p.wedge_red, [250, 29, 73, 255]);
 
     // Verify 1:1 placement spans the SYSTEM layout region without floating at x > 900 only.
     let x_bounds = |idx: usize| -> (f32, f32) {
@@ -315,7 +319,7 @@ fn system_scene_uses_table_on_off_offsets_wedges_and_help_y_933() {
     assert_eq!(sc.shapes[white_bottom_idx].vertices[0].pos, [0.0, 1015.0]);
     assert_eq!(sc.shapes[white_bottom_idx].vertices[3].pos, [1920.0, 1080.0]);
 
-    // Wedges: _W then _R at menu_anchor + selected ON row (CONFIG: 6.0, 55.0).
+    // Wedges: _R outer backing then _W inner white foreground at menu_anchor + selected ON row (CONFIG: 6.0, 55.0).
     let w_idx = sc
         .shapes
         .iter()
@@ -326,7 +330,7 @@ fn system_scene_uses_table_on_off_offsets_wedges_and_help_y_933() {
         .iter()
         .position(|i| i.name.contains("wedge_red"))
         .expect("missing wedge_red");
-    assert!(w_idx < r_idx, "_W wedge must be emitted before _R wedge");
+    assert!(r_idx < w_idx, "_R outer backing wedge must be emitted before _W inner white wedge");
 
     let on_cfg = data.layout.row("SYSTEM_ITEM_ON_CONFIG").unwrap();
     let cur_w = data.cursors.row("SYSTEM_CONFIG_W").unwrap();
@@ -383,7 +387,7 @@ fn system_scene_uses_table_on_off_offsets_wedges_and_help_y_933() {
     assert_eq!(help.y, 933.0);
     assert_eq!(help.text, SYSTEM_ENTRIES[1].help);
     assert!(help.x >= 0.0 && help.x + help.max_width <= 1920.0);
-    assert_eq!(help.color, p.label_tint_selected);
+    assert_eq!(help.color, [255, 255, 255, 255]);
     let help_bar = sc
         .shapes
         .iter()

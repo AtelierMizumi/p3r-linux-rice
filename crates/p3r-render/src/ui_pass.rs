@@ -5,6 +5,8 @@ use crate::skinned::{f16_to_f32, CachedTexture, RenderedImage, Scope};
 use crate::{RenderError, Renderer};
 use ash::vk;
 use p3r_data::Texture;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Cache keys of UI textures carry this bit so they never meet the skinned pass's ids (which count up from 1).
 const UI_NAMESPACE: u64 = 1 << 63;
@@ -18,7 +20,7 @@ pub struct UiVertex {
     pub rgba: [u8; 4],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Blend {
     /// `src * a + dst * (1 - a)`
     Alpha,
@@ -28,16 +30,228 @@ pub enum Blend {
     Additive,
 }
 
+/// Stencil test/write mode for `UiItem` (used for dual-color label cutouts inside cursor wedges).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum StencilMode {
+    #[default]
+    None,
+    WriteRef(u32),
+    TestEqual(u32),
+    TestNotEqual(u32),
+}
+
 #[derive(Debug, Clone)]
 pub struct UiItem {
     pub vertices: Vec<UiVertex>,
     /// Triangle list into `vertices`.
     pub indices: Vec<u32>,
-    pub texture: Texture,
+    pub texture: Arc<Texture>,
     /// Caller-chosen id that lets the renderer keep this texture on the GPU between calls (same id, same
     /// bytes). `None` uploads afresh.
     pub texture_id: Option<u64>,
     pub blend: Blend,
+    pub stencil: StencilMode,
+}
+
+pub(crate) struct UiPipelineCache {
+    vsm: vk::ShaderModule,
+    fsm: vk::ShaderModule,
+    set_layout: vk::DescriptorSetLayout,
+    layout: vk::PipelineLayout,
+    sampler: vk::Sampler,
+    pipelines: HashMap<(vk::Format, vk::SampleCountFlags, Blend, StencilMode), vk::Pipeline>,
+}
+
+impl UiPipelineCache {
+    fn create(d: &ash::Device) -> Result<Self, RenderError> {
+        let module = |bytes: &[u8]| -> Result<vk::ShaderModule, RenderError> {
+            let w = words(bytes);
+            unsafe { d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&w), None) }.map_err(e)
+        };
+        let vsm = module(VERT)?;
+        let fsm = match module(FRAG) {
+            Ok(m) => m,
+            Err(err) => {
+                unsafe { d.destroy_shader_module(vsm, None) };
+                return Err(err);
+            }
+        };
+        let bind = [vk::DescriptorSetLayoutBinding::default()
+            .binding(0)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .descriptor_count(1)
+            .stage_flags(vk::ShaderStageFlags::FRAGMENT)];
+        let set_layout = match unsafe {
+            d.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&bind), None)
+        } {
+            Ok(l) => l,
+            Err(err) => {
+                unsafe {
+                    d.destroy_shader_module(fsm, None);
+                    d.destroy_shader_module(vsm, None);
+                }
+                return Err(e(err));
+            }
+        };
+        let layouts = [set_layout];
+        let push = [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::VERTEX).offset(0).size(8)];
+        let layout = match unsafe {
+            d.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts).push_constant_ranges(&push), None)
+        } {
+            Ok(l) => l,
+            Err(err) => {
+                unsafe {
+                    d.destroy_descriptor_set_layout(set_layout, None);
+                    d.destroy_shader_module(fsm, None);
+                    d.destroy_shader_module(vsm, None);
+                }
+                return Err(e(err));
+            }
+        };
+        let sampler = match unsafe {
+            d.create_sampler(
+                &vk::SamplerCreateInfo::default()
+                    .mag_filter(vk::Filter::LINEAR)
+                    .min_filter(vk::Filter::LINEAR)
+                    .mipmap_mode(vk::SamplerMipmapMode::LINEAR)
+                    .min_lod(0.0)
+                    .max_lod(vk::LOD_CLAMP_NONE)
+                    .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                    .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                    .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE),
+                None,
+            )
+        } {
+            Ok(s) => s,
+            Err(err) => {
+                unsafe {
+                    d.destroy_pipeline_layout(layout, None);
+                    d.destroy_descriptor_set_layout(set_layout, None);
+                    d.destroy_shader_module(fsm, None);
+                    d.destroy_shader_module(vsm, None);
+                }
+                return Err(e(err));
+            }
+        };
+        Ok(Self { vsm, fsm, set_layout, layout, sampler, pipelines: HashMap::new() })
+    }
+
+    fn pipeline_for(
+        &mut self,
+        d: &ash::Device,
+        pipeline_cache: vk::PipelineCache,
+        color_format: vk::Format,
+        depth_stencil_format: vk::Format,
+        samples: vk::SampleCountFlags,
+        blend: Blend,
+        stencil: StencilMode,
+    ) -> Result<vk::Pipeline, RenderError> {
+        if let Some(&p) = self.pipelines.get(&(color_format, samples, blend, stencil)) {
+            return Ok(p);
+        }
+        let (src, dst) = match blend {
+            Blend::Alpha => (vk::BlendFactor::SRC_ALPHA, vk::BlendFactor::ONE_MINUS_SRC_ALPHA),
+            Blend::Premultiplied => (vk::BlendFactor::ONE, vk::BlendFactor::ONE_MINUS_SRC_ALPHA),
+            Blend::Additive => (vk::BlendFactor::SRC_ALPHA, vk::BlendFactor::ONE),
+        };
+        let stages = [
+            vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(self.vsm).name(c"main"),
+            vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(self.fsm).name(c"main"),
+        ];
+        let binding = [vk::VertexInputBindingDescription::default().binding(0).stride(20).input_rate(vk::VertexInputRate::VERTEX)];
+        let attrs = [
+            vk::VertexInputAttributeDescription::default().location(0).binding(0).format(vk::Format::R32G32_SFLOAT).offset(0),
+            vk::VertexInputAttributeDescription::default().location(1).binding(0).format(vk::Format::R32G32_SFLOAT).offset(8),
+            vk::VertexInputAttributeDescription::default().location(2).binding(0).format(vk::Format::R8G8B8A8_UNORM).offset(16),
+        ];
+        let vin = vk::PipelineVertexInputStateCreateInfo::default().vertex_binding_descriptions(&binding).vertex_attribute_descriptions(&attrs);
+        let ia = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+        let vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
+        let rs = vk::PipelineRasterizationStateCreateInfo::default().polygon_mode(vk::PolygonMode::FILL).cull_mode(vk::CullModeFlags::NONE).front_face(vk::FrontFace::COUNTER_CLOCKWISE).line_width(1.0);
+        let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(samples);
+        let (stencil_enable, stencil_op) = match stencil {
+            StencilMode::None => (false, vk::StencilOpState::default()),
+            StencilMode::WriteRef(r) => (
+                true,
+                vk::StencilOpState {
+                    fail_op: vk::StencilOp::KEEP,
+                    pass_op: vk::StencilOp::REPLACE,
+                    depth_fail_op: vk::StencilOp::REPLACE,
+                    compare_op: vk::CompareOp::ALWAYS,
+                    compare_mask: 0xff,
+                    write_mask: 0xff,
+                    reference: r,
+                },
+            ),
+            StencilMode::TestEqual(r) => (
+                true,
+                vk::StencilOpState {
+                    fail_op: vk::StencilOp::KEEP,
+                    pass_op: vk::StencilOp::KEEP,
+                    depth_fail_op: vk::StencilOp::KEEP,
+                    compare_op: vk::CompareOp::EQUAL,
+                    compare_mask: 0xff,
+                    write_mask: 0x00,
+                    reference: r,
+                },
+            ),
+            StencilMode::TestNotEqual(r) => (
+                true,
+                vk::StencilOpState {
+                    fail_op: vk::StencilOp::KEEP,
+                    pass_op: vk::StencilOp::KEEP,
+                    depth_fail_op: vk::StencilOp::KEEP,
+                    compare_op: vk::CompareOp::NOT_EQUAL,
+                    compare_mask: 0xff,
+                    write_mask: 0x00,
+                    reference: r,
+                },
+            ),
+        };
+        let ds = vk::PipelineDepthStencilStateCreateInfo::default()
+            .depth_test_enable(false)
+            .depth_write_enable(false)
+            .stencil_test_enable(stencil_enable)
+            .front(stencil_op)
+            .back(stencil_op);
+        let att = [vk::PipelineColorBlendAttachmentState::default().blend_enable(true).src_color_blend_factor(src).dst_color_blend_factor(dst).color_blend_op(vk::BlendOp::ADD).src_alpha_blend_factor(src).dst_alpha_blend_factor(dst).alpha_blend_op(vk::BlendOp::ADD).color_write_mask(vk::ColorComponentFlags::RGBA)];
+        let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&att);
+        let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+        let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
+        let formats = [color_format];
+        let mut rendering = vk::PipelineRenderingCreateInfo::default()
+            .color_attachment_formats(&formats)
+            .depth_attachment_format(depth_stencil_format)
+            .stencil_attachment_format(depth_stencil_format);
+        let pci = vk::GraphicsPipelineCreateInfo::default()
+            .stages(&stages)
+            .vertex_input_state(&vin)
+            .input_assembly_state(&ia)
+            .viewport_state(&vp)
+            .rasterization_state(&rs)
+            .multisample_state(&ms)
+            .depth_stencil_state(&ds)
+            .color_blend_state(&cb)
+            .dynamic_state(&dynamic)
+            .layout(self.layout)
+            .push_next(&mut rendering);
+        let p = unsafe { d.create_graphics_pipelines(pipeline_cache, &[pci], None) }.map_err(|(_, r)| e(r))?[0];
+        self.pipelines.insert((color_format, samples, blend, stencil), p);
+        Ok(p)
+    }
+
+    pub(crate) fn destroy(&mut self, d: &ash::Device) {
+        unsafe {
+            for (_, p) in self.pipelines.drain() {
+                d.destroy_pipeline(p, None);
+            }
+            d.destroy_sampler(self.sampler, None);
+            d.destroy_pipeline_layout(self.layout, None);
+            d.destroy_descriptor_set_layout(self.set_layout, None);
+            d.destroy_shader_module(self.fsm, None);
+            d.destroy_shader_module(self.vsm, None);
+        }
+    }
 }
 
 /// Where `draw_ui_inner` puts its pixels.
@@ -51,6 +265,8 @@ pub(crate) enum Sink {
 pub(crate) struct PresentSlot {
     pub image: vk::Image,
     pub view: vk::ImageView,
+    pub msaa_color: Option<(vk::Image, vk::ImageView)>,
+    pub depth_stencil: (vk::Image, vk::ImageView),
     pub format: vk::Format,
     pub extent: (u32, u32),
     /// x, y, width, height in target pixels that the canvas maps onto.
@@ -69,26 +285,62 @@ fn words(bytes: &[u8]) -> Vec<u32> {
     bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
 }
 
-fn validate_items(items: &[UiItem]) -> Result<(), RenderError> {
+fn validate_items(
+    items: &[UiItem],
+    external_views: &HashMap<u64, (vk::ImageView, (u32, u32))>,
+) -> Result<(), RenderError> {
     for (n, it) in items.iter().enumerate() {
-            if it.indices.len() % 3 != 0 {
-                return Err(RenderError::ShaderInvalid(format!("item {n}: {} indices do not make whole triangles", it.indices.len())));
-            }
-            if let Some(bad) = it.indices.iter().find(|i| **i as usize >= it.vertices.len()) {
-                return Err(RenderError::ShaderInvalid(format!("item {n}: index {bad} past {} vertices", it.vertices.len())));
-            }
-            if it.vertices.iter().any(|v| !v.pos.iter().chain(v.uv.iter()).all(|c| c.is_finite())) {
-                return Err(RenderError::ShaderInvalid(format!("item {n}: a vertex has a non-finite position or uv")));
-            }
-            let t = &it.texture;
-            if t.width == 0 || t.height == 0 || t.rgba8.len() as u64 != t.width as u64 * t.height as u64 * 4 {
-                return Err(RenderError::ShaderInvalid(format!("item {n}: texture {}x{} with {} bytes", t.width, t.height, t.rgba8.len())));
-            }
+        if it.indices.len() % 3 != 0 {
+            return Err(RenderError::ShaderInvalid(format!(
+                "item {n}: {} indices do not make whole triangles",
+                it.indices.len()
+            )));
         }
+        if let Some(bad) = it.indices.iter().find(|i| **i as usize >= it.vertices.len()) {
+            return Err(RenderError::ShaderInvalid(format!(
+                "item {n}: index {bad} past {} vertices",
+                it.vertices.len()
+            )));
+        }
+        if it.vertices.iter().any(|v| !v.pos.iter().chain(v.uv.iter()).all(|c| c.is_finite())) {
+            return Err(RenderError::ShaderInvalid(format!(
+                "item {n}: a vertex has a non-finite position or uv"
+            )));
+        }
+        if it
+            .texture_id
+            .is_some_and(|id| external_views.contains_key(&(UI_NAMESPACE | id)))
+        {
+            continue;
+        }
+        let t = &it.texture;
+        if t.width == 0 || t.height == 0 || t.rgba8.len() as u64 != t.width as u64 * t.height as u64 * 4 {
+            return Err(RenderError::ShaderInvalid(format!(
+                "item {n}: texture {}x{} with {} bytes",
+                t.width,
+                t.height,
+                t.rgba8.len()
+            )));
+        }
+    }
     Ok(())
 }
 
 impl Renderer {
+    /// Registers an external GPU-resident UI texture view (e.g. `RT_BackdropFinal` or `RT_HeroFinal`).
+    /// The caller retains ownership of the `vk::Image` and `vk::ImageView`.
+    pub(crate) fn register_external_ui_view(&self, id: u64, view: vk::ImageView, extent: (u32, u32)) {
+        self.resources
+            .borrow_mut()
+            .external_views
+            .insert(UI_NAMESPACE | id, (view, extent));
+    }
+
+    /// Unregisters a previously registered external UI texture view.
+    pub(crate) fn unregister_external_ui_view(&self, id: u64) {
+        self.resources.borrow_mut().external_views.remove(&(UI_NAMESPACE | id));
+    }
+
     /// Frees the GPU copy of a UI texture cached under `id` (a superseded glyph atlas, for example). Safe between
     /// draws: every draw waits for the GPU, so nothing in flight still uses it. Unknown ids are ignored.
     pub fn forget_ui_texture(&self, id: u64) {
@@ -106,7 +358,7 @@ impl Renderer {
         if width == 0 || height == 0 {
             return Err(RenderError::Vulkan("zero-sized target".into()));
         }
-        validate_items(items)?;
+        validate_items(items, &self.resources.borrow().external_views)?;
         let mut sc = Scope::default();
         let r = self.draw_ui_inner(&mut sc, width, height, clear, items, &Sink::Readback);
         sc.destroy(&self.device);
@@ -115,7 +367,7 @@ impl Renderer {
 
     /// Draws `items` into an acquired swapchain image and waits until the GPU is done with it.
     pub(crate) fn draw_ui_present(&self, slot: PresentSlot, clear: [f32; 4], items: &[UiItem]) -> Result<(), RenderError> {
-        validate_items(items)?;
+        validate_items(items, &self.resources.borrow().external_views)?;
         let (w, h) = slot.extent;
         let mut sc = Scope::default();
         let r = self.draw_ui_inner(&mut sc, w, h, clear, items, &Sink::Present(slot));
@@ -126,85 +378,100 @@ impl Renderer {
     fn draw_ui_inner(&self, sc: &mut Scope, width: u32, height: u32, clear: [f32; 4], items: &[UiItem], sink: &Sink) -> Result<Option<RenderedImage>, RenderError> {
         use vk::ImageLayout as L;
         let d = &self.device;
+        let samples = self.msaa_samples;
+        let ds_format = self.depth_stencil_format;
         let range = vk::ImageSubresourceRange { aspect_mask: vk::ImageAspectFlags::COLOR, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
-        let (color_img, color_view, color_format) = match sink {
+        let ds_range = vk::ImageSubresourceRange {
+            aspect_mask: vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
+            base_mip_level: 0,
+            level_count: 1,
+            base_array_layer: 0,
+            layer_count: 1,
+        };
+        let (color_img, color_view, msaa_color, (ds_img, ds_view), color_format) = match sink {
             Sink::Readback => {
+                let fmt = vk::Format::R16G16B16A16_SFLOAT;
                 let img = self.device_image(
                     sc,
                     vk::ImageCreateInfo::default()
                         .image_type(vk::ImageType::TYPE_2D)
-                        .format(vk::Format::R16G16B16A16_SFLOAT)
+                        .format(fmt)
                         .extent(vk::Extent3D { width, height, depth: 1 })
                         .mip_levels(1)
                         .array_layers(1)
                         .samples(vk::SampleCountFlags::TYPE_1)
                         .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC),
                 )?;
-                let v = unsafe { d.create_image_view(&vk::ImageViewCreateInfo::default().image(img).view_type(vk::ImageViewType::TYPE_2D).format(vk::Format::R16G16B16A16_SFLOAT).subresource_range(range), None) }.map_err(e)?;
+                let v = unsafe { d.create_image_view(&vk::ImageViewCreateInfo::default().image(img).view_type(vk::ImageViewType::TYPE_2D).format(fmt).subresource_range(range), None) }.map_err(e)?;
                 sc.views.push(v);
-                (img, v, vk::Format::R16G16B16A16_SFLOAT)
+                let msaa = if samples != vk::SampleCountFlags::TYPE_1 {
+                    let m_img = self.device_image(
+                        sc,
+                        vk::ImageCreateInfo::default()
+                            .image_type(vk::ImageType::TYPE_2D)
+                            .format(fmt)
+                            .extent(vk::Extent3D { width, height, depth: 1 })
+                            .mip_levels(1)
+                            .array_layers(1)
+                            .samples(samples)
+                            .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT),
+                    )?;
+                    let m_view = unsafe { d.create_image_view(&vk::ImageViewCreateInfo::default().image(m_img).view_type(vk::ImageViewType::TYPE_2D).format(fmt).subresource_range(range), None) }.map_err(e)?;
+                    sc.views.push(m_view);
+                    Some((m_img, m_view))
+                } else {
+                    None
+                };
+                let d_img = self.device_image(
+                    sc,
+                    vk::ImageCreateInfo::default()
+                        .image_type(vk::ImageType::TYPE_2D)
+                        .format(ds_format)
+                        .extent(vk::Extent3D { width, height, depth: 1 })
+                        .mip_levels(1)
+                        .array_layers(1)
+                        .samples(samples)
+                        .usage(vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT),
+                )?;
+                let d_view = unsafe { d.create_image_view(&vk::ImageViewCreateInfo::default().image(d_img).view_type(vk::ImageViewType::TYPE_2D).format(ds_format).subresource_range(ds_range), None) }.map_err(e)?;
+                sc.views.push(d_view);
+                (img, v, msaa, (d_img, d_view), fmt)
             }
-            Sink::Present(p) => (p.image, p.view, p.format),
+            Sink::Present(p) => (p.image, p.view, p.msaa_color, p.depth_stencil, p.format),
         };
         let readback = matches!(sink, Sink::Readback);
 
-        // Shared pipeline objects.
-        let module = |sc: &mut Scope, bytes: &[u8]| -> Result<vk::ShaderModule, RenderError> {
-            let w = words(bytes);
-            let m = unsafe { d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&w), None) }.map_err(e)?;
-            sc.modules.push(m);
-            Ok(m)
-        };
-        let (vsm, fsm) = (module(sc, VERT)?, module(sc, FRAG)?);
-        let bind = [vk::DescriptorSetLayoutBinding::default().binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::FRAGMENT)];
-        let set_layout = unsafe { d.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&bind), None) }.map_err(e)?;
-        sc.set_layouts.push(set_layout);
-        let layouts = [set_layout];
-        let push = [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::VERTEX).offset(0).size(8)];
-        let layout = unsafe { d.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts).push_constant_ranges(&push), None) }.map_err(e)?;
-        sc.pipeline_layouts.push(layout);
-        let sampler = unsafe { d.create_sampler(&vk::SamplerCreateInfo::default().mag_filter(vk::Filter::LINEAR).min_filter(vk::Filter::LINEAR).mipmap_mode(vk::SamplerMipmapMode::NEAREST).address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE).address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE).address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE), None) }.map_err(e)?;
-        sc.samplers.push(sampler);
-
-        let mut pipelines: Vec<(Blend, vk::Pipeline)> = Vec::new();
-        for blend in [Blend::Alpha, Blend::Premultiplied, Blend::Additive] {
-            if !items.iter().any(|i| i.blend == blend) {
-                continue;
+        // Reuse cached UI shader modules, layouts, sampler, and per-(format, samples, blend, stencil) pipelines across frames.
+        let (set_layout, layout, sampler, pipelines) = {
+            let mut cache = self.resources.borrow_mut();
+            if cache.ui_pipeline.is_none() {
+                cache.ui_pipeline = Some(UiPipelineCache::create(d)?);
             }
-            let (src, dst) = match blend {
-                Blend::Alpha => (vk::BlendFactor::SRC_ALPHA, vk::BlendFactor::ONE_MINUS_SRC_ALPHA),
-                Blend::Premultiplied => (vk::BlendFactor::ONE, vk::BlendFactor::ONE_MINUS_SRC_ALPHA),
-                Blend::Additive => (vk::BlendFactor::SRC_ALPHA, vk::BlendFactor::ONE),
-            };
-            let stages = [
-                vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vsm).name(c"main"),
-                vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fsm).name(c"main"),
-            ];
-            let binding = [vk::VertexInputBindingDescription::default().binding(0).stride(20).input_rate(vk::VertexInputRate::VERTEX)];
-            let attrs = [
-                vk::VertexInputAttributeDescription::default().location(0).binding(0).format(vk::Format::R32G32_SFLOAT).offset(0),
-                vk::VertexInputAttributeDescription::default().location(1).binding(0).format(vk::Format::R32G32_SFLOAT).offset(8),
-                vk::VertexInputAttributeDescription::default().location(2).binding(0).format(vk::Format::R8G8B8A8_UNORM).offset(16),
-            ];
-            let vin = vk::PipelineVertexInputStateCreateInfo::default().vertex_binding_descriptions(&binding).vertex_attribute_descriptions(&attrs);
-            let ia = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-            let vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
-            let rs = vk::PipelineRasterizationStateCreateInfo::default().polygon_mode(vk::PolygonMode::FILL).cull_mode(vk::CullModeFlags::NONE).front_face(vk::FrontFace::COUNTER_CLOCKWISE).line_width(1.0);
-            let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::TYPE_1);
-            let att = [vk::PipelineColorBlendAttachmentState::default().blend_enable(true).src_color_blend_factor(src).dst_color_blend_factor(dst).color_blend_op(vk::BlendOp::ADD).src_alpha_blend_factor(src).dst_alpha_blend_factor(dst).alpha_blend_op(vk::BlendOp::ADD).color_write_mask(vk::ColorComponentFlags::RGBA)];
-            let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&att);
-            let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-            let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
-            let formats = [color_format];
-            let mut rendering = vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&formats);
-            let pci = vk::GraphicsPipelineCreateInfo::default().stages(&stages).vertex_input_state(&vin).input_assembly_state(&ia).viewport_state(&vp).rasterization_state(&rs).multisample_state(&ms).color_blend_state(&cb).dynamic_state(&dynamic).layout(layout).push_next(&mut rendering);
-            let p = unsafe { d.create_graphics_pipelines(self.pipeline_cache, &[pci], None) }.map_err(|(_, r)| e(r))?[0];
-            sc.pipelines.push(p);
-            pipelines.push((blend, p));
-        }
+            let ui_cache = cache.ui_pipeline.as_mut().expect("initialized");
+            let mut pipes: Vec<((Blend, StencilMode), vk::Pipeline)> = Vec::new();
+            for it in items {
+                let key = (it.blend, it.stencil);
+                if pipes.iter().any(|(k, _)| *k == key) {
+                    continue;
+                }
+                let p = ui_cache.pipeline_for(
+                    d,
+                    self.pipeline_cache,
+                    color_format,
+                    ds_format,
+                    samples,
+                    it.blend,
+                    it.stencil,
+                )?;
+                pipes.push((key, p));
+            }
+            (ui_cache.set_layout, ui_cache.layout, ui_cache.sampler, pipes)
+        };
+        let layouts = [set_layout];
 
         struct Prepared {
             blend: Blend,
+            stencil: StencilMode,
             vbuf: vk::Buffer,
             ibuf: vk::Buffer,
             index_count: u32,
@@ -212,6 +479,7 @@ impl Renderer {
             texture_image: vk::Image,
             staging: Option<vk::Buffer>,
             extent: (u32, u32),
+            mip_levels: u32,
         }
         let pool_sizes = [vk::DescriptorPoolSize::default().ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).descriptor_count(items.len().max(1) as u32)];
         let pool = unsafe { d.create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(items.len().max(1) as u32).pool_sizes(&pool_sizes), None) }.map_err(e)?;
@@ -231,36 +499,71 @@ impl Renderer {
             let ibuf = self.host_buffer(sc, vk::BufferUsageFlags::INDEX_BUFFER, &ibytes)?;
             let t = &it.texture;
             let key = it.texture_id.map(|id| (UI_NAMESPACE | id, false));
-            let cached = key.and_then(|k| self.resources.borrow().textures.get(&k).filter(|x| x.extent == (t.width, t.height)).map(|x| (x.image, x.view)));
-            let (timg, tview, staging) = match cached {
-                Some((img, view)) => (img, view, None),
-                None => {
-                    let img = self.device_image(
-                        sc,
-                        vk::ImageCreateInfo::default()
-                            .image_type(vk::ImageType::TYPE_2D)
-                            .format(vk::Format::R8G8B8A8_UNORM)
-                            .extent(vk::Extent3D { width: t.width, height: t.height, depth: 1 })
-                            .mip_levels(1)
-                            .array_layers(1)
-                            .samples(vk::SampleCountFlags::TYPE_1)
-                            .usage(vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST),
-                    )?;
-                    let mem = *sc.memories.last().expect("device_image registered its memory");
-                    let view = unsafe { d.create_image_view(&vk::ImageViewCreateInfo::default().image(img).view_type(vk::ImageViewType::TYPE_2D).format(vk::Format::R8G8B8A8_UNORM).subresource_range(range), None) }.map_err(e)?;
-                    sc.views.push(view);
-                    let staging = self.host_buffer(sc, vk::BufferUsageFlags::TRANSFER_SRC, &t.rgba8)?;
-                    if let Some(k) = key {
-                        pending.push((k, CachedTexture { image: img, view, memory: mem, extent: (t.width, t.height) }));
+            let ext_view = it
+                .texture_id
+                .and_then(|id| self.resources.borrow().external_views.get(&(UI_NAMESPACE | id)).copied());
+            let (timg, tview, staging, mip_levels) = if let Some((view, _)) = ext_view {
+                (vk::Image::null(), view, None, 1)
+            } else {
+                let cached = key.and_then(|k| self.resources.borrow().textures.get(&k).filter(|x| x.extent == (t.width, t.height)).map(|x| (x.image, x.view)));
+                match cached {
+                    Some((img, view)) => (img, view, None, 1),
+                    None => {
+                        let mips = if self.mipmap_blit_supported && (t.width > 1 || t.height > 1) {
+                            (t.width.max(t.height) as f32).log2().floor() as u32 + 1
+                        } else {
+                            1
+                        };
+                        let mip_range = vk::ImageSubresourceRange {
+                            aspect_mask: vk::ImageAspectFlags::COLOR,
+                            base_mip_level: 0,
+                            level_count: mips,
+                            base_array_layer: 0,
+                            layer_count: 1,
+                        };
+                        let usage = if mips > 1 {
+                            vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::TRANSFER_SRC
+                        } else {
+                            vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST
+                        };
+                        let img = self.device_image(
+                            sc,
+                            vk::ImageCreateInfo::default()
+                                .image_type(vk::ImageType::TYPE_2D)
+                                .format(vk::Format::R8G8B8A8_UNORM)
+                                .extent(vk::Extent3D { width: t.width, height: t.height, depth: 1 })
+                                .mip_levels(mips)
+                                .array_layers(1)
+                                .samples(vk::SampleCountFlags::TYPE_1)
+                                .usage(usage),
+                        )?;
+                        let mem = *sc.memories.last().expect("device_image registered its memory");
+                        let view = unsafe { d.create_image_view(&vk::ImageViewCreateInfo::default().image(img).view_type(vk::ImageViewType::TYPE_2D).format(vk::Format::R8G8B8A8_UNORM).subresource_range(mip_range), None) }.map_err(e)?;
+                        sc.views.push(view);
+                        let staging = self.host_buffer(sc, vk::BufferUsageFlags::TRANSFER_SRC, &t.rgba8)?;
+                        if let Some(k) = key {
+                            pending.push((k, CachedTexture { image: img, view, memory: mem, extent: (t.width, t.height) }));
+                        }
+                        (img, view, Some(staging), mips)
                     }
-                    (img, view, Some(staging))
                 }
             };
             let set = unsafe { d.allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(pool).set_layouts(&layouts)) }.map_err(e)?[0];
             let info = [vk::DescriptorImageInfo::default().image_view(tview).sampler(sampler).image_layout(L::SHADER_READ_ONLY_OPTIMAL)];
             let write = vk::WriteDescriptorSet::default().dst_set(set).dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&info);
             unsafe { d.update_descriptor_sets(&[write], &[]) };
-            prepared.push(Prepared { blend: it.blend, vbuf, ibuf, index_count: it.indices.len() as u32, set, texture_image: timg, staging, extent: (t.width, t.height) });
+            prepared.push(Prepared {
+                blend: it.blend,
+                stencil: it.stencil,
+                vbuf,
+                ibuf,
+                index_count: it.indices.len() as u32,
+                set,
+                texture_image: timg,
+                staging,
+                extent: (t.width, t.height),
+                mip_levels,
+            });
         }
 
         let out_size = if readback { (width as u64) * (height as u64) * 8 } else { 0 };
@@ -280,32 +583,114 @@ impl Renderer {
         let cb = unsafe { d.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(self.pool).level(vk::CommandBufferLevel::PRIMARY).command_buffer_count(1)) }.map_err(e)?[0];
         let fence = unsafe { d.create_fence(&vk::FenceCreateInfo::default(), None) }.map_err(e)?;
         let result = (|| -> Result<(), RenderError> {
-            let barrier = |img, old, new, src_acc, dst_acc, src_stage, dst_stage| unsafe {
-                let b = vk::ImageMemoryBarrier::default().old_layout(old).new_layout(new).src_access_mask(src_acc).dst_access_mask(dst_acc).src_queue_family_index(vk::QUEUE_FAMILY_IGNORED).dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED).image(img).subresource_range(range);
+            let barrier_range = |img, subrange, old, new, src_acc, dst_acc, src_stage, dst_stage| unsafe {
+                let b = vk::ImageMemoryBarrier::default()
+                    .old_layout(old)
+                    .new_layout(new)
+                    .src_access_mask(src_acc)
+                    .dst_access_mask(dst_acc)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .image(img)
+                    .subresource_range(subrange);
                 d.cmd_pipeline_barrier(cb, src_stage, dst_stage, vk::DependencyFlags::empty(), &[], &[], &[b]);
+            };
+            let barrier = |img, old, new, src_acc, dst_acc, src_stage, dst_stage| {
+                barrier_range(img, range, old, new, src_acc, dst_acc, src_stage, dst_stage);
             };
             unsafe { d.begin_command_buffer(cb, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)) }.map_err(e)?;
             for p in prepared.iter().filter(|p| p.staging.is_some()) {
-                barrier(p.texture_image, L::UNDEFINED, L::TRANSFER_DST_OPTIMAL, vk::AccessFlags::empty(), vk::AccessFlags::TRANSFER_WRITE, vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::TRANSFER);
+                let full_mips = vk::ImageSubresourceRange {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    base_mip_level: 0,
+                    level_count: p.mip_levels,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                };
+                barrier_range(p.texture_image, full_mips, L::UNDEFINED, L::TRANSFER_DST_OPTIMAL, vk::AccessFlags::empty(), vk::AccessFlags::TRANSFER_WRITE, vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::TRANSFER);
                 let region = vk::BufferImageCopy::default().image_subresource(vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 }).image_extent(vk::Extent3D { width: p.extent.0, height: p.extent.1, depth: 1 });
                 unsafe { d.cmd_copy_buffer_to_image(cb, p.staging.expect("filtered to uploads"), p.texture_image, L::TRANSFER_DST_OPTIMAL, &[region]) };
-                barrier(p.texture_image, L::TRANSFER_DST_OPTIMAL, L::SHADER_READ_ONLY_OPTIMAL, vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::SHADER_READ, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::FRAGMENT_SHADER);
+                let mut mw = p.extent.0 as i32;
+                let mut mh = p.extent.1 as i32;
+                for level in 1..p.mip_levels {
+                    let prev_sub = vk::ImageSubresourceRange { aspect_mask: vk::ImageAspectFlags::COLOR, base_mip_level: level - 1, level_count: 1, base_array_layer: 0, layer_count: 1 };
+                    barrier_range(p.texture_image, prev_sub, L::TRANSFER_DST_OPTIMAL, L::TRANSFER_SRC_OPTIMAL, vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::TRANSFER_READ, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER);
+                    let nw = (mw / 2).max(1);
+                    let nh = (mh / 2).max(1);
+                    let blit = vk::ImageBlit::default()
+                        .src_subresource(vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: level - 1, base_array_layer: 0, layer_count: 1 })
+                        .src_offsets([vk::Offset3D { x: 0, y: 0, z: 0 }, vk::Offset3D { x: mw, y: mh, z: 1 }])
+                        .dst_subresource(vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: level, base_array_layer: 0, layer_count: 1 })
+                        .dst_offsets([vk::Offset3D { x: 0, y: 0, z: 0 }, vk::Offset3D { x: nw, y: nh, z: 1 }]);
+                    unsafe {
+                        d.cmd_blit_image(cb, p.texture_image, L::TRANSFER_SRC_OPTIMAL, p.texture_image, L::TRANSFER_DST_OPTIMAL, &[blit], vk::Filter::LINEAR);
+                    }
+                    barrier_range(p.texture_image, prev_sub, L::TRANSFER_SRC_OPTIMAL, L::SHADER_READ_ONLY_OPTIMAL, vk::AccessFlags::TRANSFER_READ, vk::AccessFlags::SHADER_READ, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::FRAGMENT_SHADER);
+                    mw = nw;
+                    mh = nh;
+                }
+                let last_sub = vk::ImageSubresourceRange { aspect_mask: vk::ImageAspectFlags::COLOR, base_mip_level: p.mip_levels - 1, level_count: 1, base_array_layer: 0, layer_count: 1 };
+                barrier_range(p.texture_image, last_sub, L::TRANSFER_DST_OPTIMAL, L::SHADER_READ_ONLY_OPTIMAL, vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::SHADER_READ, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::FRAGMENT_SHADER);
             }
             barrier(color_img, L::UNDEFINED, L::COLOR_ATTACHMENT_OPTIMAL, vk::AccessFlags::empty(), vk::AccessFlags::COLOR_ATTACHMENT_WRITE, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT);
-            let catt = [vk::RenderingAttachmentInfo::default().image_view(color_view).image_layout(L::COLOR_ATTACHMENT_OPTIMAL).load_op(vk::AttachmentLoadOp::CLEAR).store_op(vk::AttachmentStoreOp::STORE).clear_value(vk::ClearValue { color: vk::ClearColorValue { float32: clear } })];
-            let ri = vk::RenderingInfo::default().render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width, height } }).layer_count(1).color_attachments(&catt);
+            if let Some((m_img, _)) = msaa_color {
+                barrier(m_img, L::UNDEFINED, L::COLOR_ATTACHMENT_OPTIMAL, vk::AccessFlags::empty(), vk::AccessFlags::COLOR_ATTACHMENT_WRITE, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT);
+            }
+            barrier_range(
+                ds_img,
+                ds_range,
+                L::UNDEFINED,
+                L::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                vk::AccessFlags::empty(),
+                vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ,
+                vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+                vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+            );
+
+            let catt = [if let Some((_, m_view)) = msaa_color {
+                vk::RenderingAttachmentInfo::default()
+                    .image_view(m_view)
+                    .image_layout(L::COLOR_ATTACHMENT_OPTIMAL)
+                    .load_op(vk::AttachmentLoadOp::CLEAR)
+                    .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                    .resolve_mode(vk::ResolveModeFlags::AVERAGE)
+                    .resolve_image_view(color_view)
+                    .resolve_image_layout(L::COLOR_ATTACHMENT_OPTIMAL)
+                    .clear_value(vk::ClearValue { color: vk::ClearColorValue { float32: clear } })
+            } else {
+                vk::RenderingAttachmentInfo::default()
+                    .image_view(color_view)
+                    .image_layout(L::COLOR_ATTACHMENT_OPTIMAL)
+                    .load_op(vk::AttachmentLoadOp::CLEAR)
+                    .store_op(vk::AttachmentStoreOp::STORE)
+                    .clear_value(vk::ClearValue { color: vk::ClearColorValue { float32: clear } })
+            }];
+            let ds_att = vk::RenderingAttachmentInfo::default()
+                .image_view(ds_view)
+                .image_layout(L::DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .clear_value(vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 } });
+            let ri = vk::RenderingInfo::default()
+                .render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width, height } })
+                .layer_count(1)
+                .color_attachments(&catt)
+                .depth_attachment(&ds_att)
+                .stencil_attachment(&ds_att);
             let (canvas, vp) = match sink {
                 Sink::Readback => ([width as f32, height as f32], [0.0, 0.0, width as f32, height as f32]),
                 Sink::Present(p) => (p.canvas, p.viewport),
             };
-            let canvas_bytes: Vec<u8> = canvas.iter().flat_map(|f| f.to_le_bytes()).collect();
+            let mut canvas_bytes = [0u8; 8];
+            canvas_bytes[..4].copy_from_slice(&canvas[0].to_le_bytes());
+            canvas_bytes[4..].copy_from_slice(&canvas[1].to_le_bytes());
             unsafe {
                 d.cmd_begin_rendering(cb, &ri);
                 d.cmd_set_viewport(cb, 0, &[vk::Viewport { x: vp[0], y: vp[1], width: vp[2], height: vp[3], min_depth: 0.0, max_depth: 1.0 }]);
                 d.cmd_set_scissor(cb, 0, &[vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width, height } }]);
                 d.cmd_push_constants(cb, layout, vk::ShaderStageFlags::VERTEX, 0, &canvas_bytes);
                 for p in &prepared {
-                    let pipe = pipelines.iter().find(|(b, _)| *b == p.blend).expect("pipeline per used blend").1;
+                    let pipe = pipelines.iter().find(|(k, _)| *k == (p.blend, p.stencil)).expect("pipeline per used blend/stencil").1;
                     d.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, pipe);
                     d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::GRAPHICS, layout, 0, &[p.set], &[]);
                     d.cmd_bind_vertex_buffers(cb, 0, &[p.vbuf], &[0]);
@@ -349,11 +734,11 @@ impl Renderer {
         {
             let mut cache = self.resources.borrow_mut();
             for (k, t) in pending {
-                if !cache.textures.contains_key(&k) {
+                if let std::collections::hash_map::Entry::Vacant(slot) = cache.textures.entry(k) {
                     sc.images.retain(|i| *i != t.image);
                     sc.views.retain(|v| *v != t.view);
                     sc.memories.retain(|m| *m != t.memory);
-                    cache.textures.insert(k, t);
+                    slot.insert(t);
                 }
             }
         }
@@ -385,9 +770,9 @@ mod tests {
                 return;
             }
         };
-        let tex = |v| Texture { width: 1, height: 1, srgb: false, rgba8: vec![v; 4] };
+        let tex = |v| Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![v; 4] });
         let v = |x: f32, y: f32| UiVertex { pos: [x, y], uv: [0.0, 0.0], rgba: [255; 4] };
-        let item = |t| UiItem { vertices: vec![v(0.0, 0.0), v(4.0, 0.0), v(0.0, 4.0)], indices: vec![0, 1, 2], texture: t, texture_id: Some(77), blend: Blend::Alpha };
+        let item = |t| UiItem { vertices: vec![v(0.0, 0.0), v(4.0, 0.0), v(0.0, 4.0)], indices: vec![0, 1, 2], texture: t, texture_id: Some(77), blend: Blend::Alpha, stencil: StencilMode::None };
         r.draw_ui(4, 4, [0.0; 4], &[item(tex(255))]).unwrap();
         assert_eq!(r.resources.borrow().textures.len(), 1);
         r.forget_ui_texture(77);
@@ -407,13 +792,41 @@ mod tests {
                 return;
             }
         };
-        let white = Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] };
+        let white = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
         let v = |x: f32, y: f32| UiVertex { pos: [x, y], uv: [0.0, 0.0], rgba: [255; 4] };
-        let item = UiItem { vertices: vec![v(0.0, 0.0), v(4.0, 0.0), v(0.0, 4.0)], indices: vec![0, 1, 2], texture: white, texture_id: Some(1), blend: Blend::Alpha };
+        let item = UiItem { vertices: vec![v(0.0, 0.0), v(4.0, 0.0), v(0.0, 4.0)], indices: vec![0, 1, 2], texture: white, texture_id: Some(1), blend: Blend::Alpha, stencil: StencilMode::None };
         r.draw_ui(4, 4, [0.0; 4], &[item]).unwrap();
         let cache = r.resources.borrow();
         // The skinned pass numbers its textures from 1 upwards: a UI texture must never share its key.
         assert!(!cache.textures.contains_key(&(1, false)) && !cache.textures.contains_key(&(1, true)), "{:?}", cache.textures.keys().collect::<Vec<_>>());
         assert_eq!(cache.textures.len(), 1);
+    }
+
+    #[test]
+    fn ui_pipeline_cache_reuses_pipelines_across_calls() {
+        let r = match Renderer::new(Policy::intel_igpu()) {
+            Ok(r) => r,
+            Err(e) => {
+                assert!(std::env::var("P3R_REQUIRE_GPU").as_deref() != Ok("1"), "no gpu: {e}");
+                return;
+            }
+        };
+        let white = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
+        let v = |x: f32, y: f32| UiVertex { pos: [x, y], uv: [0.0, 0.0], rgba: [255; 4] };
+        let item = |blend| UiItem {
+            vertices: vec![v(0.0, 0.0), v(4.0, 0.0), v(0.0, 4.0)],
+            indices: vec![0, 1, 2],
+            texture: Arc::clone(&white),
+            texture_id: Some(1),
+            blend,
+            stencil: StencilMode::None,
+        };
+        let a = r.draw_ui(4, 4, [0.0; 4], &[item(Blend::Alpha)]).unwrap();
+        assert_eq!(r.resources.borrow().ui_pipeline.as_ref().unwrap().pipelines.len(), 1);
+        let b = r.draw_ui(4, 4, [0.0; 4], &[item(Blend::Alpha)]).unwrap();
+        assert_eq!(a.rgba, b.rgba);
+        assert_eq!(r.resources.borrow().ui_pipeline.as_ref().unwrap().pipelines.len(), 1);
+        let _ = r.draw_ui(4, 4, [0.0; 4], &[item(Blend::Additive)]).unwrap();
+        assert_eq!(r.resources.borrow().ui_pipeline.as_ref().unwrap().pipelines.len(), 2);
     }
 }

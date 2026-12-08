@@ -1,14 +1,24 @@
 //! Scene-to-GPU item conversion, viewport mapping, Root missing sprites, and text specs.
 use crate::app::AppError;
+use crate::policy::Screen;
 use crate::snapshot::SnapshotImage;
-use p3r_data::{root_label_sprite, CampParamSkill, Spr, Texture};
-use p3r_render::text::TextSpec;
-use p3r_render::{Blend, UiItem, UiVertex};
-use p3r_ui::{
-    config_scene, root_scene, shortcuts_scene, skill_scene, system_scene, ColourOrder, ConfigData,
-    ConfigState, CrosshairParams, RootBindings, RootData, RootEntry, RootParams, SceneItem,
-    SkillData, SkillState, SystemData, SystemParams, SystemState, TextRun,
+use p3r_data::{
+    root_label_sprite, CampCameraTable, CampCharaLookAdjust, CampCharaLookAdjustEntry,
+    CampParamSkill, CampParamTop, Clip, Pack, Spr, Sprite, Texture, Uim,
 };
+use p3r_render::text::TextSpec;
+use p3r_render::{
+    BackdropParams, BackdropPass, BackdropTextures, Blend, HeroAssets, HeroBlitParams, HeroCamera,
+    HeroPass, StencilMode, UiItem, UiVertex,
+};
+use p3r_ui::{
+    camp_scene, config_scene, root_scene, root_vfx_scene, shortcuts_scene, skill_scene,
+    system_scene, CampScreenKind, CampState, ColourOrder, ConfigData, ConfigState,
+    CrosshairParams, RootAnimClock, RootBindings, RootCursorAnim, RootData, RootEntry, RootParams,
+    RootStatusText, SceneItem, SkillData, SkillState, SystemData, SystemParams, SystemState,
+    TextRun, ROOT_CMD_FG_SPRITE, ROOT_LINE_FG_SPRITE,
+};
+use std::sync::Arc;
 
 /// UI canvas the layout tables are written for.
 pub const CANVAS: [f32; 2] = [1920.0, 1080.0];
@@ -36,17 +46,19 @@ pub fn placeholder_crosshair(param: &CampParamSkill) -> CrosshairParams {
     CrosshairParams { anchor: [699.0 * 1.5, 170.0 * 1.5], scale: param.gun_offset / 25.35 }
 }
 
-/// Placeholders, not measurements: every number is listed in data/unknown.json
-/// (`ui.plg_unit_scale`, `ui.root_anchor`, `ui.root_colours`, `render.chosen_constants.m3`).
+/// Root parameters: anchor and unit scale remain chosen placeholders (`ui.plg_unit_scale`, `ui.root_anchor`),
+/// while tints use the footage-measured clusters from `data/measured/reference-frames.json` (`measured.ui.colours`
+/// frame 543: unselected cyan `[106,248,253]`, selected label red `[254,0,0]`, foreground white wedge `[255,255,255]`;
+/// and `measured.config.row_bounds` / crimson rim `[250,29,73]`).
 pub fn placeholder_params() -> RootParams {
     RootParams {
         anchor: [910.0, 420.0],
         plg_unit_scale: 0.35,
         colour_order: ColourOrder::Rgba,
-        label_tint: [127, 233, 255, 255],
-        label_tint_selected: [255, 255, 255, 255],
+        label_tint: [106, 248, 253, 255],
+        label_tint_selected: [254, 0, 0, 255],
         wedge_white: [255, 255, 255, 255],
-        wedge_red: [232, 23, 44, 255],
+        wedge_red: [250, 29, 73, 255],
     }
 }
 
@@ -70,17 +82,39 @@ pub fn fit_viewport(out: (u32, u32)) -> [f32; 4] {
     [(out.0 as f32 - w) / 2.0, 0.0, w, h]
 }
 
-/// A quad textured with the desktop snapshot that covers the whole output, in output pixels.
-pub fn backdrop_item(snap: &SnapshotImage, out: (u32, u32)) -> UiItem {
+/// Converts a captured `SnapshotImage` into a shareable `Arc<Texture>` (avoids per-frame pixel clones).
+pub fn snapshot_texture(snap: SnapshotImage) -> Arc<Texture> {
+    Arc::new(Texture {
+        width: snap.width,
+        height: snap.height,
+        srgb: false,
+        rgba8: snap.rgba,
+    })
+}
+
+/// A quad textured with a cached desktop snapshot (`texture_id: Some(id)`) covering the whole output.
+pub fn backdrop_item_cached(tex: &Arc<Texture>, texture_id: Option<u64>, out: (u32, u32)) -> UiItem {
     let (w, h) = (out.0 as f32, out.1 as f32);
     let v = |x, y, u, t| UiVertex { pos: [x, y], uv: [u, t], rgba: [255; 4] };
     UiItem {
         vertices: vec![v(0.0, 0.0, 0.0, 0.0), v(w, 0.0, 1.0, 0.0), v(w, h, 1.0, 1.0), v(0.0, h, 0.0, 1.0)],
         indices: vec![0, 1, 2, 0, 2, 3],
-        texture: Texture { width: snap.width, height: snap.height, srgb: false, rgba8: snap.rgba.clone() },
-        texture_id: None,
+        texture: Arc::clone(tex),
+        texture_id,
         blend: Blend::Alpha,
+        stencil: StencilMode::None,
     }
+}
+
+/// A quad textured with the desktop snapshot that covers the whole output, in output pixels.
+pub fn backdrop_item(snap: &SnapshotImage, out: (u32, u32)) -> UiItem {
+    let tex = Arc::new(Texture {
+        width: snap.width,
+        height: snap.height,
+        srgb: false,
+        rgba8: snap.rgba.clone(),
+    });
+    backdrop_item_cached(&tex, None, out)
 }
 
 /// Canvas position to output pixel, for the viewport from `fit_viewport`.
@@ -89,7 +123,18 @@ pub fn to_output(pos: [f32; 2], viewport: [f32; 4]) -> [f32; 2] {
     [pos[0] * s + viewport[0], pos[1] * s + viewport[1]]
 }
 
-fn shape_to_item(shape: &SceneItem, white: &Texture, viewport: [f32; 4]) -> UiItem {
+/// GPU cache IDs for M8 Root textures (distinct from `white=1`, `tex12=2`, font atlas `1<<40`, and pass IDs).
+pub const ROOT_TEX00_ID: u64 = 100;
+pub const ROOT_TEX03_ID: u64 = 101;
+pub const ROOT_TEX04_ID: u64 = 102;
+pub const ROOT_TEX05_ID: u64 = 103;
+
+fn shape_to_item_stencil(
+    shape: &SceneItem,
+    white: &Arc<Texture>,
+    viewport: [f32; 4],
+    stencil: StencilMode,
+) -> UiItem {
     UiItem {
         vertices: shape
             .vertices
@@ -97,32 +142,110 @@ fn shape_to_item(shape: &SceneItem, white: &Texture, viewport: [f32; 4]) -> UiIt
             .map(|v| UiVertex { pos: to_output(v.pos, viewport), uv: v.uv, rgba: v.rgba })
             .collect(),
         indices: shape.indices.clone(),
-        texture: white.clone(),
+        texture: Arc::clone(white),
         texture_id: Some(1),
         blend: Blend::Alpha,
+        stencil,
     }
 }
 
-fn shapes_to_items(shapes: &[SceneItem], white: &Texture, viewport: [f32; 4]) -> Vec<UiItem> {
+fn shape_to_item(shape: &SceneItem, white: &Arc<Texture>, viewport: [f32; 4]) -> UiItem {
+    shape_to_item_stencil(shape, white, viewport, StencilMode::None)
+}
+
+fn shapes_to_items(shapes: &[SceneItem], white: &Arc<Texture>, viewport: [f32; 4]) -> Vec<UiItem> {
     shapes.iter().map(|s| shape_to_item(s, white, viewport)).collect()
 }
 
-fn maybe_push_banner_bg(items: &mut Vec<UiItem>, banner: Option<&str>, white: &Texture, viewport: [f32; 4]) {
-    if banner.is_none() {
-        return;
-    }
+fn canvas_rect_item(
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    rgba: [u8; 4],
+    white: &Arc<Texture>,
+    viewport: [f32; 4],
+) -> UiItem {
     let p = |x: f32, y: f32| UiVertex {
         pos: to_output([x, y], viewport),
         uv: [0.0, 0.0],
-        rgba: [12, 20, 48, 235],
+        rgba,
     };
-    items.push(UiItem {
-        vertices: vec![p(44.0, 980.0), p(1876.0, 980.0), p(44.0, 1040.0), p(1876.0, 1040.0)],
+    UiItem {
+        vertices: vec![p(x0, y0), p(x1, y0), p(x0, y1), p(x1, y1)],
         indices: vec![0, 1, 2, 2, 1, 3],
-        texture: white.clone(),
+        texture: Arc::clone(white),
         texture_id: Some(1),
         blend: Blend::Alpha,
-    });
+        stencil: StencilMode::None,
+    }
+}
+
+fn maybe_push_banner_bg(items: &mut Vec<UiItem>, banner: Option<&str>, white: &Arc<Texture>, viewport: [f32; 4]) {
+    if banner.is_none() {
+        return;
+    }
+    items.push(canvas_rect_item(44.0, 980.0, 1876.0, 1040.0, [12, 20, 48, 235], white, viewport));
+}
+
+pub fn root_entry_hint(entry: RootEntry) -> &'static str {
+    match entry {
+        RootEntry::Skill => "SKILL  —  Application Launcher (fcitx5 search)",
+        RootEntry::Item => "ITEM  —  Clipboard History & Recent Files",
+        RootEntry::Equip => "EQUIP  —  Audio Sinks, Display & Bluetooth",
+        RootEntry::Persona => "PERSONA  —  Live Windows & Workspaces",
+        RootEntry::Status => "STATUS  —  System Vitals, Power & Thermals",
+        RootEntry::Quest => "QUEST  —  Tasks, User Services & Packages",
+        RootEntry::Commu => "COMMU  —  Network Profiles & Wi-Fi",
+        RootEntry::Calendar => "CALENDAR  —  Monthly Calendar, Moon Phase & Agenda",
+        RootEntry::System => "SYSTEM  —  Config, Lock, Sleep, Restart & Log Out",
+    }
+}
+
+/// Translucent P3R navy scrim drawn between the desktop snapshot and Root geometry.
+pub fn build_root_scrim(white: &Arc<Texture>, viewport: [f32; 4]) -> UiItem {
+    canvas_rect_item(0.0, 0.0, CANVAS[0], CANVAS[1], [9, 18, 48, 136], white, viewport)
+}
+
+/// Bottom Root context bar + optional error banner drawn on top of Root labels.
+pub fn build_root_hud(
+    sel: RootEntry,
+    banner: Option<&str>,
+    white: &Arc<Texture>,
+    viewport: [f32; 4],
+) -> (Vec<UiItem>, Vec<TextSpec>) {
+    let mut items = Vec::new();
+    let mut runs = Vec::new();
+    if banner.is_some() {
+        maybe_push_banner_bg(&mut items, banner, white, viewport);
+    } else {
+        items.push(canvas_rect_item(44.0, 1014.0, 1876.0, 1060.0, [12, 22, 56, 228], white, viewport));
+        items.push(canvas_rect_item(44.0, 1014.0, 1876.0, 1016.0, [106, 248, 253, 255], white, viewport));
+        runs.push(TextRun {
+            role: "root_hint",
+            text: root_entry_hint(sel).to_string(),
+            x: 68.0,
+            y: 1018.0,
+            max_width: 1120.0,
+            h: 40.0,
+            px: 24.0,
+            color: [106, 248, 253, 255],
+            selected: false,
+        });
+        runs.push(TextRun {
+            role: "root_controls",
+            text: "Up/Down: Select   Enter: Open   Esc: Close".to_string(),
+            x: 1260.0,
+            y: 1018.0,
+            max_width: 590.0,
+            h: 40.0,
+            px: 22.0,
+            color: [232, 246, 255, 255],
+            selected: false,
+        });
+    }
+    let specs = text_specs(&runs, viewport, None, banner);
+    (items, specs)
 }
 
 /// Builds the Root scene GPU items: white and red selection wedges first, then all 9 entry labels in
@@ -131,10 +254,10 @@ fn maybe_push_banner_bg(items: &mut Vec<UiItem>, banner: Option<&str>, white: &T
 pub fn build_root_items(
     data: &RootData,
     spr: &Spr,
-    tex12: &Texture,
+    tex12: &Arc<Texture>,
     params: &RootParams,
     sel: RootEntry,
-    white: &Texture,
+    white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<Vec<UiItem>, AppError> {
     let scene = root_scene(data, params, &identified_bindings(), sel).map_err(|e| AppError::Render(e.to_string()))?;
@@ -182,12 +305,280 @@ pub fn build_root_items(
         items.push(UiItem {
             vertices: vec![pt(-hw, -hh, [u0, v0]), pt(hw, -hh, [u1, v0]), pt(-hw, hh, [u0, v1]), pt(hw, hh, [u1, v1])],
             indices: vec![0, 1, 2, 2, 1, 3],
-            texture: tex12.clone(),
+            texture: Arc::clone(tex12),
             texture_id: Some(2),
             blend: Blend::Alpha,
+            stencil: StencilMode::None,
         });
     }
     Ok(items)
+}
+
+fn centered_sprite_item(
+    sprite: &Sprite,
+    center: [f32; 2],
+    scale_x: f32,
+    scale_y: f32,
+    angle_deg: f32,
+    rgba: [u8; 4],
+    stencil: StencilMode,
+    tex: &Arc<Texture>,
+    tex_id: u64,
+    viewport: [f32; 4],
+) -> UiItem {
+    let hw = sprite.width * 0.5 * scale_x;
+    let hh = sprite.height * 0.5 * scale_y;
+    let (sin, cos) = angle_deg.to_radians().sin_cos();
+    let [u0, v0, u1, v1] = sprite.uv;
+    let pt = |lx: f32, ly: f32, uv: [f32; 2]| UiVertex {
+        pos: to_output([center[0] + lx * cos - ly * sin, center[1] + lx * sin + ly * cos], viewport),
+        uv,
+        rgba,
+    };
+    UiItem {
+        vertices: vec![pt(-hw, -hh, [u0, v0]), pt(hw, -hh, [u1, v0]), pt(-hw, hh, [u0, v1]), pt(hw, hh, [u1, v1])],
+        indices: vec![0, 1, 2, 2, 1, 3],
+        texture: Arc::clone(tex),
+        texture_id: Some(tex_id),
+        blend: Blend::Alpha,
+        stencil,
+    }
+}
+
+fn top_left_sprite_item(
+    sprite: &Sprite,
+    top_left: [f32; 2],
+    scale_x: f32,
+    scale_y: f32,
+    rgba: [u8; 4],
+    tex: &Arc<Texture>,
+    tex_id: u64,
+    viewport: [f32; 4],
+) -> UiItem {
+    let w = sprite.width * scale_x;
+    let h = sprite.height * scale_y;
+    centered_sprite_item(
+        sprite,
+        [top_left[0] + w * 0.5, top_left[1] + h * 0.5],
+        scale_x,
+        scale_y,
+        0.0,
+        rgba,
+        StencilMode::None,
+        tex,
+        tex_id,
+        viewport,
+    )
+}
+
+fn require_sprite<'a>(spr: &'a Spr, idx: usize, expected_tex: &str, label: &str) -> Result<&'a Sprite, AppError> {
+    let sprite = root_label_sprite(spr, idx)
+        .ok_or_else(|| AppError::Render(format!("missing Root sprite {idx} ({label})")))?;
+    if sprite.texture.as_deref() != Some(expected_tex) {
+        return Err(AppError::Render(format!(
+            "Root sprite {idx} ({label}) expected {expected_tex}, got {:?}",
+            sprite.texture
+        )));
+    }
+    Ok(sprite)
+}
+
+/// Crisp M8 Root VFX textures, entrance timings, and UIM bounce curves loaded once from `Pack`.
+pub struct RootVfxAssets {
+    pub tex00: Arc<Texture>,
+    pub tex03: Arc<Texture>,
+    pub tex04: Arc<Texture>,
+    pub tex05: Arc<Texture>,
+    pub param_top: CampParamTop,
+    pub cursor_anim: RootCursorAnim,
+}
+
+impl RootVfxAssets {
+    pub fn load(pack: &Pack) -> Result<Self, AppError> {
+        let root_dir = "Xrd777/UI/Camp/Root";
+        let load_uim = |name: &str| -> Result<Uim, AppError> {
+            let path = format!("{root_dir}/Uim/{name}");
+            let bytes = pack.read(&path).map_err(|e| AppError::Pack(format!("{path}: {e}")))?;
+            Uim::from_json(&bytes).map_err(|e| AppError::Pack(format!("{path}: {e}")))
+        };
+        let top_bytes = pack
+            .read("Xrd777/UI/Camp/Param/DT_CampParamTop.json")
+            .map_err(|e| AppError::Pack(e.to_string()))?;
+        Ok(Self {
+            tex00: Arc::new(load_tex(pack, &format!("{root_dir}/Texture/T_UI_Camp_00_texture"))?),
+            tex03: Arc::new(load_tex(pack, &format!("{root_dir}/Texture/T_UI_Camp_03_texture"))?),
+            tex04: Arc::new(load_tex(pack, &format!("{root_dir}/Texture/T_UI_Camp_04_texture"))?),
+            tex05: Arc::new(load_tex(pack, &format!("{root_dir}/Texture/T_UI_Camp_05_texture"))?),
+            param_top: CampParamTop::from_json(&top_bytes).map_err(|e| AppError::Pack(e.to_string()))?,
+            cursor_anim: RootCursorAnim {
+                bounce: load_uim("UIM_UI_Camp_Cursor_In_Bounce.json")?,
+                pulse: load_uim("UIM_UI_Camp_Cursor_On.json")?,
+                txt_on: load_uim("UIM_UI_Camp_Txt_Cursor_On.json")?,
+            },
+        })
+    }
+
+    fn suiteki_target(&self, sprite_index: usize) -> Option<(&'static str, &Arc<Texture>, u64)> {
+        match sprite_index {
+            140..=143 => Some(("T_UI_Camp_03_texture", &self.tex03, ROOT_TEX03_ID)),
+            144..=147 => Some(("T_UI_Camp_04_texture", &self.tex04, ROOT_TEX04_ID)),
+            148..=149 => Some(("T_UI_Camp_05_texture", &self.tex05, ROOT_TEX05_ID)),
+            _ => None,
+        }
+    }
+}
+
+/// Builds M8 Root `(pre_hero_items, post_hero_items, text_specs)` layered cleanly around `HeroPass`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_root_vfx_layers(
+    data: &RootData,
+    spr: &Spr,
+    assets: &RootVfxAssets,
+    sel: RootEntry,
+    clock: &RootAnimClock,
+    status: &RootStatusText,
+    banner: Option<&str>,
+    white: &Arc<Texture>,
+    viewport: [f32; 4],
+) -> Result<(Vec<UiItem>, Vec<UiItem>, Vec<TextSpec>), AppError> {
+    let hint = banner.is_none().then(|| root_entry_hint(sel));
+    let spec = root_vfx_scene(data, &assets.param_top, &assets.cursor_anim, sel, clock, status, hint)
+        .map_err(|e| AppError::Render(e.to_string()))?;
+
+    let pre_hero_items = shapes_to_items(&spec.pre_hero_shapes, white, viewport);
+    let mut post_hero_items = Vec::with_capacity(24);
+
+    // 1. 8 unselected cyan crisp labels behind the selection cursors.
+    let mut selected_black = None;
+    for lbl in &spec.base_labels {
+        if lbl.entry == sel {
+            selected_black = Some(*lbl);
+            continue;
+        }
+        let sprite = require_sprite(spr, lbl.sprite_index, "T_UI_Camp_00_texture", lbl.entry.name())?;
+        post_hero_items.push(centered_sprite_item(
+            sprite,
+            lbl.center,
+            lbl.scale,
+            lbl.scale,
+            lbl.angle_deg,
+            lbl.rgba,
+            StencilMode::None,
+            &assets.tex00,
+            ROOT_TEX00_ID,
+            viewport,
+        ));
+    }
+
+    // 2. Pink outer cursor (`_R`) then white inner cursor (`_W`, simultaneously writing stencil 1).
+    if let Some(ref red) = spec.red_cursor {
+        post_hero_items.push(shape_to_item(red, white, viewport));
+    }
+    if let Some(ref w) = spec.white_cursor {
+        post_hero_items.push(shape_to_item_stencil(w, white, viewport, StencilMode::WriteRef(1)));
+    }
+
+    // 3. Selected label drawn after `_W`: black pass outside `_W` (`TestNotEqual(1)`) so pink `_R` never slashes letters,
+    // plus crimson-red pass clipped inside `_W` (`TestEqual(1)`). When `_W` is not yet visible, draw black un-stenciled.
+    if let Some(black_lbl) = selected_black {
+        let sel_spr = require_sprite(
+            spr,
+            black_lbl.sprite_index,
+            "T_UI_Camp_00_texture",
+            black_lbl.entry.name(),
+        )?;
+        let black_stencil = if spec.white_cursor.is_some() {
+            StencilMode::TestNotEqual(1)
+        } else {
+            StencilMode::None
+        };
+        post_hero_items.push(centered_sprite_item(
+            sel_spr,
+            black_lbl.center,
+            black_lbl.scale,
+            black_lbl.scale,
+            black_lbl.angle_deg,
+            black_lbl.rgba,
+            black_stencil,
+            &assets.tex00,
+            ROOT_TEX00_ID,
+            viewport,
+        ));
+    }
+    if spec.white_cursor.is_some() {
+        let sel_spr = require_sprite(
+            spr,
+            spec.selected_red_label.sprite_index,
+            "T_UI_Camp_00_texture",
+            spec.selected_red_label.entry.name(),
+        )?;
+        post_hero_items.push(centered_sprite_item(
+            sel_spr,
+            spec.selected_red_label.center,
+            spec.selected_red_label.scale,
+            spec.selected_red_label.scale,
+            spec.selected_red_label.angle_deg,
+            spec.selected_red_label.rgba,
+            StencilMode::TestEqual(1),
+            &assets.tex00,
+            ROOT_TEX00_ID,
+            viewport,
+        ));
+    }
+
+    // 4. Top-left desktop status badge box.
+    post_hero_items.extend(shapes_to_items(&spec.badge_shapes, white, viewport));
+
+    // 5. Bottom-right `COMMAND` + divider rule on `T_UI_Camp_00_texture` (drawn with 1px shadow).
+    let cmd_spr = require_sprite(spr, ROOT_CMD_FG_SPRITE, "T_UI_Camp_00_texture", "COMMAND")?;
+    let line_spr = require_sprite(spr, ROOT_LINE_FG_SPRITE, "T_UI_Camp_00_texture", "LINE")?;
+    let shadow_rgba = [10, 22, 48, 215];
+    let fg_rgba = [255, 255, 255, 255];
+    for (offset, rgba) in [([1.0, 1.0], shadow_rgba), ([0.0, 0.0], fg_rgba)] {
+        post_hero_items.push(top_left_sprite_item(
+            cmd_spr,
+            [1300.0 + offset[0], 902.0 + offset[1]],
+            0.78,
+            0.78,
+            rgba,
+            &assets.tex00,
+            ROOT_TEX00_ID,
+            viewport,
+        ));
+        post_hero_items.push(top_left_sprite_item(
+            line_spr,
+            [1384.0 + offset[0], 908.0 + offset[1]],
+            0.48,
+            0.75,
+            rgba,
+            &assets.tex00,
+            ROOT_TEX00_ID,
+            viewport,
+        ));
+    }
+
+    maybe_push_banner_bg(&mut post_hero_items, banner, white, viewport);
+
+    // 6. Initial Camp-open water droplet (`suiteki`) splash overlay (`T_UI_Camp_03/04/05_texture`, `140..=149`).
+    if let Some(suiteki_idx) = spec.suiteki_sprite_index {
+        let (tex_name, tex_arc, tex_id) = assets.suiteki_target(suiteki_idx).ok_or_else(|| {
+            AppError::Render(format!("unexpected suiteki sprite index {suiteki_idx}"))
+        })?;
+        let suiteki_spr = require_sprite(spr, suiteki_idx, tex_name, "suiteki")?;
+        post_hero_items.push(top_left_sprite_item(
+            suiteki_spr,
+            [0.0, 0.0],
+            CANVAS[0] / suiteki_spr.width.max(1.0),
+            CANVAS[1] / suiteki_spr.height.max(1.0),
+            [255, 255, 255, 255],
+            tex_arc,
+            tex_id,
+            viewport,
+        ));
+    }
+
+    let specs = text_specs(&spec.texts, viewport, None, banner);
+    Ok((pre_hero_items, post_hero_items, specs))
 }
 
 /// Text runs of a scene as specs in output pixels: centred vertically in their box, the selected Skill row
@@ -235,11 +626,18 @@ pub fn build_skill_items(
     clock: f32,
     loop_t: f32,
     banner: Option<&str>,
-    white: &Texture,
+    white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
     let scene = skill_scene(state, data, clock, loop_t).map_err(|e| AppError::Render(e.to_string()))?;
-    let mut items = shapes_to_items(&scene.shapes, white, viewport);
+    // BackdropPass + HeroPass already provide the dark cobalt monochrome water base and character cutout;
+    // omit the legacy flat navy `skill:scrim` quad so Makoto and caustics aren't veiled by 65% flat fog.
+    let shapes: Vec<SceneItem> = scene
+        .shapes
+        .into_iter()
+        .filter(|s| s.name != "skill:scrim")
+        .collect();
+    let mut items = shapes_to_items(&shapes, white, viewport);
     maybe_push_banner_bg(&mut items, banner, white, viewport);
     let specs = text_specs(&scene.texts, viewport, Some(clock), banner);
     Ok((items, specs))
@@ -250,7 +648,7 @@ pub fn build_system_items(
     data: &SystemData,
     params: &SystemParams,
     banner: Option<&str>,
-    white: &Texture,
+    white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
     let scene = system_scene(state, data, params).map_err(|e| AppError::Render(e.to_string()))?;
@@ -264,7 +662,7 @@ pub fn build_config_items(
     state: &ConfigState,
     data: &ConfigData,
     banner: Option<&str>,
-    white: &Texture,
+    white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
     let scene = config_scene(state, data).map_err(|e| AppError::Render(e.to_string()))?;
@@ -277,7 +675,7 @@ pub fn build_config_items(
 pub fn build_shortcuts_items(
     data: &ConfigData,
     banner: Option<&str>,
-    white: &Texture,
+    white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
     let scene = shortcuts_scene(data).map_err(|e| AppError::Render(e.to_string()))?;
@@ -287,12 +685,351 @@ pub fn build_shortcuts_items(
     Ok((items, specs))
 }
 
+pub fn build_camp_items(
+    state: &CampState,
+    plg: &p3r_data::Plg,
+    banner: Option<&str>,
+    white: &Arc<Texture>,
+    viewport: [f32; 4],
+) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
+    let scene = camp_scene(state, plg).map_err(|e| AppError::Render(e.to_string()))?;
+    let mut items = shapes_to_items(&scene.shapes, white, viewport);
+    maybe_push_banner_bg(&mut items, banner, white, viewport);
+    let specs = text_specs(&scene.texts, viewport, None, banner);
+    Ok((items, specs))
+}
+
+fn load_tex(pack: &Pack, stem: &str) -> Result<Texture, AppError> {
+    let png = pack
+        .read(&format!("{stem}.png"))
+        .map_err(|e| AppError::Pack(format!("{stem}.png: {e}")))?;
+    let meta = pack
+        .read(&format!("{stem}.tex.json"))
+        .map_err(|e| AppError::Pack(format!("{stem}.tex.json: {e}")))?;
+    Texture::from_png_and_meta(&png, &meta).map_err(|e| AppError::Pack(e.to_string()))
+}
+
+fn load_clip(pack: &Pack, path: &str) -> Result<Clip, AppError> {
+    let bytes = pack
+        .read(path)
+        .map_err(|e| AppError::Pack(format!("{path}: {e}")))?;
+    Clip::from_glb(&bytes).map_err(|e| AppError::Pack(format!("{path}: {e}")))
+}
+
+/// Shared Camp backdrop & Makoto 3D stage assets loaded once from the pack.
+pub struct CampStageAssets {
+    pub color_curve: Texture,
+    pub wave_warp_0: Texture,
+    pub wave_warp_1: Texture,
+    pub caustics: Texture,
+    pub hologram_mask: Texture,
+    pub hero: HeroAssets,
+    pub cam_table: CampCameraTable,
+    pub look_table: CampCharaLookAdjust,
+    pub mask_top: Texture,
+    pub mask_skill: Texture,
+    pub mask_system: Texture,
+    pub mask_config: Texture,
+    pub top_start: Clip,
+    pub top_loop: Clip,
+    pub item_start: Clip,
+    pub item_loop: Clip,
+    pub skill_start: Clip,
+    pub skill_loop: Clip,
+    pub system_top: Clip,
+    pub system_loop: Clip,
+    pub config_start: Clip,
+    pub config_loop: Clip,
+}
+
+impl CampStageAssets {
+    pub fn load(pack: &Pack) -> Result<Self, AppError> {
+        let anm = "Xrd777/Characters/Player/PC0051/AnmUI";
+        let gmask = "Xrd777/UI/Camp/Textures/HeroGaussMask";
+        let cam_json = pack
+            .read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json")
+            .map_err(|e| AppError::Pack(e.to_string()))?;
+        let look_json = pack
+            .read("Astrea/UI/Camp/Param/DT_CampCharaLookAdjust.json")
+            .map_err(|e| AppError::Pack(e.to_string()))?;
+        Ok(Self {
+            color_curve: load_tex(pack, "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve")?,
+            wave_warp_0: load_tex(
+                pack,
+                "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_00",
+            )?,
+            wave_warp_1: load_tex(
+                pack,
+                "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_01",
+            )?,
+            caustics: load_tex(pack, "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_Caustics_00")?,
+            hologram_mask: load_tex(
+                pack,
+                "Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_A_00_Alp",
+            )?,
+            hero: HeroAssets::load(pack).map_err(|e| AppError::Render(e.to_string()))?,
+            cam_table: CampCameraTable::from_json(&cam_json)
+                .map_err(|e| AppError::Pack(e.to_string()))?,
+            look_table: CampCharaLookAdjust::from_json(&look_json)
+                .map_err(|e| AppError::Pack(e.to_string()))?,
+            mask_top: load_tex(pack, &format!("{gmask}/T_UI_HeroGaussMaskTop"))?,
+            mask_skill: load_tex(pack, &format!("{gmask}/T_UI_HeroGaussMaskSkill"))?,
+            mask_system: load_tex(pack, &format!("{gmask}/T_UI_HeroGaussMaskSystem"))?,
+            mask_config: load_tex(pack, &format!("{gmask}/T_UI_HeroGaussMaskConfig"))?,
+            top_start: load_clip(pack, &format!("{anm}/A_PC0051_UIA0001_BASE_CampTopStart.glb"))?,
+            top_loop: load_clip(pack, &format!("{anm}/A_PC0051_UIA0002_BASE_CampTopLoop.glb"))?,
+            item_start: load_clip(pack, &format!("{anm}/A_PC0051_UIA0005_BASE_CampItemStart.glb"))?,
+            item_loop: load_clip(pack, &format!("{anm}/A_PC0051_UIA0006_BASE_CampItemLoop.glb"))?,
+            skill_start: load_clip(pack, &format!("{anm}/A_PC0051_UIA0003_BASE_CampSkillStart.glb"))?,
+            skill_loop: load_clip(pack, &format!("{anm}/A_PC0051_UIA0004_BASE_CampSkillLoop.glb"))?,
+            system_top: load_clip(pack, &format!("{anm}/A_PC0051_UIA0019_BASE_SYSTEMTOP.glb"))?,
+            system_loop: load_clip(pack, &format!("{anm}/A_PC0051_UIA0024_BASE_SYSTEMTOPLOOP.glb"))?,
+            config_start: load_clip(pack, &format!("{anm}/A_PC0051_UIA0020_BASE_SYSTEMCONFIG.glb"))?,
+            config_loop: load_clip(pack, &format!("{anm}/A_PC0051_UIA0021_BASE_SYSTEMCONFIGLOOP.glb"))?,
+        })
+    }
+
+    pub fn backdrop_textures(&self) -> BackdropTextures<'_> {
+        BackdropTextures {
+            color_curve: &self.color_curve,
+            wave_warp_0: &self.wave_warp_0,
+            wave_warp_1: &self.wave_warp_1,
+            caustics: &self.caustics,
+            hologram_mask: &self.hologram_mask,
+        }
+    }
+
+    pub fn pose_for(
+        &self,
+        screen: Screen,
+        elapsed_in_screen: f32,
+    ) -> (&Clip, f32, HeroCamera, Option<&CampCharaLookAdjustEntry>, u64, &Texture) {
+        let (start, lp, cam_key, look_key, mask_id, mask_tex) = match screen {
+            Screen::Root => (&self.top_start, &self.top_loop, "Top", "Top", 1, &self.mask_top),
+            Screen::Skill => (&self.skill_start, &self.skill_loop, "Skill", "Skill", 2, &self.mask_skill),
+            Screen::System => (&self.system_top, &self.system_loop, "System", "System", 3, &self.mask_system),
+            Screen::Config | Screen::Shortcuts => (
+                &self.config_start,
+                &self.config_loop,
+                "Top",
+                "Config",
+                4,
+                &self.mask_config,
+            ),
+            Screen::Camp(CampScreenKind::Item) => (
+                &self.item_start,
+                &self.item_loop,
+                "Item",
+                "Item",
+                1,
+                &self.mask_top,
+            ),
+            Screen::Camp(CampScreenKind::Equip) => (
+                &self.item_start,
+                &self.item_loop,
+                "Equip",
+                "Equip",
+                4,
+                &self.mask_config,
+            ),
+            Screen::Camp(CampScreenKind::Persona) => (
+                &self.skill_start,
+                &self.skill_loop,
+                "Persona",
+                "Persona",
+                2,
+                &self.mask_skill,
+            ),
+            Screen::Camp(CampScreenKind::Status) => (
+                &self.top_start,
+                &self.top_loop,
+                "Status",
+                "Status",
+                4,
+                &self.mask_config,
+            ),
+            Screen::Camp(CampScreenKind::Quest) => (
+                &self.top_start,
+                &self.top_loop,
+                "Quest",
+                "Quest",
+                3,
+                &self.mask_system,
+            ),
+            Screen::Camp(CampScreenKind::Commu) => (
+                &self.top_start,
+                &self.top_loop,
+                "Commu",
+                "Commu",
+                3,
+                &self.mask_system,
+            ),
+            Screen::Camp(CampScreenKind::Calendar) => (
+                &self.top_start,
+                &self.top_loop,
+                "Calender",
+                "Calendar",
+                4,
+                &self.mask_config,
+            ),
+        };
+        let (clip, t) = if elapsed_in_screen < start.duration {
+            (start, elapsed_in_screen)
+        } else {
+            let over = elapsed_in_screen - start.duration;
+            let lt = if lp.duration > 0.0 { over % lp.duration } else { 0.0 };
+            (lp, lt)
+        };
+        let look = self.look_table.for_screen(look_key);
+        let cam = self
+            .cam_table
+            .row(cam_key)
+            .or_else(|| self.cam_table.row("Top"))
+            .map(|r| HeroCamera::from_camp_row(r, look))
+            .unwrap_or_default();
+        (clip, t, cam, look, mask_id, mask_tex)
+    }
+
+    /// Elapsed seconds that place Makoto in his steady loop pose for `screen` (used in `MotionMode::Reduced`).
+    pub fn steady_elapsed(&self, screen: Screen) -> f32 {
+        let start_dur = match screen {
+            Screen::Root => self.top_start.duration,
+            Screen::Skill => self.skill_start.duration,
+            Screen::System => self.system_top.duration,
+            Screen::Config | Screen::Shortcuts => self.config_start.duration,
+            Screen::Camp(CampScreenKind::Item | CampScreenKind::Equip) => self.item_start.duration,
+            Screen::Camp(CampScreenKind::Persona) => self.skill_start.duration,
+            Screen::Camp(
+                CampScreenKind::Status
+                | CampScreenKind::Quest
+                | CampScreenKind::Commu
+                | CampScreenKind::Calendar,
+            ) => self.top_start.duration,
+        };
+        start_dur + 0.1
+    }
+}
+
+/// Projects Makoto's Evoker hand bone to 1920x1080 canvas coordinates for `CrosshairParams.anchor`.
+pub fn project_evoker_canvas(
+    hero_pass: &HeroPass<'_>,
+    stage: &CampStageAssets,
+    clip: &Clip,
+    t: f32,
+    cam: &HeroCamera,
+    out: (u32, u32),
+    vp: [f32; 4],
+) -> Option<[f32; 2]> {
+    let dim = (out.0 as f32, out.1 as f32);
+    let out_pt = hero_pass
+        .project_bone_to_canvas(&stage.hero, Some(clip), t, cam, "Jnt_L_AttachHand01_00", dim)
+        .or_else(|| {
+            hero_pass.project_bone_to_canvas(&stage.hero, Some(clip), t, cam, "Jnt_L_Hand_00", dim)
+        })?;
+    if vp[2] <= 0.0 || vp[3] <= 0.0 {
+        return None;
+    }
+    Some([
+        (out_pt[0] - vp[0]) / vp[2] * CANVAS[0],
+        (out_pt[1] - vp[1]) / vp[3] * CANVAS[1],
+    ])
+}
+
+/// Executes `BackdropPass` and appends its full-output compositor quad.
+#[allow(clippy::too_many_arguments)]
+pub fn push_m7_backdrop(
+    backdrop_pass: &mut BackdropPass<'_>,
+    snap_id: Option<u64>,
+    snap_tex: &Arc<Texture>,
+    white: &Arc<Texture>,
+    out: (u32, u32),
+    time_sec: f32,
+    items: &mut Vec<UiItem>,
+) -> Result<(), AppError> {
+    let bg_id = backdrop_pass
+        .render(snap_id, snap_tex, out, time_sec, &BackdropParams::default())
+        .map_err(|e| AppError::Render(e.to_string()))?;
+    items.push(backdrop_item_cached(white, Some(bg_id), out));
+    Ok(())
+}
+
+/// Executes `HeroPass` (Makoto 3D with background refraction) and appends its full-output quad.
+#[allow(clippy::too_many_arguments)]
+pub fn push_m7_hero(
+    backdrop_pass: &BackdropPass<'_>,
+    hero_pass: &mut HeroPass<'_>,
+    stage: &CampStageAssets,
+    white: &Arc<Texture>,
+    out: (u32, u32),
+    clip: &Clip,
+    clip_t: f32,
+    cam: &HeroCamera,
+    look: Option<&CampCharaLookAdjustEntry>,
+    mask_id: u64,
+    mask_tex: &Texture,
+    items: &mut Vec<UiItem>,
+) -> Result<(), AppError> {
+    hero_pass
+        .upload_hero_mask(mask_id, mask_tex)
+        .map_err(|e| AppError::Render(e.to_string()))?;
+    let hero_id = hero_pass
+        .render(
+            &stage.hero,
+            Some(clip),
+            clip_t,
+            cam,
+            look,
+            backdrop_pass.final_view().map(|(v, _)| v),
+            &HeroBlitParams::default(),
+            out,
+        )
+        .map_err(|e| AppError::Render(e.to_string()))?;
+    items.push(backdrop_item_cached(white, Some(hero_id), out));
+    Ok(())
+}
+
+/// Executes `BackdropPass` + `HeroPass` and appends their full-output compositor quads.
+#[allow(clippy::too_many_arguments)]
+pub fn push_m7_backdrop_and_hero(
+    backdrop_pass: &mut BackdropPass<'_>,
+    hero_pass: &mut HeroPass<'_>,
+    stage: &CampStageAssets,
+    snap_id: Option<u64>,
+    snap_tex: &Arc<Texture>,
+    white: &Arc<Texture>,
+    out: (u32, u32),
+    time_sec: f32,
+    clip: &Clip,
+    clip_t: f32,
+    cam: &HeroCamera,
+    look: Option<&CampCharaLookAdjustEntry>,
+    mask_id: u64,
+    mask_tex: &Texture,
+    items: &mut Vec<UiItem>,
+) -> Result<(), AppError> {
+    push_m7_backdrop(backdrop_pass, snap_id, snap_tex, white, out, time_sec, items)?;
+    push_m7_hero(
+        backdrop_pass,
+        hero_pass,
+        stage,
+        white,
+        out,
+        clip,
+        clip_t,
+        cam,
+        look,
+        mask_id,
+        mask_tex,
+        items,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use p3r_data::{AnimType, CampParamSystem, Plg, SystemSlot, TriangularCursor, UiLayout};
 
-    fn root_test_fixture() -> (RootData, Spr, Texture, Texture) {
+    fn root_test_fixture() -> (RootData, Spr, Arc<Texture>, Arc<Texture>) {
         let poly = |name: &str| {
             format!(
                 r#"{{"Vertices":[{{"X":-10.0,"Y":-5.0,"Z":0.0}},{{"X":10.0,"Y":-5.0,"Z":0.0}},{{"X":0.0,"Y":5.0,"Z":0.0}}],"Indices":[0,1,2],"Colors":[4294967295,4294967295,4294967295],"Name":"{name}","MinX":-10.0,"MinY":-5.0,"MaxX":10.0,"MaxY":5.0}}"#
@@ -328,8 +1065,8 @@ mod tests {
             spr_entries.join(",")
         );
         let spr = Spr::from_json(spr_json.as_bytes()).unwrap();
-        let tex12 = Texture { width: 2, height: 2, srgb: true, rgba8: vec![255; 16] };
-        let white = Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] };
+        let tex12 = Arc::new(Texture { width: 2, height: 2, srgb: true, rgba8: vec![255; 16] });
+        let white = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
         (RootData { plg, layout, cursors }, spr, tex12, white)
     }
 
@@ -379,7 +1116,7 @@ mod tests {
         assert_eq!(sys_specs[0].marquee_t, None);
     }
 
-    fn system_test_fixture() -> (SystemData, Texture) {
+    fn system_test_fixture() -> (SystemData, Arc<Texture>) {
         let poly = |name: &str| {
             format!(
                 r#"{{"Vertices":[{{"X":-10.0,"Y":-5.0,"Z":0.0}},{{"X":10.0,"Y":-5.0,"Z":0.0}},{{"X":0.0,"Y":5.0,"Z":0.0}}],"Indices":[0,1,2],"Colors":[4294967295,4294967295,4294967295],"Name":"{name}","MinX":-10.0,"MinY":-5.0,"MaxX":10.0,"MaxY":5.0}}"#
@@ -422,7 +1159,7 @@ mod tests {
             cursor_on_cursor_scale: [[1.0, 1.0]; 7],
             cursor_on_cursor_angle: [0.0; 7],
         };
-        let white = Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] };
+        let white = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
         (SystemData { plg, layout, cursors, param }, white)
     }
 
@@ -457,6 +1194,194 @@ mod tests {
         assert!(
             banner_spec.y + banner_spec.px * 1.25 <= 1080.0,
             "banner text must stay inside 1080.0"
+        );
+    }
+
+    #[test]
+    fn hidpi_2x_scales_viewport_and_text_specs_to_physical_pixels() {
+        let out = crate::surface::physical_size((1920, 1080), 2);
+        assert_eq!(out, (3840, 2160));
+
+        let vp = fit_viewport(out);
+        assert_eq!(vp, [0.0, 0.0, 3840.0, 2160.0]);
+
+        let snap = SnapshotImage {
+            width: 3840,
+            height: 2160,
+            rgba: vec![255; 3840 * 2160 * 4],
+        };
+        let bg = backdrop_item(&snap, out);
+        assert_eq!(bg.vertices[0].pos, [0.0, 0.0]);
+        assert_eq!(bg.vertices[2].pos, [3840.0, 2160.0]);
+
+        let (data, spr, tex12, white) = root_test_fixture();
+        let params = placeholder_params();
+        let vp_1x = fit_viewport((1920, 1080));
+        let items_1x = build_root_items(&data, &spr, &tex12, &params, RootEntry::Skill, &white, vp_1x).unwrap();
+        let items_2x = build_root_items(&data, &spr, &tex12, &params, RootEntry::Skill, &white, vp).unwrap();
+        assert_eq!(items_1x.len(), items_2x.len());
+        for (a, b) in items_1x.iter().zip(items_2x.iter()) {
+            for (va, vb) in a.vertices.iter().zip(b.vertices.iter()) {
+                assert!((vb.pos[0] - va.pos[0] * 2.0).abs() < 1e-3);
+                assert!((vb.pos[1] - va.pos[1] * 2.0).abs() < 1e-3);
+            }
+        }
+
+        let runs = vec![TextRun {
+            role: "row",
+            text: "Selected".into(),
+            x: 100.0,
+            y: 200.0,
+            max_width: 400.0,
+            h: 60.0,
+            px: 30.0,
+            color: [255; 4],
+            selected: true,
+        }];
+        let specs_1x = text_specs(&runs, vp_1x, Some(0.5), Some("Warn"));
+        let specs_2x = text_specs(&runs, vp, Some(0.5), Some("Warn"));
+        assert_eq!(specs_2x.len(), 2);
+        assert!((specs_2x[0].x - specs_1x[0].x * 2.0).abs() < 1e-3);
+        assert!((specs_2x[0].y - specs_1x[0].y * 2.0).abs() < 1e-3);
+        assert!((specs_2x[0].px - specs_1x[0].px * 2.0).abs() < 1e-3);
+        assert!((specs_2x[0].max_width - specs_1x[0].max_width * 2.0).abs() < 1e-3);
+        assert!((specs_2x[1].px - specs_1x[1].px * 2.0).abs() < 1e-3);
+    }
+
+    fn root_vfx_test_fixture() -> (RootData, Spr, RootVfxAssets, Arc<Texture>) {
+        let poly = |name: &str| {
+            format!(
+                r#"{{"Vertices":[{{"X":-10.0,"Y":-5.0,"Z":0.0}},{{"X":10.0,"Y":-5.0,"Z":0.0}},{{"X":0.0,"Y":5.0,"Z":0.0}}],"Indices":[0,1,2],"Colors":[4294967295,4294967295,4294967295],"Name":"{name}","MinX":-10.0,"MinY":-5.0,"MaxX":10.0,"MaxY":5.0}}"#
+            )
+        };
+        let mut poly_names: Vec<String> = vec!["TitleLogo_MAIN".into()];
+        for i in 0..=9 {
+            poly_names.push(format!("Top_Num_{i}"));
+        }
+        let polys: Vec<String> = poly_names.iter().map(|n| poly(n)).collect();
+        let plg_json = format!(
+            r#"{{"exports":[{{"Type":"PlgAsset","Properties":{{"PlgData":{{"PlgDatas":[{}]}}}}}}]}}"#,
+            polys.join(",")
+        );
+        let plg = Plg::from_json(plg_json.as_bytes()).unwrap();
+
+        let mut layout_rows = String::from(r#""TOP_MONEY":{"X":0.0,"Y":-39.0,"Angle":0.0,"Scale":1.0},"#);
+        let mut cursor_rows = String::new();
+        for (i, e) in RootEntry::ALL.iter().enumerate() {
+            let y = i as f32 * 50.0;
+            layout_rows += &format!(r#""{}":{{"X":10.0,"Y":{y},"Angle":0.0,"Scale":0.6}},"#, e.layout_row());
+            let p = e.cursor_row();
+            cursor_rows += &format!(r#""{p}_W":{{"X0":0.0,"Y0":0.0,"X1":10.0,"Y1":0.0,"X2":0.0,"Y2":10.0}},"{p}_R":{{"X0":0.0,"Y0":0.0,"X1":8.0,"Y1":0.0,"X2":0.0,"Y2":8.0}},"#);
+        }
+        let tbl = |s: &str| format!(r#"{{"exports":[{{"Type":"DataTable","Rows":{{{}}}}}]}}"#, s.trim_end_matches(','));
+        let layout = UiLayout::from_json(tbl(&layout_rows).as_bytes()).unwrap();
+        let cursors = TriangularCursor::from_json(tbl(&cursor_rows).as_bytes()).unwrap();
+
+        let mut spr_entries = Vec::new();
+        for i in 0..=149 {
+            let entry = match i {
+                15..=23 | 26 | 28 => r#"{"Width":320.0,"Height":100.0,"U0":0.05,"V0":0.1,"U1":0.25,"V1":0.2,"Texture":{"ObjectName":"Texture2D'T_UI_Camp_00_texture'"},"RGBA":4294967295,"RGBA[1]":4294967295,"RGBA[2]":4294967295,"RGBA[3]":4294967295}"#,
+                140..=143 => r#"{"Width":960.0,"Height":948.0,"U0":0.0,"V0":0.0,"U1":0.5,"V1":0.5,"Texture":{"ObjectName":"Texture2D'T_UI_Camp_03_texture'"},"RGBA":4294967295,"RGBA[1]":4294967295,"RGBA[2]":4294967295,"RGBA[3]":4294967295}"#,
+                144..=147 => r#"{"Width":960.0,"Height":948.0,"U0":0.0,"V0":0.0,"U1":0.5,"V1":0.5,"Texture":{"ObjectName":"Texture2D'T_UI_Camp_04_texture'"},"RGBA":4294967295,"RGBA[1]":4294967295,"RGBA[2]":4294967295,"RGBA[3]":4294967295}"#,
+                148..=149 => r#"{"Width":960.0,"Height":948.0,"U0":0.0,"V0":0.0,"U1":0.5,"V1":0.5,"Texture":{"ObjectName":"Texture2D'T_UI_Camp_05_texture'"},"RGBA":4294967295,"RGBA[1]":4294967295,"RGBA[2]":4294967295,"RGBA[3]":4294967295}"#,
+                _ => r#"{"Width":0.0,"Height":0.0,"U0":0.0,"V0":0.0,"U1":0.0,"V1":0.0,"RGBA":4294967295,"RGBA[1]":4294967295,"RGBA[2]":4294967295,"RGBA[3]":4294967295}"#,
+            };
+            spr_entries.push(entry.to_string());
+        }
+        let spr_json = format!(
+            r#"{{"exports":[{{"Type":"SprAsset","Properties":{{"mTexArray":[{{"ObjectName":"Texture2D'T_UI_Camp_00_texture'"}},{{"ObjectName":"Texture2D'T_UI_Camp_03_texture'"}},{{"ObjectName":"Texture2D'T_UI_Camp_04_texture'"}},{{"ObjectName":"Texture2D'T_UI_Camp_05_texture'"}}],"SprDatas":[{{"Key":"0","Value":{{"SprDatas":[{}]}}}}]}}}}]}}"#,
+            spr_entries.join(",")
+        );
+        let spr = Spr::from_json(spr_json.as_bytes()).unwrap();
+
+        let top_json = br#"{"exports":[{"Type":"DataTable","Rows":{"NewRow":{"TopInTitleFrame":10,"TopInTitleWait":8,"TopInMenuFrame":24,"TopInMenuWait":0,"TopInMenuInterval":2,"TopInWhiteCursorFrame":10,"TopInWhiteCursorWait":20,"TopInRedCursorFrame":10,"TopInRedCursorWait":28,"TopInDist":-1150.0,"TopInMenuDist":-50.0}}}]}"#;
+        let param_top = p3r_data::CampParamTop::from_json(top_json).unwrap();
+        let uim_box = br#"{"exports":[{"Type":"UimAsset","Properties":{"UimData":{"frameNum":4,"vertexNum":4,"polygonNum":2,"indexNum":6,"geomFormat":1,"animFormat":1,"p2DGeomVertex":[{"x":-100.0,"y":50.0},{"x":100.0,"y":50.0},{"x":-100.0,"y":-50.0},{"x":100.0,"y":-50.0}],"p2DAnimVertex":[{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":10.0,"y":5.0},{"x":10.0,"y":5.0},{"x":10.0,"y":-5.0},{"x":10.0,"y":-5.0},{"x":5.0,"y":2.0},{"x":5.0,"y":2.0},{"x":5.0,"y":-2.0},{"x":5.0,"y":-2.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0}],"Indices":[0,1,2,2,1,3]}}}]}"#;
+        let cursor_anim = p3r_ui::RootCursorAnim {
+            bounce: p3r_data::Uim::from_json(uim_box).unwrap(),
+            pulse: p3r_data::Uim::from_json(uim_box).unwrap(),
+            txt_on: p3r_data::Uim::from_json(uim_box).unwrap(),
+        };
+        let white = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
+        let assets = RootVfxAssets {
+            tex00: Arc::new(Texture { width: 4, height: 4, srgb: true, rgba8: vec![255; 64] }),
+            tex03: Arc::new(Texture { width: 4, height: 4, srgb: true, rgba8: vec![255; 64] }),
+            tex04: Arc::new(Texture { width: 4, height: 4, srgb: true, rgba8: vec![255; 64] }),
+            tex05: Arc::new(Texture { width: 4, height: 4, srgb: true, rgba8: vec![255; 64] }),
+            param_top,
+            cursor_anim,
+        };
+        (RootData { plg, layout, cursors }, spr, assets, white)
+    }
+
+    #[test]
+    fn build_root_vfx_layers_stencils_white_cursor_and_selected_red_label() {
+        let (data, spr, assets, white) = root_vfx_test_fixture();
+        let vp = fit_viewport((1920, 1080));
+        let status = p3r_ui::RootStatusText {
+            primary: "THU 12/03  05:20".into(),
+            secondary: "BAT 100% · VOL 50%".into(),
+        };
+        let (pre_hero, post_hero, specs) = build_root_vfx_layers(
+            &data,
+            &spr,
+            &assets,
+            RootEntry::System,
+            &p3r_ui::RootAnimClock::steady(),
+            &status,
+            None,
+            &white,
+            vp,
+        )
+        .unwrap();
+        assert_eq!(pre_hero.len(), 5, "strip, wedge, title, num0, num9");
+        let w_idx = post_hero.iter().position(|i| i.stencil == StencilMode::WriteRef(1)).unwrap();
+        let not_eq_idx = post_hero.iter().position(|i| i.stencil == StencilMode::TestNotEqual(1)).unwrap();
+        let eq_idx = post_hero.iter().position(|i| i.stencil == StencilMode::TestEqual(1)).unwrap();
+        assert!(w_idx < not_eq_idx && w_idx < eq_idx, "selected black/red passes must draw after _W cursor");
+        assert_eq!(
+            post_hero.iter().filter(|i| i.texture_id == Some(ROOT_TEX00_ID)).count(),
+            14,
+            "8 unselected labels + selected TestNotEqual(1) + selected TestEqual(1) + COMMAND (shadow+fg) + line (shadow+fg)"
+        );
+        assert!(post_hero.iter().all(|i| !matches!(
+            i.texture_id,
+            Some(ROOT_TEX03_ID | ROOT_TEX04_ID | ROOT_TEX05_ID)
+        )));
+        assert!(specs.iter().any(|s| s.text.contains("THU 12/03")));
+    }
+
+    #[test]
+    fn build_root_vfx_layers_draws_suiteki_only_during_initial_enter() {
+        let (data, spr, assets, white) = root_vfx_test_fixture();
+        let vp = fit_viewport((1920, 1080));
+        let status = p3r_ui::RootStatusText {
+            primary: "THU 12/03  05:20".into(),
+            secondary: "READY".into(),
+        };
+        let enter_clock = p3r_ui::RootAnimClock {
+            is_initial_enter: true,
+            elapsed_enter_sec: 0.1,
+            elapsed_select_sec: 0.1,
+        };
+        let (_, post_hero, _) = build_root_vfx_layers(
+            &data,
+            &spr,
+            &assets,
+            RootEntry::Skill,
+            &enter_clock,
+            &status,
+            None,
+            &white,
+            vp,
+        )
+        .unwrap();
+        assert_eq!(
+            post_hero
+                .iter()
+                .filter(|i| matches!(i.texture_id, Some(ROOT_TEX03_ID | ROOT_TEX04_ID | ROOT_TEX05_ID)))
+                .count(),
+            1
         );
     }
 }

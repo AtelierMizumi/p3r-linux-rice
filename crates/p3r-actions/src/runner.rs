@@ -66,7 +66,7 @@ fn single_line_stderr(raw: &[u8]) -> String {
 
 /// Removes daemon-private environment variables and daemon-imposed Vulkan restrictions from `cmd`.
 /// User-chosen `VK_DRIVER_FILES` values (where `P3R_DRIVER_RESTRICTED != VK_DRIVER_FILES`) are kept.
-pub(crate) fn strip_daemon_env(cmd: &mut Command) {
+pub fn strip_daemon_env(cmd: &mut Command) {
     for key in PRIVATE_ENV {
         cmd.env_remove(key);
     }

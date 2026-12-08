@@ -38,6 +38,8 @@ impl Texture {
         let rgba8 = match info.color_type {
             png::ColorType::Rgba => raw.to_vec(),
             png::ColorType::Rgb => raw.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+            png::ColorType::Grayscale => raw.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+            png::ColorType::GrayscaleAlpha => raw.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
             _ => return Err(TextureError::Unsupported),
         };
         Ok(Texture { width: want.0, height: want.1, srgb, rgba8 })
@@ -73,6 +75,14 @@ mod tests {
     fn expands_rgb_to_opaque_rgba() {
         let p = png(1, 1, png::ColorType::Rgb, &[9, 8, 7]);
         assert_eq!(Texture::from_png_and_meta(&p, &meta(1, 1, true)).unwrap().rgba8, vec![9, 8, 7, 255]);
+    }
+
+    #[test]
+    fn expands_grayscale_and_grayscale_alpha_to_rgba() {
+        let g = png(1, 1, png::ColorType::Grayscale, &[42]);
+        assert_eq!(Texture::from_png_and_meta(&g, &meta(1, 1, false)).unwrap().rgba8, vec![42, 42, 42, 255]);
+        let ga = png(1, 1, png::ColorType::GrayscaleAlpha, &[42, 128]);
+        assert_eq!(Texture::from_png_and_meta(&ga, &meta(1, 1, false)).unwrap().rgba8, vec![42, 42, 42, 128]);
     }
 
     #[test]

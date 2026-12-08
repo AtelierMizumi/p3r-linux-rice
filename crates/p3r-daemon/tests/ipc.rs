@@ -1,4 +1,4 @@
-use p3r_daemon::ipc::{send, Command, IpcError, Listener};
+use p3r_daemon::ipc::{send, Command, DeepLinkTarget, IpcError, Listener};
 use std::time::{Duration, Instant};
 
 fn wait_command(l: &Listener) -> Option<Command> {
@@ -77,4 +77,37 @@ fn socket_is_private() {
     let path = dir.path().join("d.sock");
     let _l = Listener::bind(&path).unwrap();
     assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(entries.len(), 1, "no staging dir may remain after bind: {entries:?}");
+}
+
+#[test]
+fn deep_link_commands_parse_and_round_trip_over_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("d.sock");
+    let l = Listener::bind(&path).unwrap();
+
+    for (cmd, raw) in [
+        (Command::ShowTarget(DeepLinkTarget::Skill), "show skill"),
+        (Command::ShowTarget(DeepLinkTarget::Item), "show item"),
+        (Command::ShowTarget(DeepLinkTarget::Equip), "show equip"),
+        (Command::ShowTarget(DeepLinkTarget::Persona), "show persona"),
+        (Command::ShowTarget(DeepLinkTarget::Status), "show status"),
+        (Command::ShowTarget(DeepLinkTarget::Quest), "show quest"),
+        (Command::ShowTarget(DeepLinkTarget::Commu), "show commu"),
+        (Command::ShowTarget(DeepLinkTarget::Calendar), "show calendar"),
+        (Command::ToggleTarget(DeepLinkTarget::Audio), "toggle audio"),
+        (Command::ShowTarget(DeepLinkTarget::Shortcuts), "show shortcuts"),
+    ] {
+        assert_eq!(Command::parse(raw), Some(cmd));
+        send(&path, cmd).unwrap();
+        assert_eq!(wait_command(&l), Some(cmd));
+    }
+
+    assert_eq!(Command::parse("show social-link"), Some(Command::ShowTarget(DeepLinkTarget::Commu)));
+    assert_eq!(Command::parse("show stats"), Some(Command::ShowTarget(DeepLinkTarget::Status)));
+    assert_eq!(Command::parse("show   SKILL"), Some(Command::ShowTarget(DeepLinkTarget::Skill)));
+    assert_eq!(Command::parse("toggle   UnknownScreen"), None);
+    assert_eq!(Command::parse("show skill extra"), None);
+    assert_eq!(Command::parse("hide skill"), None);
 }

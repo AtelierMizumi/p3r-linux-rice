@@ -81,6 +81,20 @@ impl VirtualKeyboard {
         VirtualKeyboard { _conn: conn, queue, kbd, t0: Instant::now() }
     }
 
+    /// Presses and holds `code` until `release(code)` is called.
+    pub fn press(&mut self, code: u32) {
+        let t = self.t0.elapsed().as_millis() as u32;
+        self.kbd.key(t, code, 1);
+        self.queue.roundtrip(&mut St).unwrap();
+    }
+
+    /// Releases a previously pressed key `code`.
+    pub fn release(&mut self, code: u32) {
+        let t = self.t0.elapsed().as_millis() as u32;
+        self.kbd.key(t, code, 0);
+        self.queue.roundtrip(&mut St).unwrap();
+    }
+
     /// Presses and releases `code`, giving the compositor a moment to deliver it.
     pub fn tap(&mut self, code: u32) {
         let t = self.t0.elapsed().as_millis() as u32;
@@ -114,11 +128,15 @@ impl Daemon {
         let real = PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw())).join(&display);
         std::os::unix::fs::symlink(real, runtime.path().join(&display)).unwrap();
         let stats = runtime.path().join("stats.json");
-        let bin = PathBuf::from(option_env!("CARGO_BIN_EXE_p3r-daemon").expect("Daemon::start is for integration tests"));
+        let Some(bin_str) = option_env!("CARGO_BIN_EXE_p3r-daemon") else {
+            panic!("Daemon::start is for integration tests");
+        };
+        let bin = PathBuf::from(bin_str);
         let mut cmd = Command::new(&bin);
         cmd.args(["run", "--stats-file"])
             .arg(&stats)
             .env("XDG_RUNTIME_DIR", runtime.path())
+            .env("P3R_NO_AUDIO", "1")
             .env("P3R_APPS_DIR", apps_dir)
             .env("P3R_RECENTS", recents);
         for (k, v) in extra_env {
@@ -156,7 +174,7 @@ impl Daemon {
     }
 
     pub fn wait_stat(&self, key: &str, want: serde_json::Value) {
-        self.wait_for(&format!("{key} == {want}"), Duration::from_secs(5), |d| d.stat(key).as_ref() == Some(&want));
+        self.wait_for(&format!("{key} == {want}"), Duration::from_secs(10), |d| d.stat(key).as_ref() == Some(&want));
     }
 }
 

@@ -738,6 +738,228 @@
       "from": "json/Xrd777/UI/Camp/Param/DT_CampParamSystem.json",
       "class": "asset",
       "source": "P3R/Content/Xrd777/UI/Camp/Param/DT_CampParamSystem.uasset"
+    },
+    {
+      "id": "P3R/Config/DefaultInput.ini",
+      "from": "raw/P3R/Config/DefaultInput.ini",
+      "class": "asset",
+      "source": "P3R/Config/DefaultInput.ini"
+    },
+    {
+      "id": "audio/cues/0000_Sys_Cursor.wav",
+      "from": "audio/cues/0000_Sys_Cursor.wav",
+      "class": "asset",
+      "source": "audio/cues/0000_Sys_Cursor.wav"
+    },
+    {
+      "id": "audio/cues/0001_ok_1.wav",
+      "from": "audio/cues/0001_ok_1.wav",
+      "class": "asset",
+      "source": "audio/cues/0001_ok_1.wav"
+    },
+    {
+      "id": "audio/cues/0002_cancel.wav",
+      "from": "audio/cues/0002_cancel.wav",
+      "class": "asset",
+      "source": "audio/cues/0002_cancel.wav"
+    },
+    {
+      "id": "audio/cues/0003_camp_open.wav",
+      "from": "audio/cues/0003_camp_open.wav",
+      "class": "asset",
+      "source": "audio/cues/0003_camp_open.wav"
+    },
+    {
+      "id": "audio/cues/0004_camp_close.wav",
+      "from": "audio/cues/0004_camp_close.wav",
+      "class": "asset",
+      "source": "audio/cues/0004_camp_close.wav"
+    },
+    {
+      "id": "audio/cues/0005_page.wav",
+      "from": "audio/cues/0005_page.wav",
+      "class": "asset",
+      "source": "audio/cues/0005_page.wav"
+    },
+    {
+      "id": "audio/cues/0008_error.wav",
+      "from": "audio/cues/0008_error.wav",
+      "class": "asset",
+      "source": "audio/cues/0008_error.wav"
+    },
+    {
+      "id": "audio/cues/0028_Sys_Configue_Switch.wav",
+      "from": "audio/cues/0028_Sys_Configue_Switch.wav",
+      "class": "asset",
+      "source": "audio/cues/0028_Sys_Configue_Switch.wav"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve.png",
+      "from": "textures/Xrd777/UI/Camp/Material/CA_UI_CampColorCurve.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Material/CA_UI_CampColorCurve.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Material/CA_UI_CampColorCurve.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Material/CA_UI_CampColorCurve.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_Caustics_00.png",
+      "from": "textures/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_Caustics_00.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_Caustics_00.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_Caustics_00.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_Caustics_00.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Texture/T_UI_Camp_Caustics_00.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_00.png",
+      "from": "textures/Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_00.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_00.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_00.tex.json",
+      "from": "textures/Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_00.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_00.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_01.png",
+      "from": "textures/Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_01.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_01.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_01.tex.json",
+      "from": "textures/Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_01.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_01.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_A_00_Alp.png",
+      "from": "textures/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_A_00_Alp.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_A_00_Alp.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_A_00_Alp.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_A_00_Alp.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_A_00_Alp.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Common/Material/T_UI_Common_Dummy_00_Alp.png",
+      "from": "textures/Xrd777/UI/Common/Material/T_UI_Common_Dummy_00_Alp.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Common/Material/T_UI_Common_Dummy_00_Alp.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Common/Material/T_UI_Common_Dummy_00_Alp.tex.json",
+      "from": "textures/Xrd777/UI/Common/Material/T_UI_Common_Dummy_00_Alp.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Common/Material/T_UI_Common_Dummy_00_Alp.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskTop.png",
+      "from": "textures/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskTop.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskTop.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskTop.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskTop.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskTop.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSkill.png",
+      "from": "textures/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSkill.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSkill.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSkill.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSkill.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSkill.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSystem.png",
+      "from": "textures/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSystem.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSystem.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSystem.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSystem.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskSystem.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskConfig.png",
+      "from": "textures/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskConfig.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskConfig.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskConfig.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskConfig.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskConfig.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0001_BASE_CampTopStart.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0001_BASE_CampTopStart.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0001_BASE_CampTopStart.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0002_BASE_CampTopLoop.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0002_BASE_CampTopLoop.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0002_BASE_CampTopLoop.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0019_BASE_SYSTEMTOP.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0019_BASE_SYSTEMTOP.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0019_BASE_SYSTEMTOP.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0024_BASE_SYSTEMTOPLOOP.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0024_BASE_SYSTEMTOPLOOP.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0024_BASE_SYSTEMTOPLOOP.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0020_BASE_SYSTEMCONFIG.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0020_BASE_SYSTEMCONFIG.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0020_BASE_SYSTEMCONFIG.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0021_BASE_SYSTEMCONFIGLOOP.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0021_BASE_SYSTEMCONFIGLOOP.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0021_BASE_SYSTEMCONFIGLOOP.uasset"
+    },
+    {
+      "id": "Astrea/UI/Camp/Param/DT_CampCharaLookAdjust.json",
+      "from": "json/Astrea/UI/Camp/Param/DT_CampCharaLookAdjust.json",
+      "class": "asset",
+      "source": "P3R/Content/Astrea/UI/Camp/Param/DT_CampCharaLookAdjust.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Param/DT_CampCameraTable.json",
+      "from": "json/Xrd777/UI/Camp/Param/DT_CampCameraTable.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Param/DT_CampCameraTable.uasset"
     }
   ]
 }

@@ -108,6 +108,8 @@ pub enum SystemEvent {
     Down,
     Left,
     Right,
+    SelectIndex(usize),
+    SetConfirmChoice(ConfirmChoice),
     Confirm,
     Back,
 }
@@ -177,6 +179,11 @@ impl SystemState {
                     self.pending_confirm = Some(pending);
                     return SystemOutcome::None;
                 }
+                SystemEvent::SetConfirmChoice(choice) => {
+                    pending.choice = choice;
+                    self.pending_confirm = Some(pending);
+                    return SystemOutcome::None;
+                }
                 SystemEvent::Confirm => {
                     return match pending.choice {
                         ConfirmChoice::Cancel => SystemOutcome::None,
@@ -184,6 +191,10 @@ impl SystemState {
                     };
                 }
                 SystemEvent::Back => {
+                    return SystemOutcome::None;
+                }
+                SystemEvent::SelectIndex(_) => {
+                    self.pending_confirm = Some(pending);
                     return SystemOutcome::None;
                 }
             }
@@ -199,7 +210,15 @@ impl SystemState {
                 self.selected = (self.selected + 1) % n;
                 SystemOutcome::None
             }
-            SystemEvent::Left | SystemEvent::Right => SystemOutcome::None,
+            SystemEvent::SelectIndex(idx) => {
+                if idx < n {
+                    self.selected = idx;
+                }
+                SystemOutcome::None
+            }
+            SystemEvent::SetConfirmChoice(_) | SystemEvent::Left | SystemEvent::Right => {
+                SystemOutcome::None
+            }
             SystemEvent::Confirm => {
                 let entry = self.selected_entry();
                 match entry.kind {
@@ -242,10 +261,10 @@ impl Default for SystemParams {
             menu_anchor: [1410.0, 164.0],
             plg_unit_scale: 1.0,
             colour_order: ColourOrder::Rgba,
-            label_tint: [127, 233, 255, 255],
-            label_tint_selected: [255, 255, 255, 255],
+            label_tint: [106, 248, 253, 255],
+            label_tint_selected: [254, 0, 0, 255],
             wedge_white: [255, 255, 255, 255],
-            wedge_red: [232, 23, 44, 255],
+            wedge_red: [250, 29, 73, 255],
         }
     }
 }
@@ -263,11 +282,11 @@ pub struct SystemScene {
     pub texts: Vec<TextRun>,
 }
 
-/// Placeholder canvas anchors and tints for `PLG_UI_Camp` SYSTEM polygons (`system.plg_transforms`, `system.colours`).
+/// Canvas anchors (`system.plg_transforms`) and tints (`measured.ui.colours` `giantBlackSystemText` `[0,0,0]` for `"SYSTEM"`).
 const PLG_PLACEMENTS: [(&str, [f32; 2], [u8; 4]); 3] = [
     ("blue", [1410.0, 420.0], [14, 28, 76, 245]),
     ("white", [1345.0, 425.0], [255, 255, 255, 255]),
-    ("SYSTEM", [1410.0, -180.0], [10, 15, 30, 255]),
+    ("SYSTEM", [1410.0, -180.0], [0, 0, 0, 255]),
 ];
 
 fn push_plg_polygon(
@@ -407,7 +426,7 @@ fn emit_confirm_modal(
         ),
     ] {
         let bg = if is_selected {
-            [232, 23, 44, 255]
+            [250, 29, 73, 255]
         } else {
             [22, 34, 73, 230]
         };
@@ -456,8 +475,8 @@ pub fn system_scene(
         .ok_or_else(|| SceneError::MissingRow(sel_on_name.to_string()))?;
 
     for (suffix, kind, colour) in [
-        ("_W", "wedge_white", params.wedge_white),
         ("_R", "wedge_red", params.wedge_red),
+        ("_W", "wedge_white", params.wedge_white),
     ] {
         let row_name = format!("{}{suffix}", sel_entry.slot.cursor_prefix());
         let corners = data
@@ -545,7 +564,7 @@ pub fn system_scene(
         max_width: help_max_w,
         h: help_h,
         px: help_px,
-        color: params.label_tint_selected,
+        color: [255, 255, 255, 255],
         selected: false,
     });
 

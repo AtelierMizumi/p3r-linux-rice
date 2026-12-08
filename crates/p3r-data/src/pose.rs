@@ -10,9 +10,8 @@ pub struct Pose {
     pub unanimated: Vec<String>,
 }
 
-/// Evaluates the skeleton at clip time `t` (clamped by the clip). With `clip = None`, or for bones the
-/// clip does not animate, the bone keeps its bind-local transform (and is listed in `unanimated`).
-pub fn pose_at(mesh: &SkinnedMesh, clip: Option<&Clip>, t: f32) -> Pose {
+/// World transforms (before `inverse_bind`) for every bone at clip time `t`, plus unanimated bone names.
+fn eval_worlds(mesh: &SkinnedMesh, clip: Option<&Clip>, t: f32) -> (Vec<Mat4>, Vec<String>) {
     let n = mesh.bones.len();
     let mut unanimated = Vec::new();
     let local: Vec<Mat4> = mesh
@@ -42,8 +41,23 @@ pub fn pose_at(mesh: &SkinnedMesh, clip: Option<&Clip>, t: f32) -> Pose {
         m
     }
     let (mut memo, mut visiting) = (vec![None; n], vec![false; n]);
-    let skin = (0..n)
-        .map(|i| world(i, mesh, &local, &mut memo, &mut visiting) * mesh.inverse_bind.get(i).copied().unwrap_or(Mat4::IDENTITY))
+    let worlds = (0..n).map(|i| world(i, mesh, &local, &mut memo, &mut visiting)).collect();
+    (worlds, unanimated)
+}
+
+/// Evaluates world-space transforms (without `inverse_bind`) for every bone at clip time `t`.
+pub fn bone_worlds(mesh: &SkinnedMesh, clip: Option<&Clip>, t: f32) -> Vec<Mat4> {
+    eval_worlds(mesh, clip, t).0
+}
+
+/// Evaluates the skeleton at clip time `t` (clamped by the clip). With `clip = None`, or for bones the
+/// clip does not animate, the bone keeps its bind-local transform (and is listed in `unanimated`).
+pub fn pose_at(mesh: &SkinnedMesh, clip: Option<&Clip>, t: f32) -> Pose {
+    let (worlds, unanimated) = eval_worlds(mesh, clip, t);
+    let skin = worlds
+        .into_iter()
+        .enumerate()
+        .map(|(i, w)| w * mesh.inverse_bind.get(i).copied().unwrap_or(Mat4::IDENTITY))
         .collect();
     Pose { skin, unanimated }
 }

@@ -1,39 +1,87 @@
 //! When a frame may be drawn, and what a command or key does. Pure: no Wayland, no GPU.
+use crate::ime::{delete_before_bytes, ImeOutput};
 use crate::input::Intent;
-use crate::ipc::Command;
-use p3r_actions::settings::SettingsSnapshot;
+use crate::ipc::{Command, DeepLinkTarget};
+use crate::pointer::{CampHit, ConfigHit, SkillHit, SystemHit};
+use p3r_actions::settings::{MotionMode, SettingsSnapshot};
 use p3r_actions::system::PowerAction;
+use p3r_data::UiCue;
 use p3r_ui::{
-    ConfigCommand, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState, RootEntry, SkillEvent,
-    SkillOutcome, SkillState, SystemEvent, SystemOutcome, SystemState,
+    CampCommand, CampEvent, CampOutcome, CampScreenKind, CampState, ConfigCommand, ConfigEvent,
+    ConfigGroup, ConfigOutcome, ConfigState, ConfirmChoice, RootEntry, SkillEvent, SkillOutcome,
+    SkillState, SystemEvent, SystemOutcome, SystemState, SYSTEM_ENTRIES,
 };
 use std::time::{Duration, Instant};
 
 /// Decides whether the daemon draws. Nothing is drawn while hidden or while nothing changed.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FramePolicy {
     visible: bool,
     dirty: bool,
     animating_until: Option<Instant>,
     last_present: Option<Instant>,
+    last_activity: Option<Instant>,
+    motion_mode: MotionMode,
+}
+
+impl Default for FramePolicy {
+    fn default() -> Self {
+        Self {
+            visible: false,
+            dirty: false,
+            animating_until: None,
+            last_present: None,
+            last_activity: None,
+            // Pure unit tests expect event-driven idling; daemon startup configures Balanced/saved mode.
+            motion_mode: MotionMode::Reduced,
+        }
+    }
 }
 
 /// Frames are never started closer together than this (60 per second): a compositor that does not pace presents
 /// (a nested window, an output without vsync) must not make an animation burn a core.
 pub const MIN_FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
+/// Ambient pacing interval used by `MotionMode::Balanced` after the initial boost window (~30 fps).
+pub const BALANCED_IDLE_INTERVAL: Duration = Duration::from_micros(33_333);
+/// Active 60 fps boost window after input or screen open in `MotionMode::Balanced`.
+pub const BALANCED_BOOST_WINDOW: Duration = Duration::from_millis(1_500);
+/// Inactivity deadline after which `MotionMode::Balanced` sleeps at 0 fps until new input.
+pub const BALANCED_SLEEP_WINDOW: Duration = Duration::from_secs(3);
 
 impl FramePolicy {
     pub fn show(&mut self) {
+        self.show_at(Instant::now());
+    }
+
+    pub fn show_at(&mut self, now: Instant) {
         self.visible = true;
         self.dirty = true;
+        self.last_activity = Some(now);
     }
 
     pub fn hide(&mut self) {
+        let mode = self.motion_mode;
         *self = FramePolicy::default();
+        self.motion_mode = mode;
     }
 
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
+    }
+
+    pub fn mark_activity(&mut self, now: Instant) {
+        self.last_activity = Some(match self.last_activity {
+            Some(old) => old.max(now),
+            None => now,
+        });
+    }
+
+    pub fn set_motion_mode(&mut self, mode: MotionMode) {
+        self.motion_mode = mode;
+    }
+
+    pub fn motion_mode(&self) -> MotionMode {
+        self.motion_mode
     }
 
     /// Frames are wanted until `t` (a transition owns this timer).
@@ -46,17 +94,55 @@ impl FramePolicy {
         self.animating_until = None;
     }
 
-    /// True while visible and something changed or an animation has not yet drawn its closing frame.
-    pub fn wants_frame(&self, _now: Instant) -> bool {
-        self.visible && (self.dirty || self.animating_until.is_some())
+    fn frame_interval(&self, now: Instant) -> Duration {
+        if self.dirty
+            || self.animating_until.is_some()
+            || self.motion_mode != MotionMode::Balanced
+        {
+            return MIN_FRAME_INTERVAL;
+        }
+        if self
+            .last_activity
+            .is_some_and(|a| now < a + BALANCED_BOOST_WINDOW)
+        {
+            MIN_FRAME_INTERVAL
+        } else {
+            BALANCED_IDLE_INTERVAL
+        }
+    }
+
+    /// True while visible and something changed, an animation deadline is active, or the active MotionMode budgets ambient frames.
+    pub fn wants_frame(&self, now: Instant) -> bool {
+        if !self.visible {
+            return false;
+        }
+        if self.dirty || self.animating_until.is_some() {
+            return true;
+        }
+        match self.motion_mode {
+            MotionMode::Full => true,
+            MotionMode::Balanced => self
+                .last_activity
+                .is_none_or(|a| now < a + BALANCED_SLEEP_WINDOW),
+            MotionMode::Reduced => false,
+        }
     }
 
     /// Call after a frame was presented at `now`. A deadline that has passed is dropped here, so the frame
     /// drawn after the deadline is the last one.
     pub fn after_present(&mut self, now: Instant) {
-        self.last_present = Some(now);
+        self.after_present_at(now, now);
+    }
+
+    /// Like `after_present`, separating the timestamp used for deadline expiry (`scene_now`) from the
+    /// actual completion time (`presented_at`) used for frame pacing.
+    pub fn after_present_at(&mut self, scene_now: Instant, presented_at: Instant) {
+        self.last_present = Some(presented_at);
         self.dirty = false;
-        if self.animating_until.is_some_and(|t| now >= t) {
+        if self.last_activity.is_none() {
+            self.last_activity = Some(presented_at);
+        }
+        if self.animating_until.is_some_and(|t| scene_now >= t) {
             self.animating_until = None;
         }
     }
@@ -66,12 +152,19 @@ impl FramePolicy {
         if !self.wants_frame(now) {
             return None;
         }
-        Some(self.last_present.map_or(Duration::ZERO, |lp| (lp + MIN_FRAME_INTERVAL).saturating_duration_since(now)))
+        let interval = self.frame_interval(now);
+        Some(
+            self.last_present
+                .map_or(Duration::ZERO, |lp| (lp + interval).saturating_duration_since(now)),
+        )
     }
 
     /// A frame is wanted and the pacing interval since the last one has passed.
     pub fn due(&self, now: Instant) -> bool {
-        self.wants_frame(now) && self.last_present.is_none_or(|lp| now >= lp + MIN_FRAME_INTERVAL)
+        self.wants_frame(now)
+            && self
+                .last_present
+                .is_none_or(|lp| now >= lp + self.frame_interval(now))
     }
 }
 
@@ -79,6 +172,7 @@ impl FramePolicy {
 pub enum Action {
     None,
     Show,
+    ShowTarget(DeepLinkTarget),
     Hide,
     Quit,
     /// Enter on SKILL: the app builds the Skill state (it owns the application list) and calls `open_skill`.
@@ -91,10 +185,16 @@ pub enum Action {
     OpenConfig(Option<ConfigGroup>),
     /// Open the read-only Shortcuts overlay.
     OpenShortcuts,
+    /// Toggle Niri's workspace overview and hide the menu.
+    ToggleOverview,
     /// Run a confirmed power action (`loginctl` / `systemctl` / `niri`); report with `finish_action(..., true, now)`.
     ExecutePower(PowerAction),
     /// Run a Config setting mutation (`wpctl` / `brightnessctl` / `nmcli` / sysfs); report with `finish_action(..., false, now)`.
     RunConfig(ConfigCommand),
+    /// Enter on one of the 7 daily-driver M10 Camp sub-screens (`Item`, `Equip`, `Persona`, `Status`, `Quest`, `Commu`, `Calendar`).
+    OpenCamp(CampScreenKind),
+    /// Run a command emitted by an active M10 Camp screen.
+    RunCamp(CampCommand),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +204,7 @@ pub enum Screen {
     System,
     Config,
     Shortcuts,
+    Camp(CampScreenKind),
 }
 
 /// How long an error banner stays on screen.
@@ -121,9 +222,12 @@ pub struct Controller {
     pub skill: Option<SkillState>,
     pub system: Option<SystemState>,
     pub config: Option<ConfigState>,
+    pub camp: Option<CampState>,
     banner: Option<(String, Instant)>,
     opened: Option<Instant>,
     last_input: Option<Instant>,
+    pending_cues: Vec<UiCue>,
+    needs_ime_reset: bool,
 }
 
 impl Default for Controller {
@@ -135,9 +239,12 @@ impl Default for Controller {
             skill: None,
             system: None,
             config: None,
+            camp: None,
             banner: None,
             opened: None,
             last_input: None,
+            pending_cues: Vec::new(),
+            needs_ime_reset: false,
         }
     }
 }
@@ -147,14 +254,97 @@ impl Controller {
         self.policy.visible
     }
 
+    /// Drains any pending UI audio cues emitted since the last call.
+    pub fn take_cues(&mut self) -> Vec<UiCue> {
+        std::mem::take(&mut self.pending_cues)
+    }
+
+    /// True once when Skill navigation/cancel discarded an active IME preedit so the Wayland IME must reset.
+    pub fn take_ime_reset(&mut self) -> bool {
+        std::mem::take(&mut self.needs_ime_reset)
+    }
+
     fn visible(&self) -> bool {
         self.policy.visible
+    }
+
+    fn matches_target(&self, target: DeepLinkTarget) -> bool {
+        match target {
+            DeepLinkTarget::Root => self.screen == Screen::Root,
+            DeepLinkTarget::Skill => self.screen == Screen::Skill,
+            DeepLinkTarget::Item => self.screen == Screen::Camp(CampScreenKind::Item),
+            DeepLinkTarget::Equip => self.screen == Screen::Camp(CampScreenKind::Equip),
+            DeepLinkTarget::Persona => self.screen == Screen::Camp(CampScreenKind::Persona),
+            DeepLinkTarget::Status => self.screen == Screen::Camp(CampScreenKind::Status),
+            DeepLinkTarget::Quest => self.screen == Screen::Camp(CampScreenKind::Quest),
+            DeepLinkTarget::Commu => self.screen == Screen::Camp(CampScreenKind::Commu),
+            DeepLinkTarget::Calendar => self.screen == Screen::Camp(CampScreenKind::Calendar),
+            DeepLinkTarget::System => self.screen == Screen::System,
+            DeepLinkTarget::Config => self.screen == Screen::Config,
+            DeepLinkTarget::Audio => {
+                self.screen == Screen::Config
+                    && self.config.as_ref().is_some_and(|c| c.selected_group() == ConfigGroup::Audio)
+            }
+            DeepLinkTarget::Display => {
+                self.screen == Screen::Config
+                    && self.config.as_ref().is_some_and(|c| c.selected_group() == ConfigGroup::Display)
+            }
+            DeepLinkTarget::Network => {
+                self.screen == Screen::Config
+                    && self.config.as_ref().is_some_and(|c| c.selected_group() == ConfigGroup::Network)
+            }
+            DeepLinkTarget::Power => {
+                self.screen == Screen::Config
+                    && self.config.as_ref().is_some_and(|c| c.selected_group() == ConfigGroup::Power)
+            }
+            DeepLinkTarget::Input => {
+                self.screen == Screen::Config
+                    && self.config.as_ref().is_some_and(|c| c.selected_group() == ConfigGroup::Input)
+            }
+            DeepLinkTarget::Shortcuts => self.screen == Screen::Shortcuts,
+        }
+    }
+
+    pub fn action_for_target(&mut self, target: DeepLinkTarget) -> Action {
+        match target {
+            DeepLinkTarget::Root => {
+                self.return_to_root();
+                Action::None
+            }
+            DeepLinkTarget::Skill => Action::OpenSkill,
+            DeepLinkTarget::Item => Action::OpenCamp(CampScreenKind::Item),
+            DeepLinkTarget::Equip => Action::OpenCamp(CampScreenKind::Equip),
+            DeepLinkTarget::Persona => Action::OpenCamp(CampScreenKind::Persona),
+            DeepLinkTarget::Status => Action::OpenCamp(CampScreenKind::Status),
+            DeepLinkTarget::Quest => Action::OpenCamp(CampScreenKind::Quest),
+            DeepLinkTarget::Commu => Action::OpenCamp(CampScreenKind::Commu),
+            DeepLinkTarget::Calendar => Action::OpenCamp(CampScreenKind::Calendar),
+            DeepLinkTarget::System => Action::OpenSystem,
+            DeepLinkTarget::Config => Action::OpenConfig(None),
+            DeepLinkTarget::Audio => Action::OpenConfig(Some(ConfigGroup::Audio)),
+            DeepLinkTarget::Display => Action::OpenConfig(Some(ConfigGroup::Display)),
+            DeepLinkTarget::Network => Action::OpenConfig(Some(ConfigGroup::Network)),
+            DeepLinkTarget::Power => Action::OpenConfig(Some(ConfigGroup::Power)),
+            DeepLinkTarget::Input => Action::OpenConfig(Some(ConfigGroup::Input)),
+            DeepLinkTarget::Shortcuts => Action::OpenShortcuts,
+        }
     }
 
     pub fn command(&mut self, c: Command) -> Action {
         match (c, self.visible()) {
             (Command::Quit, _) => Action::Quit,
             (Command::Show, false) | (Command::Toggle, false) => Action::Show,
+            (Command::ShowTarget(t), false) | (Command::ToggleTarget(t), false) => {
+                Action::ShowTarget(t)
+            }
+            (Command::ShowTarget(t), true) => self.action_for_target(t),
+            (Command::ToggleTarget(t), true) => {
+                if self.matches_target(t) {
+                    Action::Hide
+                } else {
+                    self.action_for_target(t)
+                }
+            }
             (Command::Hide, true) | (Command::Toggle, true) => Action::Hide,
             _ => Action::None,
         }
@@ -163,18 +353,24 @@ impl Controller {
     /// Call after the surface was mapped and the first frame can be drawn.
     pub fn shown(&mut self) {
         self.policy.show();
+        self.pending_cues.push(UiCue::CampOpen);
     }
 
     /// Call after the surface was unmapped on request: back to a clean Root.
     pub fn hidden(&mut self) {
+        let was_visible = self.policy.visible;
         self.policy.hide();
         self.screen = Screen::Root;
         self.skill = None;
         self.system = None;
         self.config = None;
+        self.camp = None;
         self.banner = None;
         self.opened = None;
         self.last_input = None;
+        if was_visible {
+            self.pending_cues.push(UiCue::CampClose);
+        }
     }
 
     /// The compositor closed the surface (for example the output went away).
@@ -188,10 +384,19 @@ impl Controller {
         self.skill = None;
         self.system = None;
         self.config = None;
+        self.camp = None;
         self.opened = None;
         self.last_input = None;
         self.policy.clear_animation();
         self.policy.mark_dirty();
+    }
+
+    fn return_from_subscreen(&mut self) {
+        if self.system.is_some() {
+            self.return_to_system();
+        } else {
+            self.return_to_root();
+        }
     }
 
     fn return_to_system(&mut self) {
@@ -212,24 +417,28 @@ impl Controller {
         self.touch(now);
     }
 
-    pub fn open_system(&mut self, _now: Instant) {
+    pub fn open_system(&mut self, now: Instant) {
         self.system = Some(SystemState::new());
         self.config = None;
         self.banner = None;
         self.screen = Screen::System;
         self.policy.clear_animation();
         self.policy.mark_dirty();
+        self.policy.mark_activity(now);
     }
 
-    pub fn open_config(&mut self, group: Option<ConfigGroup>, snapshot: SettingsSnapshot, _now: Instant) {
-        self.config = Some(match group {
+    pub fn open_config(&mut self, group: Option<ConfigGroup>, snapshot: SettingsSnapshot, now: Instant) {
+        let mut cfg = match group {
             Some(g) => ConfigState::open_group(snapshot, g),
             None => ConfigState::new(snapshot),
-        });
+        };
+        cfg.set_motion_mode(self.policy.motion_mode());
+        self.config = Some(cfg);
         self.banner = None;
         self.screen = Screen::Config;
         self.policy.clear_animation();
         self.policy.mark_dirty();
+        self.policy.mark_activity(now);
     }
 
     pub fn open_shortcuts(&mut self) {
@@ -237,11 +446,27 @@ impl Controller {
         self.screen = Screen::Shortcuts;
         self.policy.clear_animation();
         self.policy.mark_dirty();
+        self.policy.mark_activity(Instant::now());
+    }
+
+    pub fn open_camp(&mut self, mut state: CampState, now: Instant) {
+        let kind = state.kind();
+        state.set_motion_mode(self.policy.motion_mode());
+        self.camp = Some(state);
+        self.skill = None;
+        self.system = None;
+        self.config = None;
+        self.banner = None;
+        self.screen = Screen::Camp(kind);
+        self.policy.clear_animation();
+        self.policy.mark_dirty();
+        self.policy.mark_activity(now);
     }
 
     /// An input happened: redraw, and let the crosshair loop run one cycle from here.
     fn touch(&mut self, now: Instant) {
         self.last_input = Some(now);
+        self.policy.mark_activity(now);
         self.policy.mark_dirty();
         self.policy.animate_until(now + Duration::from_secs_f32(LOOP_SECONDS));
     }
@@ -271,6 +496,7 @@ impl Controller {
                 self.banner = Some((msg, until));
                 self.policy.mark_dirty();
                 self.policy.animate_until(until);
+                self.pending_cues.push(UiCue::Error);
                 Action::None
             }
         }
@@ -302,12 +528,65 @@ impl Controller {
             return Action::None;
         }
         let Some(intent) = intent else { return Action::None };
+        self.policy.mark_activity(now);
         match self.screen {
             Screen::Root => self.key_root(intent),
             Screen::Skill => self.key_skill(intent, now),
             Screen::System => self.key_system(intent),
             Screen::Config => self.key_config(intent),
             Screen::Shortcuts => self.key_shortcuts(intent),
+            Screen::Camp(_) => self.key_camp(intent),
+        }
+    }
+
+    /// Applies an atomic double-buffered IME `done` update to `SkillState` when `Screen::Skill` is active.
+    pub fn apply_ime(&mut self, out: ImeOutput, now: Instant) {
+        if !self.visible() || self.screen != Screen::Skill {
+            return;
+        }
+        let Some(skill) = self.skill.as_mut() else {
+            return;
+        };
+        let mut changed = false;
+        if out.delete_before > 0 || out.committed.is_some() {
+            let mut next = if out.delete_before > 0 {
+                delete_before_bytes(skill.filter(), out.delete_before)
+            } else {
+                skill.filter().to_string()
+            };
+            if let Some(committed) = out.committed {
+                next.push_str(&committed);
+            }
+            if next != skill.filter() {
+                let clock = self
+                    .opened
+                    .map_or(0.0, |o| now.saturating_duration_since(o).as_secs_f32());
+                let _ = skill.apply(SkillEvent::Filter(next), clock);
+                changed = true;
+            }
+        }
+        if skill.preedit() != out.preedit.as_deref() {
+            skill.set_preedit(out.preedit);
+            changed = true;
+        }
+        if changed {
+            self.touch(now);
+        }
+    }
+
+    pub(crate) fn activate_root_entry(&mut self, entry: RootEntry) -> Action {
+        self.selection = entry;
+        self.pending_cues.push(UiCue::Confirm);
+        match entry {
+            RootEntry::Skill => Action::OpenSkill,
+            RootEntry::System => Action::OpenSystem,
+            RootEntry::Item => Action::OpenCamp(CampScreenKind::Item),
+            RootEntry::Equip => Action::OpenCamp(CampScreenKind::Equip),
+            RootEntry::Persona => Action::OpenCamp(CampScreenKind::Persona),
+            RootEntry::Status => Action::OpenCamp(CampScreenKind::Status),
+            RootEntry::Quest => Action::OpenCamp(CampScreenKind::Quest),
+            RootEntry::Commu => Action::OpenCamp(CampScreenKind::Commu),
+            RootEntry::Calendar => Action::OpenCamp(CampScreenKind::Calendar),
         }
     }
 
@@ -316,29 +595,54 @@ impl Controller {
         let at = RootEntry::ALL.iter().position(|e| *e == self.selection).unwrap_or(0);
         match intent {
             Intent::Cancel => Action::Hide,
-            Intent::Up => {
+            Intent::Up | Intent::PrevTab => {
                 self.selection = RootEntry::ALL[(at + n - 1) % n];
                 self.policy.mark_dirty();
+                self.pending_cues.push(UiCue::Cursor);
                 Action::None
             }
-            Intent::Down => {
+            Intent::Down | Intent::NextTab => {
                 self.selection = RootEntry::ALL[(at + 1) % n];
                 self.policy.mark_dirty();
+                self.pending_cues.push(UiCue::Cursor);
                 Action::None
             }
-            Intent::Confirm if self.selection == RootEntry::Skill => Action::OpenSkill,
-            Intent::Confirm if self.selection == RootEntry::System => Action::OpenSystem,
+            Intent::First => {
+                self.selection = RootEntry::ALL[0];
+                self.policy.mark_dirty();
+                self.pending_cues.push(UiCue::Cursor);
+                Action::None
+            }
+            Intent::Last => {
+                self.selection = RootEntry::ALL[n - 1];
+                self.policy.mark_dirty();
+                self.pending_cues.push(UiCue::Cursor);
+                Action::None
+            }
+            Intent::QuickSearch => self.activate_root_entry(RootEntry::Skill),
+            Intent::JumpSlot(idx) if idx < n => self.activate_root_entry(RootEntry::ALL[idx]),
+            Intent::Confirm => self.activate_root_entry(self.selection),
             _ => Action::None,
         }
     }
 
     fn key_skill(&mut self, intent: Intent, now: Instant) -> Action {
         let Some(skill) = self.skill.as_mut() else { return Action::None };
+        let visible_len = skill.visible().len();
+        let cats_len = skill.categories().len();
+        let filter_empty = skill.filter().is_empty();
+        let had_preedit = skill.preedit().is_some();
         let event = match intent {
             Intent::Up => SkillEvent::Up,
             Intent::Down => SkillEvent::Down,
-            Intent::Left => SkillEvent::PrevCategory,
-            Intent::Right => SkillEvent::NextCategory,
+            Intent::PageUp => SkillEvent::PageUp,
+            Intent::PageDown => SkillEvent::PageDown,
+            Intent::First => SkillEvent::First,
+            Intent::Last => SkillEvent::Last,
+            Intent::Left | Intent::PrevTab => SkillEvent::PrevCategory,
+            Intent::Right | Intent::NextTab => SkillEvent::NextCategory,
+            Intent::ClearFilter => SkillEvent::ClearFilter,
+            Intent::DeleteWord => SkillEvent::DeleteWord,
             Intent::Confirm => SkillEvent::Confirm,
             Intent::Cancel => SkillEvent::Back,
             Intent::Backspace => {
@@ -348,17 +652,57 @@ impl Controller {
                 }
                 SkillEvent::Filter(f)
             }
-            Intent::Text(t) => SkillEvent::Filter(format!("{}{}", skill.filter(), t)),
+            Intent::Text(ref t) => SkillEvent::Filter(format!("{}{}", skill.filter(), t)),
+            Intent::QuickSearch | Intent::JumpSlot(_) | Intent::Refresh => return Action::None,
         };
         let clock = self.opened.map_or(0.0, |o| now.saturating_duration_since(o).as_secs_f32());
         let outcome = skill.apply(event, clock);
+        if had_preedit
+            && matches!(
+                intent,
+                Intent::Left
+                    | Intent::Right
+                    | Intent::NextTab
+                    | Intent::PrevTab
+                    | Intent::Cancel
+                    | Intent::ClearFilter
+                    | Intent::DeleteWord
+            )
+        {
+            self.needs_ime_reset = true;
+        }
         match outcome {
-            SkillOutcome::Launch(id) => Action::Launch(id),
+            SkillOutcome::Launch(id) => {
+                self.pending_cues.push(UiCue::Confirm);
+                Action::Launch(id)
+            }
             SkillOutcome::Back => {
+                self.pending_cues.push(UiCue::Cancel);
                 self.return_to_root();
                 Action::None
             }
             SkillOutcome::None => {
+                match intent {
+                    Intent::Up
+                    | Intent::Down
+                    | Intent::PageUp
+                    | Intent::PageDown
+                    | Intent::First
+                    | Intent::Last
+                        if visible_len > 1 =>
+                    {
+                        self.pending_cues.push(UiCue::Cursor);
+                    }
+                    Intent::Left | Intent::Right | Intent::NextTab | Intent::PrevTab
+                        if cats_len > 1 =>
+                    {
+                        self.pending_cues.push(UiCue::Page);
+                    }
+                    Intent::Cancel | Intent::ClearFilter if !filter_empty => {
+                        self.pending_cues.push(UiCue::Cancel);
+                    }
+                    _ => {}
+                }
                 self.touch(now);
                 Action::None
             }
@@ -367,25 +711,83 @@ impl Controller {
 
     fn key_system(&mut self, intent: Intent) -> Action {
         let Some(system) = self.system.as_mut() else { return Action::None };
+        let had_confirm = system.pending_confirm().is_some();
         let event = match intent {
-            Intent::Up => SystemEvent::Up,
-            Intent::Down => SystemEvent::Down,
+            Intent::Up | Intent::PrevTab => SystemEvent::Up,
+            Intent::Down | Intent::NextTab => SystemEvent::Down,
             Intent::Left => SystemEvent::Left,
             Intent::Right => SystemEvent::Right,
+            Intent::First => SystemEvent::SelectIndex(0),
+            Intent::Last => SystemEvent::SelectIndex(p3r_ui::SYSTEM_ENTRIES.len() - 1),
+            Intent::JumpSlot(idx) if idx < p3r_ui::SYSTEM_ENTRIES.len() => {
+                SystemEvent::SelectIndex(idx)
+            }
             Intent::Confirm => SystemEvent::Confirm,
             Intent::Cancel => SystemEvent::Back,
-            Intent::Backspace | Intent::Text(_) => return Action::None,
+            Intent::Backspace
+            | Intent::Text(_)
+            | Intent::QuickSearch
+            | Intent::ClearFilter
+            | Intent::DeleteWord
+            | Intent::PageUp
+            | Intent::PageDown
+            | Intent::Refresh
+            | Intent::JumpSlot(_) => return Action::None,
         };
-        match system.apply(event) {
+        let outcome = system.apply(event);
+        let has_confirm = system.pending_confirm().is_some();
+        match outcome {
             SystemOutcome::Back => {
+                self.pending_cues.push(UiCue::Cancel);
                 self.return_to_root();
                 Action::None
             }
-            SystemOutcome::OpenConfig => Action::OpenConfig(None),
-            SystemOutcome::OpenNetwork => Action::OpenConfig(Some(ConfigGroup::Network)),
-            SystemOutcome::OpenShortcuts => Action::OpenShortcuts,
-            SystemOutcome::ExecutePower(a) => Action::ExecutePower(a),
+            SystemOutcome::OpenConfig => {
+                self.pending_cues.push(UiCue::Confirm);
+                Action::OpenConfig(None)
+            }
+            SystemOutcome::OpenNetwork => {
+                self.pending_cues.push(UiCue::Confirm);
+                Action::OpenConfig(Some(ConfigGroup::Network))
+            }
+            SystemOutcome::OpenShortcuts => {
+                self.pending_cues.push(UiCue::Confirm);
+                Action::OpenShortcuts
+            }
+            SystemOutcome::ExecutePower(a) => {
+                self.pending_cues.push(UiCue::Confirm);
+                Action::ExecutePower(a)
+            }
             SystemOutcome::None => {
+                if had_confirm {
+                    match intent {
+                        Intent::Up
+                        | Intent::Down
+                        | Intent::Left
+                        | Intent::Right
+                        | Intent::NextTab
+                        | Intent::PrevTab => {
+                            self.pending_cues.push(UiCue::Cursor);
+                        }
+                        Intent::Confirm | Intent::Cancel => {
+                            self.pending_cues.push(UiCue::Cancel);
+                        }
+                        _ => {}
+                    }
+                } else if matches!(
+                    intent,
+                    Intent::Up
+                        | Intent::Down
+                        | Intent::NextTab
+                        | Intent::PrevTab
+                        | Intent::First
+                        | Intent::Last
+                        | Intent::JumpSlot(_)
+                ) {
+                    self.pending_cues.push(UiCue::Cursor);
+                } else if intent == Intent::Confirm && has_confirm {
+                    self.pending_cues.push(UiCue::Confirm);
+                }
                 self.policy.mark_dirty();
                 Action::None
             }
@@ -394,22 +796,60 @@ impl Controller {
 
     fn key_config(&mut self, intent: Intent) -> Action {
         let Some(config) = self.config.as_mut() else { return Action::None };
+        let was_in_detail = config.in_detail();
         let event = match intent {
-            Intent::Up => ConfigEvent::Up,
-            Intent::Down => ConfigEvent::Down,
+            Intent::Up | Intent::PrevTab => ConfigEvent::Up,
+            Intent::Down | Intent::NextTab => ConfigEvent::Down,
             Intent::Left => ConfigEvent::Left,
             Intent::Right => ConfigEvent::Right,
+            Intent::First if !was_in_detail => ConfigEvent::SelectGroup(0),
+            Intent::Last if !was_in_detail => {
+                ConfigEvent::SelectGroup(ConfigGroup::ALL.len() - 1)
+            }
+            Intent::JumpSlot(idx) if !was_in_detail && idx < ConfigGroup::ALL.len() => {
+                ConfigEvent::SelectGroup(idx)
+            }
             Intent::Confirm => ConfigEvent::Confirm,
             Intent::Cancel => ConfigEvent::Back,
-            Intent::Backspace | Intent::Text(_) => return Action::None,
+            _ => return Action::None,
         };
         match config.apply(event) {
             ConfigOutcome::Back => {
-                self.return_to_system();
+                self.pending_cues.push(UiCue::Cancel);
+                self.return_from_subscreen();
                 Action::None
             }
-            ConfigOutcome::Run(cmd) => Action::RunConfig(cmd),
+            ConfigOutcome::Run(cmd) => {
+                let cue = match cmd {
+                    ConfigCommand::Refresh => UiCue::Confirm,
+                    ConfigCommand::SetVolume(_)
+                    | ConfigCommand::ToggleMute
+                    | ConfigCommand::SetBrightness(_)
+                    | ConfigCommand::SetMotionMode(_)
+                    | ConfigCommand::SetWifi(_)
+                    | ConfigCommand::SetPowerProfile(_) => UiCue::ConfigSwitch,
+                };
+                self.pending_cues.push(cue);
+                Action::RunConfig(cmd)
+            }
             ConfigOutcome::None => {
+                if !was_in_detail {
+                    match intent {
+                        Intent::Up
+                        | Intent::Down
+                        | Intent::NextTab
+                        | Intent::PrevTab
+                        | Intent::First
+                        | Intent::Last
+                        | Intent::JumpSlot(_) => self.pending_cues.push(UiCue::Cursor),
+                        Intent::Confirm | Intent::Right => self.pending_cues.push(UiCue::Confirm),
+                        _ => {}
+                    }
+                } else if intent == Intent::Cancel {
+                    self.pending_cues.push(UiCue::Cancel);
+                } else if matches!(intent, Intent::Up | Intent::Down) {
+                    self.pending_cues.push(UiCue::Cursor);
+                }
                 self.policy.mark_dirty();
                 Action::None
             }
@@ -418,8 +858,273 @@ impl Controller {
 
     fn key_shortcuts(&mut self, intent: Intent) -> Action {
         if intent == Intent::Cancel {
-            self.return_to_system();
+            self.pending_cues.push(UiCue::Cancel);
+            self.return_from_subscreen();
         }
         Action::None
+    }
+
+    fn apply_camp_event(&mut self, ev: CampEvent) -> Action {
+        let Some(camp) = self.camp.as_mut() else {
+            return Action::None;
+        };
+        let old_tab = camp.tab();
+        let old_sel = camp.selected();
+        let old_day = (camp.cal_view_year(), camp.cal_view_month(), camp.cal_selected_day());
+        match camp.apply(ev) {
+            CampOutcome::Back => {
+                self.pending_cues.push(UiCue::Cancel);
+                self.return_to_root();
+                Action::None
+            }
+            CampOutcome::Run(cmd) => {
+                let cue = match &cmd {
+                    CampCommand::SetVolume(_)
+                    | CampCommand::ToggleMute
+                    | CampCommand::SetBrightness(_)
+                    | CampCommand::SetMotionMode(_)
+                    | CampCommand::SetBluetooth { .. }
+                    | CampCommand::SetPowerProfile(_)
+                    | CampCommand::SetWifi(_)
+                    | CampCommand::SetConnectionActive { .. } => UiCue::ConfigSwitch,
+                    _ => UiCue::Confirm,
+                };
+                self.pending_cues.push(cue);
+                Action::RunCamp(cmd)
+            }
+            CampOutcome::None => {
+                let changed = camp.tab() != old_tab
+                    || camp.selected() != old_sel
+                    || (camp.cal_view_year(), camp.cal_view_month(), camp.cal_selected_day()) != old_day;
+                if changed {
+                    let cue = if camp.tab() != old_tab || camp.cal_view_month() != old_day.1 {
+                        UiCue::Page
+                    } else {
+                        UiCue::Cursor
+                    };
+                    self.pending_cues.push(cue);
+                    self.policy.mark_dirty();
+                }
+                Action::None
+            }
+        }
+    }
+
+    fn key_camp(&mut self, intent: Intent) -> Action {
+        let ev = match intent {
+            Intent::Up => CampEvent::Up,
+            Intent::Down => CampEvent::Down,
+            Intent::Left => CampEvent::Left,
+            Intent::Right => CampEvent::Right,
+            Intent::NextTab => CampEvent::NextTab,
+            Intent::PrevTab => CampEvent::PrevTab,
+            Intent::PageUp => CampEvent::PageUp,
+            Intent::PageDown => CampEvent::PageDown,
+            Intent::First => CampEvent::First,
+            Intent::Last => CampEvent::Last,
+            Intent::JumpSlot(slot) => CampEvent::JumpSlot(slot),
+            Intent::Confirm => CampEvent::Confirm,
+            Intent::Cancel => CampEvent::Back,
+            Intent::Refresh => CampEvent::Refresh,
+            Intent::Backspace
+            | Intent::Text(_)
+            | Intent::QuickSearch
+            | Intent::ClearFilter
+            | Intent::DeleteWord => return Action::None,
+        };
+        self.apply_camp_event(ev)
+    }
+
+    /// Moves Root hover selection only if `hit` differs from current `selection` (zero redundant redraws).
+    pub fn hover_root(&mut self, hit: Option<RootEntry>, now: Instant) {
+        if self.screen != Screen::Root {
+            return;
+        }
+        if let Some(entry) = hit {
+            if entry != self.selection {
+                self.selection = entry;
+                self.policy.mark_dirty();
+                self.policy.mark_activity(now);
+                self.pending_cues.push(UiCue::Cursor);
+            }
+        }
+    }
+
+    pub fn click_root(&mut self, hit: RootEntry, now: Instant) -> Action {
+        self.policy.mark_activity(now);
+        self.activate_root_entry(hit)
+    }
+
+    /// Moves Skill hover selection only if category or row actually changed.
+    pub fn hover_skill(&mut self, hit: Option<SkillHit>, now: Instant) {
+        if self.screen != Screen::Skill {
+            return;
+        }
+        let Some(sk) = self.skill.as_mut() else { return };
+        let clock = self.opened.map_or(0.0, |o| now.saturating_duration_since(o).as_secs_f32());
+        match hit {
+            Some(SkillHit::Category(c)) if c < sk.categories().len() && c != sk.category_index() => {
+                if sk.preedit().is_some() {
+                    self.needs_ime_reset = true;
+                }
+                let _ = sk.apply(SkillEvent::SelectCategory(c), clock);
+                if sk.categories().len() > 1 {
+                    self.pending_cues.push(UiCue::Page);
+                }
+                self.touch(now);
+            }
+            Some(SkillHit::Row(r)) if r < sk.visible().len() && sk.selected() != Some(r) => {
+                let _ = sk.apply(SkillEvent::SelectIndex(r), clock);
+                self.pending_cues.push(UiCue::Cursor);
+                self.touch(now);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn click_skill(&mut self, hit: SkillHit, now: Instant) -> Action {
+        match hit {
+            SkillHit::Category(c) => {
+                self.hover_skill(Some(SkillHit::Category(c)), now);
+                Action::None
+            }
+            SkillHit::Row(r) => {
+                self.hover_skill(Some(SkillHit::Row(r)), now);
+                let Some(sk) = self.skill.as_mut() else {
+                    return Action::None;
+                };
+                if sk.selected() != Some(r) {
+                    return Action::None;
+                }
+                let clock = self.opened.map_or(0.0, |o| now.saturating_duration_since(o).as_secs_f32());
+                match sk.apply(SkillEvent::Confirm, clock) {
+                    SkillOutcome::Launch(id) => {
+                        self.pending_cues.push(UiCue::Confirm);
+                        Action::Launch(id)
+                    }
+                    _ => Action::None,
+                }
+            }
+        }
+    }
+
+    pub fn hover_system(&mut self, hit: Option<SystemHit>, now: Instant) {
+        if self.screen != Screen::System {
+            return;
+        }
+        let Some(sys) = self.system.as_mut() else { return };
+        match (hit, sys.pending_confirm()) {
+            (Some(SystemHit::ConfirmCancel), Some(p)) if p.choice != ConfirmChoice::Cancel => {
+                let _ = sys.apply(SystemEvent::SetConfirmChoice(ConfirmChoice::Cancel));
+                self.pending_cues.push(UiCue::Cursor);
+                self.policy.mark_dirty();
+                self.policy.mark_activity(now);
+            }
+            (Some(SystemHit::ConfirmOk), Some(p)) if p.choice != ConfirmChoice::Confirm => {
+                let _ = sys.apply(SystemEvent::SetConfirmChoice(ConfirmChoice::Confirm));
+                self.pending_cues.push(UiCue::Cursor);
+                self.policy.mark_dirty();
+                self.policy.mark_activity(now);
+            }
+            (Some(SystemHit::Entry(i)), None) if i < SYSTEM_ENTRIES.len() && i != sys.selected() => {
+                let _ = sys.apply(SystemEvent::SelectIndex(i));
+                self.pending_cues.push(UiCue::Cursor);
+                self.policy.mark_dirty();
+                self.policy.mark_activity(now);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn click_system(&mut self, hit: SystemHit, now: Instant) -> Action {
+        if self.screen != Screen::System {
+            return Action::None;
+        }
+        self.hover_system(Some(hit), now);
+        self.policy.mark_activity(now);
+        self.key_system(Intent::Confirm)
+    }
+
+    pub fn hover_config(&mut self, hit: Option<ConfigHit>, now: Instant) {
+        if self.screen != Screen::Config {
+            return;
+        }
+        let Some(cfg) = self.config.as_mut() else { return };
+        if !cfg.in_detail() {
+            if let Some(ConfigHit::Group(i)) = hit {
+                if let Some(&target_group) = ConfigGroup::ALL.get(i) {
+                    if cfg.selected_group() != target_group {
+                        let _ = cfg.apply(ConfigEvent::SelectGroup(i));
+                        self.pending_cues.push(UiCue::Cursor);
+                        self.policy.mark_dirty();
+                        self.policy.mark_activity(now);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn click_config(&mut self, hit: ConfigHit, now: Instant) -> Action {
+        if self.screen != Screen::Config {
+            return Action::None;
+        }
+        let ConfigHit::Group(i) = hit;
+        let Some(cfg) = self.config.as_mut() else {
+            return Action::None;
+        };
+        if i >= ConfigGroup::ALL.len() {
+            return Action::None;
+        }
+        let _ = cfg.apply(ConfigEvent::SelectGroup(i));
+        self.policy.mark_activity(now);
+        self.key_config(Intent::Confirm)
+    }
+
+    pub fn hover_camp(&mut self, hit: Option<CampHit>, now: Instant) {
+        if !matches!(self.screen, Screen::Camp(_)) {
+            return;
+        }
+        let Some(camp) = self.camp.as_mut() else {
+            return;
+        };
+        if let Some(CampHit::Row(r)) = hit {
+            if r < camp.row_count() && r != camp.selected() {
+                let _ = camp.apply(CampEvent::SelectRow(r));
+                self.pending_cues.push(UiCue::Cursor);
+                self.policy.mark_dirty();
+                self.policy.mark_activity(now);
+            }
+        }
+    }
+
+    pub fn click_camp(&mut self, hit: CampHit, now: Instant) -> Action {
+        if !matches!(self.screen, Screen::Camp(_)) {
+            return Action::None;
+        }
+        self.policy.mark_activity(now);
+        match hit {
+            CampHit::Tab(t) => self.apply_camp_event(CampEvent::SelectTab(t)),
+            CampHit::Day(d) => self.apply_camp_event(CampEvent::SelectCalendarDay(d)),
+            CampHit::Row(r) => {
+                let _ = self.apply_camp_event(CampEvent::SelectRow(r));
+                self.apply_camp_event(CampEvent::Confirm)
+            }
+        }
+    }
+
+    pub fn scroll_active(&mut self, steps: i32, now: Instant) {
+        if !self.visible() || steps == 0 {
+            return;
+        }
+        if self.screen == Screen::Camp(CampScreenKind::Calendar) {
+            let intent = if steps > 0 { Intent::NextTab } else { Intent::PrevTab };
+            let _ = self.key_at(Some(intent), now);
+            return;
+        }
+        let count = steps.unsigned_abs().min(5);
+        let intent = if steps > 0 { Intent::Down } else { Intent::Up };
+        for _ in 0..count {
+            let _ = self.key_at(Some(intent.clone()), now);
+        }
     }
 }

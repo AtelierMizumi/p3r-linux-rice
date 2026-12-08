@@ -170,18 +170,18 @@ pub fn run(a: &RootArgs) -> Result<Value, String> {
     let rend = Renderer::new(Policy::intel_igpu()).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&a.out_dir).map_err(|e| e.to_string())?;
     let k = a.size.0 as f32 / 1920.0;
-    let white = p3r_data::Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] };
+    let white = std::sync::Arc::new(p3r_data::Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
     let mut per_scale = Vec::new();
     for unit in &a.unit_scales {
         let params = RootParams {
             anchor: a.anchor,
             plg_unit_scale: *unit,
             colour_order: a.colour_order,
-            // Placeholder colours: not measured (ui.root_colours). The comparison uses gradients, not colour.
-            label_tint: [127, 233, 255, 255],
-            label_tint_selected: [255, 255, 255, 255],
+            // Footage-measured Root colours (`measured.ui.colours` frame 543; Config rim `[250,29,73]`).
+            label_tint: [106, 248, 253, 255],
+            label_tint_selected: [254, 0, 0, 255],
             wedge_white: [255, 255, 255, 255],
-            wedge_red: [232, 23, 44, 255],
+            wedge_red: [250, 29, 73, 255],
         };
         let scene = p3r_ui::root_scene(&data, &params, &identified_bindings(), a.selection).map_err(|e| e.to_string())?;
         let items: Vec<UiItem> = scene
@@ -190,9 +190,10 @@ pub fn run(a: &RootArgs) -> Result<Value, String> {
             .map(|i| UiItem {
                 vertices: i.vertices.iter().map(|v| UiVertex { pos: [v.pos[0] * k, v.pos[1] * k], uv: v.uv, rgba: v.rgba }).collect(),
                 indices: i.indices.clone(),
-                texture: white.clone(),
+                texture: std::sync::Arc::clone(&white),
                 texture_id: Some(1),
                 blend: a.blend,
+                stencil: p3r_render::StencilMode::None,
             })
             .collect();
         let img = rend.draw_ui(a.size.0, a.size.1, [0.04, 0.16, 0.63, 0.0], &items).map_err(|e| e.to_string())?;
@@ -222,7 +223,7 @@ pub fn run(a: &RootArgs) -> Result<Value, String> {
         }
         per_scale.push(entry);
     }
-    Ok(json!({"selection": a.selection.name(), "anchor": a.anchor, "colours": "placeholders, not measured (ui.root_colours)", "scales": per_scale}))
+    Ok(json!({"selection": a.selection.name(), "anchor": a.anchor, "colours": "measured.ui.colours frame 543 + [250,29,73] rim", "scales": per_scale}))
 }
 
 

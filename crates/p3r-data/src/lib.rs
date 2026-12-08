@@ -15,7 +15,7 @@ pub use mesh::{Bone, MeshError, Section, SkinnedMesh};
 pub mod anim;
 pub use anim::{AnimError, Clip, Track, Transform};
 pub mod pose;
-pub use pose::{pose_at, skin_positions, Pose};
+pub use pose::{bone_worlds, pose_at, skin_positions, Pose};
 #[cfg(test)]
 pub(crate) mod testutil;
 pub mod material;
@@ -37,6 +37,13 @@ pub use uim::{Uim, UimVertex};
 pub mod spr;
 pub use spr::{Spr, Sprite};
 pub mod ui_tables;
-pub use ui_tables::{AnimType, CampParamSkill, CampParamTop, LayoutRow, TriangularCursor, UiLayout};
+pub use ui_tables::{
+    AnimType, CampCameraRow, CampCameraTable, CampCharaLookAdjust, CampCharaLookAdjustEntry,
+    CampParamSkill, CampParamTop, LayoutRow, TriangularCursor, UiLayout,
+};
 pub mod system_tables;
 pub use system_tables::{root_label_sprite, CampParamSystem, SystemSlot, ROOT_SPRITE_INDICES};
+pub mod input_config;
+pub use input_config::{ActionMapping, DefaultInputTable, GameAction};
+pub mod audio;
+pub use audio::{validate_wav_header, UiCue};

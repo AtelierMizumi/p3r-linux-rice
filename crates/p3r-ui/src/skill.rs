@@ -76,12 +76,133 @@ impl Crosshair {
 pub enum SkillEvent {
     /// Replaces the search text; the selection goes back to the first match.
     Filter(String),
+    ClearFilter,
+    DeleteWord,
     Up,
     Down,
+    PageUp,
+    PageDown,
+    First,
+    Last,
+    SelectIndex(usize),
     NextCategory,
     PrevCategory,
+    SelectCategory(usize),
     Confirm,
     Back,
+}
+
+/// Removes the last word (and any trailing spaces before it) from `s`, UTF-8 safely (`Ctrl+W`).
+pub fn delete_last_word(s: &str) -> String {
+    let trimmed = s.trim_end();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut end = 0;
+    for (idx, ch) in trimmed.char_indices() {
+        if ch.is_whitespace() {
+            end = idx + ch.len_utf8();
+        }
+    }
+    trimmed[..end].to_string()
+}
+
+/// Ranks `candidate` against `query` (`Some(score)` higher is better, `None` = no match).
+/// Tiers: exact > prefix > word-boundary substring / full-word acronym > mid-word substring > subsequence.
+pub fn fuzzy_score(candidate: &str, query: &str) -> Option<i32> {
+    let query_chars: Vec<char> = query.chars().flat_map(|c| c.to_lowercase()).collect();
+    if query_chars.is_empty() {
+        return Some(0);
+    }
+    let mut cand_chars: Vec<(char, bool)> = Vec::new();
+    let mut prev_sep = true;
+    let mut prev_upper = false;
+    for (i, ch) in candidate.chars().enumerate() {
+        let is_sep = ch.is_whitespace() || matches!(ch, '-' | '_' | '.' | '/');
+        let is_upper = ch.is_uppercase();
+        let boundary = i == 0 || prev_sep || (is_upper && !prev_upper);
+        for (j, lc) in ch.to_lowercase().enumerate() {
+            cand_chars.push((lc, j == 0 && boundary));
+        }
+        prev_sep = is_sep;
+        prev_upper = is_upper;
+    }
+
+    let qlen = query_chars.len();
+    let clen = cand_chars.len();
+    if qlen > clen {
+        return None;
+    }
+    if qlen == clen && cand_chars.iter().map(|c| c.0).eq(query_chars.iter().copied()) {
+        return Some(10_000);
+    }
+    if cand_chars[..qlen].iter().map(|c| c.0).eq(query_chars.iter().copied()) {
+        return Some(5_000);
+    }
+
+    // Check contiguous substring match, preferring word-boundary start.
+    let mut best_sub: Option<(bool, usize)> = None;
+    for start in 0..=clen - qlen {
+        if cand_chars[start..start + qlen]
+            .iter()
+            .map(|c| c.0)
+            .eq(query_chars.iter().copied())
+        {
+            let at_boundary = cand_chars[start].1;
+            match best_sub {
+                None => best_sub = Some((at_boundary, start)),
+                Some((prev_b, _)) if at_boundary && !prev_b => {
+                    best_sub = Some((true, start));
+                    break;
+                }
+                _ => {}
+            }
+            if at_boundary {
+                break;
+            }
+        }
+    }
+
+    // Greedy ordered subsequence score (also rewards acronym hits across multiple words).
+    let mut qi = 0;
+    let mut subseq_score = 1_000i32;
+    let mut prev_match_idx: Option<usize> = None;
+    let mut boundary_hits = 0usize;
+    for (ci, &(c, boundary)) in cand_chars.iter().enumerate() {
+        if qi >= qlen {
+            break;
+        }
+        if c == query_chars[qi] {
+            if boundary {
+                boundary_hits += 1;
+                subseq_score += 220;
+            }
+            if let Some(pm) = prev_match_idx {
+                let gap = ci - pm - 1;
+                if gap == 0 {
+                    subseq_score += 40;
+                } else {
+                    subseq_score -= (gap as i32 * 5).min(80);
+                }
+            }
+            prev_match_idx = Some(ci);
+            qi += 1;
+        }
+    }
+    if qi < qlen {
+        return None;
+    }
+
+    // Full multi-word acronym match (all query chars start words/tokens) beats mid-word substring.
+    let acronym_bonus = if boundary_hits == qlen && qlen >= 2 { 1_300 } else { 0 };
+    let seq_total = subseq_score + acronym_bonus - (clen - qlen).min(200) as i32;
+
+    let sub_total = best_sub.map(|(at_boundary, pos)| {
+        let base = if at_boundary { 3_000 } else { 2_000 };
+        base - pos.min(400) as i32 - (clen - qlen).min(200) as i32
+    });
+
+    Some(sub_total.map_or(seq_total, |st| st.max(seq_total)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,13 +220,14 @@ pub struct SkillState {
     scroll: usize,
     rows: usize,
     filter: String,
+    preedit: Option<String>,
     crosshair: Crosshair,
 }
 
 impl SkillState {
     /// `rows` is how many list rows fit on screen. The state starts on the first category.
     pub fn new(cats: Vec<Category>, rows: usize) -> SkillState {
-        SkillState { cats, cat: 0, sel: 0, scroll: 0, rows: rows.max(1), filter: String::new(), crosshair: Crosshair::new(5.0 / 60.0) }
+        SkillState { cats, cat: 0, sel: 0, scroll: 0, rows: rows.max(1), filter: String::new(), preedit: None, crosshair: Crosshair::new(5.0 / 60.0) }
     }
 
     pub fn set_rotation_seconds(&mut self, seconds: f32) {
@@ -124,6 +246,12 @@ impl SkillState {
     pub fn filter(&self) -> &str {
         &self.filter
     }
+    pub fn preedit(&self) -> Option<&str> {
+        self.preedit.as_deref()
+    }
+    pub fn set_preedit(&mut self, preedit: Option<String>) {
+        self.preedit = preedit.filter(|s| !s.is_empty());
+    }
     pub fn scroll(&self) -> usize {
         self.scroll
     }
@@ -134,10 +262,22 @@ impl SkillState {
         &self.crosshair
     }
 
-    /// Apps of the current category that match the filter (case-insensitive substring).
+    /// Apps of the current category that match the filter, ranked by fuzzy score.
     pub fn visible(&self) -> Vec<&AppRef> {
-        let f = self.filter.to_lowercase();
-        self.cats.get(self.cat).map(|c| c.apps.iter().filter(|a| f.is_empty() || a.name.to_lowercase().contains(&f)).collect()).unwrap_or_default()
+        let Some(cat) = self.cats.get(self.cat) else {
+            return Vec::new();
+        };
+        if self.filter.is_empty() {
+            return cat.apps.iter().collect();
+        }
+        let mut scored: Vec<(i32, usize, &AppRef)> = cat
+            .apps
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| fuzzy_score(&a.name, &self.filter).map(|s| (s, i, a)))
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        scored.into_iter().map(|(_, _, a)| a).collect()
     }
 
     /// Index of the selected app within `visible()`, `None` when the list is empty.
@@ -162,28 +302,71 @@ impl SkillState {
         self.scroll = self.scroll.min(n.saturating_sub(self.rows));
     }
 
+    fn move_sel_to(&mut self, next: usize, now: f32) {
+        if next != self.sel {
+            self.crosshair.change(now);
+            self.sel = next;
+        }
+        self.fix_scroll();
+    }
+
     /// `now` is seconds on the screen's own clock (the crosshair turns against it).
     pub fn apply(&mut self, e: SkillEvent, now: f32) -> SkillOutcome {
         let n = self.visible().len();
         match e {
             SkillEvent::Down | SkillEvent::Up if n > 0 => {
                 let next = if e == SkillEvent::Down { (self.sel + 1) % n } else { (self.sel + n - 1) % n };
-                if n > 1 && next != self.sel {
-                    self.crosshair.change(now);
+                if n > 1 {
+                    self.move_sel_to(next, now);
+                } else {
+                    self.sel = next;
+                    self.fix_scroll();
                 }
-                self.sel = next;
-                self.fix_scroll();
             }
-            SkillEvent::Down | SkillEvent::Up => {}
+            SkillEvent::PageDown if n > 0 => {
+                let step = self.rows.saturating_sub(1).max(1);
+                let next = (self.sel + step).min(n - 1);
+                self.move_sel_to(next, now);
+            }
+            SkillEvent::PageUp if n > 0 => {
+                let step = self.rows.saturating_sub(1).max(1);
+                let next = self.sel.saturating_sub(step);
+                self.move_sel_to(next, now);
+            }
+            SkillEvent::First if n > 0 => self.move_sel_to(0, now),
+            SkillEvent::Last if n > 0 => self.move_sel_to(n - 1, now),
+            SkillEvent::SelectIndex(i) if i < n => self.move_sel_to(i, now),
+            SkillEvent::Down | SkillEvent::Up | SkillEvent::PageDown | SkillEvent::PageUp | SkillEvent::First | SkillEvent::Last | SkillEvent::SelectIndex(_) => {}
             SkillEvent::NextCategory | SkillEvent::PrevCategory if !self.cats.is_empty() => {
                 let k = self.cats.len();
                 self.cat = if e == SkillEvent::NextCategory { (self.cat + 1) % k } else { (self.cat + k - 1) % k };
                 self.sel = 0;
                 self.scroll = 0;
+                self.preedit = None;
             }
-            SkillEvent::NextCategory | SkillEvent::PrevCategory => {}
+            SkillEvent::SelectCategory(c) if c < self.cats.len() => {
+                if c != self.cat {
+                    self.cat = c;
+                    self.sel = 0;
+                    self.scroll = 0;
+                    self.preedit = None;
+                }
+            }
+            SkillEvent::NextCategory | SkillEvent::PrevCategory | SkillEvent::SelectCategory(_) => {}
             SkillEvent::Filter(text) => {
                 self.filter = text;
+                self.sel = 0;
+                self.scroll = 0;
+            }
+            SkillEvent::ClearFilter => {
+                self.filter.clear();
+                self.preedit = None;
+                self.sel = 0;
+                self.scroll = 0;
+            }
+            SkillEvent::DeleteWord => {
+                self.filter = delete_last_word(&self.filter);
+                self.preedit = None;
                 self.sel = 0;
                 self.scroll = 0;
             }
@@ -193,7 +376,8 @@ impl SkillState {
                 }
             }
             SkillEvent::Back => {
-                if self.filter.is_empty() {
+                let had_preedit = self.preedit.take().is_some();
+                if self.filter.is_empty() && !had_preedit {
                     return SkillOutcome::Back;
                 }
                 self.filter.clear();
@@ -244,7 +428,7 @@ pub struct SkillScene {
 }
 
 /// Placeholder geometry on the 1920x1080 canvas, the owner-approved mockup scaled from 1280x720 (`skill.list_shapes`).
-mod layout {
+pub mod layout {
     pub const LIST_X: f32 = 1110.0;
     pub const LIST_W: f32 = 720.0;
     pub const LIST_Y: f32 = 129.0;
@@ -276,18 +460,40 @@ pub fn skill_scene(state: &SkillState, data: &SkillData, t: f32, loop_t: f32) ->
     use layout::*;
     let mut shapes = Vec::new();
     let mut texts = Vec::new();
-    let (dark, red) = ([5, 20, 90, 153], [232, 23, 44, 255]);
+    let (dark_bar, selected_bar) = ([5, 20, 90, 153], [255, 255, 255, 255]);
+    let cyan_text = [106, 248, 253, 255];
+    let dark_text = [0, 0, 0, 255];
+    let crimson = [250, 29, 73, 255];
+
+    shapes.push(rect("skill:scrim".into(), 0.0, 0.0, 1920.0, 1080.0, [9, 18, 48, 165]));
 
     for (i, c) in state.categories().iter().enumerate() {
         let sel = i == state.category_index();
         let y = CAT_Y + CAT_STEP * i as f32;
-        shapes.push(rect(format!("category-{i}"), CAT_X, y, CAT_W, CAT_H, if sel { red } else { dark }));
-        texts.push(TextRun { role: "category", text: c.name.clone(), x: CAT_X + TEXT_PAD, y, max_width: CAT_W - TEXT_PAD - 30.0, h: CAT_H, px: CAT_PX, color: [255, 255, 255, 255], selected: sel });
+        shapes.push(rect(format!("category-{i}"), CAT_X, y, CAT_W, CAT_H, if sel { selected_bar } else { dark_bar }));
+        if sel {
+            shapes.push(rect("category-accent".into(), CAT_X, y, 8.0, CAT_H, crimson));
+        }
+        texts.push(TextRun {
+            role: "category",
+            text: c.name.clone(),
+            x: CAT_X + TEXT_PAD,
+            y,
+            max_width: CAT_W - TEXT_PAD - 30.0,
+            h: CAT_H,
+            px: CAT_PX,
+            color: if sel { dark_text } else { [255, 255, 255, 255] },
+            selected: sel,
+        });
     }
 
-    if !state.filter().is_empty() {
-        // Placeholder position and style (`render.chosen_constants.m4`): a line above the list showing what was typed.
-        texts.push(TextRun { role: "filter", text: format!("Filter: {}", state.filter()), x: LIST_X, y: LIST_Y - 54.0, max_width: LIST_W, h: 45.0, px: 27.0, color: [127, 233, 255, 255], selected: false });
+    if !state.filter().is_empty() || state.preedit().is_some() {
+        // Placeholder position (`render.chosen_constants.m4`): a line above the list showing what was typed.
+        let line = match state.preedit() {
+            Some(pre) => format!("Filter: {}[{pre}]", state.filter()),
+            None => format!("Filter: {}", state.filter()),
+        };
+        texts.push(TextRun { role: "filter", text: line, x: LIST_X, y: LIST_Y - 54.0, max_width: LIST_W, h: 45.0, px: 27.0, color: cyan_text, selected: false });
     }
     let visible = state.visible();
     if visible.is_empty() {
@@ -297,8 +503,21 @@ pub fn skill_scene(state: &SkillState, data: &SkillData, t: f32, loop_t: f32) ->
     for (slot, idx) in (state.scroll()..visible.len().min(state.scroll() + state.rows())).enumerate() {
         let sel = selected == Some(idx);
         let y = LIST_Y + ROW_STEP * slot as f32;
-        shapes.push(rect(format!("row-{slot}"), LIST_X, y, LIST_W, ROW_H, if sel { red } else { dark }));
-        texts.push(TextRun { role: "row", text: visible[idx].name.clone(), x: LIST_X + TEXT_PAD, y, max_width: LIST_W - TEXT_PAD - 24.0, h: ROW_H, px: ROW_PX, color: if sel { [255, 255, 255, 255] } else { [232, 246, 255, 255] }, selected: sel });
+        shapes.push(rect(format!("row-{slot}"), LIST_X, y, LIST_W, ROW_H, if sel { selected_bar } else { dark_bar }));
+        if sel {
+            shapes.push(rect("row-accent".into(), LIST_X, y, 8.0, ROW_H, crimson));
+        }
+        texts.push(TextRun {
+            role: "row",
+            text: visible[idx].name.clone(),
+            x: LIST_X + TEXT_PAD,
+            y,
+            max_width: LIST_W - TEXT_PAD - 24.0,
+            h: ROW_H,
+            px: ROW_PX,
+            color: if sel { dark_text } else { cyan_text },
+            selected: sel,
+        });
     }
 
     // Crosshair: the Gun loop's tick at this frame (rest + animated offset), four copies a quarter turn apart.
@@ -320,5 +539,18 @@ pub fn skill_scene(state: &SkillState, data: &SkillData, t: f32, loop_t: f32) ->
             .collect();
         shapes.push(SceneItem { name: format!("crosshair-{k}"), vertices, indices: data.gun_loop.indices.clone() });
     }
+    shapes.push(rect("skill:help_bar".into(), 44.0, 924.0, 1832.0, 44.0, [12, 22, 56, 232]));
+    shapes.push(rect("skill:help_stripe".into(), 44.0, 924.0, 1832.0, 2.0, cyan_text));
+    texts.push(TextRun {
+        role: "help",
+        text: "Up/Down/Ctrl+J/K: Select   Tab: Category   Ctrl+W/U: Edit   Enter: Launch   Esc: Back".into(),
+        x: 68.0,
+        y: 926.0,
+        max_width: 1784.0,
+        h: 40.0,
+        px: 23.0,
+        color: [232, 246, 255, 255],
+        selected: false,
+    });
     Ok(SkillScene { shapes, texts })
 }

@@ -1,7 +1,11 @@
-use p3r_daemon::input::map_key;
-use p3r_daemon::ipc::Command;
-use p3r_daemon::policy::{Action, Controller, FramePolicy};
-use p3r_ui::RootEntry;
+use p3r_daemon::input::{map_key, Intent};
+use p3r_daemon::ipc::{Command, DeepLinkTarget};
+use p3r_daemon::policy::{Action, Controller, FramePolicy, Screen};
+use p3r_daemon::pointer::{CampHit, ConfigHit, SkillHit, SystemHit};
+use p3r_ui::{
+    AppRef, CampCommand, CampScreenKind, CampSnapshot, CampState, Category, ConfigGroup,
+    ConfirmChoice, MotionMode, RootEntry, SkillState,
+};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -122,4 +126,241 @@ fn frames_are_paced_to_at_most_sixty_per_second() {
     assert_eq!(p.next_wake(t0 + MIN_FRAME_INTERVAL * 2), Some(Duration::ZERO));
     p.after_present(t0 + MIN_FRAME_INTERVAL);
     assert_eq!(p.next_wake(t0 + MIN_FRAME_INTERVAL * 5), None, "idle: no timer");
+}
+
+#[test]
+fn policy_motion_budget_full_balanced_reduced_and_hidden_zero() {
+    use p3r_daemon::policy::{
+        BALANCED_BOOST_WINDOW, BALANCED_IDLE_INTERVAL, BALANCED_SLEEP_WINDOW, MIN_FRAME_INTERVAL,
+    };
+    use p3r_ui::MotionMode;
+
+    let mut p = FramePolicy::default();
+    let t0 = Instant::now();
+
+    // 1. Balanced: 60fps during boost -> 30fps during ambient window -> 0fps sleep after sleep window -> never while hidden.
+    p.set_motion_mode(MotionMode::Balanced);
+    p.show_at(t0);
+    assert!(p.wants_frame(t0));
+    p.after_present(t0);
+
+    let boost_t = t0 + Duration::from_secs(1);
+    assert!(boost_t < t0 + BALANCED_BOOST_WINDOW);
+    assert!(p.wants_frame(boost_t), "Balanced keeps 60fps within boost window");
+    let boost_wake = p.next_wake(t0 + Duration::from_millis(5)).unwrap();
+    assert!(boost_wake <= MIN_FRAME_INTERVAL);
+    p.after_present(boost_t);
+
+    let ambient_t = t0 + BALANCED_BOOST_WINDOW + Duration::from_millis(500);
+    assert!(ambient_t < t0 + BALANCED_SLEEP_WINDOW);
+    assert!(p.wants_frame(ambient_t), "Balanced runs 30fps ambient before sleep window");
+    let ambient_wake = p.next_wake(ambient_t).unwrap();
+    assert_eq!(ambient_wake, Duration::ZERO);
+    p.after_present(ambient_t);
+    let wait = p.next_wake(ambient_t + Duration::from_millis(1)).unwrap();
+    assert!(
+        wait > MIN_FRAME_INTERVAL && wait <= BALANCED_IDLE_INTERVAL,
+        "expected ~33ms interval in Balanced ambient, got {wait:?}"
+    );
+
+    let sleep_t = t0 + BALANCED_SLEEP_WINDOW + Duration::from_millis(200);
+    assert!(!p.wants_frame(sleep_t), "Balanced sleeps after inactivity deadline");
+    assert_eq!(p.next_wake(sleep_t), None);
+
+    // Input wakes Balanced back up.
+    p.mark_activity(sleep_t);
+    p.mark_dirty();
+    assert!(p.wants_frame(sleep_t));
+    p.after_present(sleep_t);
+
+    // 2. Full: continuous 60fps even far past 4.5s.
+    p.set_motion_mode(MotionMode::Full);
+    let far = t0 + Duration::from_secs(60);
+    assert!(p.wants_frame(far), "Full keeps animating while visible");
+    p.after_present(far);
+    assert_eq!(p.next_wake(far), Some(MIN_FRAME_INTERVAL));
+
+    // 3. Reduced: immediately rests after present when clean and no transition deadline.
+    p.set_motion_mode(MotionMode::Reduced);
+    assert!(!p.wants_frame(far));
+    assert_eq!(p.next_wake(far), None);
+
+    // 4. Hidden: ZERO frames in all modes including Full.
+    p.set_motion_mode(MotionMode::Full);
+    p.hide();
+    assert!(!p.wants_frame(far));
+    assert_eq!(p.next_wake(far), None);
+    assert_eq!(p.motion_mode(), MotionMode::Full, "hide preserves configured MotionMode");
+}
+
+#[test]
+fn deep_link_commands_show_switch_and_toggle_targets() {
+    use p3r_actions::settings::{
+        AudioState, DisplayState, InputState, NetworkState, PowerState, SettingsSnapshot,
+    };
+    let snap = SettingsSnapshot {
+        audio: Ok(AudioState { volume_pct: 50, muted: false, sink_name: "Stub".into() }),
+        display: Ok(DisplayState { brightness_pct: Some(50), outputs: vec![] }),
+        network: Ok(NetworkState { wifi_enabled: Some(true), active_connections: vec![] }),
+        power: Ok(PowerState { profile: Some("balanced".into()), choices: vec![], battery_summary: None }),
+        input: Ok(InputState { ime_status: "inactive".into(), keyboard_layout: "US".into() }),
+    };
+
+    let mut c = Controller::default();
+    assert_eq!(
+        c.command(Command::ShowTarget(DeepLinkTarget::Skill)),
+        Action::ShowTarget(DeepLinkTarget::Skill)
+    );
+    c.shown();
+    c.open_skill(p3r_ui::SkillState::new(vec![], 8), Instant::now());
+    // While already on Skill, ToggleTarget(Skill) hides; ToggleTarget(Audio) switches screens.
+    assert_eq!(
+        c.command(Command::ToggleTarget(DeepLinkTarget::Audio)),
+        Action::OpenConfig(Some(ConfigGroup::Audio))
+    );
+    c.open_config(Some(ConfigGroup::Audio), snap.clone(), Instant::now());
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Audio)), Action::Hide);
+    // While on Config Audio, ToggleTarget(Display) jumps to Display instead of hiding.
+    assert_eq!(
+        c.command(Command::ToggleTarget(DeepLinkTarget::Display)),
+        Action::OpenConfig(Some(ConfigGroup::Display))
+    );
+    // ShowTarget(Root) returns to Root cleanly.
+    assert_eq!(c.command(Command::ShowTarget(DeepLinkTarget::Root)), Action::None);
+    assert_eq!(c.screen, Screen::Root);
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Root)), Action::Hide);
+
+    // QuickSearch (`/`) on Root jumps to OpenSkill; JumpSlot(8) selects & opens System.
+    assert_eq!(c.key(Some(Intent::QuickSearch)), Action::OpenSkill);
+    assert_eq!(c.selection, RootEntry::Skill);
+    assert_eq!(c.key(Some(Intent::JumpSlot(8))), Action::OpenSystem);
+    assert_eq!(c.selection, RootEntry::System);
+}
+
+#[test]
+fn pointer_hover_suppresses_redundant_redraws_and_click_scroll_navigate() {
+    let mut c = Controller::default();
+    let t0 = Instant::now();
+    c.shown();
+    c.policy.after_present(t0);
+    assert!(!c.policy.wants_frame(t0));
+
+    // Hovering same entry or None triggers zero redraws.
+    c.hover_root(None, t0);
+    assert!(!c.policy.wants_frame(t0));
+    c.hover_root(Some(RootEntry::Skill), t0);
+    assert!(!c.policy.wants_frame(t0));
+
+    // Hovering a different Root entry marks dirty once and updates selection.
+    c.hover_root(Some(RootEntry::System), t0);
+    assert_eq!(c.selection, RootEntry::System);
+    assert!(c.policy.wants_frame(t0));
+    c.policy.after_present(t0);
+
+    // Click on Root entry opens it.
+    assert_eq!(c.click_root(RootEntry::Skill, t0), Action::OpenSkill);
+
+    // Skill hover, click category/row, scroll, and right-click back.
+    let apps = vec![
+        AppRef { id: "a".into(), name: "Alpha".into() },
+        AppRef { id: "b".into(), name: "Beta".into() },
+    ];
+    let sk = SkillState::new(
+        vec![Category { name: "Recent".into(), apps: vec![] }, Category { name: "All".into(), apps }],
+        8,
+    );
+    c.open_skill(sk, t0);
+    let t1 = t0 + Duration::from_secs(5);
+    c.policy.after_present(t1);
+    assert!(!c.policy.wants_frame(t1));
+    c.hover_skill(Some(SkillHit::Category(0)), t1);
+    assert!(!c.policy.wants_frame(t1), "hovering active category 0 does not redraw");
+    c.hover_skill(Some(SkillHit::Category(1)), t1);
+    assert!(c.policy.wants_frame(t1), "hovering new category switches and redraws");
+    c.policy.after_present(t1);
+
+    assert_eq!(c.click_skill(SkillHit::Row(1), t1), Action::Launch("b".into()));
+
+    // System hover + modal button hover/click.
+    c.open_system(t0);
+    c.policy.after_present(t0);
+    c.hover_system(Some(SystemHit::Entry(0)), t0);
+    assert!(!c.policy.wants_frame(t0));
+    c.hover_system(Some(SystemHit::Entry(3)), t0); // LOCK
+    assert!(c.policy.wants_frame(t0));
+    c.policy.after_present(t0);
+    assert_eq!(c.click_system(SystemHit::Entry(3), t0), Action::None); // Opens confirm modal
+    c.hover_system(Some(SystemHit::ConfirmOk), t0);
+    assert_eq!(c.system.as_ref().unwrap().pending_confirm().unwrap().choice, ConfirmChoice::Confirm);
+    assert_eq!(
+        c.click_system(SystemHit::ConfirmCancel, t0),
+        Action::None
+    );
+    assert!(c.system.as_ref().unwrap().pending_confirm().is_none());
+
+    // Scroll & right-click back.
+    c.scroll_active(2, t0);
+    assert_eq!(c.system.as_ref().unwrap().selected(), 5);
+    assert_eq!(c.key_at(Some(Intent::Cancel), t0), Action::None);
+    assert_eq!(c.screen, Screen::Root);
+    let _ = ConfigHit::Group(0);
+}
+
+#[test]
+fn all_nine_root_entries_and_seven_m10_camp_screens_route_and_settle_idle() {
+    use p3r_actions::camp::{ClipboardEntry, ItemSnapshot};
+
+    let mut c = Controller::default();
+    let t0 = Instant::now();
+    c.shown();
+
+    let expected = [
+        (0, Action::OpenSkill),
+        (1, Action::OpenCamp(CampScreenKind::Item)),
+        (2, Action::OpenCamp(CampScreenKind::Equip)),
+        (3, Action::OpenCamp(CampScreenKind::Persona)),
+        (4, Action::OpenCamp(CampScreenKind::Status)),
+        (5, Action::OpenCamp(CampScreenKind::Quest)),
+        (6, Action::OpenCamp(CampScreenKind::Commu)),
+        (7, Action::OpenCamp(CampScreenKind::Calendar)),
+        (8, Action::OpenSystem),
+    ];
+    for (slot, act) in expected {
+        assert_eq!(c.key_at(Some(Intent::JumpSlot(slot)), t0), act);
+    }
+
+    for (target, kind) in [
+        (DeepLinkTarget::Item, CampScreenKind::Item),
+        (DeepLinkTarget::Equip, CampScreenKind::Equip),
+        (DeepLinkTarget::Persona, CampScreenKind::Persona),
+        (DeepLinkTarget::Status, CampScreenKind::Status),
+        (DeepLinkTarget::Quest, CampScreenKind::Quest),
+        (DeepLinkTarget::Commu, CampScreenKind::Commu),
+        (DeepLinkTarget::Calendar, CampScreenKind::Calendar),
+    ] {
+        assert_eq!(c.command(Command::ToggleTarget(target)), Action::OpenCamp(kind));
+    }
+
+    let snap = ItemSnapshot {
+        clipboard: vec![
+            ClipboardEntry { id: "1".into(), preview: "first".into() },
+            ClipboardEntry { id: "2".into(), preview: "second".into() },
+        ],
+        recent_files: vec![],
+    };
+    c.open_camp(CampState::new(CampScreenKind::Item, CampSnapshot::Item(snap.clone()), MotionMode::Reduced), t0);
+    c.policy.after_present(t0);
+    assert!(!c.policy.wants_frame(t0));
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Item)), Action::Hide);
+
+    // Same-row hover does zero redraws; new-row hover selects cleanly; click emits command.
+    c.hover_camp(Some(CampHit::Row(0)), t0);
+    assert!(!c.policy.wants_frame(t0));
+    c.hover_camp(Some(CampHit::Row(1)), t0);
+    assert!(c.policy.wants_frame(t0));
+    c.policy.after_present(t0);
+    assert_eq!(
+        c.click_camp(CampHit::Row(1), t0),
+        Action::RunCamp(CampCommand::CopyClipboard(snap.clipboard[1].clone()))
+    );
 }

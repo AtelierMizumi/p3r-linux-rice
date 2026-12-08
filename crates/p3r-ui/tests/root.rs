@@ -1,5 +1,9 @@
-use p3r_data::{Plg, TriangularCursor, UiLayout};
-use p3r_ui::{ColourOrder, RootBindings, RootData, RootEntry, RootParams, SceneError};
+use p3r_data::{CampParamTop, Plg, TriangularCursor, UiLayout, Uim};
+use p3r_ui::{
+    evaluate_anim_frames, root_vfx_scene, ColourOrder, RootAnimClock, RootBindings,
+    RootCursorAnim, RootData, RootEntry, RootParams, RootStatusText, SceneError,
+    ROOT_CRISP_SPRITES,
+};
 
 fn poly(name: &str, verts: &[(f32, f32)], rgba: u32) -> String {
     let v: Vec<String> = verts.iter().map(|(x, y)| format!(r#"{{"X":{x},"Y":{y},"Z":0.0}}"#)).collect();
@@ -113,7 +117,161 @@ fn wedges_follow_the_selected_entrys_row() {
 fn wedges_are_drawn_before_the_labels_so_the_selected_label_stays_visible() {
     let d = data(&two());
     let s = p3r_ui::root_scene(&d, &params(), &bindings(), RootEntry::Skill).unwrap();
+    let r_idx = s.items.iter().position(|i| i.name.starts_with("wedge_red:")).unwrap();
+    let w_idx = s.items.iter().position(|i| i.name.starts_with("wedge_white:")).unwrap();
     let first_label = s.items.iter().position(|i| i.name.starts_with("label:")).unwrap();
     let last_wedge = s.items.iter().rposition(|i| i.name.starts_with("wedge")).unwrap();
+    assert!(r_idx < w_idx, "_R outer backing wedge must precede _W inner white foreground wedge");
     assert!(last_wedge < first_label, "{:?}", s.items.iter().map(|i| i.name.clone()).collect::<Vec<_>>());
+}
+
+fn vfx_fixture() -> (RootData, CampParamTop, RootCursorAnim) {
+    let mut polys = vec![
+        poly("Skill", &[(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)], 0xFFFF_FFFF),
+        poly("TitleLogo_MAIN", &[(-100.0, 0.0), (0.0, 0.0), (0.0, 400.0)], 0xFFFF_FFFF),
+    ];
+    for idx in 0..=9 {
+        polys.push(poly(&format!("Top_Num_{idx}"), &[(-100.0, 0.0), (0.0, 0.0), (0.0, 150.0)], 0xFFFF_FFFF));
+    }
+    let mut d = data(&polys);
+    let mut rows = String::new();
+    let mut cur = String::new();
+    for (i, e) in RootEntry::ALL.iter().enumerate() {
+        let n = e.layout_row();
+        rows += &format!(r#""{n}":{{"X":{},"Y":{},"Angle":{},"Scale":0.6}},"#, i * 10, i * 60, -28 + i as i32 * 4);
+        let c = e.cursor_row();
+        cur += &format!(r#""{c}_W":{{"X0":1.0,"Y0":2.0,"X1":3.0,"Y1":4.0,"X2":5.0,"Y2":6.0}},"{c}_R":{{"X0":10.0,"Y0":20.0,"X1":30.0,"Y1":40.0,"X2":50.0,"Y2":60.0}},"#);
+    }
+    let table = |r: &str| format!(r#"{{"exports":[{{"Type":"DataTable","Rows":{{{}}}}}]}}"#, r.trim_end_matches(','));
+    d.layout = UiLayout::from_json(table(&rows).as_bytes()).unwrap();
+    d.cursors = TriangularCursor::from_json(table(&cur).as_bytes()).unwrap();
+
+    let top_json = br#"{"exports":[{"Type":"DataTable","Rows":{"NewRow":{"TopInTitleFrame":10,"TopInTitleWait":8,"TopInMenuFrame":24,"TopInMenuWait":0,"TopInMenuInterval":2,"TopInWhiteCursorFrame":10,"TopInWhiteCursorWait":20,"TopInRedCursorFrame":10,"TopInRedCursorWait":28,"TopInDist":-1150.0,"TopInMenuDist":-50.0}}}]}"#;
+    let param_top = CampParamTop::from_json(top_json).unwrap();
+
+    let uim_box = br#"{"exports":[{"Type":"UimAsset","Properties":{"UimData":{"frameNum":4,"vertexNum":4,"polygonNum":2,"indexNum":6,"geomFormat":1,"animFormat":1,"p2DGeomVertex":[{"x":-100.0,"y":50.0},{"x":100.0,"y":50.0},{"x":-100.0,"y":-50.0},{"x":100.0,"y":-50.0}],"p2DAnimVertex":[{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":10.0,"y":5.0},{"x":10.0,"y":5.0},{"x":10.0,"y":-5.0},{"x":10.0,"y":-5.0},{"x":5.0,"y":2.0},{"x":5.0,"y":2.0},{"x":5.0,"y":-2.0},{"x":5.0,"y":-2.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0}],"Indices":[0,1,2,2,1,3]}}}]}"#;
+    let cursor_anim = RootCursorAnim {
+        bounce: Uim::from_json(uim_box).unwrap(),
+        pulse: Uim::from_json(uim_box).unwrap(),
+        txt_on: Uim::from_json(uim_box).unwrap(),
+    };
+    (d, param_top, cursor_anim)
+}
+
+#[test]
+fn root_crisp_sprites_cover_all_9_entries_15_to_23() {
+    assert_eq!(ROOT_CRISP_SPRITES.len(), 9);
+    for (i, entry) in RootEntry::ALL.iter().enumerate() {
+        assert_eq!(entry.crisp_sprite_index(), 15 + i);
+        assert_eq!(entry.slot_number(), i + 1);
+    }
+}
+
+#[test]
+fn evaluate_anim_frames_respects_wait_and_clamps_to_unit_interval() {
+    assert_eq!(evaluate_anim_frames(0.0, 8, 10), 0.0);
+    assert_eq!(evaluate_anim_frames(8.0, 8, 10), 0.0);
+    let mid = evaluate_anim_frames(13.0, 8, 10);
+    assert!(mid > 0.5 && mid < 1.0, "CurveUp2 ease-out mid={mid}");
+    assert_eq!(evaluate_anim_frames(18.0, 8, 10), 1.0);
+    assert_eq!(evaluate_anim_frames(99.0, 8, 10), 1.0);
+    assert_eq!(evaluate_anim_frames(5.0, 5, 0), 1.0);
+}
+
+#[test]
+fn root_vfx_scene_steady_emits_pre_hero_wedge_title_top_num_and_dual_color_selected_label() {
+    let (data, param_top, cursor_anim) = vfx_fixture();
+    let status = RootStatusText {
+        primary: "THU 12/03  05:20".into(),
+        secondary: "BAT 100% · VOL 50%".into(),
+    };
+    let spec = root_vfx_scene(
+        &data,
+        &param_top,
+        &cursor_anim,
+        RootEntry::System,
+        &RootAnimClock::steady(),
+        &status,
+        Some("SYSTEM"),
+    )
+    .unwrap();
+
+    let pre_names: Vec<&str> = spec.pre_hero_shapes.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(
+        pre_names,
+        vec![
+            "root:left_white_strip",
+            "root:left_white_wedge",
+            "root:title_main",
+            "root:top_num_0",
+            "root:top_num_9",
+        ]
+    );
+    assert_eq!(spec.base_labels.len(), 9);
+    for (i, lbl) in spec.base_labels.iter().enumerate() {
+        assert_eq!(lbl.sprite_index, 15 + i);
+        if lbl.entry == RootEntry::System {
+            assert_eq!(lbl.rgba, [0, 0, 0, 255]);
+            assert!((lbl.scale - 1.0).abs() < 1e-4);
+        } else {
+            assert_eq!(lbl.rgba, [117, 230, 255, 255]);
+        }
+    }
+    assert_eq!(spec.selected_red_label.entry, RootEntry::System);
+    assert_eq!(spec.selected_red_label.sprite_index, 23);
+    assert_eq!(spec.selected_red_label.rgba, [252, 0, 0, 255]);
+    assert!(spec.red_cursor.is_some());
+    assert!(spec.white_cursor.is_some());
+    assert_eq!(spec.suiteki_sprite_index, None);
+    assert!(!spec.badge_shapes.is_empty());
+    assert!(spec.texts.iter().any(|t| t.text.contains("THU 12/03")));
+}
+
+#[test]
+fn root_vfx_scene_initial_enter_staggers_items_slides_wedge_and_emits_suiteki() {
+    let (data, param_top, cursor_anim) = vfx_fixture();
+    let status = RootStatusText {
+        primary: "THU 12/03  05:20".into(),
+        secondary: "VOL 50%".into(),
+    };
+    let clock = RootAnimClock {
+        is_initial_enter: true,
+        elapsed_enter_sec: 3.0 / 60.0, // frame 3: siroIta mid-slide, item 0 ahead of item 8, cursors waiting, suiteki active
+        elapsed_select_sec: 3.0 / 60.0,
+    };
+    let spec = root_vfx_scene(&data, &param_top, &cursor_anim, RootEntry::Skill, &clock, &status, None).unwrap();
+
+    assert!(spec.suiteki_sprite_index.is_some());
+    let wedge = spec
+        .pre_hero_shapes
+        .iter()
+        .find(|s| s.name == "root:left_white_wedge")
+        .unwrap();
+    assert!(wedge.vertices[0].pos[0] < 0.0, "wedge must start left of 0 during slide-in");
+    // Item 0 (wait=0) has progressed further toward its steady X than Item 8 (wait=16, still at -50 offset).
+    let steady = root_vfx_scene(
+        &data,
+        &param_top,
+        &cursor_anim,
+        RootEntry::Skill,
+        &RootAnimClock::steady(),
+        &status,
+        None,
+    )
+    .unwrap();
+    // When desktop_hint is None (e.g. error banner active), neither hint nor bottom controls should be emitted.
+    assert!(
+        !steady
+            .texts
+            .iter()
+            .any(|t| matches!(t.role, "root_hint" | "root_controls" | "root_controls_shadow")),
+        "unexpected bottom HUD texts when desktop_hint is None: {:?}",
+        steady.texts.iter().map(|t| t.role).collect::<Vec<_>>()
+    );
+    let dx0 = spec.base_labels[0].center[0] - steady.base_labels[0].center[0];
+    let dx8 = spec.base_labels[8].center[0] - steady.base_labels[8].center[0];
+    assert!(dx0 > dx8, "expected dx0 ({dx0}) > dx8 ({dx8})");
+    // At frame 3, red cursor (wait=28) and white cursor (wait=20) are still hidden.
+    assert!(spec.red_cursor.is_none());
+    assert!(spec.white_cursor.is_none());
 }

@@ -9,6 +9,7 @@ p3r-data = { path = "../p3r-data" }
 p3r-render = { path = "../p3r-render" }
 p3r-ui = { path = "../p3r-ui" }
 p3r-actions = { path = "../p3r-actions" }
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 smithay-client-toolkit = "0.21"
@@ -21,6 +22,7 @@ png.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+sha2.workspace = true
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 xkbcommon = "0.8"
 rustix = { version = "1", features = ["fs"] }

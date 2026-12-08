@@ -19,6 +19,14 @@ pub enum SnapshotError {
     Failed(String),
 }
 
+/// Returns `true` if `format` can be converted to RGBA8 by [`convert`].
+pub fn is_supported_format(format: Format) -> bool {
+    matches!(
+        format,
+        Format::Argb8888 | Format::Xrgb8888 | Format::Abgr8888 | Format::Xbgr8888
+    )
+}
+
 /// Converts a screencopy shm buffer. `y_invert` is the frame's flag: rows then arrive bottom to top.
 pub fn convert(format: Format, width: u32, height: u32, stride: u32, y_invert: bool, data: &[u8]) -> Result<SnapshotImage, SnapshotError> {
     let (w, h, st) = (width as usize, height as usize, stride as usize);
@@ -149,5 +157,15 @@ mod tests {
         assert!(matches!(convert(Format::Rgb565, 1, 1, 4, false, &[0; 4]), Err(SnapshotError::Format(_))));
         assert!(matches!(convert(Format::Xrgb8888, 2, 2, 8, false, &[0; 8]), Err(SnapshotError::Size { .. })));
         assert!(matches!(convert(Format::Xrgb8888, 0, 2, 8, false, &[0; 16]), Err(SnapshotError::Size { .. })));
+    }
+
+    #[test]
+    fn is_supported_format_accepts_8bit_rgba_variants_and_rejects_others() {
+        for f in [Format::Argb8888, Format::Xrgb8888, Format::Abgr8888, Format::Xbgr8888] {
+            assert!(is_supported_format(f), "{f:?} should be supported");
+        }
+        for f in [Format::Rgb565, Format::Abgr2101010, Format::Xbgr2101010] {
+            assert!(!is_supported_format(f), "{f:?} should not be supported");
+        }
     }
 }

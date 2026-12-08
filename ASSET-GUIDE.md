@@ -30,7 +30,8 @@ export P3R_REF_WEB_DIR="/home/thuanc177/Projects/Apps/p3r-reload-menu"
 | `raw/props/` | `Prop_Headphones.glb`, `Prop_MP3Player.glb`, `props-manifest.json` | Extracted character props |
 | `raw/json/` & `raw/` | `index.json`, `manifest.jsonl`, `Xrd777/`, `Astrea/`, `L10N/` | Extracted asset index & metadata tables |
 | `shaders/` | `manifest.json` + Unreal material/shader subfolders | Extracted material graphs & parameter dumps (list subfolders read-only) |
-| `audio/` | `cues/` (218 files), `bgm/` (276 files), `manifest.json` | Extracted UI sound effects & BGM |
+| `audio/` | `cues/` (218 files), `bgm/` (276 files), `manifest.json` | Extracted UI sound effects & BGM (M6 packs 8 UI WAV cues via `scripts/install-assets.sh --audio-cues`) |
+| `raw/raw/P3R/Config/` | `DefaultInput.ini` | Packed by M6 for `KeyMap` action mappings |
 
 ### Targeted Read-Only Inspection Commands
 

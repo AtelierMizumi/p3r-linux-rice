@@ -1,6 +1,6 @@
 //! Text with the game's real fonts. Skipped without the dev pack unless P3R_REQUIRE_ASSETS=1.
 use p3r_data::Pack;
-use p3r_render::text::{FontSet, TextSpec};
+use p3r_render::text::{fit, fit_search, graphemes, FontSet, TextSpec};
 use p3r_render::{Policy, Renderer};
 use std::path::PathBuf;
 
@@ -109,4 +109,50 @@ fn a_full_atlas_is_cleared_and_the_frame_still_draws() {
         last = id;
     }
     assert!(f.atlas_resets() > 0 || resets_seen, "the test must overflow the atlas at least once");
+}
+
+#[test]
+fn real_font_truncation_matches_linear_prefix_widths_across_scripts_and_edges() {
+    let Some(mut f) = fonts() else { return };
+    let labels = [
+        "Terminal Emulator With Long Descriptive Title",
+        "Trình quản lý tập tin Tiếng Việt rất dài",
+        "日本語のアプリケーション名が非常に長い場合のテスト",
+    ];
+    let ew = f.measure("…", 30.0);
+    for text in labels {
+        let gs = graphemes(text);
+        let mut ends = Vec::with_capacity(gs.len() + 1);
+        ends.push(0);
+        let mut end = 0;
+        for g in &gs {
+            end += g.len();
+            ends.push(end);
+        }
+        let mut pw = Vec::with_capacity(ends.len());
+        pw.push(0.0);
+        for &end in &ends[1..] {
+            pw.push(f.measure(&text[..end], 30.0));
+        }
+        let full = *pw.last().unwrap();
+        let one_char_less = if gs.len() > 1 { f.measure(&text[..ends[gs.len() - 1]], 30.0) } else { 0.0 };
+        for max_w in [0.0, 5.0, one_char_less + ew * 0.5, full - 0.1, full, full + 20.0] {
+            let expected_k = fit(&pw, max_w, ew);
+            let actual_k = fit_search(gs.len(), full, max_w, ew, |i| f.measure(&text[..ends[i]], 30.0));
+            assert_eq!(actual_k, expected_k, "fit_search != linear for {text:?} at max_w={max_w}");
+
+            let (item, rep) = f.build(&[spec(text, max_w, None)]).unwrap();
+            if max_w <= 0.0 {
+                assert!(item.is_none());
+                assert_eq!(rep.truncated, 0);
+            } else if full <= max_w {
+                assert_eq!(rep.truncated, 0);
+            } else {
+                assert_eq!(rep.truncated, 1);
+                let item = item.unwrap();
+                let (min_x, max_x) = item.vertices.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.pos[0]), b.max(v.pos[0])));
+                assert!(min_x >= 100.0 - 1e-3 && max_x <= 100.0 + max_w + 1e-3, "clipped bounds {min_x}..{max_x} outside 100..{}", 100.0 + max_w);
+            }
+        }
+    }
 }

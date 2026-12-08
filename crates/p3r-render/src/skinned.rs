@@ -73,14 +73,19 @@ struct CachedGeometry {
     vbytes: usize,
     indices: usize,
 }
-/// GPU resources kept between `draw_skinned` calls, owned by the `Renderer`.
+/// GPU resources kept between `draw_skinned` and `draw_ui` calls, owned by the `Renderer`.
 #[derive(Default)]
 pub(crate) struct ResourceCache {
     pub(crate) textures: std::collections::HashMap<(u64, bool), CachedTexture>,
+    pub(crate) external_views: std::collections::HashMap<u64, (vk::ImageView, (u32, u32))>,
     geometry: std::collections::HashMap<u64, CachedGeometry>,
+    pub(crate) ui_pipeline: Option<crate::ui_pass::UiPipelineCache>,
 }
 impl ResourceCache {
     pub(crate) fn destroy(&mut self, d: &ash::Device) {
+        if let Some(mut ui) = self.ui_pipeline.take() {
+            ui.destroy(d);
+        }
         unsafe {
             for (_, t) in self.textures.drain() {
                 d.destroy_image_view(t.view, None);

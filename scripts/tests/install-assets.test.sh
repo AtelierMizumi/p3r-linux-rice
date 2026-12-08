@@ -55,4 +55,59 @@ KEY="0x$(printf 'AB%.0s' {1..32})"
 out=$(P3R_AES_KEY="$KEY" dotnet "$ROOT/tools/p3r-extract/bin/Release/net10.0/p3r-extract.dll" --paks "$W/paks7" --out "$W/o7" --list "$W/no-such-list" 2>&1); rc=$?
 [[ $rc -eq 1 && "$out" != *"$KEY"* ]] && check "extractor aborts cleanly" ok || { echo "rc=$rc"; check "extractor aborts cleanly" bad; }
 
+# 8: default run without --audio-cues filters audio/cues from extract list and pack recipe
+cat > "$W/rec-extract" <<X
+#!/usr/bin/env bash
+while [[ \$# -gt 0 ]]; do
+  case "\$1" in
+    --out) out="\$2"; shift 2 ;;
+    --list) list="\$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cp "\$list" "$W/seen-list.txt"
+mkdir -p "\$out"
+X
+cat > "$W/rec-pack" <<X
+#!/usr/bin/env bash
+while [[ \$# -gt 0 ]]; do
+  case "\$1" in
+    --extract) ex="\$2"; shift 2 ;;
+    --recipe) rec="\$2"; shift 2 ;;
+    --out) out="\$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cp "\$rec" "$W/seen-recipe.json"
+ls -1 "\$ex/audio/cues" > "$W/seen-cues.txt" 2>/dev/null || : > "$W/seen-cues.txt"
+mkdir -p "\$out"
+X
+chmod +x "$W/rec-extract" "$W/rec-pack"
+
+out=$(P3R_EXTRACT_BIN="$W/rec-extract" P3R_PACK_BIN="$W/rec-pack" "$SCRIPT" --paks "$W" --pack "$W/p8" 2>&1); rc=$?
+if [[ $rc -eq 0 && "$out" == *"packing without UI audio cues"* ]] \
+  && ! grep -qE 'audio/cues/|/@p3r/' "$W/seen-list.txt" \
+  && ! jq -e '.entries[] | select(.id | startswith("audio/cues/"))' "$W/seen-recipe.json" >/dev/null; then
+  check "without --audio-cues filters cues cleanly" ok
+else
+  echo "$out"
+  check "without --audio-cues filters cues cleanly" bad
+fi
+
+# 9: with --audio-cues copies WAVs into extract/audio/cues and passes full recipe to p3r-pack
+mkdir -p "$W/cues"
+for f in 0000_Sys_Cursor.wav 0001_ok_1.wav 0002_cancel.wav 0003_camp_open.wav 0004_camp_close.wav 0005_page.wav 0008_error.wav 0028_Sys_Configue_Switch.wav; do
+  printf 'RIFF\x24\x00\x00\x00WAVEfmt ' > "$W/cues/$f"
+done
+out=$(P3R_EXTRACT_BIN="$W/rec-extract" P3R_PACK_BIN="$W/rec-pack" "$SCRIPT" --paks "$W" --pack "$W/p9" --audio-cues "$W/cues" 2>&1); rc=$?
+if [[ $rc -eq 0 && "$out" != *"without UI audio cues"* ]] \
+  && ! grep -qE 'audio/cues/|/@p3r/' "$W/seen-list.txt" \
+  && grep -q '^0000_Sys_Cursor\.wav$' "$W/seen-cues.txt" \
+  && jq -e '.entries[] | select(.id == "audio/cues/0000_Sys_Cursor.wav")' "$W/seen-recipe.json" >/dev/null; then
+  check "with --audio-cues copies WAVs and keeps full recipe" ok
+else
+  echo "$out"
+  check "with --audio-cues copies WAVs and keeps full recipe" bad
+fi
+
 exit $fail

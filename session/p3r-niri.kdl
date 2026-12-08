@@ -1,0 +1,177 @@
+// Isolated SDDM Wayland session configuration for p3r-desktop-fresh.
+// Never reads or modifies ~/.config/niri.
+
+input {
+    keyboard {
+        xkb {
+            layout "us"
+        }
+        repeat-delay 350
+        repeat-rate 30
+    }
+
+    touchpad {
+        tap
+        dwt
+        natural-scroll
+    }
+}
+
+cursor {
+    xcursor-theme "breeze_cursors"
+    xcursor-size 24
+}
+
+layout {
+    gaps 12
+    center-focused-column "never"
+
+    preset-column-widths {
+        proportion 0.33333
+        proportion 0.5
+        proportion 0.66667
+        proportion 0.95
+    }
+
+    default-column-width { proportion 0.5; }
+
+    focus-ring {
+        width 2
+        active-gradient from="#6AF8FD" to="#2979FF" angle=45
+        inactive-color "#162A5A"
+    }
+
+    border {
+        off
+    }
+
+    shadow {
+        on
+        softness 24
+        spread 4
+        offset x=0 y=6
+        color "#04081899"
+    }
+
+    background-color "#091230"
+}
+
+overview {
+    backdrop-color "#070E24"
+}
+
+prefer-no-csd
+screenshot-path "~/Pictures/Screenshots/P3R-%Y-%m-%d_%H-%M-%S.png"
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+window-rule {
+    geometry-corner-radius 6
+    clip-to-geometry true
+}
+
+window-rule {
+    match app-id=r#"^(org\.kde\.polkit-kde-authentication-agent-1|p3r-recovery)$"#
+    open-floating true
+}
+
+binds {
+    // P3R Camp Menu & Launcher
+    Mod+Space { spawn "/usr/local/bin/p3r-niri-session" "--toggle"; }
+    Mod+D { spawn "/usr/local/bin/p3r-niri-session" "--toggle"; }
+    XF86MenuKB { spawn "/usr/local/bin/p3r-niri-session" "--toggle"; }
+
+    // Terminals & File Manager
+    Mod+Return { spawn "/usr/local/bin/p3r-niri-session" "--terminal"; }
+    Mod+T { spawn "/usr/local/bin/p3r-niri-session" "--terminal"; }
+    Mod+E { spawn "/usr/local/bin/p3r-niri-session" "--terminal" "yazi"; }
+
+    // Hotkey Reference & Overview
+    Mod+Shift+Slash { show-hotkey-overlay; }
+    Mod+O { toggle-overview; }
+    Mod+Tab { toggle-overview; }
+
+    // Window & Column Controls
+    Mod+Q { close-window; }
+    Mod+F { maximize-column; }
+    Mod+Shift+F { fullscreen-window; }
+    Mod+V { toggle-window-floating; }
+    Mod+Shift+V { switch-focus-between-floating-and-tiling; }
+    Mod+C { center-column; }
+    Mod+R { switch-preset-column-width; }
+    Mod+Minus { set-column-width "-10%"; }
+    Mod+Equal { set-column-width "+10%"; }
+    Mod+Shift+Minus { set-window-height "-10%"; }
+    Mod+Shift+Equal { set-window-height "+10%"; }
+
+    // Focus & Move Windows
+    Mod+Left  { focus-column-left; }
+    Mod+Right { focus-column-right; }
+    Mod+Up    { focus-window-up; }
+    Mod+Down  { focus-window-down; }
+    Mod+H     { focus-column-left; }
+    Mod+L     { focus-column-right; }
+    Mod+J     { focus-window-down; }
+    Mod+K     { focus-window-up; }
+
+    Mod+Shift+Left  { move-column-left; }
+    Mod+Shift+Right { move-column-right; }
+    Mod+Shift+Up    { move-window-up; }
+    Mod+Shift+Down  { move-window-down; }
+
+    // Monitors
+    Mod+Ctrl+Left  { focus-monitor-left; }
+    Mod+Ctrl+Right { focus-monitor-right; }
+    Mod+Shift+Ctrl+Left  { move-column-to-monitor-left; }
+    Mod+Shift+Ctrl+Right { move-column-to-monitor-right; }
+
+    // Workspaces
+    Mod+1 { focus-workspace 1; }
+    Mod+2 { focus-workspace 2; }
+    Mod+3 { focus-workspace 3; }
+    Mod+4 { focus-workspace 4; }
+    Mod+5 { focus-workspace 5; }
+    Mod+6 { focus-workspace 6; }
+    Mod+7 { focus-workspace 7; }
+    Mod+8 { focus-workspace 8; }
+    Mod+9 { focus-workspace 9; }
+
+    Mod+Shift+1 { move-column-to-workspace 1; }
+    Mod+Shift+2 { move-column-to-workspace 2; }
+    Mod+Shift+3 { move-column-to-workspace 3; }
+    Mod+Shift+4 { move-column-to-workspace 4; }
+    Mod+Shift+5 { move-column-to-workspace 5; }
+    Mod+Shift+6 { move-column-to-workspace 6; }
+    Mod+Shift+7 { move-column-to-workspace 7; }
+    Mod+Shift+8 { move-column-to-workspace 8; }
+    Mod+Shift+9 { move-column-to-workspace 9; }
+
+    Mod+Page_Down { focus-workspace-down; }
+    Mod+Page_Up   { focus-workspace-up; }
+    Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
+    Mod+WheelScrollUp   cooldown-ms=150 { focus-workspace-up; }
+
+    // Screenshots
+    Print       { screenshot; }
+    Ctrl+Print  { screenshot-screen; }
+    Alt+Print   { screenshot-window; }
+    Mod+Shift+S { screenshot; }
+
+    // Audio & Brightness (with P3R OSD)
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "+5%"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "-5%"; }
+    XF86AudioMute        allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "mute"; }
+    XF86AudioMicMute     allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle"; }
+    XF86MonBrightnessUp   allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--bright" "+5%"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--bright" "-5%"; }
+
+    // Lock Screen & Quit Session
+    Mod+Shift+L { spawn "/usr/local/bin/p3r-niri-session" "--lock"; }
+    Mod+Shift+E { quit; }
+}
+
+spawn-at-startup "/usr/local/bin/p3r-niri-session" "--startup-init"
+spawn-at-startup "/usr/local/bin/p3r-niri-session" "--shell"
+spawn-at-startup "/usr/local/bin/p3r-niri-session" "--supervise"

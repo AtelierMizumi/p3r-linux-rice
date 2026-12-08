@@ -9,5 +9,6 @@ input {
 hotkey-overlay {
     skip-at-startup
 }
-// Tells the launcher which Wayland socket this nested compositor serves.
-spawn-at-startup "sh" "-c" "echo $WAYLAND_DISPLAY > \"$P3R_NESTED_READY\""
+// Tells the launcher which Wayland socket (and isolated niri IPC socket) this nested compositor serves.
+spawn-at-startup "sh" "-c" "printf '%s\n' \"$WAYLAND_DISPLAY\" > \"${P3R_NESTED_READY}.tmp\" && mv \"${P3R_NESTED_READY}.tmp\" \"$P3R_NESTED_READY\"; printf '%s\n' \"${NIRI_SOCKET:-}\" > \"${P3R_NESTED_SOCKET}.tmp\" && mv \"${P3R_NESTED_SOCKET}.tmp\" \"$P3R_NESTED_SOCKET\""
+spawn-at-startup "sh" "-c" "[ -n \"${P3R_NESTED_CLIENT:-}\" ] && exec sh -c \"$P3R_NESTED_CLIENT\""

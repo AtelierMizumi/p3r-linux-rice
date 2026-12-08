@@ -34,12 +34,27 @@ fn enter_on_skill_opens_skill_and_marks_dirty() {
 }
 
 #[test]
-fn enter_on_another_root_entry_does_nothing() {
+fn all_nine_root_entries_dispatch_expected_actions_and_return_to_root() {
+    use p3r_ui::CampScreenKind;
+    let t = Instant::now();
+    let expected = [
+        (RootEntry::Skill, Action::OpenSkill),
+        (RootEntry::Item, Action::OpenCamp(CampScreenKind::Item)),
+        (RootEntry::Equip, Action::OpenCamp(CampScreenKind::Equip)),
+        (RootEntry::Persona, Action::OpenCamp(CampScreenKind::Persona)),
+        (RootEntry::Status, Action::OpenCamp(CampScreenKind::Status)),
+        (RootEntry::Quest, Action::OpenCamp(CampScreenKind::Quest)),
+        (RootEntry::Commu, Action::OpenCamp(CampScreenKind::Commu)),
+        (RootEntry::Calendar, Action::OpenCamp(CampScreenKind::Calendar)),
+        (RootEntry::System, Action::OpenSystem),
+    ];
     let mut c = on_skill_entry();
-    c.key_at(Some(Intent::Down), Instant::now());
-    assert_ne!(c.selection, RootEntry::ALL[0]);
-    assert_eq!(c.key_at(Some(Intent::Confirm), Instant::now()), Action::None);
-    assert_eq!(c.screen, Screen::Root);
+    for (entry, want) in expected {
+        assert_eq!(c.selection, entry);
+        assert_eq!(c.key_at(Some(Intent::Confirm), t), want);
+        c.key_at(Some(Intent::Down), t);
+    }
+    assert_eq!(c.selection, RootEntry::Skill);
 }
 
 #[test]
@@ -195,4 +210,112 @@ fn going_back_to_root_clears_a_banner() {
     c.key_at(Some(Intent::Cancel), t);
     assert_eq!(c.screen, Screen::Root);
     assert!(c.banner(t).is_none());
+}
+
+#[test]
+fn apply_ime_updates_preedit_commits_and_deletes_surrounding_only_on_skill() {
+    use p3r_daemon::ime::ImeOutput;
+    let mut c = on_skill_entry();
+    let t = Instant::now();
+    // Ignored on Root.
+    c.apply_ime(
+        ImeOutput {
+            preedit: Some("あ".into()),
+            committed: Some("a".into()),
+            delete_before: 0,
+        },
+        t,
+    );
+    assert_eq!(c.screen, Screen::Root);
+
+    c.open_skill(skill(), t);
+    c.policy.after_present(t);
+    c.apply_ime(
+        ImeOutput {
+            preedit: Some("あい".into()),
+            committed: None,
+            delete_before: 0,
+        },
+        t,
+    );
+    assert_eq!(c.skill.as_ref().unwrap().preedit(), Some("あい"));
+    assert_eq!(c.skill.as_ref().unwrap().filter(), "");
+    assert!(c.policy.wants_frame(t));
+
+    // Commit "あ" and clear preedit, then delete_before UTF-8 bytes + commit "Việt".
+    c.apply_ime(
+        ImeOutput {
+            preedit: None,
+            committed: Some("あ".into()),
+            delete_before: 0,
+        },
+        t,
+    );
+    assert_eq!(c.skill.as_ref().unwrap().filter(), "あ");
+    assert_eq!(c.skill.as_ref().unwrap().preedit(), None);
+
+    c.apply_ime(
+        ImeOutput {
+            preedit: Some("x".into()),
+            committed: Some("Việt".into()),
+            delete_before: 3, // deletes 3-byte "あ"
+        },
+        t,
+    );
+    assert_eq!(c.skill.as_ref().unwrap().filter(), "Việt");
+    assert_eq!(c.skill.as_ref().unwrap().preedit(), Some("x"));
+}
+
+#[test]
+fn category_switch_and_cancel_with_active_preedit_request_ime_reset() {
+    use p3r_daemon::ime::ImeOutput;
+    let mut c = on_skill_entry();
+    let t = Instant::now();
+    c.open_skill(skill(), t);
+    assert!(!c.take_ime_reset());
+
+    // Without preedit, category switch does not request IME reset.
+    c.key_at(Some(Intent::Right), t);
+    assert!(!c.take_ime_reset());
+
+    // With active preedit, category switch requests IME reset once.
+    c.apply_ime(
+        ImeOutput {
+            preedit: Some("あい".into()),
+            committed: None,
+            delete_before: 0,
+        },
+        t,
+    );
+    c.key_at(Some(Intent::Right), t);
+    assert!(c.take_ime_reset());
+    assert!(!c.take_ime_reset(), "reset flag must drain once");
+
+    // With active preedit, Cancel requests IME reset too.
+    c.apply_ime(
+        ImeOutput {
+            preedit: Some("viê".into()),
+            committed: None,
+            delete_before: 0,
+        },
+        t,
+    );
+    c.key_at(Some(Intent::Cancel), t);
+    assert!(c.take_ime_reset());
+}
+
+#[test]
+fn cancel_from_skill_stops_60fps_crosshair_loop_after_present() {
+    let mut c = on_skill_entry();
+    let t0 = Instant::now();
+    c.open_skill(skill(), t0);
+    c.policy.after_present(t0);
+    assert!(c.policy.next_wake(t0).is_some(), "Skill should schedule crosshair loop ticks");
+
+    let t1 = t0 + Duration::from_millis(16);
+    assert_eq!(c.key_at(Some(Intent::Cancel), t1), Action::None);
+    assert_eq!(c.screen, Screen::Root);
+    c.policy.after_present(t1);
+    assert!(!c.policy.wants_frame(t1), "Root must be idle after returning from Skill");
+    assert_eq!(c.policy.next_wake(t1), None, "Root must stop the 60 fps crosshair loop");
 }

@@ -6,7 +6,10 @@ use p3r_actions::settings::{
 use p3r_actions::system::PowerAction;
 use p3r_daemon::input::Intent;
 use p3r_daemon::policy::{Action, Controller, Screen};
-use p3r_ui::{categories_from, ConfigCommand, ConfigGroup, ConfirmChoice, RootEntry, SkillState};
+use p3r_ui::{
+    categories_from, CampCommand, CampScreenKind, CampSnapshot, CampState, ConfigCommand,
+    ConfigGroup, ConfirmChoice, MotionMode, RootEntry, SkillState,
+};
 use std::time::{Duration, Instant};
 
 fn ok_snapshot() -> SettingsSnapshot {
@@ -254,4 +257,42 @@ fn shortcuts_screen_returns_to_system_on_escape() {
     assert_eq!(c.screen, Screen::System);
     assert!(c.system.is_some());
     assert!(c.policy.wants_frame(t));
+}
+
+#[test]
+fn config_shortcuts_and_m10_camp_opened_from_root_return_to_root_on_escape() {
+    use p3r_actions::camp::ItemSnapshot;
+
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    assert_eq!(c.key_at(Some(Intent::Down), t), Action::None);
+    assert_eq!(c.selection, RootEntry::Item);
+    assert_eq!(
+        c.key_at(Some(Intent::Confirm), t),
+        Action::OpenCamp(CampScreenKind::Item)
+    );
+    let camp = CampState::new(
+        CampScreenKind::Item,
+        CampSnapshot::Item(ItemSnapshot::default()),
+        MotionMode::Reduced,
+    );
+    c.open_camp(camp, t);
+    assert_eq!(c.screen, Screen::Camp(CampScreenKind::Item));
+    assert_eq!(c.key_at(Some(Intent::Refresh), t), Action::RunCamp(CampCommand::Refresh { rescan_wifi: false }));
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!(c.screen, Screen::Root);
+    assert!(c.camp.is_none());
+
+    c.open_config(Some(ConfigGroup::Audio), ok_snapshot(), t);
+    assert_eq!(c.screen, Screen::Config);
+    assert!(c.system.is_none());
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!(c.screen, Screen::Root);
+
+    c.open_shortcuts();
+    assert_eq!(c.screen, Screen::Shortcuts);
+    assert!(c.system.is_none());
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!(c.screen, Screen::Root);
 }

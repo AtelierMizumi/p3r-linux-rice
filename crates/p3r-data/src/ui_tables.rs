@@ -228,3 +228,98 @@ mod skill_tests {
         assert!(CampParamSkill::from_json(b"{}").is_err());
     }
 }
+
+/// Per-screen character look-adjust parameters parsed from `DT_CampCharaLookAdjust`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CampCharaLookAdjustEntry {
+    pub light_position: [f32; 3],
+    pub gradation_color_a: [f32; 4],
+    pub gradation_color_b: [f32; 4],
+    pub gradation_off: f32,
+    pub rim_light_color: [f32; 4],
+    pub rt_shadow_color: [f32; 4],
+}
+
+/// All screen entries from `DT_CampCharaLookAdjust`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CampCharaLookAdjust {
+    entries: std::collections::BTreeMap<String, CampCharaLookAdjustEntry>,
+}
+
+fn vec3_xyz(v: &serde_json::Value, key: &str) -> Result<[f32; 3], UiDataError> {
+    let obj = &v[key];
+    Ok([num(obj, "X", key)?, num(obj, "Y", key)?, num(obj, "Z", key)?])
+}
+
+fn rgba_color(v: &serde_json::Value, key: &str) -> Result<[f32; 4], UiDataError> {
+    let obj = &v[key];
+    Ok([num(obj, "R", key)?, num(obj, "G", key)?, num(obj, "B", key)?, num(obj, "A", key)?])
+}
+
+impl CampCharaLookAdjust {
+    pub fn from_json(bytes: &[u8]) -> Result<Self, UiDataError> {
+        let all = rows(bytes)?;
+        let r = all.get("NewRow").ok_or_else(|| UiDataError::Missing("row NewRow".into()))?;
+        let mut entries = std::collections::BTreeMap::new();
+        for suffix in ["Top", "Skill", "Item", "Equip", "Status", "Quest", "System", "Config"] {
+            entries.insert(
+                suffix.to_string(),
+                CampCharaLookAdjustEntry {
+                    light_position: vec3_xyz(r, &format!("LightPosition{suffix}"))?,
+                    gradation_color_a: rgba_color(r, &format!("GradationColorA{suffix}"))?,
+                    gradation_color_b: rgba_color(r, &format!("GradationColorB{suffix}"))?,
+                    gradation_off: num(r, &format!("GradationOFF{suffix}"), "NewRow")?,
+                    rim_light_color: rgba_color(r, &format!("RimLightColor{suffix}"))?,
+                    rt_shadow_color: rgba_color(r, &format!("RTShadowColor{suffix}"))?,
+                },
+            );
+        }
+        Ok(Self { entries })
+    }
+
+    pub fn for_screen(&self, key: &str) -> Option<&CampCharaLookAdjustEntry> {
+        self.entries.get(key)
+    }
+}
+
+/// One row of `DT_CampCameraTable`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CampCameraRow {
+    pub camera_pos: [f32; 3],
+    pub camera_rot: [f32; 3],
+    pub chara_pos: [f32; 3],
+    pub chara_rot: [f32; 3],
+}
+
+fn rot_pyr(v: &serde_json::Value, key: &str) -> Result<[f32; 3], UiDataError> {
+    let obj = &v[key];
+    Ok([num(obj, "Pitch", key)?, num(obj, "Yaw", key)?, num(obj, "Roll", key)?])
+}
+
+/// Per-screen camera and character offsets (`DT_CampCameraTable`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CampCameraTable {
+    rows: std::collections::BTreeMap<String, CampCameraRow>,
+}
+
+impl CampCameraTable {
+    pub fn from_json(bytes: &[u8]) -> Result<Self, UiDataError> {
+        let mut out = std::collections::BTreeMap::new();
+        for (name, r) in rows(bytes)? {
+            out.insert(
+                name,
+                CampCameraRow {
+                    camera_pos: vec3_xyz(&r, "CameraPos")?,
+                    camera_rot: rot_pyr(&r, "CameraRot")?,
+                    chara_pos: vec3_xyz(&r, "CharaPos")?,
+                    chara_rot: rot_pyr(&r, "CharaRot")?,
+                },
+            );
+        }
+        Ok(Self { rows: out })
+    }
+
+    pub fn row(&self, key: &str) -> Option<&CampCameraRow> {
+        self.rows.get(key)
+    }
+}

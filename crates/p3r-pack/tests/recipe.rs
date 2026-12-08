@@ -24,7 +24,15 @@ fn committed_recipe_lists_makoto_assets() {
         let from = e["from"].as_str().unwrap();
         assert!(!from.starts_with('/') && !from.split('/').any(|c| c == ".."), "{from}");
         assert_eq!(e["class"], "asset");
-        assert!(e["source"].as_str().unwrap().starts_with("P3R/Content/"), "{}", e["source"]);
+        let src = e["source"].as_str().unwrap();
+        let id = e["id"].as_str().unwrap();
+        if id.starts_with("audio/cues/") {
+            assert_eq!(src, id);
+        } else if id == "P3R/Config/DefaultInput.ini" {
+            assert_eq!(src, "P3R/Config/DefaultInput.ini");
+        } else {
+            assert!(src.starts_with("P3R/Content/"), "{src}");
+        }
     }
 }
 

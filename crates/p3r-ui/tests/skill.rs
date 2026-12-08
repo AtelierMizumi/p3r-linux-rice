@@ -1,6 +1,9 @@
 use p3r_actions::desktop::App;
 use p3r_data::{AnimType, CampParamSkill, Uim};
-use p3r_ui::{categories_from, skill_scene, Crosshair, CrosshairParams, SkillData, SkillEvent, SkillOutcome, SkillState};
+use p3r_ui::{
+    categories_from, delete_last_word, fuzzy_score, skill_scene, AppRef, Category, Crosshair,
+    CrosshairParams, SkillData, SkillEvent, SkillOutcome, SkillState,
+};
 
 fn app(id: &str, name: &str, cats: &[&str]) -> App {
     App { id: id.into(), name: name.into(), comment: None, icon: None, categories: cats.iter().map(|s| s.to_string()).collect(), exec: "/bin/true".into(), try_exec: None, terminal: false, path: None, desktop_file: "/x".into() }
@@ -12,10 +15,6 @@ fn apps(n: usize) -> Vec<App> {
 
 fn state(n: usize) -> SkillState {
     SkillState::new(categories_from(&apps(n), &[]), 8)
-}
-
-fn all_apps_index(s: &SkillState) -> usize {
-    s.categories().iter().position(|c| c.name == "All apps").unwrap()
 }
 
 #[test]
@@ -237,4 +236,121 @@ fn the_typed_filter_is_drawn_above_the_list_and_only_when_there_is_one() {
     assert!(f[0].text.contains("0001"));
     let first_row_y = sc.texts.iter().find(|t| t.role == "row").unwrap().y;
     assert!(f[0].y < first_row_y, "above the list");
+}
+
+#[test]
+fn skill_scene_renders_live_ime_preedit_even_when_committed_filter_is_empty() {
+    let mut s = state(5);
+    s.apply(SkillEvent::NextCategory, 0.0);
+    s.set_preedit(Some("あい".into()));
+    let sc = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+    let f: Vec<_> = sc.texts.iter().filter(|t| t.role == "filter").collect();
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].text, "Filter: [あい]");
+
+    s.apply(SkillEvent::Filter("app".into()), 0.0);
+    s.set_preedit(Some("あい".into()));
+    let sc2 = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+    let f2: Vec<_> = sc2.texts.iter().filter(|t| t.role == "filter").collect();
+    assert_eq!(f2[0].text, "Filter: app[あい]");
+
+    s.set_preedit(None);
+    let sc3 = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+    let f3: Vec<_> = sc3.texts.iter().filter(|t| t.role == "filter").collect();
+    assert_eq!(f3[0].text, "Filter: app");
+}
+
+#[test]
+fn skill_scene_uses_measured_footage_colours() {
+    let mut s = state(5);
+    s.apply(SkillEvent::NextCategory, 0.0); // Category 1 ("All apps") selected, row 0 selected
+    s.apply(SkillEvent::Filter("a".into()), 0.0);
+    let sc = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+
+    let cat0_bg = sc.shapes.iter().find(|i| i.name == "category-0").unwrap();
+    let cat1_bg = sc.shapes.iter().find(|i| i.name == "category-1").unwrap();
+    assert_eq!(cat0_bg.vertices[0].rgba, [5, 20, 90, 153]);
+    assert_eq!(cat1_bg.vertices[0].rgba, [255, 255, 255, 255]);
+
+    let cats: Vec<_> = sc.texts.iter().filter(|t| t.role == "category").collect();
+    assert_eq!(cats[0].color, [255, 255, 255, 255]);
+    assert_eq!(cats[1].color, [0, 0, 0, 255]);
+
+    let filter = sc.texts.iter().find(|t| t.role == "filter").unwrap();
+    assert_eq!(filter.color, [106, 248, 253, 255]);
+
+    let row0_bg = sc.shapes.iter().find(|i| i.name == "row-0").unwrap();
+    let row1_bg = sc.shapes.iter().find(|i| i.name == "row-1").unwrap();
+    assert_eq!(row0_bg.vertices[0].rgba, [255, 255, 255, 255]);
+    assert_eq!(row1_bg.vertices[0].rgba, [5, 20, 90, 153]);
+
+    let scrim = sc.shapes.iter().find(|i| i.name == "skill:scrim").unwrap();
+    assert_eq!(scrim.vertices[0].rgba, [9, 18, 48, 165]);
+    let cat_accent = sc.shapes.iter().find(|i| i.name == "category-accent").unwrap();
+    assert_eq!(cat_accent.vertices[0].rgba, [250, 29, 73, 255]);
+    let row_accent = sc.shapes.iter().find(|i| i.name == "row-accent").unwrap();
+    assert_eq!(row_accent.vertices[0].rgba, [250, 29, 73, 255]);
+    assert!(sc.shapes.iter().any(|i| i.name == "skill:help_bar"));
+    assert!(sc.texts.iter().any(|t| t.role == "help"));
+
+    let rows: Vec<_> = sc.texts.iter().filter(|t| t.role == "row").collect();
+    assert_eq!(rows[0].color, [0, 0, 0, 255]);
+    assert_eq!(rows[1].color, [106, 248, 253, 255]);
+}
+
+#[test]
+fn fuzzy_ranking_prefers_exact_then_prefix_then_acronym_then_subsequence() {
+    assert!(fuzzy_score("Firefox", "frfx").is_some());
+    assert!(fuzzy_score("Firefox", "zqx").is_none());
+
+    let apps = vec![
+        AppRef { id: "vsc".into(), name: "VS Code".into() },
+        AppRef { id: "code_oss".into(), name: "Code OSS".into() },
+        AppRef { id: "offline".into(), name: "Offline Reference".into() },
+        AppRef { id: "fastfetch".into(), name: "Fast Fetch".into() },
+        AppRef { id: "ff".into(), name: "Firefox".into() },
+        AppRef { id: "code".into(), name: "Code".into() },
+    ];
+    let mut s = SkillState::new(vec![Category { name: "All".into(), apps }], 8);
+
+    s.apply(SkillEvent::Filter("code".into()), 0.0);
+    let code_names: Vec<&str> = s.visible().into_iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(code_names, vec!["Code", "Code OSS", "VS Code"]);
+
+    s.apply(SkillEvent::Filter("ff".into()), 0.0);
+    let ff_names: Vec<&str> = s.visible().into_iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(ff_names, vec!["Fast Fetch", "Offline Reference", "Firefox"]);
+
+    s.apply(SkillEvent::Filter("frfx".into()), 0.0);
+    let sub_names: Vec<&str> = s.visible().into_iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(sub_names, vec!["Firefox"]);
+}
+
+#[test]
+fn delete_word_and_clear_filter_and_page_jump_events_work_utf8_safely() {
+    assert_eq!(delete_last_word("visual studio code  "), "visual studio ");
+    assert_eq!(delete_last_word("tiếng việt"), "tiếng ");
+    assert_eq!(delete_last_word("single"), "");
+    assert_eq!(delete_last_word("   "), "");
+
+    let mut s = state(25);
+    s.apply(SkillEvent::SelectCategory(1), 0.0);
+    assert_eq!(s.category_index(), 1);
+
+    s.apply(SkillEvent::Filter("app 00".into()), 0.0);
+    s.apply(SkillEvent::DeleteWord, 0.0);
+    assert_eq!(s.filter(), "app ");
+    s.apply(SkillEvent::ClearFilter, 0.0);
+    assert_eq!(s.filter(), "");
+
+    s.apply(SkillEvent::Last, 0.0);
+    assert_eq!(s.selected(), Some(24));
+    s.apply(SkillEvent::First, 0.0);
+    assert_eq!(s.selected(), Some(0));
+    s.apply(SkillEvent::PageDown, 0.0);
+    assert_eq!(s.selected(), Some(7));
+    s.apply(SkillEvent::PageUp, 0.0);
+    assert_eq!(s.selected(), Some(0));
+    s.apply(SkillEvent::SelectIndex(12), 0.1);
+    assert_eq!(s.selected(), Some(12));
 }

@@ -73,6 +73,8 @@ pub struct PresentTarget<'r> {
     swapchain: vk::SwapchainKHR,
     images: Vec<vk::Image>,
     views: Vec<vk::ImageView>,
+    msaa_color: Option<(vk::Image, vk::ImageView, vk::DeviceMemory)>,
+    depth_stencil: Option<(vk::Image, vk::ImageView, vk::DeviceMemory)>,
     render_done: Vec<vk::Semaphore>,
     acquire: vk::Semaphore,
     format: vk::SurfaceFormatKHR,
@@ -100,6 +102,8 @@ impl Renderer {
             swapchain: vk::SwapchainKHR::null(),
             images: vec![],
             views: vec![],
+            msaa_color: None,
+            depth_stencil: None,
             render_done: vec![],
             acquire: vk::Semaphore::null(),
             format: vk::SurfaceFormatKHR::default(),
@@ -126,6 +130,16 @@ impl PresentTarget<'_> {
         let d = &self.r.device;
         unsafe {
             let _ = d.device_wait_idle();
+            if let Some((img, view, mem)) = self.msaa_color.take() {
+                d.destroy_image_view(view, None);
+                d.destroy_image(img, None);
+                d.free_memory(mem, None);
+            }
+            if let Some((img, view, mem)) = self.depth_stencil.take() {
+                d.destroy_image_view(view, None);
+                d.destroy_image(img, None);
+                d.free_memory(mem, None);
+            }
             for v in self.views.drain(..) {
                 d.destroy_image_view(v, None);
             }
@@ -197,10 +211,90 @@ impl PresentTarget<'_> {
                 self.views.push(v);
                 self.render_done.push(d.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).map_err(vk_err)?);
             }
+            if self.r.msaa_samples != vk::SampleCountFlags::TYPE_1 {
+                self.msaa_color = Some(self.alloc_attachment(
+                    format.format,
+                    extent,
+                    self.r.msaa_samples,
+                    vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
+                    vk::ImageAspectFlags::COLOR,
+                )?);
+            }
+            self.depth_stencil = Some(self.alloc_attachment(
+                self.r.depth_stencil_format,
+                extent,
+                self.r.msaa_samples,
+                vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
+                vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
+            )?);
         }
         self.format = format;
         self.extent = extent;
         Ok(())
+    }
+
+    fn alloc_attachment(
+        &self,
+        format: vk::Format,
+        extent: (u32, u32),
+        samples: vk::SampleCountFlags,
+        usage: vk::ImageUsageFlags,
+        aspect: vk::ImageAspectFlags,
+    ) -> Result<(vk::Image, vk::ImageView, vk::DeviceMemory), RenderError> {
+        let d = &self.r.device;
+        let ci = vk::ImageCreateInfo::default()
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(format)
+            .extent(vk::Extent3D { width: extent.0, height: extent.1, depth: 1 })
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(samples)
+            .usage(usage);
+        let img = unsafe { d.create_image(&ci, None) }.map_err(vk_err)?;
+        let req = unsafe { d.get_image_memory_requirements(img) };
+        let mt = self.r.memory_type(req.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+        let mem = match unsafe {
+            d.allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(mt), None)
+        } {
+            Ok(m) => m,
+            Err(e) => {
+                unsafe { d.destroy_image(img, None) };
+                return Err(vk_err(e));
+            }
+        };
+        if let Err(e) = unsafe { d.bind_image_memory(img, mem, 0) } {
+            unsafe {
+                d.destroy_image(img, None);
+                d.free_memory(mem, None);
+            }
+            return Err(vk_err(e));
+        }
+        let view = match unsafe {
+            d.create_image_view(
+                &vk::ImageViewCreateInfo::default()
+                    .image(img)
+                    .view_type(vk::ImageViewType::TYPE_2D)
+                    .format(format)
+                    .subresource_range(vk::ImageSubresourceRange {
+                        aspect_mask: aspect,
+                        base_mip_level: 0,
+                        level_count: 1,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    }),
+                None,
+            )
+        } {
+            Ok(v) => v,
+            Err(e) => {
+                unsafe {
+                    d.destroy_image(img, None);
+                    d.free_memory(mem, None);
+                }
+                return Err(vk_err(e));
+            }
+        };
+        Ok((img, view, mem))
     }
 
     /// Rebuilds the swapchain for a new surface size. A zero side is an error, never a zero-extent chain.
@@ -216,6 +310,8 @@ impl PresentTarget<'_> {
         let slot = PresentSlot {
             image: self.images[i],
             view: self.views[i],
+            msaa_color: self.msaa_color.map(|(img, view, _)| (img, view)),
+            depth_stencil: self.depth_stencil.map(|(img, view, _)| (img, view)).expect("depth_stencil initialized"),
             format: self.format.format,
             extent: self.extent,
             viewport,

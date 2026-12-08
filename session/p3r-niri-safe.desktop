@@ -1,0 +1,7 @@
+# p3r-desktop-fresh managed
+[Desktop Entry]
+Name=P3R Desktop (Niri — Safe Mode)
+Comment=Isolated p3r-niri recovery session (safe mode, disables user startup hook and audio)
+Exec=/usr/local/bin/p3r-niri-session --safe
+Type=Application
+DesktopNames=niri

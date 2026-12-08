@@ -76,6 +76,7 @@ case "$screen" in
   skill-long) navigate="enter right up"; out="$here/out/m4-idle-skill-long.json";;
   system) navigate="up enter"; out="$here/out/m5-idle-system.json";;
   config) navigate="up enter down enter"; out="$here/out/m5-idle-config.json";;
+  m6) navigate=""; out="$here/out/m6-idle.json";;
   *) echo "unknown MEASURE_SCREEN $screen" >&2; exit 2;;
 esac
 [[ -z "$navigate" || -x "$keys" ]] || { echo "build the keys example first" >&2; exit 1; }
@@ -88,7 +89,7 @@ export XDG_RUNTIME_DIR="\$(mktemp -d)"
 trap 'rm -rf "\$XDG_RUNTIME_DIR"; [[ -n "\${dpid:-}" ]] && kill \$dpid 2>/dev/null || true' EXIT
 ln -s "/run/user/\$(id -u)/\$WAYLAND_DISPLAY" "\$XDG_RUNTIME_DIR/\$WAYLAND_DISPLAY"
 stats="\$XDG_RUNTIME_DIR/stats.json"
-PATH="$stub_bin:\$PATH" NIRI_SOCKET="" P3R_APPS_DIR="$apps" P3R_RECENTS="\$XDG_RUNTIME_DIR/recents" "$bin" run --stats-file "\$stats" 2>"\$XDG_RUNTIME_DIR/daemon.log" &
+PATH="$stub_bin:\$PATH" NIRI_SOCKET="" P3R_NO_AUDIO=1 P3R_APPS_DIR="$apps" P3R_RECENTS="\$XDG_RUNTIME_DIR/recents" "$bin" run --stats-file "\$stats" 2>"\$XDG_RUNTIME_DIR/daemon.log" &
 dpid=\$!
 for _ in \$(seq 1 100); do [[ -S "\$XDG_RUNTIME_DIR/p3r-daemon.sock" ]] && break; sleep 0.1; done
 "$bin" show

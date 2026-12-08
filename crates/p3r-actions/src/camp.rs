@@ -1,0 +1,1424 @@
+//! OS data readers & actions for all 7 M10 Camp screens (ITEM, EQUIP, PERSONA, STATUS, QUEST, COMMU, CALENDAR).
+//! Purely event-driven: invoked only on screen open, explicit user command, or manual Refresh (`r`/`F5`).
+//! Never invokes a shell (`sh -c`) and never touches NVIDIA device nodes or PCI runtime-resuming sysfs files.
+
+use crate::runner::{strip_daemon_env, ActionError, CmdRunner};
+use crate::settings::{
+    find_battery_dir, read_audio, read_display, read_optional_trimmed, read_power,
+    split_nmcli_terse_line, AudioState, DisplayState, PowerState,
+};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+// ============================================================================
+// 1. ITEM — Clipboard History & Recent Files
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardEntry {
+    pub id: String,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentFile {
+    pub name: String,
+    pub path: String,
+    pub folder: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ItemSnapshot {
+    pub clipboard: Vec<ClipboardEntry>,
+    pub recent_files: Vec<RecentFile>,
+}
+
+fn collapse_single_line(s: &str, max_chars: usize) -> String {
+    let joined = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.chars().count() > max_chars {
+        let mut out: String = joined.chars().take(max_chars).collect();
+        out.push('…');
+        out
+    } else {
+        joined
+    }
+}
+
+pub fn parse_cliphist_list(stdout: &str) -> Vec<ClipboardEntry> {
+    let mut out = Vec::new();
+    for line in stdout.lines() {
+        let Some((id, raw)) = line.split_once('\t') else {
+            continue;
+        };
+        let preview = collapse_single_line(raw, 120);
+        if preview.is_empty() {
+            continue;
+        }
+        out.push(ClipboardEntry {
+            id: id.trim().to_string(),
+            preview,
+        });
+        if out.len() >= 40 {
+            break;
+        }
+    }
+    out
+}
+
+fn percent_decode_utf8(raw: &str) -> String {
+    let mut bytes = Vec::with_capacity(raw.len());
+    let raw_bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < raw_bytes.len() {
+        if raw_bytes[i] == b'%' && i + 2 < raw_bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&raw_bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    bytes.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        bytes.push(raw_bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn extract_xml_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
+    let pattern = format!("{attr}=\"");
+    let start = tag.find(&pattern)? + pattern.len();
+    let rest = &tag[start..];
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+pub fn parse_recently_used_xbel(xml: &str) -> Vec<RecentFile> {
+    let mut items: Vec<(String, RecentFile)> = Vec::new();
+    let mut seen = HashSet::new();
+    for chunk in xml.split("<bookmark ").skip(1) {
+        let tag_end = chunk.find('>').unwrap_or(chunk.len());
+        let tag = &chunk[..tag_end];
+        let Some(href) = extract_xml_attr(tag, "href") else {
+            continue;
+        };
+        let Some(raw_path) = href.strip_prefix("file://") else {
+            continue;
+        };
+        let decoded = percent_decode_utf8(raw_path);
+        if decoded.is_empty() || !seen.insert(decoded.clone()) {
+            continue;
+        }
+        let modified = extract_xml_attr(tag, "modified")
+            .or_else(|| extract_xml_attr(tag, "visited"))
+            .unwrap_or("")
+            .to_string();
+        let p = Path::new(&decoded);
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&decoded)
+            .to_string();
+        let folder = p
+            .parent()
+            .and_then(|d| d.file_name().or_else(|| d.as_os_str().into()))
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        items.push((
+            modified,
+            RecentFile {
+                name,
+                path: decoded,
+                folder,
+            },
+        ));
+    }
+    items.sort_by(|a, b| b.0.cmp(&a.0));
+    items.into_iter().take(40).map(|(_, f)| f).collect()
+}
+
+pub fn default_xbel_path() -> Option<PathBuf> {
+    if let Ok(data) = std::env::var("XDG_DATA_HOME") {
+        if !data.is_empty() {
+            return Some(PathBuf::from(data).join("recently-used.xbel"));
+        }
+    }
+    std::env::var("HOME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .map(|h| PathBuf::from(h).join(".local/share/recently-used.xbel"))
+}
+
+pub fn default_recent_fallback_dirs() -> Vec<PathBuf> {
+    let Ok(home) = std::env::var("HOME") else {
+        return Vec::new();
+    };
+    if home.is_empty() {
+        return Vec::new();
+    }
+    let h = PathBuf::from(home);
+    vec![h.join("Downloads"), h.join("Documents")]
+}
+
+pub fn read_items(
+    runner: &dyn CmdRunner,
+    xbel_path: Option<&Path>,
+    fallback_dirs: &[PathBuf],
+) -> ItemSnapshot {
+    let mut clipboard = match runner.run("cliphist", &["list"]) {
+        Ok(out) => parse_cliphist_list(&out.stdout),
+        Err(_) => Vec::new(),
+    };
+    if clipboard.is_empty() {
+        if let Ok(out) = runner.run("wl-paste", &["--no-newline"]) {
+            let preview = collapse_single_line(&out.stdout, 120);
+            if !preview.is_empty() {
+                clipboard.push(ClipboardEntry {
+                    id: String::new(),
+                    preview,
+                });
+            }
+        }
+    }
+
+    let mut recent_files = Vec::new();
+    if let Some(xp) = xbel_path {
+        if let Ok(xml) = std::fs::read_to_string(xp) {
+            recent_files = parse_recently_used_xbel(&xml)
+                .into_iter()
+                .filter(|f| Path::new(&f.path).exists())
+                .collect();
+        }
+    }
+    if recent_files.is_empty() {
+        let mut collected: Vec<(SystemTime, RecentFile)> = Vec::new();
+        for dir in fallback_dirs {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            let folder = dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            for entry in entries.filter_map(Result::ok) {
+                let path = entry.path();
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+                collected.push((
+                    mtime,
+                    RecentFile {
+                        name,
+                        path: path.to_string_lossy().into_owned(),
+                        folder: folder.clone(),
+                    },
+                ));
+            }
+        }
+        collected.sort_by(|a, b| b.0.cmp(&a.0));
+        recent_files = collected.into_iter().take(40).map(|(_, f)| f).collect();
+    }
+
+    ItemSnapshot {
+        clipboard,
+        recent_files,
+    }
+}
+
+pub fn copy_clipboard_entry(entry: &ClipboardEntry) -> Result<(), ActionError> {
+    let bytes = if entry.id.is_empty() {
+        entry.preview.as_bytes().to_vec()
+    } else {
+        let mut dec = Command::new("cliphist");
+        dec.args(["decode", &entry.id]).stdin(Stdio::null());
+        strip_daemon_env(&mut dec);
+        let out = dec.output().map_err(|e| ActionError::Spawn {
+            program: "cliphist".into(),
+            message: e.to_string(),
+        })?;
+        if !out.status.success() {
+            return Err(ActionError::Failed {
+                program: "cliphist".into(),
+                code: out.status.code(),
+                stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            });
+        }
+        out.stdout
+    };
+
+    let mut copy = Command::new("wl-copy");
+    copy.stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    strip_daemon_env(&mut copy);
+    let mut child = copy.spawn().map_err(|e| ActionError::Spawn {
+        program: "wl-copy".into(),
+        message: e.to_string(),
+    })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(&bytes)
+            .map_err(|e| ActionError::Io(format!("wl-copy stdin: {e}")))?;
+    }
+    let status = child
+        .wait()
+        .map_err(|e| ActionError::Io(format!("wl-copy wait: {e}")))?;
+    if !status.success() {
+        return Err(ActionError::Failed {
+            program: "wl-copy".into(),
+            code: status.code(),
+            stderr: String::new(),
+        });
+    }
+    Ok(())
+}
+
+pub fn open_recent_file(path: &str, _runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    let mut cmd = Command::new("xdg-open");
+    cmd.arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    strip_daemon_env(&mut cmd);
+    cmd.spawn().map_err(|e| ActionError::Spawn {
+        program: "xdg-open".into(),
+        message: e.to_string(),
+    })?;
+    Ok(())
+}
+
+// ============================================================================
+// 2. EQUIP — Audio Sinks, Displays & Bluetooth
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioSink {
+    pub id: u32,
+    pub name: String,
+    pub volume_pct: Option<u8>,
+    pub muted: bool,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BluetoothDevice {
+    pub mac: String,
+    pub name: String,
+    pub connected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EquipSnapshot {
+    pub audio: Result<AudioState, String>,
+    pub sinks: Vec<AudioSink>,
+    pub display: Result<DisplayState, String>,
+    pub bluetooth: Vec<BluetoothDevice>,
+}
+
+pub fn parse_wpctl_sinks(stdout: &str) -> Vec<AudioSink> {
+    let mut sinks = Vec::new();
+    let mut in_sinks = false;
+    for line in stdout.lines() {
+        let cleaned = line.trim_start_matches([' ', '│', '├', '└', '─', '\t']);
+        if cleaned.starts_with("Sinks:") {
+            in_sinks = true;
+            continue;
+        }
+        if in_sinks
+            && (cleaned.starts_with("Sources:")
+                || cleaned.starts_with("Filters:")
+                || cleaned.starts_with("Streams:")
+                || line.trim().is_empty())
+        {
+            in_sinks = false;
+            continue;
+        }
+        if !in_sinks {
+            continue;
+        }
+        let (is_default, rest) = if let Some(after_star) = cleaned.strip_prefix('*') {
+            (true, after_star.trim_start())
+        } else {
+            (false, cleaned)
+        };
+        let Some((id_str, after_dot)) = rest.split_once('.') else {
+            continue;
+        };
+        let Ok(id) = id_str.trim().parse::<u32>() else {
+            continue;
+        };
+        let (name_raw, meta) = match after_dot.rfind("[vol:") {
+            Some(idx) => (&after_dot[..idx], Some(&after_dot[idx..])),
+            None => (after_dot, None),
+        };
+        let name = name_raw.trim().to_string();
+        let mut volume_pct = None;
+        let mut muted = false;
+        if let Some(m) = meta {
+            muted = m.contains("MUTED");
+            if let Some(after_vol) = m.strip_prefix("[vol:") {
+                if let Some(num_str) = after_vol
+                    .trim_end_matches(']')
+                    .split_whitespace()
+                    .next()
+                {
+                    if let Ok(v) = num_str.parse::<f64>() {
+                        if v.is_finite() && v >= 0.0 {
+                            volume_pct = Some((v * 100.0).round().clamp(0.0, 200.0) as u8);
+                        }
+                    }
+                }
+            }
+        }
+        if !name.is_empty() {
+            sinks.push(AudioSink {
+                id,
+                name,
+                volume_pct,
+                muted,
+                is_default,
+            });
+        }
+    }
+    sinks
+}
+
+pub fn parse_bluetooth_devices(all_out: &str, connected_out: &str) -> Vec<BluetoothDevice> {
+    let parse_lines = |s: &str| -> Vec<(String, String)> {
+        s.lines()
+            .filter_map(|line| {
+                let rest = line.trim().strip_prefix("Device ")?;
+                let (mac, name) = rest.split_once(' ')?;
+                Some((mac.trim().to_string(), name.trim().to_string()))
+            })
+            .collect()
+    };
+    let connected_macs: HashSet<String> = parse_lines(connected_out)
+        .into_iter()
+        .map(|(m, _)| m)
+        .collect();
+    parse_lines(all_out)
+        .into_iter()
+        .map(|(mac, name)| BluetoothDevice {
+            connected: connected_macs.contains(&mac),
+            mac,
+            name,
+        })
+        .collect()
+}
+
+pub fn read_equip(runner: &dyn CmdRunner) -> EquipSnapshot {
+    let audio = read_audio(runner).map_err(|e| e.to_string());
+    let sinks = runner
+        .run("wpctl", &["status"])
+        .map(|o| parse_wpctl_sinks(&o.stdout))
+        .unwrap_or_default();
+    let display = read_display(runner).map_err(|e| e.to_string());
+    let bluetooth = match runner.run("bluetoothctl", &["devices"]) {
+        Ok(all) => {
+            let conn = runner
+                .run("bluetoothctl", &["devices", "Connected"])
+                .map(|o| o.stdout)
+                .unwrap_or_default();
+            parse_bluetooth_devices(&all.stdout, &conn)
+        }
+        Err(_) => Vec::new(),
+    };
+    EquipSnapshot {
+        audio,
+        sinks,
+        display,
+        bluetooth,
+    }
+}
+
+pub fn set_default_sink(id: u32, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    let id_s = id.to_string();
+    runner.run("wpctl", &["set-default", &id_s])?;
+    Ok(())
+}
+
+pub fn set_bluetooth_connected(
+    mac: &str,
+    connect: bool,
+    runner: &dyn CmdRunner,
+) -> Result<(), ActionError> {
+    let verb = if connect { "connect" } else { "disconnect" };
+    runner.run("bluetoothctl", &[verb, mac])?;
+    Ok(())
+}
+
+// ============================================================================
+// 3. PERSONA — Live Niri Windows & Workspaces
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NiriWindow {
+    pub id: u64,
+    pub title: String,
+    pub app_id: String,
+    pub workspace_id: Option<u64>,
+    pub is_focused: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NiriWorkspace {
+    pub id: u64,
+    pub idx: u8,
+    pub name: Option<String>,
+    pub output: Option<String>,
+    pub is_active: bool,
+    pub is_focused: bool,
+    pub window_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PersonaSnapshot {
+    pub windows: Vec<NiriWindow>,
+    pub workspaces: Vec<NiriWorkspace>,
+}
+
+pub fn parse_niri_windows(json: &str) -> Result<Vec<NiriWindow>, ActionError> {
+    let val: Value = serde_json::from_str(json)
+        .map_err(|e| ActionError::Parse(format!("niri windows JSON: {e}")))?;
+    let arr = val
+        .as_array()
+        .ok_or_else(|| ActionError::Parse("niri windows is not an array".into()))?;
+    let mut windows = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(id) = item.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Untitled")
+            .to_string();
+        let app_id = item
+            .get("app_id")
+            .and_then(Value::as_str)
+            .unwrap_or("app")
+            .to_string();
+        let workspace_id = item.get("workspace_id").and_then(Value::as_u64);
+        let is_focused = item
+            .get("is_focused")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        windows.push(NiriWindow {
+            id,
+            title,
+            app_id,
+            workspace_id,
+            is_focused,
+        });
+    }
+    windows.sort_by(|a, b| b.is_focused.cmp(&a.is_focused).then_with(|| a.id.cmp(&b.id)));
+    Ok(windows)
+}
+
+pub fn parse_niri_workspaces(
+    json: &str,
+    windows: &[NiriWindow],
+) -> Result<Vec<NiriWorkspace>, ActionError> {
+    let val: Value = serde_json::from_str(json)
+        .map_err(|e| ActionError::Parse(format!("niri workspaces JSON: {e}")))?;
+    let arr = val
+        .as_array()
+        .ok_or_else(|| ActionError::Parse("niri workspaces is not an array".into()))?;
+    let mut wss = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(id) = item.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        let idx = item
+            .get("idx")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .min(u8::MAX as u64) as u8;
+        let name = item.get("name").and_then(Value::as_str).map(str::to_string);
+        let output = item.get("output").and_then(Value::as_str).map(str::to_string);
+        let is_active = item.get("is_active").and_then(Value::as_bool).unwrap_or(false);
+        let is_focused = item
+            .get("is_focused")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let window_count = windows
+            .iter()
+            .filter(|w| w.workspace_id == Some(id))
+            .count();
+        wss.push(NiriWorkspace {
+            id,
+            idx,
+            name,
+            output,
+            is_active,
+            is_focused,
+            window_count,
+        });
+    }
+    wss.sort_by_key(|w| (w.output.clone(), w.idx));
+    Ok(wss)
+}
+
+pub fn read_persona(runner: &dyn CmdRunner) -> Result<PersonaSnapshot, ActionError> {
+    let win_out = runner.run("niri", &["msg", "--json", "windows"])?;
+    let windows = parse_niri_windows(&win_out.stdout)?;
+    let ws_out = runner.run("niri", &["msg", "--json", "workspaces"])?;
+    let workspaces = parse_niri_workspaces(&ws_out.stdout, &windows)?;
+    Ok(PersonaSnapshot {
+        windows,
+        workspaces,
+    })
+}
+
+pub fn focus_niri_window(id: u64, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    let id_s = id.to_string();
+    runner.run("niri", &["msg", "action", "focus-window", "--id", &id_s])?;
+    Ok(())
+}
+
+pub fn focus_niri_workspace(idx: u8, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    let idx_s = idx.to_string();
+    runner.run("niri", &["msg", "action", "focus-workspace", &idx_s])?;
+    Ok(())
+}
+
+// ============================================================================
+// 4. STATUS — System Vitals (Strictly Safe /proc + /sys without NVIDIA)
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiskUsage {
+    pub mount: String,
+    pub used_gib: f32,
+    pub total_gib: f32,
+    pub pct: u8,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusSnapshot {
+    pub cpu_model: String,
+    pub load_avg: [f32; 3],
+    pub cpu_pct: u8,
+    pub mem_used_mib: u64,
+    pub mem_total_mib: u64,
+    pub mem_pct: u8,
+    pub disks: Vec<DiskUsage>,
+    pub battery_pct: Option<u8>,
+    pub battery_status: String,
+    pub temp_c: Option<f32>,
+    pub uptime: String,
+    pub kernel: String,
+    pub os_name: String,
+    pub power: Result<PowerState, String>,
+    pub gpu_note: String,
+}
+
+pub fn parse_meminfo(s: &str) -> (u64, u64, u8) {
+    let mut total_kb = 0u64;
+    let mut avail_kb = 0u64;
+    for line in s.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            total_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            avail_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+        }
+    }
+    let used_kb = total_kb.saturating_sub(avail_kb);
+    let total_mib = total_kb / 1024;
+    let used_mib = used_kb / 1024;
+    let pct = if total_kb > 0 {
+        ((used_kb * 100) / total_kb).min(100) as u8
+    } else {
+        0
+    };
+    (used_mib, total_mib, pct)
+}
+
+pub fn parse_loadavg(s: &str, cpu_cores: usize) -> ([f32; 3], u8) {
+    let mut parts = s.split_whitespace();
+    let l1 = parts.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+    let l5 = parts.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+    let l15 = parts.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+    let cores = cpu_cores.max(1) as f32;
+    let pct = ((l1 / cores) * 100.0).round().clamp(0.0, 100.0) as u8;
+    ([l1, l5, l15], pct)
+}
+
+pub fn parse_uptime(s: &str) -> String {
+    let secs = s
+        .split_whitespace()
+        .next()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.0)
+        .max(0.0) as u64;
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let mins = (secs % 3_600) / 60;
+    if days > 0 {
+        format!("{days}d {hours:02}h {mins:02}m")
+    } else if hours > 0 {
+        format!("{hours}h {mins:02}m")
+    } else {
+        format!("{mins}m")
+    }
+}
+
+pub fn parse_os_release(s: &str) -> String {
+    for line in s.lines() {
+        if let Some(val) = line.strip_prefix("PRETTY_NAME=") {
+            return val.trim().trim_matches('"').to_string();
+        }
+    }
+    "Linux".to_string()
+}
+
+pub fn parse_df_bytes(stdout: &str) -> Vec<DiskUsage> {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for line in stdout.lines().skip(1) {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let mount = parts[0].to_string();
+        if !seen.insert(mount.clone()) {
+            continue;
+        }
+        let Ok(used) = parts[1].parse::<u64>() else {
+            continue;
+        };
+        let Ok(total) = parts[2].parse::<u64>() else {
+            continue;
+        };
+        let pct = if total > 0 {
+            ((used as u128 * 100) / total as u128).min(100) as u8
+        } else {
+            0
+        };
+        out.push(DiskUsage {
+            mount,
+            used_gib: (used as f64 / GIB) as f32,
+            total_gib: (total as f64 / GIB) as f32,
+            pct,
+        });
+    }
+    out
+}
+
+fn parse_cpuinfo(s: &str) -> (String, usize) {
+    let mut model = String::new();
+    let mut cores = 0usize;
+    for line in s.lines() {
+        if line.starts_with("processor") {
+            cores += 1;
+        } else if model.is_empty() && line.starts_with("model name") {
+            if let Some((_, val)) = line.split_once(':') {
+                model = collapse_single_line(val.trim(), 48);
+            }
+        }
+    }
+    if model.is_empty() {
+        model = "CPU".to_string();
+    }
+    (model, cores.max(1))
+}
+
+fn read_max_thermal_c(sys_root: &Path) -> Option<f32> {
+    let thermal_dir = sys_root.join("class/thermal");
+    let entries = std::fs::read_dir(thermal_dir).ok()?;
+    let mut max_mc: Option<i64> = None;
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with("thermal_zone") {
+            continue;
+        }
+        if let Ok(raw) = std::fs::read_to_string(entry.path().join("temp")) {
+            if let Ok(mc) = raw.trim().parse::<i64>() {
+                if (1_000..150_000).contains(&mc) {
+                    max_mc = Some(max_mc.map_or(mc, |prev| prev.max(mc)));
+                }
+            }
+        }
+    }
+    max_mc.map(|mc| mc as f32 / 1000.0)
+}
+
+pub fn read_status(
+    proc_root: &Path,
+    sys_root: &Path,
+    os_release_path: &Path,
+    runner: &dyn CmdRunner,
+) -> StatusSnapshot {
+    let mem_txt = std::fs::read_to_string(proc_root.join("meminfo")).unwrap_or_default();
+    let (mem_used_mib, mem_total_mib, mem_pct) = parse_meminfo(&mem_txt);
+
+    let cpu_txt = std::fs::read_to_string(proc_root.join("cpuinfo")).unwrap_or_default();
+    let (cpu_model, cpu_cores) = parse_cpuinfo(&cpu_txt);
+
+    let load_txt = std::fs::read_to_string(proc_root.join("loadavg")).unwrap_or_default();
+    let (load_avg, cpu_pct) = parse_loadavg(&load_txt, cpu_cores);
+
+    let uptime_txt = std::fs::read_to_string(proc_root.join("uptime")).unwrap_or_default();
+    let uptime = parse_uptime(&uptime_txt);
+
+    let kernel = std::fs::read_to_string(proc_root.join("osrelease"))
+        .or_else(|_| std::fs::read_to_string(proc_root.join("sys/kernel/osrelease")))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "unknown".into());
+
+    let os_name = std::fs::read_to_string(os_release_path)
+        .map(|s| parse_os_release(&s))
+        .unwrap_or_else(|_| "Arch Linux".into());
+
+    let disks = runner
+        .run("df", &["-B1", "--output=target,used,size", "/", "/home"])
+        .map(|o| parse_df_bytes(&o.stdout))
+        .unwrap_or_default();
+
+    let (battery_pct, battery_status) = match find_battery_dir(sys_root) {
+        Some(bat) => {
+            let pct = read_optional_trimmed(&bat.join("capacity"))
+                .ok()
+                .flatten()
+                .and_then(|v| v.parse::<u8>().ok());
+            let st = read_optional_trimmed(&bat.join("status"))
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "Unknown".into());
+            (pct, st)
+        }
+        None => (None, "AC Power".into()),
+    };
+
+    let temp_c = read_max_thermal_c(sys_root);
+    let power = read_power(sys_root).map_err(|e| e.to_string());
+
+    StatusSnapshot {
+        cpu_model,
+        load_avg,
+        cpu_pct,
+        mem_used_mib,
+        mem_total_mib,
+        mem_pct,
+        disks,
+        battery_pct,
+        battery_status,
+        temp_c,
+        uptime,
+        kernel,
+        os_name,
+        power,
+        gpu_note: "Intel Iris Xe (iGPU active · dGPU isolated)".into(),
+    }
+}
+
+// ============================================================================
+// 5. QUEST — Personal Tasks, Systemd User Units & Pacman Status
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestTask {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserService {
+    pub unit: String,
+    pub state: String,
+    pub sub_state: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct QuestSnapshot {
+    pub tasks: Vec<QuestTask>,
+    pub services: Vec<UserService>,
+    pub package_count: Option<usize>,
+    pub last_upgrade: Option<String>,
+}
+
+fn default_quest_tasks() -> Vec<QuestTask> {
+    vec![
+        QuestTask {
+            id: "igpu-check".into(),
+            title: "Verify Intel iGPU active & NVIDIA idle".into(),
+            detail: "Daily health check · 0 NVIDIA FDs".into(),
+            done: false,
+        },
+        QuestTask {
+            id: "sync-notes".into(),
+            title: "Review study notes & backup configs".into(),
+            detail: "Keep ~/Documents/Study Docs synced".into(),
+            done: false,
+        },
+        QuestTask {
+            id: "system-update".into(),
+            title: "Check Arch Linux package updates".into(),
+            detail: "Inspect packages & mirror health".into(),
+            done: false,
+        },
+        QuestTask {
+            id: "clean-desk".into(),
+            title: "Clear Downloads & clipboard history".into(),
+            detail: "Desktop workspace hygiene".into(),
+            done: false,
+        },
+    ]
+}
+
+pub fn default_quests_path() -> PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(|h| PathBuf::from(h).join(".config"))
+                .unwrap_or_else(|| PathBuf::from("."))
+        });
+    base.join("p3r-desktop/quests.json")
+}
+
+pub fn load_quest_tasks(path: &Path) -> Vec<QuestTask> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return default_quest_tasks();
+    };
+    let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&bytes) else {
+        return default_quest_tasks();
+    };
+    let parsed: Vec<QuestTask> = arr
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, v)| {
+            let obj = v.as_object()?;
+            let title = obj.get("title").and_then(Value::as_str)?.trim().to_string();
+            if title.is_empty() {
+                return None;
+            }
+            let id = obj
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("task-{i}"));
+            let detail = obj
+                .get("detail")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let done = obj.get("done").and_then(Value::as_bool).unwrap_or(false);
+            Some(QuestTask {
+                id,
+                title,
+                detail,
+                done,
+            })
+        })
+        .collect();
+    if parsed.is_empty() {
+        default_quest_tasks()
+    } else {
+        parsed
+    }
+}
+
+pub fn save_quest_tasks(path: &Path, tasks: &[QuestTask]) -> Result<(), ActionError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| ActionError::Io(format!("{}: {e}", parent.display())))?;
+    }
+    let arr: Vec<Value> = tasks
+        .iter()
+        .map(|t| {
+            json!({
+                "id": t.id,
+                "title": t.title,
+                "detail": t.detail,
+                "done": t.done,
+            })
+        })
+        .collect();
+    let body = serde_json::to_vec_pretty(&Value::Array(arr))
+        .map_err(|e| ActionError::Parse(e.to_string()))?;
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&tmp, body).map_err(|e| ActionError::Io(format!("{}: {e}", tmp.display())))?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        ActionError::Io(format!("{}: {e}", path.display()))
+    })
+}
+
+pub fn toggle_quest_task(path: &Path, id: &str) -> Result<(), ActionError> {
+    let mut tasks = load_quest_tasks(path);
+    if let Some(task) = tasks.iter_mut().find(|t| t.id == id) {
+        task.done = !task.done;
+    }
+    save_quest_tasks(path, &tasks)
+}
+
+pub fn parse_systemd_user_units(stdout: &str) -> Vec<UserService> {
+    let mut units = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim().trim_start_matches(['●', '*', ' ']);
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split_whitespace().collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        units.push(UserService {
+            unit: parts[0].to_string(),
+            state: parts[2].to_string(),
+            sub_state: parts[3].to_string(),
+            description: parts[4..].join(" "),
+        });
+    }
+    units.sort_by(|a, b| {
+        let rank = |u: &UserService| match u.state.as_str() {
+            "failed" => 0,
+            "active" => 1,
+            _ => 2,
+        };
+        rank(a).cmp(&rank(b)).then_with(|| a.unit.cmp(&b.unit))
+    });
+    units.truncate(40);
+    units
+}
+
+pub fn parse_pacman_last_upgrade(log: &str) -> Option<String> {
+    for line in log.lines().rev() {
+        if line.contains("starting full system upgrade") {
+            let inside = line.strip_prefix('[')?.split(']').next()?;
+            let clean = inside.replace('T', " ");
+            return Some(clean.chars().take(16).collect());
+        }
+    }
+    None
+}
+
+pub fn read_quests(
+    tasks_path: &Path,
+    pacman_log: &Path,
+    runner: &dyn CmdRunner,
+) -> QuestSnapshot {
+    let tasks = load_quest_tasks(tasks_path);
+    let services = runner
+        .run(
+            "systemctl",
+            &[
+                "--user",
+                "list-units",
+                "--type=service",
+                "--all",
+                "--no-pager",
+                "--no-legend",
+            ],
+        )
+        .map(|o| parse_systemd_user_units(&o.stdout))
+        .unwrap_or_default();
+    let package_count = runner
+        .run("pacman", &["-Qq"])
+        .ok()
+        .map(|o| o.stdout.lines().filter(|l| !l.trim().is_empty()).count());
+    let last_upgrade = std::fs::read_to_string(pacman_log)
+        .ok()
+        .and_then(|s| parse_pacman_last_upgrade(&s));
+    QuestSnapshot {
+        tasks,
+        services,
+        package_count,
+        last_upgrade,
+    }
+}
+
+pub fn restart_user_service(unit: &str, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner.run("systemctl", &["--user", "restart", unit])?;
+    Ok(())
+}
+
+// ============================================================================
+// 6. COMMU (Social Link) — Network, Saved Connections & Wi-Fi Scan
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WifiAp {
+    pub in_use: bool,
+    pub ssid: String,
+    pub signal: u8,
+    pub security: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedConnection {
+    pub name: String,
+    pub conn_type: String,
+    pub device: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CommuSnapshot {
+    pub wifi_enabled: Option<bool>,
+    pub connections: Vec<SavedConnection>,
+    pub wifi_aps: Vec<WifiAp>,
+}
+
+pub fn parse_nmcli_wifi_list(stdout: &str) -> Vec<WifiAp> {
+    let mut best_by_ssid: BTreeMap<String, WifiAp> = BTreeMap::new();
+    for line in stdout.lines() {
+        let fields = split_nmcli_terse_line(line.trim_end());
+        if fields.len() < 3 {
+            continue;
+        }
+        let in_use = fields[0].trim() == "*";
+        let ssid = fields[1].trim().to_string();
+        if ssid.is_empty() {
+            continue;
+        }
+        let signal = fields[2].trim().parse::<u8>().unwrap_or(0).min(100);
+        let security = fields
+            .get(3)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty() && *s != "--")
+            .unwrap_or("OPEN")
+            .to_string();
+        let entry = WifiAp {
+            in_use,
+            ssid: ssid.clone(),
+            signal,
+            security,
+        };
+        match best_by_ssid.get(&ssid) {
+            Some(prev) if prev.in_use || (!entry.in_use && prev.signal >= entry.signal) => {}
+            _ => {
+                best_by_ssid.insert(ssid, entry);
+            }
+        }
+    }
+    let mut aps: Vec<WifiAp> = best_by_ssid.into_values().collect();
+    aps.sort_by(|a, b| {
+        b.in_use
+            .cmp(&a.in_use)
+            .then_with(|| b.signal.cmp(&a.signal))
+            .then_with(|| a.ssid.cmp(&b.ssid))
+    });
+    aps
+}
+
+pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
+    let wifi_enabled = runner
+        .run("nmcli", &["radio", "wifi"])
+        .ok()
+        .and_then(|o| match o.stdout.trim() {
+            "enabled" => Some(true),
+            "disabled" => Some(false),
+            _ => None,
+        });
+
+    let mut active_devices: BTreeMap<String, String> = BTreeMap::new();
+    if let Ok(act) = runner.run(
+        "nmcli",
+        &["-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"],
+    ) {
+        for line in act.stdout.lines() {
+            let f = split_nmcli_terse_line(line.trim_end());
+            if let Some(name) = f.first() {
+                let dev = f.get(2).cloned().unwrap_or_default();
+                active_devices.insert(name.clone(), dev);
+            }
+        }
+    }
+
+    let mut connections = Vec::new();
+    if let Ok(all) = runner.run("nmcli", &["-t", "-f", "NAME,TYPE", "connection", "show"]) {
+        for line in all.stdout.lines() {
+            let f = split_nmcli_terse_line(line.trim_end());
+            let Some(name) = f.first().filter(|n| !n.is_empty()) else {
+                continue;
+            };
+            let conn_type = f.get(1).cloned().unwrap_or_default();
+            let device = active_devices.get(name).cloned().unwrap_or_default();
+            let active = active_devices.contains_key(name);
+            connections.push(SavedConnection {
+                name: name.clone(),
+                conn_type,
+                device,
+                active,
+            });
+        }
+    }
+    connections.sort_by(|a, b| b.active.cmp(&a.active).then_with(|| a.name.cmp(&b.name)));
+
+    let rescan_arg = if rescan { "yes" } else { "no" };
+    let wifi_aps = runner
+        .run(
+            "nmcli",
+            &[
+                "-t",
+                "-f",
+                "IN-USE,SSID,SIGNAL,SECURITY",
+                "device",
+                "wifi",
+                "list",
+                "--rescan",
+                rescan_arg,
+            ],
+        )
+        .map(|o| parse_nmcli_wifi_list(&o.stdout))
+        .unwrap_or_default();
+
+    CommuSnapshot {
+        wifi_enabled,
+        connections,
+        wifi_aps,
+    }
+}
+
+pub fn set_connection_active(
+    name: &str,
+    up: bool,
+    runner: &dyn CmdRunner,
+) -> Result<(), ActionError> {
+    let verb = if up { "up" } else { "down" };
+    runner.run("nmcli", &["connection", verb, name])?;
+    Ok(())
+}
+
+pub fn connect_wifi_ssid(ssid: &str, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner.run("nmcli", &["device", "wifi", "connect", ssid])?;
+    Ok(())
+}
+
+// ============================================================================
+// 7. CALENDAR — Pure Date Math, Synodic Moon Phase & Agenda Notes
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalendarDate {
+    pub year: i32,
+    pub month: u8,
+    pub day: u8,
+}
+
+impl CalendarDate {
+    pub fn ymd_string(self) -> String {
+        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoonPhaseInfo {
+    pub name: &'static str,
+    pub age_days: f32,
+    pub illumination_pct: u8,
+    pub days_to_full_moon: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarNote {
+    pub date: String,
+    pub title: String,
+    pub category: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarSnapshot {
+    pub today: CalendarDate,
+    pub notes: Vec<CalendarNote>,
+}
+
+pub fn is_leap_year(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+pub fn days_in_month(year: i32, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 30,
+    }
+}
+
+/// Howard Hinnant's civil-to-days since 1970-01-01.
+fn days_from_civil(d: CalendarDate) -> i64 {
+    let y = d.year as i64 - if d.month <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = d.month as i64;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d.day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Inverse of `days_from_civil` returning Gregorian date from days since 1970-01-01.
+fn civil_from_days(z: i64) -> CalendarDate {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let month = (mp + if mp < 10 { 3 } else { -9 }) as u8;
+    let year = (y + if month <= 2 { 1 } else { 0 }) as i32;
+    CalendarDate { year, month, day }
+}
+
+/// Returns Monday = 0 .. Sunday = 6 (1970-01-01 was Thursday = 3).
+pub fn weekday_mon0(date: CalendarDate) -> u8 {
+    ((days_from_civil(date) + 3).rem_euclid(7)) as u8
+}
+
+pub fn shift_month(year: i32, month: u8, delta: i32) -> (i32, u8) {
+    let total = year * 12 + (month.clamp(1, 12) as i32 - 1) + delta;
+    let next_y = total.div_euclid(12);
+    let next_m = (total.rem_euclid(12) + 1) as u8;
+    (next_y, next_m)
+}
+
+pub fn shift_days(date: CalendarDate, delta: i32) -> CalendarDate {
+    civil_from_days(days_from_civil(date) + delta as i64)
+}
+
+/// Computes approximate lunar age, illumination %, and Dark Hour Full Moon countdown.
+pub fn moon_phase_for(date: CalendarDate) -> MoonPhaseInfo {
+    const SYNODIC: f64 = 29.53058867;
+    // Noon of `date` relative to reference New Moon epoch 2000-01-06 18:14 UTC (`days_from_civil = 10962 + 0.7597`).
+    let day_noon = days_from_civil(date) as f64 + 0.5;
+    let ref_new_moon = 10962.0 + 0.759722;
+    let age = (day_noon - ref_new_moon).rem_euclid(SYNODIC);
+    let half = SYNODIC * 0.5;
+    let illum = ((1.0 - (2.0 * std::f64::consts::PI * age / SYNODIC).cos()) * 50.0)
+        .round()
+        .clamp(0.0, 100.0) as u8;
+    let to_full = if age <= half {
+        (half - age).round()
+    } else {
+        (SYNODIC - age + half).round()
+    }
+    .clamp(0.0, 29.0) as u8;
+    let name = if age < 1.5 || age >= SYNODIC - 1.5 {
+        "New Moon"
+    } else if to_full == 0 {
+        "FULL MOON"
+    } else if age < half - 1.5 {
+        if age < half * 0.5 - 1.0 {
+            "Waxing Crescent"
+        } else if age < half * 0.5 + 1.0 {
+            "First Quarter"
+        } else {
+            "Waxing Gibbous"
+        }
+    } else if age < SYNODIC - half * 0.5 - 1.0 {
+        "Waning Gibbous"
+    } else if age < SYNODIC - half * 0.5 + 1.0 {
+        "Last Quarter"
+    } else {
+        "Waning Crescent"
+    };
+    MoonPhaseInfo {
+        name,
+        age_days: age as f32,
+        illumination_pct: illum,
+        days_to_full_moon: to_full,
+    }
+}
+
+pub fn default_calendar_notes_path() -> PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(|h| PathBuf::from(h).join(".config"))
+                .unwrap_or_else(|| PathBuf::from("."))
+        });
+    base.join("p3r-desktop/calendar.json")
+}
+
+fn parse_ymd(s: &str) -> Option<CalendarDate> {
+    let mut parts = s.trim().split('-');
+    let year: i32 = parts.next()?.parse().ok()?;
+    let month: u8 = parts.next()?.parse().ok()?;
+    let day: u8 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=days_in_month(year, month)).contains(&day) {
+        return None;
+    }
+    Some(CalendarDate { year, month, day })
+}
+
+pub fn read_calendar(notes_path: &Path, runner: &dyn CmdRunner) -> CalendarSnapshot {
+    let today = runner
+        .run("date", &["+%Y-%m-%d"])
+        .ok()
+        .and_then(|o| parse_ymd(&o.stdout))
+        .unwrap_or_else(|| {
+            let secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            civil_from_days(secs.div_euclid(86_400))
+        });
+
+    let notes = std::fs::read(notes_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.as_array().cloned())
+        .map(|arr| {
+            arr.into_iter()
+                .filter_map(|v| {
+                    let obj = v.as_object()?;
+                    let date = obj.get("date").and_then(Value::as_str)?.to_string();
+                    let title = obj.get("title").and_then(Value::as_str)?.to_string();
+                    let category = obj
+                        .get("category")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Note")
+                        .to_string();
+                    Some(CalendarNote {
+                        date,
+                        title,
+                        category,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    CalendarSnapshot { today, notes }
+}

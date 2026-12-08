@@ -408,3 +408,34 @@ fn config_scene_emits_config_polygons_info_line_and_5_rows() {
         SceneError::MissingRow("INFO_POS".into())
     );
 }
+
+#[test]
+fn display_motion_budget_cycles_without_breaking_brightness() {
+    use p3r_ui::MotionMode;
+    let mut state = ConfigState::open_group(ok_snapshot(), ConfigGroup::Display);
+    state.apply(ConfigEvent::Confirm); // enter Display detail -> row 0 (Brightness)
+    assert_eq!(state.motion_mode(), MotionMode::Balanced);
+    assert_eq!(state.apply(ConfigEvent::Down), ConfigOutcome::None); // row 1 (Motion Budget)
+    assert_eq!(
+        state.apply(ConfigEvent::Confirm),
+        ConfigOutcome::Run(ConfigCommand::SetMotionMode(MotionMode::Reduced))
+    );
+    state.set_motion_mode(MotionMode::Reduced);
+    assert_eq!(
+        state.apply(ConfigEvent::Left),
+        ConfigOutcome::Run(ConfigCommand::SetMotionMode(MotionMode::Balanced))
+    );
+
+    // Highlight moves between Brightness (row 0) and Motion Budget (row 1).
+    let data = config_data(true, true);
+    let scene_motion = config_scene(&state, &data).unwrap();
+    let motion_run = scene_motion.texts.iter().find(|t| t.text.starts_with("Motion Budget:")).unwrap();
+    let bright_run = scene_motion.texts.iter().find(|t| t.text.starts_with("Brightness:")).unwrap();
+    assert!(motion_run.selected && !bright_run.selected);
+
+    assert_eq!(state.apply(ConfigEvent::Up), ConfigOutcome::None);
+    let scene_bright = config_scene(&state, &data).unwrap();
+    let motion_run2 = scene_bright.texts.iter().find(|t| t.text.starts_with("Motion Budget:")).unwrap();
+    let bright_run2 = scene_bright.texts.iter().find(|t| t.text.starts_with("Brightness:")).unwrap();
+    assert!(!motion_run2.selected && bright_run2.selected);
+}

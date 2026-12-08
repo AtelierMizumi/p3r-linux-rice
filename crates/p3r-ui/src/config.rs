@@ -18,7 +18,7 @@
 
 use crate::root::{mul, unpack, ColourOrder, SceneError, SceneItem, SceneVertex};
 use crate::skill::{rect, TextRun};
-use p3r_actions::settings::SettingsSnapshot;
+use p3r_actions::settings::{MotionMode, SettingsSnapshot};
 use p3r_data::{Plg, UiLayout};
 
 const WHITE_BAR: [u8; 4] = [255, 255, 255, 255];
@@ -31,16 +31,16 @@ const ERROR_BG: [u8; 4] = [110, 20, 42, 230];
 const ERROR_FG: [u8; 4] = [255, 214, 122, 255];
 
 /// Measured `(y, height)` for the 5 rows in `measured.config.row_bounds` (frame `7950` scaled to 1920x1080).
-const MEASURED_ROWS: [(f32, f32); 5] = [
+pub const MEASURED_ROWS: [(f32, f32); 5] = [
     (219.0, 39.0),
     (298.5, 37.5),
     (375.0, 39.0),
     (453.0, 39.0),
     (531.0, 39.0),
 ];
-const ROW_STEP_Y: f32 = 78.0;
-const SEL_BAR_X: f32 = 0.0;
-const SEL_BAR_W: f32 = 687.0;
+pub const ROW_STEP_Y: f32 = 78.0;
+pub const SEL_BAR_X: f32 = 0.0;
+pub const SEL_BAR_W: f32 = 687.0;
 const SEL_STRIPE_Y0: f32 = 193.5;
 const SEL_STRIPE_H: f32 = 3.0;
 const SEL_BODY_Y0: f32 = 201.0;
@@ -117,6 +117,7 @@ pub enum ConfigEvent {
     Down,
     Left,
     Right,
+    SelectGroup(usize),
     Confirm,
     Back,
 }
@@ -126,6 +127,7 @@ pub enum ConfigCommand {
     SetVolume(u8),
     ToggleMute,
     SetBrightness(u8),
+    SetMotionMode(MotionMode),
     SetWifi(bool),
     SetPowerProfile(String),
     Refresh,
@@ -142,6 +144,8 @@ pub enum ConfigOutcome {
 pub struct ConfigState {
     selected: usize,
     in_detail: bool,
+    display_row: usize,
+    motion_mode: MotionMode,
     snapshot: SettingsSnapshot,
 }
 
@@ -150,6 +154,8 @@ impl ConfigState {
         Self {
             selected: 0,
             in_detail: false,
+            display_row: 0,
+            motion_mode: MotionMode::Balanced,
             snapshot,
         }
     }
@@ -162,8 +168,18 @@ impl ConfigState {
         Self {
             selected,
             in_detail: false,
+            display_row: 0,
+            motion_mode: MotionMode::Balanced,
             snapshot,
         }
+    }
+
+    pub fn motion_mode(&self) -> MotionMode {
+        self.motion_mode
+    }
+
+    pub fn set_motion_mode(&mut self, mode: MotionMode) {
+        self.motion_mode = mode;
     }
 
     pub fn update_snapshot(&mut self, snapshot: SettingsSnapshot) {
@@ -194,6 +210,12 @@ impl ConfigState {
                     self.selected = (self.selected + 1) % n;
                     ConfigOutcome::None
                 }
+                ConfigEvent::SelectGroup(idx) => {
+                    if idx < n {
+                        self.selected = idx;
+                    }
+                    ConfigOutcome::None
+                }
                 ConfigEvent::Confirm | ConfigEvent::Right => {
                     self.in_detail = true;
                     ConfigOutcome::None
@@ -203,8 +225,18 @@ impl ConfigState {
             };
         }
 
+        if let ConfigEvent::SelectGroup(idx) = e {
+            if idx < ConfigGroup::ALL.len() {
+                self.selected = idx;
+                self.in_detail = false;
+                self.display_row = 0;
+            }
+            return ConfigOutcome::None;
+        }
+
         if e == ConfigEvent::Back {
             self.in_detail = false;
+            self.display_row = 0;
             return ConfigOutcome::None;
         }
 
@@ -236,7 +268,26 @@ impl ConfigState {
         }
     }
 
-    fn apply_display(&self, e: ConfigEvent) -> ConfigOutcome {
+    fn apply_display(&mut self, e: ConfigEvent) -> ConfigOutcome {
+        match e {
+            ConfigEvent::Up | ConfigEvent::Down => {
+                self.display_row = (self.display_row + 1) % 2;
+                return ConfigOutcome::None;
+            }
+            _ => {}
+        }
+        if self.display_row == 1 {
+            return match e {
+                ConfigEvent::Left => {
+                    let prev = self.motion_mode.next().next();
+                    ConfigOutcome::Run(ConfigCommand::SetMotionMode(prev))
+                }
+                ConfigEvent::Right | ConfigEvent::Confirm => {
+                    ConfigOutcome::Run(ConfigCommand::SetMotionMode(self.motion_mode.next()))
+                }
+                _ => ConfigOutcome::None,
+            };
+        }
         match (&self.snapshot.display, e) {
             (Ok(display), ConfigEvent::Left) => match display.brightness_pct {
                 Some(b) => ConfigOutcome::Run(ConfigCommand::SetBrightness(
@@ -448,14 +499,17 @@ fn emit_slider(
     }
 }
 
-fn emit_detail_panel(
-    state: &ConfigState,
+fn emit_panel_frame(
     shapes: &mut Vec<SceneItem>,
     texts: &mut Vec<TextRun>,
+    panel_name: &str,
+    stripe_name: &str,
+    active: bool,
+    title: String,
+    description: String,
 ) {
-    let group = state.selected_group();
     shapes.push(rect(
-        "config:detail_panel".into(),
+        panel_name.into(),
         PANEL_X,
         PANEL_Y,
         PANEL_W,
@@ -463,35 +517,39 @@ fn emit_detail_panel(
         [12, 24, 64, 228],
     ));
     shapes.push(rect(
-        "config:detail_stripe".into(),
+        stripe_name.into(),
         PANEL_X,
         PANEL_Y,
         PANEL_W,
         5.0,
-        if state.in_detail() {
-            RED_STRIPE
-        } else {
-            CYAN_TEXT
-        },
+        if active { RED_STRIPE } else { CYAN_TEXT },
     ));
-
-    push_detail_text(
-        texts,
-        "detail_title",
-        group.label().to_string(),
-        168.0,
-        42.0,
-        WHITE_BAR,
-        state.in_detail(),
-    );
+    push_detail_text(texts, "detail_title", title, 168.0, 42.0, WHITE_BAR, active);
     push_detail_text(
         texts,
         "detail_desc",
-        group.description().to_string(),
+        description,
         232.0,
         24.0,
         SUBTLE_CYAN,
         false,
+    );
+}
+
+fn emit_detail_panel(
+    state: &ConfigState,
+    shapes: &mut Vec<SceneItem>,
+    texts: &mut Vec<TextRun>,
+) {
+    let group = state.selected_group();
+    emit_panel_frame(
+        shapes,
+        texts,
+        "config:detail_panel",
+        "config:detail_stripe",
+        state.in_detail(),
+        group.label().to_string(),
+        group.description().to_string(),
     );
 
     let snap = state.snapshot();
@@ -555,11 +613,20 @@ fn emit_detail_panel(
         },
         ConfigGroup::Display => match &snap.display {
             Ok(d) => {
+                let brightness_selected = state.in_detail() && state.display_row == 0;
                 let b_text = match d.brightness_pct {
                     Some(b) => format!("Brightness: {b}%"),
                     None => "Brightness: unavailable (no backlight device)".into(),
                 };
-                push_detail_text(texts, "detail_item", b_text, 300.0, 30.0, WHITE_BAR, false);
+                push_detail_text(
+                    texts,
+                    "detail_item",
+                    b_text,
+                    300.0,
+                    30.0,
+                    if brightness_selected { CYAN_TEXT } else { WHITE_BAR },
+                    brightness_selected,
+                );
                 if let Some(b) = d.brightness_pct {
                     emit_slider(shapes, "config:display", 354.0, b, 100, CYAN_TEXT);
                 }
@@ -596,8 +663,36 @@ fn emit_detail_panel(
                         );
                     }
                 }
+                let motion_y = out_y
+                    + if d.outputs.is_empty() {
+                        44.0
+                    } else {
+                        42.0 + d.outputs.iter().take(5).count() as f32 * 38.0 + 16.0
+                    };
+                let motion_selected = state.in_detail() && state.display_row == 1;
+                push_detail_text(
+                    texts,
+                    "detail_item",
+                    format!("Motion Budget: {}", state.motion_mode().label()),
+                    motion_y,
+                    28.0,
+                    if motion_selected { CYAN_TEXT } else { WHITE_BAR },
+                    motion_selected,
+                );
             }
-            Err(msg) => emit_detail_error(shapes, texts, "Display", msg),
+            Err(msg) => {
+                emit_detail_error(shapes, texts, "Display", msg);
+                let motion_selected = state.in_detail() && state.display_row == 1;
+                push_detail_text(
+                    texts,
+                    "detail_item",
+                    format!("Motion Budget: {}", state.motion_mode().label()),
+                    430.0,
+                    28.0,
+                    if motion_selected { CYAN_TEXT } else { WHITE_BAR },
+                    motion_selected,
+                );
+            }
         },
         ConfigGroup::Network => match &snap.network {
             Ok(n) => {
@@ -728,7 +823,9 @@ fn emit_detail_panel(
     let hint = if state.in_detail() {
         match group {
             ConfigGroup::Audio => "Left / Right: volume   Enter: toggle mute   Esc: group list",
-            ConfigGroup::Display => "Left / Right: brightness   Enter: refresh   Esc: group list",
+            ConfigGroup::Display => {
+                "Up / Down: focus   Left / Right / Enter: adjust   Esc: group list"
+            }
             ConfigGroup::Network => "Enter / Left / Right: toggle Wi-Fi   Esc: group list",
             ConfigGroup::Power => "Left / Right: cycle profile   Enter: refresh   Esc: group list",
             ConfigGroup::Input => "Enter: refresh input status   Esc: group list",
@@ -806,13 +903,15 @@ pub fn config_scene(state: &ConfigState, data: &ConfigData) -> Result<ConfigScen
     Ok(ConfigScene { shapes, texts })
 }
 
-const SHORTCUT_BINDINGS: [(&str, &str); 6] = [
-    ("Up / Down", "Move selection across menu entries or list rows"),
-    ("Left / Right", "Switch category or step setting value"),
-    ("Enter", "Open selected screen, toggle value, or confirm"),
-    ("Escape", "Cancel prompt, clear search filter, or go back"),
-    ("Backspace / Type", "Edit application search filter in Skill"),
-    ("Super+Space / IPC", "Toggle the P3R Camp Menu overlay"),
+const SHORTCUT_BINDINGS: [(&str, &str); 8] = [
+    ("Super+Space / Super+D", "Toggle P3R Camp Menu overlay"),
+    ("Super+Enter / Super+T", "Open P3R-themed Kitty terminal"),
+    ("Super+O / Super+Tab", "Toggle Niri workspace overview"),
+    ("Super+Q / Super+F / Super+V", "Close / Maximize / Float window"),
+    ("j/k/h/l, 1-9, /, Tab, q", "Ergonomic menu navigation & quick search"),
+    ("Ctrl+J/K/N/P, Ctrl+W/U", "Navigate matches & edit search filter in SKILL"),
+    ("Hover / Click / Scroll", "Point & click selection, right-click back"),
+    ("p3r-daemon show <screen>", "IPC deep-link (skill, system, audio, display...)"),
 ];
 
 /// Builds the read-only Shortcuts overlay reusing the Config background/title polygons (`config.subscreen_layout`).
@@ -828,71 +927,45 @@ pub fn shortcuts_scene(data: &ConfigData) -> Result<ConfigScene, SceneError> {
         &mut texts,
     )?;
 
-    shapes.push(rect(
-        "shortcuts:panel".into(),
-        PANEL_X,
-        PANEL_Y,
-        PANEL_W,
-        PANEL_H,
-        [12, 24, 64, 228],
-    ));
-    shapes.push(rect(
-        "shortcuts:stripe".into(),
-        PANEL_X,
-        PANEL_Y,
-        PANEL_W,
-        5.0,
-        CYAN_TEXT,
-    ));
-
-    push_detail_text(
+    emit_panel_frame(
+        &mut shapes,
         &mut texts,
-        "detail_title",
+        "shortcuts:panel",
+        "shortcuts:stripe",
+        false,
         "Shortcuts".into(),
-        168.0,
-        42.0,
-        WHITE_BAR,
-        false,
-    );
-    push_detail_text(
-        &mut texts,
-        "detail_desc",
         "Read-only reference of active menu and session bindings".into(),
-        232.0,
-        24.0,
-        SUBTLE_CYAN,
-        false,
     );
 
     for (i, (key, action)) in SHORTCUT_BINDINGS.iter().enumerate() {
-        let y = 304.0 + i as f32 * 64.0;
+        let y = 296.0 + i as f32 * 58.0;
         shapes.push(rect(
             format!("shortcuts:row_{i}"),
             CONTENT_X,
             y,
             CONTENT_W,
-            50.0,
+            46.0,
             [22, 38, 88, 210],
         ));
         texts.push(TextRun {
             role: "shortcut_key",
             text: (*key).to_string(),
             x: CONTENT_X + 18.0,
-            y: y + 9.0,
-            max_width: 280.0,
+            y: y + 7.0,
+            max_width: 340.0,
             h: 32.0,
-            px: 24.0,
+            px: 23.0,
             color: CYAN_TEXT,
             selected: false,
         });
         texts.push(TextRun {
             role: "shortcut_action",
             text: (*action).to_string(),
-            x: CONTENT_X + 310.0,
-            y: y + 9.0,
-            max_width: CONTENT_W - 328.0,
+            x: CONTENT_X + 372.0,
+            y: y + 7.0,
+            max_width: CONTENT_W - 390.0,
             h: 32.0,
-            px: 24.0,
+            px: 23.0,
             color: WHITE_BAR,
             selected: false,
         });

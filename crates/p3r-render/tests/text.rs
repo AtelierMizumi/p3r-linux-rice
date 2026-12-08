@@ -1,4 +1,4 @@
-use p3r_render::text::{fit, graphemes, marquee_offset, prefix_widths};
+use p3r_render::text::{fit, fit_search, graphemes, marquee_offset, prefix_widths};
 
 /// Every grapheme is 10 wide; the ellipsis is 12 wide.
 fn widths(text: &str) -> Vec<f32> {
@@ -65,4 +65,63 @@ fn marquee_is_zero_when_it_fits_and_ping_pongs_when_it_does_not() {
         let o = marquee_offset(overflow, i as f32 * 0.037);
         assert!((0.0..=overflow).contains(&o), "{o}");
     }
+}
+
+#[test]
+fn fit_search_matches_linear_fit_across_scripts_edges_and_call_budget() {
+    use std::cell::Cell;
+    let cases = [
+        "",
+        "x",
+        "Terminal ASCII application name",
+        "Tiếng Việt dài hơn khung rất nhiều",
+        "日本語のとても長いアプリ名です",
+        "ab👨‍👩‍👧👨‍👩‍👧cd🇻🇳🇯🇵efgh",
+        "a\u{0301}\u{0302}b\u{0303}cdefghijklmnop",
+    ];
+    for text in cases {
+        let gs = graphemes(text);
+        let mut ends = Vec::with_capacity(gs.len() + 1);
+        ends.push(0);
+        let mut end = 0;
+        for g in &gs {
+            end += g.len();
+            ends.push(end);
+        }
+        // Non-uniform grapheme widths (proportional + combining marks + wide CJK) to catch off-by-one bugs.
+        let measure = |s: &str| -> f32 {
+            graphemes(s)
+                .iter()
+                .map(|g| if g.is_ascii() { 9.5 } else { 18.25 })
+                .sum()
+        };
+        let pw = prefix_widths(text, measure);
+        let full = *pw.last().unwrap();
+        let ew = 12.0;
+        let mut widths = vec![0.0, 5.0, ew - 0.1, ew, full - 0.5, full, full + 10.0];
+        if let Some(&first_nonzero) = pw.get(1) {
+            widths.push(first_nonzero + ew);
+            widths.push(first_nonzero + ew - 0.1);
+        }
+        for max in widths {
+            let calls = Cell::new(0usize);
+            let k_bin = fit_search(gs.len(), full, max, ew, |i| {
+                calls.set(calls.get() + 1);
+                measure(&text[..ends[i]])
+            });
+            let k_lin = fit(&pw, max, ew);
+            assert_eq!(k_bin, k_lin, "mismatch for {text:?} at max={max}");
+            let limit = (gs.len() + 1).next_power_of_two().trailing_zeros() as usize + 1;
+            assert!(calls.get() <= limit, "too many calls {} > {} for len {}", calls.get(), limit, gs.len());
+        }
+    }
+
+    // Sublinear bound check on 100 graphemes.
+    let calls = Cell::new(0usize);
+    let k = fit_search(100, 1000.0, 515.0, 12.0, |i| {
+        calls.set(calls.get() + 1);
+        i as f32 * 10.0
+    });
+    assert_eq!(k, 50);
+    assert!(calls.get() <= 8, "expected <= 8 binary search probes for n=100, got {}", calls.get());
 }

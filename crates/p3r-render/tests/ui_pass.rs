@@ -1,5 +1,6 @@
 use p3r_data::Texture;
 use p3r_render::{Blend, Policy, RenderError, Renderer, UiItem, UiVertex};
+use std::sync::Arc;
 
 fn renderer_or_skip() -> Option<Renderer> {
     match Renderer::new(Policy::intel_igpu()) {
@@ -19,11 +20,11 @@ fn v(x: f32, y: f32, u: f32, w: f32, rgba: [u8; 4]) -> UiVertex {
 fn quad(x0: f32, y0: f32, x1: f32, y1: f32, rgba: [u8; 4]) -> (Vec<UiVertex>, Vec<u32>) {
     (vec![v(x0, y0, 0.0, 0.0, rgba), v(x1, y0, 1.0, 0.0, rgba), v(x1, y1, 1.0, 1.0, rgba), v(x0, y1, 0.0, 1.0, rgba)], vec![0, 1, 2, 0, 2, 3])
 }
-fn white() -> Texture {
-    Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] }
+fn white() -> Arc<Texture> {
+    Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] })
 }
-fn item(vertices: Vec<UiVertex>, indices: Vec<u32>, texture: Texture, blend: Blend) -> UiItem {
-    UiItem { vertices, indices, texture, texture_id: None, blend }
+fn item(vertices: Vec<UiVertex>, indices: Vec<u32>, texture: Arc<Texture>, blend: Blend) -> UiItem {
+    UiItem { vertices, indices, texture, texture_id: None, blend, stencil: p3r_render::StencilMode::None }
 }
 fn px(img: &p3r_render::RenderedImage, x: u32, y: u32) -> [f32; 4] {
     let i = ((y * img.width + x) * 4) as usize;
@@ -49,7 +50,7 @@ fn a_filled_rectangle_covers_exactly_its_pixels() {
 fn a_textured_quad_at_one_to_one_reproduces_the_texture() {
     let Some(r) = renderer_or_skip() else { return };
     let texels: Vec<[u8; 4]> = (0..16).map(|i| [(i * 16) as u8, (255 - i * 16) as u8, (i * 7) as u8, 255]).collect();
-    let tex = Texture { width: 4, height: 4, srgb: false, rgba8: texels.iter().flatten().copied().collect() };
+    let tex = Arc::new(Texture { width: 4, height: 4, srgb: false, rgba8: texels.iter().flatten().copied().collect() });
     let (verts, idx) = quad(0.0, 0.0, 4.0, 4.0, [255; 4]);
     let img = r.draw_ui(4, 4, [0.0; 4], &[item(verts, idx, tex, Blend::Alpha)]).unwrap();
     for y in 0..4u32 {
@@ -95,9 +96,9 @@ fn bad_items_are_rejected_before_any_gpu_work() {
 fn cached_texture_ids_do_not_change_the_pixels() {
     let Some(r) = renderer_or_skip() else { return };
     let texels: Vec<u8> = (0..16u32).flat_map(|i| [(i * 16) as u8, 0, 255 - (i * 16) as u8, 255]).collect();
-    let tex = Texture { width: 4, height: 4, srgb: false, rgba8: texels };
+    let tex = Arc::new(Texture { width: 4, height: 4, srgb: false, rgba8: texels });
     let (verts, idx) = quad(0.0, 0.0, 4.0, 4.0, [255; 4]);
-    let mk = || UiItem { vertices: verts.clone(), indices: idx.clone(), texture: tex.clone(), texture_id: Some(7), blend: Blend::Alpha };
+    let mk = || UiItem { vertices: verts.clone(), indices: idx.clone(), texture: Arc::clone(&tex), texture_id: Some(7), blend: Blend::Alpha, stencil: p3r_render::StencilMode::None };
     let first = r.draw_ui(4, 4, [0.0; 4], &[mk()]).unwrap();
     let second = r.draw_ui(4, 4, [0.0; 4], &[mk()]).unwrap();
     assert_eq!(first.rgba, second.rgba);
@@ -108,7 +109,18 @@ fn committed_ui_shaders_match_a_fresh_compile_of_their_sources() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("shaders");
     let out = std::env::temp_dir().join(format!("p3r-ui-shader-{}", std::process::id()));
     std::fs::create_dir_all(&out).unwrap();
-    for name in ["ui.vert", "ui.frag"] {
+    for name in [
+        "ui.vert",
+        "ui.frag",
+        "fullscreen.vert",
+        "backdrop_mono.frag",
+        "backdrop_water.frag",
+        "chara_toon.vert",
+        "chara_toon.frag",
+        "chara_outline.vert",
+        "chara_outline.frag",
+        "chara_blit.frag",
+    ] {
         let fresh = out.join(format!("{name}.spv"));
         match std::process::Command::new("glslc").arg("-O").arg(dir.join(name)).arg("-o").arg(&fresh).status() {
             Ok(s) if s.success() => assert_eq!(std::fs::read(&fresh).unwrap(), std::fs::read(dir.join(format!("{name}.spv"))).unwrap(), "{name}.spv is stale: run scripts/build-ui-shaders.sh"),
@@ -124,6 +136,46 @@ fn a_texture_whose_byte_count_wraps_in_32_bits_is_rejected() {
     let Some(r) = renderer_or_skip() else { return };
     let (verts, idx) = quad(0.0, 0.0, 4.0, 4.0, [255; 4]);
     // 65536 x 16384 x 4 bytes is 2^32: a 32-bit product wraps to 0 and would match an empty buffer.
-    let tex = Texture { width: 65536, height: 16384, srgb: false, rgba8: Vec::new() };
+    let tex = Arc::new(Texture { width: 65536, height: 16384, srgb: false, rgba8: Vec::new() });
     assert!(matches!(r.draw_ui(4, 4, [0.0; 4], &[item(verts, idx, tex, Blend::Alpha)]), Err(RenderError::ShaderInvalid(_))));
+}
+
+#[test]
+fn diagonal_edge_is_antialiased_with_msaa() {
+    let Some(r) = renderer_or_skip() else { return };
+    assert!(r.msaa_samples() >= 2, "expected MSAA >= 2x on Intel iGPU, got {}", r.msaa_samples());
+    let verts = vec![
+        v(4.0, 4.0, 0.0, 0.0, [255, 255, 255, 255]),
+        v(60.0, 20.0, 0.0, 0.0, [255, 255, 255, 255]),
+        v(18.0, 60.0, 0.0, 0.0, [255, 255, 255, 255]),
+    ];
+    let img = r.draw_ui(64, 64, [0.0, 0.0, 0.0, 1.0], &[item(verts, vec![0, 1, 2], white(), Blend::Alpha)]).unwrap();
+    let partial = img
+        .rgba
+        .chunks_exact(4)
+        .filter(|p| p[0] > 0.05 && p[0] < 0.95)
+        .count();
+    assert!(partial >= 10, "expected anti-aliased boundary pixels, found only {partial}");
+}
+
+#[test]
+fn stencil_write_and_test_splits_label_into_two_colours() {
+    let Some(r) = renderer_or_skip() else { return };
+    // Right-half wedge writes stencil ref=1.
+    let (wv, wi) = quad(32.0, 0.0, 64.0, 64.0, [255, 255, 255, 255]);
+    let mut wedge = item(wv, wi, white(), Blend::Alpha);
+    wedge.stencil = p3r_render::StencilMode::WriteRef(1);
+
+    // Full-canvas label drawn black outside wedge (stencil != 1) and red inside wedge (stencil == 1).
+    let (bv, bi) = quad(8.0, 16.0, 56.0, 48.0, [0, 0, 0, 255]);
+    let mut outside = item(bv, bi, white(), Blend::Alpha);
+    outside.stencil = p3r_render::StencilMode::TestNotEqual(1);
+
+    let (rv, ri) = quad(8.0, 16.0, 56.0, 48.0, [255, 0, 0, 255]);
+    let mut inside = item(rv, ri, white(), Blend::Alpha);
+    inside.stencil = p3r_render::StencilMode::TestEqual(1);
+
+    let img = r.draw_ui(64, 64, [0.0, 0.0, 1.0, 1.0], &[wedge, outside, inside]).unwrap();
+    assert!(near(px(&img, 16, 32), [0.0, 0.0, 0.0, 1.0]), "outside wedge should be black: {:?}", px(&img, 16, 32));
+    assert!(near(px(&img, 44, 32), [1.0, 0.0, 0.0, 1.0]), "inside wedge should be red: {:?}", px(&img, 44, 32));
 }

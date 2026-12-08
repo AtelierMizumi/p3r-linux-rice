@@ -31,6 +31,17 @@ L10N_JSON = (
     "Layout/DT_UILayout_CampConfigTextCollision",
 )
 
+UI_CUES = (
+    "0000_Sys_Cursor.wav",
+    "0001_ok_1.wav",
+    "0002_cancel.wav",
+    "0003_camp_open.wav",
+    "0004_camp_close.wav",
+    "0005_page.wav",
+    "0008_error.wav",
+    "0028_Sys_Configue_Switch.wav",
+)
+
 
 def write(path, data=b"x"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -64,6 +75,7 @@ def fake_raw(root, textures, en=(), base=(), en_json=L10N_JSON, base_spr_only=Fa
         write(os.path.join(root, f"json/{CAMP}/{rel}.json"))
     for f in ("Amrys-Medium", "FOT-SkipPro-E", "Font_FOT-SkipStd-E"):
         write(os.path.join(root, f"fonts/Xrd777/Font/{f}.otf"), b"FONT")
+    write(os.path.join(root, "raw/P3R/Config/DefaultInput.ini"), b"[/Script/Engine.InputSettings]\n")
     for n in en:
         for ext in ("png", "tex.json"):
             write(os.path.join(root, f"textures/L10N/en/{CAMP}/Root/Texture/{n}.{ext}"), b"EN")
@@ -125,6 +137,11 @@ class BuildRootRecipeTests(unittest.TestCase):
                 self.assertEqual(fe["from"], f"fonts/Xrd777/Font/{f}.otf")
                 self.assertEqual(fe["source"], f"P3R/Content/Xrd777/Font/{f}.ufont")
 
+            di = by_id["P3R/Config/DefaultInput.ini"]
+            self.assertEqual(di["from"], "raw/P3R/Config/DefaultInput.ini")
+            self.assertEqual(di["source"], "P3R/Config/DefaultInput.ini")
+            self.assertEqual(di["class"], "asset")
+
             self.assertFalse(any("Gun_S_In" in i or "Gun_L_In" in i for i in by_id))
             self.assertTrue(all(e["class"] == "asset" for e in entries))
 
@@ -173,6 +190,7 @@ class BuildRootRecipeTests(unittest.TestCase):
             with open(os.path.join(dest, f"json/L10N/en/{CAMP}/Layout/DT_UILayout_CampSystem.json"), "rb") as fp:
                 self.assertEqual(fp.read(), b"EN_JSON")
             self.assertTrue(os.path.exists(os.path.join(dest, f"json/{CAMP}/Root/Plg/PLG_UI_Camp.json")))
+            self.assertTrue(os.path.exists(os.path.join(dest, "raw/P3R/Config/DefaultInput.ini")))
 
     def test_merge_preserves_existing_entries_and_updates_matching_ids(self):
         with tempfile.TemporaryDirectory() as t:
@@ -196,6 +214,44 @@ class BuildRootRecipeTests(unittest.TestCase):
             self.assertIn("M1/Mesh.glb", by_id)
             self.assertEqual(by_id[f"{CAMP}/Root/Texture/SPR_UI_Camp.json"]["from"], f"json/L10N/en/{CAMP}/Root/Texture/SPR_UI_Camp.json")
             self.assertIn(f"{CAMP}/Layout/DT_UILayout_CampSystem.json", by_id)
+
+    def test_audio_dir_adds_8_cues_with_copy_to_and_merge(self):
+        with tempfile.TemporaryDirectory() as t:
+            raw = os.path.join(t, "raw")
+            audio_dir = os.path.join(t, "extracted-audio/cues")
+            dest = os.path.join(t, "dev")
+            recipe = os.path.join(t, "pack-recipe.json")
+            fake_raw(raw, ["T_A"], en=["T_A"])
+            for cue in UI_CUES:
+                write(os.path.join(audio_dir, cue), b"RIFF\x24\x00\x00\x00WAVEfmt ")
+            with open(recipe, "w") as fp:
+                json.dump({"schema": 1, "entries": []}, fp)
+
+            r = run(raw, recipe, ["--audio-dir", audio_dir, "--copy-to", dest, "--merge"])
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(recipe) as fp:
+                merged = json.load(fp)
+            by_id = {e["id"]: e for e in merged["entries"]}
+            for cue in UI_CUES:
+                eid = f"audio/cues/{cue}"
+                self.assertIn(eid, by_id)
+                self.assertEqual(by_id[eid]["from"], eid)
+                self.assertEqual(by_id[eid]["class"], "asset")
+                self.assertEqual(by_id[eid]["source"], eid)
+                self.assertTrue(os.path.exists(os.path.join(dest, eid)))
+
+    def test_fails_when_audio_cue_missing_in_audio_dir(self):
+        with tempfile.TemporaryDirectory() as t:
+            raw = os.path.join(t, "raw")
+            audio_dir = os.path.join(t, "audio/cues")
+            out = os.path.join(t, "entries.json")
+            fake_raw(raw, ["T_A"], en=["T_A"])
+            for cue in UI_CUES[:-1]:
+                write(os.path.join(audio_dir, cue), b"RIFF")
+            r = run(raw, out, ["--audio-dir", audio_dir])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(UI_CUES[-1], r.stderr)
+            self.assertFalse(os.path.exists(out))
 
 
 if __name__ == "__main__":

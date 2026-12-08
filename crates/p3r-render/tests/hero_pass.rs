@@ -1,0 +1,179 @@
+use p3r_data::{CampCameraTable, CampCharaLookAdjust, Clip, Pack, Texture};
+use p3r_render::{
+    Blend, HeroAssets, HeroBlitParams, HeroCamera, HeroPass, Policy, RenderError, Renderer,
+    StencilMode, UiItem, UiVertex, HERO_FINAL_UI_ID,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+fn setup() -> Option<(Pack, Renderer)> {
+    let dir = PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/p3r-desktop/pack-dev");
+    let pack = match Pack::open(&dir) {
+        Ok(p) => p,
+        Err(e) => {
+            assert!(std::env::var("P3R_REQUIRE_ASSETS").as_deref() != Ok("1"), "pack missing: {e}");
+            return None;
+        }
+    };
+    match Renderer::new(Policy::intel_igpu()) {
+        Ok(r) => Some((pack, r)),
+        Err(e @ (RenderError::NoLoader(_) | RenderError::Select(_))) => {
+            assert!(std::env::var("P3R_REQUIRE_GPU").as_deref() != Ok("1"), "no gpu: {e}");
+            None
+        }
+        Err(e) => panic!("unexpected renderer error: {e}"),
+    }
+}
+
+fn quad(w: f32, h: f32) -> (Vec<UiVertex>, Vec<u32>) {
+    let c = [255u8; 4];
+    let v = vec![
+        UiVertex { pos: [0.0, 0.0], uv: [0.0, 0.0], rgba: c },
+        UiVertex { pos: [w, 0.0], uv: [1.0, 0.0], rgba: c },
+        UiVertex { pos: [w, h], uv: [1.0, 1.0], rgba: c },
+        UiVertex { pos: [0.0, h], uv: [0.0, 1.0], rgba: c },
+    ];
+    (v, vec![0, 1, 2, 0, 2, 3])
+}
+
+#[test]
+fn hero_pass_renders_makoto_with_eyes_and_outline_non_empty() {
+    let Some((pack, r)) = setup() else { return };
+    let assets = HeroAssets::load(&pack).unwrap();
+    let cam_table =
+        CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap())
+            .unwrap();
+    let look_table = CampCharaLookAdjust::from_json(
+        &pack.read("Astrea/UI/Camp/Param/DT_CampCharaLookAdjust.json").unwrap(),
+    )
+    .unwrap();
+
+    let clip_top =
+        Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0002_BASE_CampTopLoop.glb").unwrap())
+            .unwrap();
+    let clip_skill =
+        Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0004_BASE_CampSkillLoop.glb").unwrap())
+            .unwrap();
+    let clip_system = Clip::from_glb(
+        &pack
+            .read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0019_BASE_SYSTEMTOP.glb")
+            .unwrap(),
+    )
+    .unwrap();
+    let clip_config = Clip::from_glb(
+        &pack
+            .read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0021_BASE_SYSTEMCONFIGLOOP.glb")
+            .unwrap(),
+    )
+    .unwrap();
+
+    let mut pass = HeroPass::new(&r, &assets).unwrap();
+
+    let render_pose = |pass: &mut HeroPass<'_>, clip: &Clip, t: f32, cam_key: &str, look_key: &str| {
+        let cam = HeroCamera::from_camp_row(
+            cam_table.row(cam_key).unwrap(),
+            look_table.for_screen(look_key),
+        );
+        let ui_id = pass
+            .render(
+                &assets,
+                Some(clip),
+                t,
+                &cam,
+                look_table.for_screen(look_key),
+                None,
+                &HeroBlitParams::default(),
+                (320, 180),
+            )
+            .unwrap();
+        assert_eq!(ui_id, HERO_FINAL_UI_ID);
+
+        let (vertices, indices) = quad(320.0, 180.0);
+        let item = UiItem {
+            vertices,
+            indices,
+            texture_id: Some(ui_id),
+            texture: Arc::new(Texture { width: 320, height: 180, srgb: false, rgba8: vec![] }),
+            blend: Blend::Alpha,
+            stencil: StencilMode::None,
+        };
+        r.draw_ui(320, 180, [0.0, 0.0, 0.0, 1.0], &[item]).unwrap()
+    };
+
+    let top_img = render_pose(&mut pass, &clip_top, 0.0, "Top", "Top");
+    let skill_img = render_pose(&mut pass, &clip_skill, 0.0, "Skill", "Skill");
+    let sys_img = render_pose(&mut pass, &clip_system, 4.2, "System", "System");
+    let cfg_img = render_pose(&mut pass, &clip_config, 0.0, "Top", "Config");
+
+    let count_non_black = |rgba: &[f32]| -> (usize, usize) {
+        let mut lit = 0usize;
+        let mut cyan = 0usize;
+        for px in rgba.chunks_exact(4) {
+            assert!(px.iter().all(|c| c.is_finite()), "non-finite pixel in hero output");
+            if px[0] > 0.02 || px[1] > 0.02 || px[2] > 0.02 {
+                lit += 1;
+            }
+            if px[2] > 0.25 && px[1] > 0.15 {
+                cyan += 1;
+            }
+        }
+        (lit, cyan)
+    };
+
+    let total = (320 * 180) as usize;
+    let (top_lit, top_cyan) = count_non_black(&top_img.rgba);
+    let (skill_lit, _) = count_non_black(&skill_img.rgba);
+    let (sys_lit, _) = count_non_black(&sys_img.rgba);
+    let (cfg_lit, _) = count_non_black(&cfg_img.rgba);
+
+    assert!(top_lit * 100 / total >= 3, "Root Makoto coverage too small: {top_lit}/{total}");
+    assert!(skill_lit * 100 / total >= 3, "Skill Makoto coverage too small: {skill_lit}/{total}");
+    assert!(sys_lit >= 100, "System Makoto should draw non-empty pixels: {sys_lit}");
+    assert!(cfg_lit * 100 / total >= 2, "Config Makoto should draw non-empty pixels: {cfg_lit}/{total}");
+    assert!(top_cyan > 50, "Root Makoto should contain cyan/cobalt tones: {top_cyan}");
+
+    // Root and Skill poses must differ significantly.
+    let diff: f32 = top_img
+        .rgba
+        .chunks_exact(4)
+        .zip(skill_img.rgba.chunks_exact(4))
+        .map(|(a, b)| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs())
+        .sum::<f32>()
+        / total as f32;
+    assert!(diff > 0.05, "Root and Skill poses look identical: diff={diff}");
+}
+
+#[test]
+fn evoker_bone_projects_inside_skill_canvas() {
+    let Some((pack, r)) = setup() else { return };
+    let assets = HeroAssets::load(&pack).unwrap();
+    let cam_table =
+        CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap())
+            .unwrap();
+    let look_table = CampCharaLookAdjust::from_json(
+        &pack.read("Astrea/UI/Camp/Param/DT_CampCharaLookAdjust.json").unwrap(),
+    )
+    .unwrap();
+    let clip_skill =
+        Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0004_BASE_CampSkillLoop.glb").unwrap())
+            .unwrap();
+
+    let pass = HeroPass::new(&r, &assets).unwrap();
+    let cam = HeroCamera::from_camp_row(
+        cam_table.row("Skill").unwrap(),
+        look_table.for_screen("Skill"),
+    );
+
+    let pt = pass
+        .project_bone_to_canvas(&assets, Some(&clip_skill), 0.0, &cam, "Jnt_L_AttachHand01_00", (1920.0, 1080.0))
+        .or_else(|| {
+            pass.project_bone_to_canvas(&assets, Some(&clip_skill), 0.0, &cam, "Jnt_L_Hand_00", (1920.0, 1080.0))
+        })
+        .expect("Evoker hand bone should project in front of camera");
+
+    assert!(
+        (600.0..=1350.0).contains(&pt[0]) && (80.0..=520.0).contains(&pt[1]),
+        "Projected Evoker hand {:?} outside expected Skill crosshair region [600..1350, 80..520]",
+        pt
+    );
+}

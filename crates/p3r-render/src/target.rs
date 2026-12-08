@@ -21,6 +21,9 @@ pub struct Renderer {
     pub(crate) mem: vk::PhysicalDeviceMemoryProperties,
     info: DeviceInfo,
     max_dim: u32,
+    pub(crate) msaa_samples: vk::SampleCountFlags,
+    pub(crate) depth_stencil_format: vk::Format,
+    pub(crate) mipmap_blit_supported: bool,
     pub(crate) present: Option<PresentFns>,
     pub(crate) family: u32,
     pub(crate) phys: vk::PhysicalDevice,
@@ -116,11 +119,62 @@ impl Renderer {
             .map_err(vk_err)?;
             let pipeline_cache = unsafe { device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None) }.map_err(vk_err)?;
             let mem = unsafe { instance.get_physical_device_memory_properties(phys) };
-            let max_dim = unsafe { instance.get_physical_device_properties(phys) }.limits.max_image_dimension2_d;
-            Ok((device, queue, pool, pipeline_cache, mem, infos[idx].clone(), max_dim, family, phys))
+            let props = unsafe { instance.get_physical_device_properties(phys) };
+            let max_dim = props.limits.max_image_dimension2_d;
+            let counts = props.limits.framebuffer_color_sample_counts
+                & props.limits.framebuffer_depth_sample_counts
+                & props.limits.framebuffer_stencil_sample_counts;
+            let msaa_samples = if counts.contains(vk::SampleCountFlags::TYPE_4) {
+                vk::SampleCountFlags::TYPE_4
+            } else if counts.contains(vk::SampleCountFlags::TYPE_2) {
+                vk::SampleCountFlags::TYPE_2
+            } else {
+                vk::SampleCountFlags::TYPE_1
+            };
+            let depth_stencil_format = [vk::Format::D24_UNORM_S8_UINT, vk::Format::D32_SFLOAT_S8_UINT]
+                .into_iter()
+                .find(|&fmt| {
+                    let fp = unsafe { instance.get_physical_device_format_properties(phys, fmt) };
+                    fp.optimal_tiling_features
+                        .contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
+                })
+                .ok_or_else(|| RenderError::Vulkan("no supported depth-stencil attachment format".into()))?;
+            let rgba_fp = unsafe { instance.get_physical_device_format_properties(phys, vk::Format::R8G8B8A8_UNORM) };
+            let mipmap_blit_supported = rgba_fp.optimal_tiling_features.contains(
+                vk::FormatFeatureFlags::BLIT_SRC
+                    | vk::FormatFeatureFlags::BLIT_DST
+                    | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR,
+            );
+            Ok((
+                device,
+                queue,
+                pool,
+                pipeline_cache,
+                mem,
+                infos[idx].clone(),
+                max_dim,
+                msaa_samples,
+                depth_stencil_format,
+                mipmap_blit_supported,
+                family,
+                phys,
+            ))
         })();
         match built {
-            Ok((device, queue, pool, pipeline_cache, mem, info, max_dim, family, phys)) => Ok(Renderer {
+            Ok((
+                device,
+                queue,
+                pool,
+                pipeline_cache,
+                mem,
+                info,
+                max_dim,
+                msaa_samples,
+                depth_stencil_format,
+                mipmap_blit_supported,
+                family,
+                phys,
+            )) => Ok(Renderer {
                 phys,
                 present: wl_display.map(|_| PresentFns {
                     surface: ash::khr::surface::Instance::new(&entry, &instance),
@@ -138,6 +192,9 @@ impl Renderer {
                 mem,
                 info,
                 max_dim,
+                msaa_samples,
+                depth_stencil_format,
+                mipmap_blit_supported,
                 _not_sync: std::marker::PhantomData,
             }),
             Err(e) => {
@@ -149,6 +206,14 @@ impl Renderer {
 
     pub fn device_info(&self) -> &DeviceInfo {
         &self.info
+    }
+
+    pub fn msaa_samples(&self) -> u32 {
+        match self.msaa_samples {
+            vk::SampleCountFlags::TYPE_4 => 4,
+            vk::SampleCountFlags::TYPE_2 => 2,
+            _ => 1,
+        }
     }
 
     pub(crate) fn memory_type(&self, bits: u32, flags: vk::MemoryPropertyFlags) -> Result<u32, RenderError> {

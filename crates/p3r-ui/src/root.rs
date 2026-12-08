@@ -3,7 +3,8 @@
 //! Positions, rotations and scales come only from the data tables. What the tables do not state is passed in
 //! as parameters (`RootParams`) and recorded in `data/unknown.json`: the anchor, the polygon unit scale, the
 //! byte order of packed colours, the label and wedge colours, and which polygon draws which label.
-use p3r_data::{Plg, TriangularCursor, UiLayout};
+use crate::skill::TextRun;
+use p3r_data::{CampParamTop, Plg, TriangularCursor, UiLayout, Uim};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RootEntry {
@@ -55,7 +56,50 @@ impl RootEntry {
             RootEntry::System => "System",
         }
     }
+    /// Crisp label sprite index on `T_UI_Camp_00_texture` (`SPR_UI_Camp` indices `15..=23`).
+    pub fn crisp_sprite_index(self) -> usize {
+        ROOT_CRISP_SPRITES
+            .iter()
+            .find(|(e, _)| *e == self)
+            .map(|(_, idx)| *idx)
+            .unwrap_or(15)
+    }
+    /// 1-based Root menu slot number (`1..=9` for `Top_Num_1`..`Top_Num_9`).
+    pub fn slot_number(self) -> usize {
+        match self {
+            RootEntry::Skill => 1,
+            RootEntry::Item => 2,
+            RootEntry::Equip => 3,
+            RootEntry::Persona => 4,
+            RootEntry::Status => 5,
+            RootEntry::Quest => 6,
+            RootEntry::Commu => 7,
+            RootEntry::Calendar => 8,
+            RootEntry::System => 9,
+        }
+    }
 }
+
+/// All 9 crisp Root entry label sprite indices on `T_UI_Camp_00_texture` (`SPR_UI_Camp` `15..=23`).
+pub const ROOT_CRISP_SPRITES: [(RootEntry, usize); 9] = [
+    (RootEntry::Skill, 15),
+    (RootEntry::Item, 16),
+    (RootEntry::Equip, 17),
+    (RootEntry::Persona, 18),
+    (RootEntry::Status, 19),
+    (RootEntry::Quest, 20),
+    (RootEntry::Commu, 21),
+    (RootEntry::Calendar, 22),
+    (RootEntry::System, 23),
+];
+
+/// `COMMAND` header sprite index on `T_UI_Camp_00_texture`.
+pub const ROOT_CMD_FG_SPRITE: usize = 28;
+/// Thin horizontal divider line sprite index on `T_UI_Camp_00_texture`.
+pub const ROOT_LINE_FG_SPRITE: usize = 26;
+/// Water droplet entry splash (`suiteki`) sprite range (`140..=149`) across `T_UI_Camp_03/04/05_texture`.
+pub const ROOT_SUITEKI_START: usize = 140;
+pub const ROOT_SUITEKI_FRAMES: usize = 10;
 
 /// Which polygon of `PLG_UI_Camp` draws which entry's label. Not in the assets: an entry without a binding is
 /// reported by `root_scene` and not drawn.
@@ -148,11 +192,11 @@ pub(crate) fn mul(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
 /// bound label at its row (anchor plus offset, rotated by the row angle, scaled by row scale times the polygon unit).
 pub fn root_scene(data: &RootData, params: &RootParams, bindings: &RootBindings, selection: RootEntry) -> Result<RootScene, SceneError> {
     let mut items = Vec::new();
-    // Wedges first: the footage shows the selected label on top of its red wedge. The offset of a wedge's corners is
-    // the selected entry's own row (checked on footage frame 4300, STATS selected), not the anchor alone.
+    // Wedges first (`_R` larger outer backing before `_W` white foreground), then labels on top
+    // (`ui.root_draw_order`, frames 543/4300 show selected red/black label over white wedge with crimson outer rim).
     let sel_row_name = selection.layout_row();
     let sel_row = data.layout.row(&sel_row_name).ok_or_else(|| SceneError::MissingRow(sel_row_name.clone()))?;
-    for (suffix, kind, colour) in [("_W", "wedge_white", params.wedge_white), ("_R", "wedge_red", params.wedge_red)] {
+    for (suffix, kind, colour) in [("_R", "wedge_red", params.wedge_red), ("_W", "wedge_white", params.wedge_white)] {
         let row_name = format!("{}{suffix}", selection.cursor_row());
         let corners = data.cursors.row(&row_name).ok_or_else(|| SceneError::MissingRow(row_name.clone()))?;
         let vertices = corners.iter().map(|c| SceneVertex { pos: [params.anchor[0] + sel_row.x + c[0], params.anchor[1] + sel_row.y + c[1]], uv: [0.0, 0.0], rgba: colour }).collect();
@@ -182,4 +226,538 @@ pub fn root_scene(data: &RootData, params: &RootParams, bindings: &RootBindings,
         items.push(SceneItem { name: format!("label:{}", entry.name()), vertices, indices: poly.indices.clone() });
     }
     Ok(RootScene { items, unbound })
+}
+
+const ROOT_MENU_ORIGIN: [f32; 2] = [898.0, 396.0];
+const ROOT_UNSELECTED_CYAN: [u8; 4] = [117, 230, 255, 255];
+const ROOT_SELECTED_RED: [u8; 4] = [252, 0, 0, 255];
+const ROOT_CURSOR_PINK: [u8; 4] = [249, 45, 180, 255];
+const ROOT_BLACK: [u8; 4] = [0, 0, 0, 255];
+const ROOT_WHITE: [u8; 4] = [255, 255, 255, 255];
+const ROOT_TOP_NUM_GREY: [u8; 4] = [116, 116, 116, 255];
+const ROOT_SIRO_ITA_OFFSET_X: f32 = -950.0;
+const ROOT_SIRO_ITA_FRAMES: u32 = 18;
+const ROOT_SUITEKI_TOTAL_FRAMES: f32 = 20.0;
+const ROOT_FPS: f32 = 60.0;
+
+/// Ease-out curve matching `EOneAnimType::CurveUp2`.
+pub fn ease_curve_up2(t: f32) -> f32 {
+    let u = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - u) * (1.0 - u)
+}
+
+/// Evaluates frame-based wait + duration animation returning progress in `[0.0, 1.0]`.
+pub fn evaluate_anim_frames(elapsed_frames: f32, wait_frames: u32, duration_frames: u32) -> f32 {
+    let wait = wait_frames as f32;
+    if duration_frames == 0 {
+        return if elapsed_frames >= wait { 1.0 } else { 0.0 };
+    }
+    if elapsed_frames <= wait {
+        return 0.0;
+    }
+    ease_curve_up2((elapsed_frames - wait) / duration_frames as f32)
+}
+
+/// Animation clocks driving Root entrance and cursor bounce VFX.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RootAnimClock {
+    pub is_initial_enter: bool,
+    pub elapsed_enter_sec: f32,
+    pub elapsed_select_sec: f32,
+}
+
+impl RootAnimClock {
+    /// Settled post-entrance state with zero active bounce/splash (used by Reduced motion & subscreen return).
+    pub fn steady() -> Self {
+        Self {
+            is_initial_enter: false,
+            elapsed_enter_sec: 10.0,
+            elapsed_select_sec: 10.0,
+        }
+    }
+}
+
+/// Preloaded Root cursor & text bounce UIM curves.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RootCursorAnim {
+    pub bounce: Uim,
+    pub pulse: Uim,
+    pub txt_on: Uim,
+}
+
+impl RootCursorAnim {
+    fn uim_bounds_at(uim: &Uim, frame: u32) -> Option<(f32, f32, f32)> {
+        let anim = uim.positions_at(frame).ok()?;
+        if uim.vertices.is_empty() || anim.is_empty() {
+            return None;
+        }
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for (v, d) in uim.vertices.iter().zip(anim.iter()) {
+            let x = v.x + d[0];
+            let y = v.y + d[1];
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        Some(((min_x + max_x) * 0.5, max_x - min_x, max_y - min_y))
+    }
+
+    /// Returns cursor horizontal bounce `dx` and vertical scale `scale_y` at `elapsed_select_frames`.
+    pub fn cursor_bounce(&self, elapsed_select_frames: f32) -> (f32, f32) {
+        let dt = elapsed_select_frames.max(0.0);
+        let f_idx = dt.floor() as u32;
+        if f_idx < self.bounce.frame_count {
+            let last = self.bounce.frame_count.saturating_sub(1);
+            if let (Some((cx, _, _)), Some((rest_cx, _, _))) = (
+                Self::uim_bounds_at(&self.bounce, f_idx),
+                Self::uim_bounds_at(&self.bounce, last),
+            ) {
+                return ((cx - rest_cx).clamp(-60.0, 60.0), 1.0);
+            }
+            return (0.0, 1.0);
+        }
+        let pulse_idx = f_idx - self.bounce.frame_count;
+        if pulse_idx < self.pulse.frame_count {
+            if let (Some((_, _, h0)), Some((_, _, h))) = (
+                Self::uim_bounds_at(&self.pulse, 0),
+                Self::uim_bounds_at(&self.pulse, pulse_idx),
+            ) {
+                if h0 > 1e-3 {
+                    return (0.0, (h / h0).clamp(0.5, 1.5));
+                }
+            }
+        }
+        (0.0, 1.0)
+    }
+
+    /// Returns selected-label transient scale factor at `elapsed_select_frames`.
+    pub fn selected_text_scale(&self, elapsed_select_frames: f32) -> f32 {
+        let f_idx = elapsed_select_frames.max(0.0).floor() as u32;
+        if f_idx >= self.txt_on.frame_count {
+            return 1.0;
+        }
+        if let (Some((_, w0, _)), Some((_, w, _))) = (
+            Self::uim_bounds_at(&self.txt_on, 0),
+            Self::uim_bounds_at(&self.txt_on, f_idx),
+        ) {
+            if w0 > 1e-3 {
+                return (w / w0).clamp(0.8, 1.4);
+            }
+        }
+        1.0
+    }
+}
+
+/// Crisp desktop status lines rendered inside the top-left white badge box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootStatusText {
+    pub primary: String,
+    pub secondary: String,
+}
+
+/// Canvas placement parameters for one Root sprite label (`T_UI_Camp_00_texture`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RootSpritePlacement {
+    pub entry: RootEntry,
+    pub sprite_index: usize,
+    pub center: [f32; 2],
+    pub scale: f32,
+    pub angle_deg: f32,
+    pub rgba: [u8; 4],
+}
+
+/// Complete layered M8 Root VFX scene (in 1920x1080 canvas coordinates).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RootVfxSpec {
+    pub pre_hero_shapes: Vec<SceneItem>,
+    pub base_labels: Vec<RootSpritePlacement>,
+    pub red_cursor: Option<SceneItem>,
+    pub white_cursor: Option<SceneItem>,
+    pub selected_red_label: RootSpritePlacement,
+    pub badge_shapes: Vec<SceneItem>,
+    pub suiteki_sprite_index: Option<usize>,
+    pub texts: Vec<TextRun>,
+}
+
+fn rect_item(name: &str, x0: f32, y0: f32, x1: f32, y1: f32, rgba: [u8; 4]) -> SceneItem {
+    let v = |x, y| SceneVertex { pos: [x, y], uv: [0.0, 0.0], rgba };
+    SceneItem {
+        name: name.to_string(),
+        vertices: vec![v(x0, y0), v(x1, y0), v(x0, y1), v(x1, y1)],
+        indices: vec![0, 1, 2, 2, 1, 3],
+    }
+}
+
+fn plg_item_at(
+    plg: &Plg,
+    poly_name: &str,
+    item_name: &str,
+    pos: [f32; 2],
+    scale: f32,
+    color: [u8; 4],
+) -> Result<SceneItem, SceneError> {
+    let poly = plg
+        .polygon(poly_name)
+        .ok_or_else(|| SceneError::MissingPolygon(poly_name.to_string()))?;
+    let vertices = poly
+        .vertices
+        .iter()
+        .zip(&poly.colors_packed)
+        .map(|(v, packed)| {
+            let va = unpack(*packed, ColourOrder::Rgba)[3];
+            let rgba = [color[0], color[1], color[2], ((color[3] as u32 * va as u32 + 127) / 255) as u8];
+            SceneVertex {
+                pos: [pos[0] + v[0] * scale, pos[1] + v[1] * scale],
+                uv: [0.0, 0.0],
+                rgba,
+            }
+        })
+        .collect();
+    Ok(SceneItem {
+        name: item_name.to_string(),
+        vertices,
+        indices: poly.indices.clone(),
+    })
+}
+
+fn cursor_triangle_item(
+    cursors: &TriangularCursor,
+    row_name: &str,
+    item_name: &str,
+    cx: f32,
+    cy: f32,
+    dx: f32,
+    scale_y: f32,
+    rgba: [u8; 4],
+) -> Result<SceneItem, SceneError> {
+    let corners = cursors
+        .row(row_name)
+        .ok_or_else(|| SceneError::MissingRow(row_name.to_string()))?;
+    let vertices = corners
+        .iter()
+        .map(|c| SceneVertex {
+            pos: [cx + dx + c[0], cy + c[1] * scale_y],
+            uv: [0.0, 0.0],
+            rgba,
+        })
+        .collect();
+    Ok(SceneItem {
+        name: item_name.to_string(),
+        vertices,
+        indices: vec![0, 1, 2],
+    })
+}
+
+/// Builds the authentic M8 Root VFX scene: pre-hero white strip/wedge + TitleLogo_MAIN + Top_Num_0X,
+/// crisp 9 menu labels with dual-color black/red stencil cutout, animated cursors, status badge,
+/// `suiteki` droplet splash, and crisp HUD hints.
+pub fn root_vfx_scene(
+    data: &RootData,
+    param_top: &CampParamTop,
+    cursor_anim: &RootCursorAnim,
+    selection: RootEntry,
+    clock: &RootAnimClock,
+    status: &RootStatusText,
+    desktop_hint: Option<&str>,
+) -> Result<RootVfxSpec, SceneError> {
+    let elapsed_enter = clock.elapsed_enter_sec.max(0.0) * ROOT_FPS;
+    let elapsed_select = clock.elapsed_select_sec.max(0.0) * ROOT_FPS;
+
+    let (title_t, wedge_t) = if clock.is_initial_enter {
+        (
+            evaluate_anim_frames(elapsed_enter, param_top.title_wait, param_top.title_frame),
+            evaluate_anim_frames(elapsed_enter, 0, ROOT_SIRO_ITA_FRAMES),
+        )
+    } else {
+        (1.0, 1.0)
+    };
+    let title_offset_x = (1.0 - title_t) * param_top.in_dist;
+    let wedge_offset_x = (1.0 - wedge_t) * ROOT_SIRO_ITA_OFFSET_X;
+
+    let strip = rect_item(
+        "root:left_white_strip",
+        title_offset_x,
+        0.0,
+        225.0 + title_offset_x,
+        1080.0,
+        ROOT_WHITE,
+    );
+    let wedge_verts = [
+        [0.0, 0.0],
+        [952.0, 0.0],
+        [260.0, 1080.0],
+        [0.0, 1080.0],
+    ];
+    let wedge = SceneItem {
+        name: "root:left_white_wedge".to_string(),
+        vertices: wedge_verts
+            .iter()
+            .map(|p| SceneVertex {
+                pos: [p[0] + wedge_offset_x, p[1]],
+                uv: [0.0, 0.0],
+                rgba: ROOT_WHITE,
+            })
+            .collect(),
+        indices: vec![0, 1, 2, 0, 2, 3],
+    };
+
+    let title_main = plg_item_at(
+        &data.plg,
+        "TitleLogo_MAIN",
+        "root:title_main",
+        [267.0 + title_offset_x, 253.0],
+        1.0,
+        ROOT_BLACK,
+    )?;
+    let top_num_0 = plg_item_at(
+        &data.plg,
+        "Top_Num_0",
+        "root:top_num_0",
+        [238.0 + title_offset_x, -145.0],
+        1.12,
+        ROOT_TOP_NUM_GREY,
+    )?;
+    let slot = selection.slot_number();
+    let slot_poly_name = format!("Top_Num_{slot}");
+    let top_num_slot = plg_item_at(
+        &data.plg,
+        &slot_poly_name,
+        &format!("root:top_num_{slot}"),
+        [245.0 + title_offset_x, 68.0],
+        1.12,
+        ROOT_TOP_NUM_GREY,
+    )?;
+
+    let pre_hero_shapes = vec![strip, wedge, title_main, top_num_0, top_num_slot];
+
+    // Delay cursor-on text/wedge bounce until white cursor is visible during initial entrance.
+    let active_select_frames = if clock.is_initial_enter {
+        let cursor_visible_frames = (elapsed_enter - param_top.white_cursor_wait as f32).max(0.0);
+        elapsed_select.min(cursor_visible_frames)
+    } else {
+        elapsed_select
+    };
+    let text_scale = if clock.is_initial_enter && elapsed_enter < param_top.white_cursor_wait as f32 {
+        1.0
+    } else {
+        cursor_anim.selected_text_scale(active_select_frames)
+    };
+
+    let mut base_labels = Vec::with_capacity(RootEntry::ALL.len());
+    let mut selected_placement = None;
+    for (i, entry) in RootEntry::ALL.iter().enumerate() {
+        let row_name = entry.layout_row();
+        let row = data
+            .layout
+            .row(&row_name)
+            .ok_or_else(|| SceneError::MissingRow(row_name))?;
+        let item_t = if clock.is_initial_enter {
+            evaluate_anim_frames(
+                elapsed_enter,
+                param_top.menu_wait + (i as u32) * param_top.menu_interval,
+                param_top.menu_frame,
+            )
+        } else {
+            1.0
+        };
+        let dx = (1.0 - item_t) * param_top.in_menu_dist;
+        let center = [ROOT_MENU_ORIGIN[0] + row.x + dx, ROOT_MENU_ORIGIN[1] + row.y];
+        let is_selected = *entry == selection;
+        let placement = RootSpritePlacement {
+            entry: *entry,
+            sprite_index: entry.crisp_sprite_index(),
+            center,
+            scale: if is_selected { 1.0 * text_scale } else { row.scale },
+            angle_deg: row.angle,
+            rgba: if is_selected { ROOT_BLACK } else { ROOT_UNSELECTED_CYAN },
+        };
+        if is_selected {
+            selected_placement = Some(RootSpritePlacement {
+                rgba: ROOT_SELECTED_RED,
+                ..placement
+            });
+        }
+        base_labels.push(placement);
+    }
+    let selected_red_label =
+        selected_placement.ok_or_else(|| SceneError::MissingRow(selection.layout_row()))?;
+
+    let sel_row_name = selection.layout_row();
+    let sel_row = data
+        .layout
+        .row(&sel_row_name)
+        .ok_or_else(|| SceneError::MissingRow(sel_row_name))?;
+    let active_cx = ROOT_MENU_ORIGIN[0] + sel_row.x;
+    let active_cy = ROOT_MENU_ORIGIN[1] + sel_row.y;
+    let (white_t, red_t) = if clock.is_initial_enter {
+        (
+            evaluate_anim_frames(
+                elapsed_enter,
+                param_top.white_cursor_wait,
+                param_top.white_cursor_frame,
+            ),
+            evaluate_anim_frames(
+                elapsed_enter,
+                param_top.red_cursor_wait,
+                param_top.red_cursor_frame,
+            ),
+        )
+    } else {
+        (1.0, 1.0)
+    };
+    let (bounce_dx, bounce_scale_y) = cursor_anim.cursor_bounce(active_select_frames);
+
+    let red_cursor = if red_t > 0.0 {
+        Some(cursor_triangle_item(
+            &data.cursors,
+            &format!("{}_R", selection.cursor_row()),
+            &format!("root:red_cursor:{}", selection.name()),
+            active_cx,
+            active_cy,
+            bounce_dx + (1.0 - red_t) * param_top.in_menu_dist,
+            bounce_scale_y,
+            ROOT_CURSOR_PINK,
+        )?)
+    } else {
+        None
+    };
+
+    let white_cursor = if white_t > 0.0 {
+        Some(cursor_triangle_item(
+            &data.cursors,
+            &format!("{}_W", selection.cursor_row()),
+            &format!("root:white_cursor:{}", selection.name()),
+            active_cx,
+            active_cy,
+            bounce_dx + (1.0 - white_t) * param_top.in_menu_dist,
+            bounce_scale_y,
+            ROOT_WHITE,
+        )?)
+    } else {
+        None
+    };
+
+    let money_y = data.layout.row("TOP_MONEY").map(|r| r.y).unwrap_or(-39.0);
+    let badge_x = 168.0 + title_offset_x;
+    let badge_y = (91.0 + money_y).max(24.0);
+    let badge_w = 328.0;
+    let badge_h = 94.0;
+    let border = 3.0;
+    let badge_shapes = vec![
+        rect_item("root:badge_border", badge_x, badge_y, badge_x + badge_w, badge_y + badge_h, ROOT_BLACK),
+        rect_item(
+            "root:badge_fill",
+            badge_x + border,
+            badge_y + border,
+            badge_x + badge_w - border,
+            badge_y + badge_h - border,
+            ROOT_WHITE,
+        ),
+        rect_item(
+            "root:badge_accent",
+            badge_x + border,
+            badge_y + border,
+            badge_x + border + 8.0,
+            badge_y + badge_h - border,
+            [24, 152, 240, 255],
+        ),
+    ];
+
+    let suiteki_sprite_index = if clock.is_initial_enter && elapsed_enter < ROOT_SUITEKI_TOTAL_FRAMES {
+        let frame_offset = ((elapsed_enter / ROOT_SUITEKI_TOTAL_FRAMES)
+            * ROOT_SUITEKI_FRAMES as f32)
+            .floor()
+            .clamp(0.0, (ROOT_SUITEKI_FRAMES - 1) as f32) as usize;
+        Some(ROOT_SUITEKI_START + frame_offset)
+    } else {
+        None
+    };
+
+    let mut texts = vec![
+        TextRun {
+            role: "root_badge_primary",
+            text: status.primary.clone(),
+            x: badge_x + 22.0,
+            y: badge_y + 12.0,
+            max_width: badge_w - 34.0,
+            h: 36.0,
+            px: 26.0,
+            color: [12, 16, 26, 255],
+            selected: false,
+        },
+        TextRun {
+            role: "root_badge_secondary",
+            text: status.secondary.clone(),
+            x: badge_x + 22.0,
+            y: badge_y + 48.0,
+            max_width: badge_w - 34.0,
+            h: 30.0,
+            px: 18.0,
+            color: [44, 58, 82, 255],
+            selected: false,
+        },
+    ];
+
+    if let Some(hint) = desktop_hint {
+        texts.push(TextRun {
+            role: "root_hint_shadow",
+            text: hint.to_string(),
+            x: 1302.0,
+            y: 932.0,
+            max_width: 576.0,
+            h: 40.0,
+            px: 21.0,
+            color: [8, 16, 40, 220],
+            selected: false,
+        });
+        texts.push(TextRun {
+            role: "root_hint",
+            text: hint.to_string(),
+            x: 1300.0,
+            y: 930.0,
+            max_width: 576.0,
+            h: 40.0,
+            px: 21.0,
+            color: [245, 250, 255, 255],
+            selected: false,
+        });
+        let controls = "j/k · 1-9 · / Search · Enter · Esc";
+        texts.push(TextRun {
+            role: "root_controls_shadow",
+            text: controls.to_string(),
+            x: 1301.0,
+            y: 1019.0,
+            max_width: 576.0,
+            h: 34.0,
+            px: 19.0,
+            color: [8, 16, 40, 220],
+            selected: false,
+        });
+        texts.push(TextRun {
+            role: "root_controls",
+            text: controls.to_string(),
+            x: 1300.0,
+            y: 1018.0,
+            max_width: 576.0,
+            h: 34.0,
+            px: 19.0,
+            color: [215, 240, 255, 255],
+            selected: false,
+        });
+    }
+
+    Ok(RootVfxSpec {
+        pre_hero_shapes,
+        base_labels,
+        red_cursor,
+        white_cursor,
+        selected_red_label,
+        badge_shapes,
+        suiteki_sprite_index,
+        texts,
+    })
 }

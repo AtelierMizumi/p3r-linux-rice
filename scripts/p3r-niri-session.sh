@@ -1,0 +1,530 @@
+#!/usr/bin/env bash
+# Launches the isolated p3r-niri Wayland session, initializes session env/IME/hooks,
+# runs the Quickshell desktop layer (wallpaper + HUD + lockscreen + OSD),
+# supervises p3r-daemon with crash-loop fallback, or handles desktop keybind helpers.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+
+if [[ ":$PATH:" != *":/usr/local/bin:"* ]]; then
+  export PATH="/usr/local/bin:$PATH"
+fi
+
+find_daemon_bin() {
+  if [[ -n "${P3R_DAEMON_BIN:-}" ]]; then
+    echo "$P3R_DAEMON_BIN"
+  elif command -v p3r-daemon >/dev/null 2>&1; then
+    command -v p3r-daemon
+  elif [[ -x "$ROOT/target/release/p3r-daemon" ]]; then
+    echo "$ROOT/target/release/p3r-daemon"
+  else
+    echo "p3r-daemon"
+  fi
+}
+
+find_share_dir() {
+  if [[ -n "${P3R_SHARE_DIR:-}" ]]; then
+    echo "$P3R_SHARE_DIR"
+  elif [[ -d "/usr/local/share/p3r-desktop" ]]; then
+    echo "/usr/local/share/p3r-desktop"
+  else
+    echo "$ROOT/session"
+  fi
+}
+
+find_niri_config() {
+  if [[ -n "${P3R_NIRI_CONFIG:-}" ]]; then
+    echo "$P3R_NIRI_CONFIG"
+  elif [[ -f "/usr/local/share/p3r-desktop/p3r-niri.kdl" ]]; then
+    echo "/usr/local/share/p3r-desktop/p3r-niri.kdl"
+  else
+    echo "$ROOT/session/p3r-niri.kdl"
+  fi
+}
+
+find_shell_dir() {
+  local share
+  share="$(find_share_dir)"
+  if [[ -n "${P3R_SHELL_DIR:-}" ]]; then
+    echo "$P3R_SHELL_DIR"
+  elif [[ -d "$share/p3r-shell" ]]; then
+    echo "$share/p3r-shell"
+  else
+    echo "$ROOT/shell/p3r-shell"
+  fi
+}
+
+find_wallpaper() {
+  local share
+  share="$(find_share_dir)"
+  if [[ -n "${P3R_WALLPAPER:-}" ]]; then
+    echo "$P3R_WALLPAPER"
+  elif [[ -f "$share/wallpaper.png" ]]; then
+    echo "$share/wallpaper.png"
+  elif [[ -f "$ROOT/out/desktop-wallpaper-1080p.png" ]]; then
+    echo "$ROOT/out/desktop-wallpaper-1080p.png"
+  else
+    echo ""
+  fi
+}
+
+find_mako_config() {
+  local share
+  share="$(find_share_dir)"
+  if [[ -n "${P3R_MAKO_CONFIG:-}" ]]; then
+    echo "$P3R_MAKO_CONFIG"
+  elif [[ -f "$share/p3r-mako.conf" ]]; then
+    echo "$share/p3r-mako.conf"
+  else
+    echo "$ROOT/session/p3r-mako.conf"
+  fi
+}
+
+find_kitty_config() {
+  local share
+  share="$(find_share_dir)"
+  if [[ -n "${P3R_KITTY_CONFIG:-}" ]]; then
+    echo "$P3R_KITTY_CONFIG"
+  elif [[ -f "$share/p3r-kitty.conf" ]]; then
+    echo "$share/p3r-kitty.conf"
+  else
+    echo "$ROOT/session/p3r-kitty.conf"
+  fi
+}
+
+find_intel_icd() {
+  local -a found=()
+  local dir f
+  for dir in /etc/vulkan/icd.d /usr/share/vulkan/icd.d; do
+    [[ -d "$dir" ]] || continue
+    for f in "$dir"/intel_icd*.json; do
+      [[ -f "$f" ]] && found+=("$f")
+    done
+  done
+  if (( ${#found[@]} > 0 )); then
+    local IFS=":"
+    echo "${found[*]}"
+  fi
+}
+
+state_log_dir() {
+  local d="${XDG_STATE_HOME:-$HOME/.local/state}/p3r-desktop"
+  mkdir -p "$d"
+  echo "$d"
+}
+
+export_session_env() {
+  export XDG_CURRENT_DESKTOP="niri"
+  export XDG_SESSION_TYPE="wayland"
+  export GTK_IM_MODULE="${GTK_IM_MODULE:-fcitx}"
+  export QT_IM_MODULE="${QT_IM_MODULE:-fcitx}"
+  export XMODIFIERS="${XMODIFIERS:-@im=fcitx}"
+  export SDL_IM_MODULE="${SDL_IM_MODULE:-fcitx}"
+  export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+  export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
+}
+
+pick_terminal_cmd() {
+  if [[ -n "${P3R_SAFE_TERMINAL_CMD:-}" ]]; then
+    echo "$P3R_SAFE_TERMINAL_CMD"
+    return 0
+  fi
+  local kitty_cfg
+  kitty_cfg="$(find_kitty_config)"
+  for cand in "${TERMINAL:-}" kitty ghostty alacritty foot wezterm xterm; do
+    if [[ -n "$cand" ]] && command -v "${cand%% *}" >/dev/null 2>&1; then
+      if [[ "$cand" == "kitty" && -f "$kitty_cfg" ]]; then
+        echo "kitty -c $kitty_cfg"
+      else
+        echo "$cand"
+      fi
+      return 0
+    fi
+  done
+  return 1
+}
+
+send_shell_ipc() {
+  local msg="$1"
+  local sock="${XDG_RUNTIME_DIR:-/tmp}/p3r-shell.sock"
+  [[ -S "$sock" ]] || return 1
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$sock" "$msg" <<'PY' >/dev/null 2>&1
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(1.0)
+s.connect(sys.argv[1])
+s.sendall((sys.argv[2] + "\n").encode("utf-8"))
+s.close()
+PY
+    return $?
+  fi
+  return 1
+}
+
+startup_init() {
+  export_session_env
+  local state_dir
+  state_dir="$(state_log_dir)"
+
+  local -a sync_vars=(
+    PATH
+    WAYLAND_DISPLAY
+    NIRI_SOCKET
+    XDG_CURRENT_DESKTOP
+    XDG_SESSION_TYPE
+    GTK_IM_MODULE
+    QT_IM_MODULE
+    XMODIFIERS
+    SDL_IM_MODULE
+    QT_QPA_PLATFORM
+    ELECTRON_OZONE_PLATFORM_HINT
+  )
+
+  if command -v dbus-update-activation-environment >/dev/null 2>&1 && [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
+    dbus-update-activation-environment --systemd "${sync_vars[@]}" >/dev/null 2>&1 || true
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user import-environment "${sync_vars[@]}" >/dev/null 2>&1 || true
+  fi
+
+  if [[ "${P3R_SAFE_MODE:-0}" == "1" ]]; then
+    local term=""
+    if term="$(pick_terminal_cmd)"; then
+      local -a term_cmd=()
+      read -r -a term_cmd <<< "$term"
+      "${term_cmd[@]}" >/dev/null 2>&1 &
+    fi
+    return 0
+  fi
+
+  if [[ "${P3R_SKIP_FCITX5:-0}" != "1" ]] && command -v fcitx5 >/dev/null 2>&1; then
+    fcitx5 -d --replace >/dev/null 2>&1 &
+  fi
+
+  local mako_cfg
+  mako_cfg="$(find_mako_config)"
+  if [[ "${P3R_SKIP_MAKO:-0}" != "1" ]] && command -v mako >/dev/null 2>&1; then
+    if [[ -f "$mako_cfg" ]]; then
+      mako -c "$mako_cfg" >>"$state_dir/mako.log" 2>&1 &
+    else
+      mako >>"$state_dir/mako.log" 2>&1 &
+    fi
+  fi
+
+  if [[ "${P3R_SKIP_POLKIT:-0}" != "1" && -x "/usr/lib/polkit-kde-authentication-agent-1" ]]; then
+    /usr/lib/polkit-kde-authentication-agent-1 >>"$state_dir/polkit.log" 2>&1 &
+  fi
+
+  if [[ "${P3R_SKIP_CLIPHIST:-0}" != "1" ]] && command -v wl-paste >/dev/null 2>&1 && command -v cliphist >/dev/null 2>&1; then
+    wl-paste --type text --watch cliphist store >/dev/null 2>&1 &
+    wl-paste --type image --watch cliphist store >/dev/null 2>&1 &
+  fi
+
+  local hook="${P3R_STARTUP_HOOK:-${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/startup.sh}"
+  if [[ -x "$hook" ]]; then
+    "$hook" >>"$state_dir/startup.log" 2>&1 &
+  fi
+}
+
+sleep_scaled() {
+  local secs="$1"
+  local scale="${P3R_BACKOFF_SCALE:-1}"
+  if [[ "$scale" == "1" ]]; then
+    sleep "$secs"
+  else
+    python3 -c "import time, sys; time.sleep(float(sys.argv[1]) * float(sys.argv[2]))" "$secs" "$scale"
+  fi
+}
+
+run_shell() {
+  if [[ "${P3R_SAFE_MODE:-0}" == "1" ]]; then
+    return 0
+  fi
+  local qs_bin="${P3R_QUICKSHELL_BIN:-quickshell}"
+  command -v "$qs_bin" >/dev/null 2>&1 || return 0
+
+  local shell_dir wp state_dir intel_icd
+  shell_dir="$(find_shell_dir)"
+  [[ -f "$shell_dir/shell.qml" ]] || return 0
+  wp="$(find_wallpaper)"
+  state_dir="$(state_log_dir)"
+  intel_icd="$(find_intel_icd)"
+
+  local -a env_args=(
+    "QT_QPA_PLATFORM=wayland"
+    "P3R_WALLPAPER=$wp"
+    "P3R_SESSION_BIN=${P3R_SESSION_SELF:-$0}"
+  )
+  if [[ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" ]]; then
+    env_args+=("__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json")
+  fi
+  if [[ -n "$intel_icd" ]]; then
+    env_args+=("VK_DRIVER_FILES=$intel_icd")
+  fi
+
+  local backoff=1
+  local window_secs=15
+  local crash_limit=3
+  local -a crash_times=()
+  local sock="${XDG_RUNTIME_DIR:-/tmp}/p3r-shell.sock"
+
+  while true; do
+    if [[ -S "$sock" ]] && ! send_shell_ipc "ping" 2>/dev/null; then
+      rm -f "$sock"
+    fi
+    local rc=0
+    env "${env_args[@]}" "$qs_bin" -p "$shell_dir" >>"$state_dir/shell.log" 2>&1 || rc=$?
+    if [[ $rc -eq 0 ]]; then
+      return 0
+    fi
+    local now
+    now="$(date +%s)"
+    local -a recent=("$now")
+    for t in "${crash_times[@]:-}"; do
+      [[ -n "$t" ]] || continue
+      if (( now - t <= window_secs )); then
+        recent+=("$t")
+      fi
+    done
+    crash_times=("${recent[@]}")
+    if (( ${#crash_times[@]} >= crash_limit )); then
+      echo "p3r-shell: stopped after $crash_limit crashes in ${window_secs}s (see $state_dir/shell.log)" >&2
+      return 1
+    fi
+    sleep_scaled "$backoff"
+    backoff=$(( backoff < 4 ? backoff * 2 : 4 ))
+  done
+}
+
+invoke_fallback() {
+  local daemon="$1"
+  local reason="$2"
+  if [[ -n "${P3R_FALLBACK_CMD:-}" ]]; then
+    "$P3R_FALLBACK_CMD" --reason "$reason"
+    return $?
+  fi
+  if command -v whiptail >/dev/null 2>&1 && [[ -t 0 && -t 1 ]]; then
+    if whiptail --title "P3R Desktop Recovery" --yesno "p3r-daemon failed:\n\n$reason\n\nRetry starting the menu? (No opens a recovery shell or exits)" 14 68; then
+      return 10
+    fi
+  fi
+  if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+    local term=""
+    for cand in "${TERMINAL:-}" kitty ghostty alacritty foot wezterm xterm; do
+      if [[ -n "$cand" ]] && command -v "${cand%% *}" >/dev/null 2>&1; then
+        term="$cand"
+        break
+      fi
+    done
+    if [[ -n "$term" ]]; then
+      local -a term_cmd=()
+      read -r -a term_cmd <<< "$term"
+      if [[ "${term_cmd[0]##*/}" == "wezterm" ]]; then
+        "${term_cmd[@]}" start -- "$daemon" fallback --reason "$reason"
+      else
+        "${term_cmd[@]}" -e "$daemon" fallback --reason "$reason"
+      fi
+      return $?
+    fi
+  fi
+  if [[ -t 0 && -t 1 ]]; then
+    "$daemon" fallback --reason "$reason"
+    return $?
+  fi
+  "$daemon" fallback --reason "$reason" --no-tty
+  return 0
+}
+
+supervise() {
+  local daemon state_dir
+  daemon="$(find_daemon_bin)"
+  state_dir="$(state_log_dir)"
+  local backoff=1
+  local max_backoff=4
+  local window_secs=15
+  local crash_limit=3
+  local -a crash_times=()
+
+  while true; do
+    local log_dir err_file fifo tee_pid
+    log_dir="$(mktemp -d)"
+    err_file="$log_dir/stderr.log"
+    fifo="$log_dir/stderr.fifo"
+    mkfifo "$fifo"
+    tee -a "$state_dir/daemon.log" "$err_file" <"$fifo" >&2 &
+    tee_pid=$!
+
+    local rc=0
+    "$daemon" run 2>"$fifo" || rc=$?
+    wait "$tee_pid" || true
+
+    local reason
+    reason="$(tail -n 5 "$err_file" | tr '\n' ' ' | sed 's/  */ /g; s/[[:space:]]*$//')"
+    rm -rf "$log_dir"
+
+    if [[ $rc -eq 0 ]]; then
+      return 0
+    fi
+    [[ -n "$reason" ]] || reason="p3r-daemon exited with code $rc"
+
+    local now
+    now="$(date +%s)"
+    local -a recent=("$now")
+    for t in "${crash_times[@]:-}"; do
+      [[ -n "$t" ]] || continue
+      if (( now - t <= window_secs )); then
+        recent+=("$t")
+      fi
+    done
+    crash_times=("${recent[@]}")
+
+    # Immediate fallback if asset pack is missing/corrupt or crash loop threshold reached.
+    if [[ "$reason" == *"asset pack:"* || "$reason" == *"pack asset "* ]] || (( ${#crash_times[@]} >= crash_limit )); then
+      local fb_rc=0
+      invoke_fallback "$daemon" "$reason" || fb_rc=$?
+      if [[ $fb_rc -eq 10 ]]; then
+        crash_times=()
+        backoff=1
+        continue
+      fi
+      if [[ $fb_rc -eq 11 && -n "${NIRI_SOCKET:-}" ]] && command -v niri >/dev/null 2>&1; then
+        niri msg action quit --skip-confirmation || true
+      fi
+      return 0
+    fi
+
+    sleep_scaled "$backoff"
+    if (( backoff * 2 <= max_backoff )); then
+      backoff=$(( backoff * 2 ))
+    else
+      backoff=$max_backoff
+    fi
+  done
+}
+
+toggle_menu() {
+  local daemon state_dir err=""
+  daemon="$(find_daemon_bin)"
+  state_dir="$(state_log_dir)"
+  if "$daemon" toggle >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ -f "$state_dir/daemon.log" ]]; then
+    err="$(tail -n 3 "$state_dir/daemon.log" | tr '\n' ' ' | sed 's/  */ /g; s/[[:space:]]*$//')"
+  fi
+  [[ -n "$err" ]] || err="p3r-daemon is not running (check $state_dir/daemon.log)"
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -u critical "P3R Camp Menu unavailable" "$err" || true
+  fi
+  echo "p3r-niri-session: $err" >&2
+  return 1
+}
+
+launch_terminal() {
+  local term=""
+  term="$(pick_terminal_cmd)" || {
+    echo "p3r-niri-session: no terminal emulator found" >&2
+    return 1
+  }
+  local -a term_cmd=()
+  read -r -a term_cmd <<< "$term"
+  if [[ $# -gt 0 ]]; then
+    if [[ "${term_cmd[0]##*/}" == "wezterm" ]]; then
+      exec "${term_cmd[@]}" start -- "$@"
+    else
+      exec "${term_cmd[@]}" -e "$@"
+    fi
+  else
+    exec "${term_cmd[@]}"
+  fi
+}
+
+lock_session() {
+  if send_shell_ipc "lock"; then
+    return 0
+  fi
+  loginctl lock-session
+}
+
+adjust_volume() {
+  local op="${1:-}"
+  case "$op" in
+    +5%) wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+ ;;
+    -5%) wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- ;;
+    mute) wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
+    *)
+      echo "usage: p3r-niri-session --vol [+5% | -5% | mute]" >&2
+      return 2
+      ;;
+  esac
+  send_shell_ipc "osd-vol" || true
+}
+
+adjust_brightness() {
+  local op="${1:-}"
+  case "$op" in
+    +5%) brightnessctl set 5%+ >/dev/null ;;
+    -5%) brightnessctl set 5%- >/dev/null ;;
+    *)
+      echo "usage: p3r-niri-session --bright [+5% | -5%]" >&2
+      return 2
+      ;;
+  esac
+  send_shell_ipc "osd-bright" || true
+}
+
+launch_niri() {
+  local cfg="$1"
+  local niri_bin="${P3R_NIRI_BIN:-niri}"
+  if [[ -z "${WAYLAND_DISPLAY:-}" && "${P3R_NO_SESSION_FLAG:-0}" != "1" && -z "${P3R_NIRI_BIN:-}" ]]; then
+    exec "$niri_bin" --session -c "$cfg"
+  else
+    exec "$niri_bin" -c "$cfg"
+  fi
+}
+
+case "${1:-}" in
+  --startup-init)
+    startup_init
+    ;;
+  --shell)
+    run_shell
+    ;;
+  --supervise)
+    supervise
+    ;;
+  --toggle)
+    toggle_menu
+    ;;
+  --terminal)
+    shift
+    launch_terminal "$@"
+    ;;
+  --lock)
+    lock_session
+    ;;
+  --vol)
+    adjust_volume "${2:-}"
+    ;;
+  --bright)
+    adjust_brightness "${2:-}"
+    ;;
+  --safe)
+    cfg="$(find_niri_config)"
+    export P3R_SAFE_MODE="1"
+    export P3R_NO_AUDIO="1"
+    export_session_env
+    launch_niri "$cfg"
+    ;;
+  "")
+    cfg="$(find_niri_config)"
+    export_session_env
+    launch_niri "$cfg"
+    ;;
+  *)
+    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --lock | --vol +5%|-5%|mute | --bright +5%|-5%]" >&2
+    exit 2
+    ;;
+esac

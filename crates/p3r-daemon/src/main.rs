@@ -1,9 +1,10 @@
 use p3r_daemon::app::{run, Config};
-use p3r_daemon::ipc::{send, socket_path, Command, IpcError};
+use p3r_daemon::ipc::{send, socket_path, Command, DeepLinkTarget, IpcError};
 use std::path::PathBuf;
 
 fn usage() -> ! {
-    eprintln!("usage: p3r-daemon run [--pack DIR] [--stats-file PATH] | show | hide | toggle | quit | capture PNG | gpu");
+    eprintln!("usage: p3r-daemon run [--pack DIR] [--stats-file PATH] [--keymap PATH] | show [TARGET] | hide | toggle [TARGET] | quit | capture PNG | gpu | fallback [--reason MSG] [--no-tty]");
+    eprintln!("       targets: root, skill, item, equip, persona, status, quest, commu, calendar, system, config, audio, display, network, power, input, shortcuts");
     std::process::exit(2)
 }
 
@@ -19,12 +20,19 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
         Some("run") => {
-            let mut cfg = Config { pack: default_pack(), stats_file: None, apps_dirs: std::env::var_os("P3R_APPS_DIR").map(|v| std::env::split_paths(&v).collect()), recents_file: std::env::var_os("P3R_RECENTS").map(Into::into) };
+            let mut cfg = Config {
+                pack: default_pack(),
+                stats_file: None,
+                apps_dirs: std::env::var_os("P3R_APPS_DIR").map(|v| std::env::split_paths(&v).collect()),
+                recents_file: std::env::var_os("P3R_RECENTS").map(Into::into),
+                keymap: None,
+            };
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
                 match (a.as_str(), it.next()) {
                     ("--pack", Some(v)) => cfg.pack = v.into(),
                     ("--stats-file", Some(v)) => cfg.stats_file = Some(v.into()),
+                    ("--keymap", Some(v)) => cfg.keymap = Some(v.into()),
                     _ => usage(),
                 }
             }
@@ -36,13 +44,33 @@ fn main() {
                 }
             }
         }
-        Some(w @ ("show" | "hide" | "toggle" | "quit")) => {
-            let c = match w {
-                "show" => Command::Show,
-                "hide" => Command::Hide,
-                "toggle" => Command::Toggle,
-                _ => Command::Quit,
+        Some(w @ ("show" | "toggle")) if args.len() <= 2 => {
+            let c = match (w, args.get(1)) {
+                ("show", None) => Command::Show,
+                (_, None) => Command::Toggle,
+                ("show", Some(t)) => match DeepLinkTarget::parse(t) {
+                    Some(target) => Command::ShowTarget(target),
+                    None => usage(),
+                },
+                (_, Some(t)) => match DeepLinkTarget::parse(t) {
+                    Some(target) => Command::ToggleTarget(target),
+                    None => usage(),
+                },
             };
+            match socket_path().and_then(|p| send(&p, c)) {
+                Ok(()) => 0,
+                Err(IpcError::NoDaemon) => {
+                    eprintln!("p3r-daemon: no daemon is running (start it with `p3r-daemon run`)");
+                    1
+                }
+                Err(e) => {
+                    eprintln!("p3r-daemon: {e}");
+                    1
+                }
+            }
+        }
+        Some(w @ ("hide" | "quit")) if args.len() == 1 => {
+            let c = if w == "hide" { Command::Hide } else { Command::Quit };
             match socket_path().and_then(|p| send(&p, c)) {
                 Ok(()) => 0,
                 Err(IpcError::NoDaemon) => {
@@ -72,6 +100,22 @@ fn main() {
                 1
             }
         },
+        Some("fallback") => {
+            let mut reason = String::new();
+            let mut no_tty = false;
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--reason" => match it.next() {
+                        Some(v) => reason = v.clone(),
+                        None => usage(),
+                    },
+                    "--no-tty" => no_tty = true,
+                    _ => usage(),
+                }
+            }
+            p3r_daemon::fallback::run_fallback(&reason, no_tty)
+        }
         _ => usage(),
     };
     std::process::exit(code);

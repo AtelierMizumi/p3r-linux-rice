@@ -117,7 +117,7 @@
   },
   {
     "id": "camp.hero_gauss_mask",
-    "question": "Textures/HeroGaussMask/T_UI_HeroGaussMaskItem (and Top, Skill, Equip, ...) are 1280x720 RGBA8 sRGB textures whose RGB is constant (127 to 128) and whose alpha spans 0..255 (mean 170.1 for Item), i.e. a screen-space alpha mask at footage resolution. No extracted asset references them (referenced by native code or not at all). Their role (hero blur mask, character stencil, light mask) and whether the Item one has Makoto's silhouette are not established; comparing its alpha with the Item footage has not been done."
+    "question": "Analyzed 5 HeroGaussMask textures (Top, Skill, Item, System, Config; 1280x720 RGB constant 127..128) against frames 543, 380, 640, 7200, 7950 via scripts/analyze-hero-gauss-masks.py (recorded in data/measured/reference-frames.json as measured.camp.hero_gauss_mask). All five have smooth low-gradient alpha ramps (Sobel grad_max 0.0056..0.0874; System spans alpha 5..31 only; Config has 95.01% zero with an upper-right patch centroid 1222.9, 114.9; Top has upper-left centroid 178.2, 208.3; Item spans soft fraction 40.35% with low-alpha centroid 484.7, 356.7), and near-zero edge correlation with footage luma gradients (-0.0261..0.0562). They are soft screen-space blur/vignette masks, NOT binary Makoto stencils; their native C++ shader consumer remains unextracted."
   },
   {
     "id": "ui.packed_colour_order",
@@ -137,7 +137,7 @@
   },
   {
     "id": "ui.root_colours",
-    "question": "Colours of the Root labels (cyan unselected, white selected) and of the red wedge are not in the polygon data (their vertex colours are white). The renderer uses placeholders, [127,233,255] and [232,23,44], that are not measurements; they need to be measured from footage pixels with the method recorded."
+    "question": "APPLIED from footage frame 543 via scripts/measure-ui-colours.py (data/measured/reference-frames.json measured.ui.colours): Root runtime now draws _R outer crimson backing ([250,29,73]) before _W white foreground wedge ([255,255,255], n=2904, stdMax=2.20), selected label red ([254,0,0], n=2063, stdMax=6.39), and unselected cyan labels ([106,248,253], n=18192, stdMax=11.22). Remaining detail: outer rim anti-aliasing/magenta fringe (n=23, stdMax=62.38) uses Config crimson stripe [250,29,73] instead of an independent uncontaminated rim cluster."
   },
   {
     "id": "ui.root_anchor",
@@ -183,19 +183,19 @@
   },
   {
     "id": "input.m3_temporary_keys",
-    "question": "M3 uses Up, Down, Escape as a temporary smoke-test key set; they are not the game's bindings. The real bindings come from DefaultInput.ini in M6.",
+    "question": "RESOLVED in M6: replaced temporary M3 key set with packed P3R/Config/DefaultInput.ini plus an owner-editable PC alias layer (${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/keybindings.json, $P3R_KEYBINDINGS, or --keymap PATH). Because DefaultInput.ini binds LeftMouseButton+SpaceBar to PM_RR and RightMouseButton+L to PM_RD, KeyMap maps PM_LU/LD/LL/LR (W/S/A/D) -> Up/Down/Left/Right, PM_RR (SpaceBar) -> Confirm, PM_RD (L) -> Cancel, and PM_L1/R1 (Z/M) -> Left/Right on non-text screens, while Screen::Skill treats printable text keys as Filter text and keeps non-printable PC aliases (arrows, Return, Escape, Backspace, non-printable overrides) for navigation.",
     "blocks": "M3 input",
-    "recommendation": "Replace with DefaultInput.ini bindings plus alias layer in M6."
+    "recommendation": "Owner can customize PC aliases in ~/.config/p3r-desktop/keybindings.json."
   },
   {
     "id": "render.chosen_constants.m3",
-    "question": "Chosen (not measured) in M3: Root parameters are the M2 placeholders (anchor 910,420; unit scale 0.35; label tints [127,233,255] and white; red wedge [232,23,44]); UI canvas fitted inside the output, centred (contain); backdrop is the raw desktop snapshot; clear colour black; Up/Down wrap around the nine entries; the overlay covers the first output the compositor lists (no notion of the focused output); swapchain present mode FIFO, 8-bit UNORM, no sRGB conversion; draw waits for the GPU each frame.",
+    "question": "Chosen (not measured) in M3: Root parameters are the M2 placeholders (anchor 910,420; unit scale 0.35; label tints [127,233,255] and white; red wedge [232,23,44]); UI canvas fitted inside the output, centred (contain); backdrop is the raw desktop snapshot; clear colour black; Up/Down wrap around the nine entries; the overlay initially covered the first output the compositor listed (resolved in M6 to query focused output with fallback to index 0); swapchain present mode FIFO, 8-bit UNORM, no sRGB conversion; draw waits for the GPU each frame.",
     "blocks": "M3 Root appearance and behaviour",
-    "recommendation": "Replace each with a measured or asset value as the owner approves; output choice needs a rule for the focused output."
+    "recommendation": "Replace each with a measured or asset value as the owner approves."
   },
   {
     "id": "daemon.keys_end_to_end",
-    "question": "RESOLVED in M4 for the menu keys: a virtual keyboard (zwp_virtual_keyboard_v1 in the nested niri) drives Down, Up, Left, Right, Enter, Escape, Backspace and letters through the daemon end to end (crates/p3r-daemon/tests/nested_skill.rs). Still unverified: exclusive-keyboard behaviour on a real DRM output and key repeat (the seat keyboard is created without repeat, so held keys do not repeat).",
+    "question": "RESOLVED in M4 for single taps and in M6 for key repeat: a virtual keyboard (zwp_virtual_keyboard_v1 in the nested niri) drives Down, Up, Left, Right, Enter, Escape, Backspace, letters, and held-key repeat through the daemon end to end (crates/p3r-daemon/tests/nested_skill.rs, nested_m6_surface.rs). Still unverified: exclusive-keyboard behaviour on a real DRM output.",
     "blocks": "M3 input proof",
     "recommendation": "Owner presses keys once on a real session."
   },
@@ -225,9 +225,9 @@
   },
   {
     "id": "skill.colours",
-    "question": "Text and row colours on the Skill screen (cyan selected skill, white name, red selected bar) are not in the polygon data; footage shows them but they have not been measured.",
+    "question": "APPLIED from footage frame 380 via scripts/measure-ui-colours.py (data/measured/reference-frames.json measured.ui.colours): Skill runtime now draws white selected row/category bars ([255,255,255], n=10155, stdMax=1.27) with black text ([0,0,0], n=92, stdMax=9.16), and cyan unselected rows/filter ([106,248,253], measured from Root frame 543 because frame 380 thin unselected cyan strokes [44,234,255] failed stdMax=29.63 > 12.0). Dark translucent row fill [5,20,90,153] remains a chosen backdrop tint over the desktop screenshot.",
     "blocks": "M4 colours",
-    "recommendation": "Reuse the M2 placeholders and mark them; measure from footage frame 380 in a later pass."
+    "recommendation": "Tight-cluster footage palette active for selected white bars and black text; translucent row background stays a chosen value."
   },
   {
     "id": "skill.icons",
@@ -261,9 +261,9 @@
   },
   {
     "id": "skill.ime",
-    "question": "Typing in the Skill search field uses the key's own text (xkb utf8). IME composition (fcitx5 Telex or Japanese) is NOT supported: text-input-v3 is not enabled, so fcitx5 never intercepts navigation keys, but composed input cannot reach the field either. No live fcitx5 was tried here.",
+    "question": "RESOLVED in M6 (protocol & nested test; live Telex/Japanese candidate selection needs owner DRM/fcitx5 confirmation): zwp_text_input_v3 is bound optionally and enabled only while visible, keyboard-focused, and on Screen::Skill, rendering Filter: <filter>[<preedit>] with double-buffered done handling and UTF-8 safe surrounding deletion.",
     "blocks": "M4 fcitx5 requirement (spec 4.5)",
-    "recommendation": "Add text-input-v3 for the search field in a later pass and test it with a real fcitx5 in the nested session; owner decides priority."
+    "recommendation": "Owner verifies live Telex/Japanese composition with fcitx5 on a real session."
   },
   {
     "id": "system.labels_proposal",
@@ -279,9 +279,9 @@
   },
   {
     "id": "system.colours",
-    "question": "Polygon vertex colours in PLG_UI_Camp (SYSTEM, white, blue, CONFIG, WhiteBoard, BlueBoard) are packed white or unstyled in the asset, and the SYSTEM/Config label, selected-row, wedge, and backdrop colours are not stored in DT_CampParamSystem or layout tables.",
+    "question": "APPLIED across Config (frame 7950: measured.config.row_bounds) and SYSTEM (frame 7200: measured.ui.colours via scripts/measure-ui-colours.py): SYSTEM runtime now draws _R outer crimson wedge ([250,29,73]) before _W white foreground wedge ([255,255,255], n=7984, stdMax=2.21), selected label red ([254,0,0], n=8173, stdMax=6.09), giant black SYSTEM letters ([0,0,0], n=36266, stdMax=0.60), and unselected cyan [106,248,253] (white [255,255,255] kept for bottom help bar); rejected due to backdrop bleed/translucency (stdMax > 12.0) are unselected alternating white label stroke ([224,249,255], stdMax=19.21), thin SYSTEM cyan strokes ([101,227,252], stdMax=34.21), and the semi-transparent dark navy circle arc ([0,0,90], stdMax=16.26), whose polygon tint stays [14,28,76,245].",
     "blocks": "M5 SYSTEM and Config colour palette",
-    "recommendation": "Use pixel samples from reference frames 7200 and 7950 (e.g., Config measured.config.row_bounds.sampledColoursRgb: white bar [255,255,255], red stripe [250,29,73], cyan text [101,253,252], blue board [22,34,73]) and measure SYSTEM frame 7200 colours explicitly before locking."
+    "recommendation": "Tight-cluster footage palette active; semi-transparent navy arc tint stays an empirical approximation because screen-space transparency blends with varying room backgrounds."
   },
   {
     "id": "config.rows_proposal",
@@ -306,5 +306,11 @@
     "question": "Chosen (not measured) in M5: SYSTEM menu_anchor (1410, 164), plg_unit_scale 1.0 (1:1 PLG_PLACEMENTS: blue [1410, 420] tint [14,28,76,245], white [1345, 425] tint [255,255,255,255], SYSTEM [1410, -180] tint [10,15,30,255]), system:backdrop [12,24,68,200], system:white_left (x 0..340), system:white_bottom (y 1015..1080), BASE_ITEM_PX 44, BASE_HELP_PX 24, system:help_bar y 927..969 (RIGHT_MARGIN 36, pad 16x6, [12,22,56,235]), label tints [127,233,255,255] / white, wedges white / [232,23,44,255], and confirm modal (560, 340, 800x380; buttons y 560, 280x72 at x 640 / 1000). Config PLG_PLACEMENTS: BlueBoard [400, 690] scale [0.44, 0.31] tint [22,34,73,235], WhiteBoard [0, 880] scale [1.0, 1.0] tint [255,255,255,245], CONFIG [28, 868] scale [0.92, 0.92] tint [22,34,73,255]; INFO_ANCHOR (114, 48) with info_bar w 720, px 26; row labels x 140, px 34, dark selected text [15,22,42,255]; detail/shortcuts panel (760, 140, 1080x680, pad 44), sliders 640x20. Error banner backdrop moved below system:help_bar to x 44..1876, y 980..1040 ([12,20,48,235]), banner text at (60, 992), px 30, [255,214,122,255].",
     "blocks": "M5 SYSTEM and Config rendering fidelity",
     "recommendation": "Record every chosen M5 constant explicitly when implementing M5 screens and replace each with footage measurements or owner-approved values."
+  },
+  {
+    "id": "render.chosen_constants.m6",
+    "question": "Chosen (not measured) in M6: fallback keyboard RepeatRate before/without compositor wl_keyboard::Event::RepeatInfo uses 400 ms delay and 25 Hz rate (rate_hz <= 0 disables repeat; upstream niri defaults to 600 ms / 25 Hz and overrides this at runtime via RepeatInfo); MAX_CATCHUP_REPEATS = 4 bounds stalled repeat bursts; focused output selection queries `niri msg --json focused-output` (`name`) with a 250 ms timeout when `NIRI_SOCKET` is non-empty and falls back to the first live output (index 0); HiDPI surfaces call wl_surface.set_buffer_scale(scale) before layer.commit() and size PresentTarget/viewport/text in physical pixels (logical * scale.max(1)).",
+    "blocks": "M6 session polish constants",
+    "recommendation": "Compositor RepeatInfo overrides the default delay/rate at runtime; owner can verify HiDPI 2x scaling on a physical HiDPI monitor."
   }
 ]

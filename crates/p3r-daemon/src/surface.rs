@@ -1,16 +1,25 @@
 //! The compositor-facing side: layer-shell Overlay surface, keyboard, screencopy snapshot.
 //! Everything Wayland-specific lives here so another compositor needs only another `Surface`.
-use crate::input::KeyPress;
+use crate::ime::{ImeOutput, ImeState};
+use crate::input::{KeyMods, KeyPress};
+use crate::pointer::PointerInput;
+use crate::repeat::KeyRepeat;
 use crate::snapshot::{convert, to_logical, SnapshotError, SnapshotImage};
+use p3r_actions::runner::strip_daemon_env;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_dispatch2, delegate_registry,
     dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
+    reexports::protocols::wp::text_input::zv3::client::{
+        zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+        zwp_text_input_v3::{self, ContentHint, ContentPurpose, ZwpTextInputV3},
+    },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
-        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo},
+        pointer::{PointerEvent, PointerEventKind, PointerHandler, BTN_LEFT, BTN_RIGHT},
         Capability, SeatHandler, SeatState,
     },
     shell::{
@@ -22,10 +31,12 @@ use smithay_client_toolkit::{
     },
 };
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use wayland_client::{
+    backend::ObjectId,
     globals::{registry_queue_init, GlobalList},
-    protocol::{wl_buffer, wl_keyboard, wl_output, wl_seat, wl_shm, wl_shm_pool, wl_surface},
+    protocol::{wl_buffer, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_surface},
     Connection, EventQueue, Proxy, QueueHandle, WEnum,
 };
 use wayland_protocols_wlr::screencopy::v1::client::{
@@ -62,6 +73,138 @@ pub fn check_globals(available: &[String]) -> Result<(), SurfaceError> {
     match REQUIRED.iter().find(|r| !available.iter().any(|a| a == **r)) {
         Some(m) => Err(SurfaceError::MissingGlobal(m)),
         None => Ok(()),
+    }
+}
+
+/// Output metadata used to pick the focused monitor and scale buffers cleanly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputMeta {
+    pub name: Option<String>,
+    pub scale_factor: i32,
+    pub logical_size: Option<(i32, i32)>,
+}
+
+/// Picks the output whose `name` matches `focused_name`, falling back to `Some(0)` if unmatched or `None`.
+pub fn choose_output_index(focused_name: Option<&str>, outputs: &[OutputMeta]) -> Option<usize> {
+    if outputs.is_empty() {
+        return None;
+    }
+    if let Some(name) = focused_name {
+        if let Some(idx) = outputs.iter().position(|o| o.name.as_deref() == Some(name)) {
+            return Some(idx);
+        }
+    }
+    Some(0)
+}
+
+/// Parses `{"name": "..."}` from `niri msg --json focused-output`, returning `None` on empty or invalid JSON.
+pub fn parse_niri_focused_output_name(json_bytes: &[u8]) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_slice(json_bytes).ok()?;
+    val.get("name")?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Scales logical dimensions to physical pixel dimensions, clamping non-positive scale factors to `1`.
+pub fn physical_size(logical: (u32, u32), scale: i32) -> (u32, u32) {
+    let s = scale.max(1) as u32;
+    (logical.0.saturating_mul(s), logical.1.saturating_mul(s))
+}
+
+const NIRI_QUERY_TIMEOUT: Duration = Duration::from_millis(250);
+
+fn query_niri_focused_output_name_with(
+    program: &str,
+    niri_socket: Option<&str>,
+    timeout: Duration,
+) -> Option<String> {
+    let sock = niri_socket.filter(|s| !s.is_empty())?;
+    let mut cmd = Command::new(program);
+    cmd.args(["msg", "--json", "focused-output"])
+        .env("NIRI_SOCKET", sock)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    strip_daemon_env(&mut cmd);
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut stdout = child.stdout.take()?;
+                let mut buf = Vec::new();
+                use std::io::Read;
+                stdout.read_to_end(&mut buf).ok()?;
+                return parse_niri_focused_output_name(&buf);
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+fn query_niri_focused_output_name() -> Option<String> {
+    let sock = std::env::var("NIRI_SOCKET").ok();
+    query_niri_focused_output_name_with("niri", sock.as_deref(), NIRI_QUERY_TIMEOUT)
+}
+
+/// Returns `true` for XKB modifier keysyms that must neither arm nor cancel key repeat.
+pub fn is_modifier_keysym(keysym: u32) -> bool {
+    matches!(keysym, 0xffe1..=0xffee | 0xfe01..=0xfe13 | 0xff7e | 0xff7f)
+}
+
+fn clear_keyboard_input_state(focused: &mut bool, mods: &mut KeyMods, repeat: &mut KeyRepeat) {
+    *focused = false;
+    *mods = KeyMods::default();
+    repeat.clear();
+}
+
+fn arm_repeat_if_active(
+    repeat: &mut KeyRepeat,
+    focused: bool,
+    has_surface: bool,
+    raw_code: u32,
+    press: &KeyPress,
+    mods: KeyMods,
+    now: Instant,
+) -> bool {
+    if !focused || !has_surface || is_modifier_keysym(press.keysym) {
+        return false;
+    }
+    repeat.key_down(raw_code, press.clone(), mods, now);
+    true
+}
+
+fn apply_scale_factor_update(
+    scale_factor: &mut i32,
+    scale_changed: &mut bool,
+    is_overlay_surface: bool,
+    new_factor: i32,
+    set_buffer_scale: impl FnOnce(i32),
+) {
+    if !is_overlay_surface {
+        return;
+    }
+    let scale = new_factor.max(1);
+    if *scale_factor != scale {
+        *scale_factor = scale;
+        *scale_changed = true;
+        set_buffer_scale(scale);
     }
 }
 
@@ -123,30 +266,96 @@ struct State {
     output_state: OutputState,
     shm: Shm,
     keyboard: Option<wl_keyboard::WlKeyboard>,
-    keys: Vec<KeyPress>,
+    keys: Vec<(KeyPress, KeyMods)>,
+    mods: KeyMods,
+    repeat: KeyRepeat,
+    pointer: Option<wl_pointer::WlPointer>,
+    pointer_events: Vec<PointerInput>,
+    scroll_accum: f64,
     /// The overlay has the keyboard (the compositor sent `enter`): keys sent earlier were not delivered to it.
     focused: bool,
+    overlay_surface_id: Option<ObjectId>,
+    scale_factor: i32,
+    scale_changed: bool,
     configured: Option<(u32, u32)>,
     resized: bool,
     closed: bool,
     capture: Capture,
+    text_input_manager: Option<ZwpTextInputManagerV3>,
+    text_input: Option<ZwpTextInputV3>,
+    text_input_entered: bool,
+    ime: ImeState,
+    ime_outputs: Vec<ImeOutput>,
+    ime_serial: u32,
 }
 
 struct ManagerData;
 impl Dispatch2<ZwlrScreencopyManagerV1, State> for ManagerData {
     fn event(&self, _: &mut State, _: &ZwlrScreencopyManagerV1, _: <ZwlrScreencopyManagerV1 as Proxy>::Event, _: &Connection, _: &QueueHandle<State>) {}
 }
+impl Dispatch2<ZwpTextInputManagerV3, State> for ManagerData {
+    fn event(&self, _: &mut State, _: &ZwpTextInputManagerV3, _: <ZwpTextInputManagerV3 as Proxy>::Event, _: &Connection, _: &QueueHandle<State>) {}
+}
+impl Dispatch2<ZwpTextInputV3, State> for ManagerData {
+    fn event(&self, st: &mut State, _: &ZwpTextInputV3, ev: zwp_text_input_v3::Event, _: &Connection, _: &QueueHandle<State>) {
+        use zwp_text_input_v3::Event;
+        match ev {
+            Event::Enter { surface } => {
+                if st.overlay_surface_id.as_ref() == Some(&surface.id()) {
+                    st.text_input_entered = true;
+                }
+            }
+            Event::Leave { surface } => {
+                if st.overlay_surface_id.as_ref() == Some(&surface.id()) {
+                    st.text_input_entered = false;
+                    if let Some(out) = st.ime.leave() {
+                        st.ime_outputs.push(out);
+                    }
+                }
+            }
+            Event::PreeditString { text, .. } => st.ime.preedit_string(text),
+            Event::CommitString { text } => st.ime.commit_string(text),
+            Event::DeleteSurroundingText {
+                before_length,
+                after_length,
+            } => st.ime.delete_surrounding_text(before_length, after_length),
+            Event::Done { serial: _ } => {
+                if let Some(out) = st.ime.done() {
+                    st.ime_outputs.push(out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
 
 struct FrameData;
+
+/// Chooses whether `offered` should replace `current` during `zwlr_screencopy_frame_v1::buffer`.
+/// Prefers formats supported by `snapshot::convert`, replacing an earlier unsupported fallback if a
+/// supported format arrives later, while keeping the first supported format already offered.
+pub fn pick_capture_format(
+    current: Option<wl_shm::Format>,
+    offered: wl_shm::Format,
+) -> Option<wl_shm::Format> {
+    match current {
+        None => Some(offered),
+        Some(cur) if !crate::snapshot::is_supported_format(cur) && crate::snapshot::is_supported_format(offered) => {
+            Some(offered)
+        }
+        Some(cur) => Some(cur),
+    }
+}
+
 impl Dispatch2<ZwlrScreencopyFrameV1, State> for FrameData {
     fn event(&self, st: &mut State, frame: &ZwlrScreencopyFrameV1, ev: zwlr_screencopy_frame_v1::Event, _: &Connection, qh: &QueueHandle<State>) {
         use zwlr_screencopy_frame_v1::Event;
         match ev {
             Event::Buffer { format, width, height, stride } => {
-                
-                if st.capture.format.is_none() {
-                    if let WEnum::Value(f) = format {
-                        st.capture.format = Some(f);
+                if let WEnum::Value(f) = format {
+                    let next = pick_capture_format(st.capture.format, f);
+                    if next != st.capture.format {
+                        st.capture.format = next;
                         st.capture.size = (width, height, stride);
                     }
                 }
@@ -172,8 +381,39 @@ impl Dispatch2<ZwlrScreencopyFrameV1, State> for FrameData {
     }
 }
 
+impl State {
+    fn clear_input_state(&mut self) {
+        clear_keyboard_input_state(&mut self.focused, &mut self.mods, &mut self.repeat);
+    }
+
+    fn reset_overlay_state(&mut self) {
+        self.overlay_surface_id = None;
+        self.clear_input_state();
+        self.keys.clear();
+        self.pointer_events.clear();
+        self.scroll_accum = 0.0;
+        self.configured = None;
+        self.resized = false;
+        self.scale_changed = false;
+        self.text_input_entered = false;
+        if let Some(out) = self.ime.leave() {
+            self.ime_outputs.push(out);
+        }
+    }
+}
+
 impl CompositorHandler for State {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
+    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, new_factor: i32) {
+        let is_overlay = self.overlay_surface_id.as_ref() == Some(&surface.id());
+        // Never call `surface.commit()` here: Vulkan swapchain resize/present commits the new buffer size atomically.
+        apply_scale_factor_update(
+            &mut self.scale_factor,
+            &mut self.scale_changed,
+            is_overlay,
+            new_factor,
+            |scale| surface.set_buffer_scale(scale),
+        );
+    }
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
@@ -190,11 +430,17 @@ impl OutputHandler for State {
 }
 
 impl LayerShellHandler for State {
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if self.overlay_surface_id.as_ref() != Some(&layer.wl_surface().id()) {
+            return;
+        }
+        self.reset_overlay_state();
         self.closed = true;
-        self.configured = None;
     }
-    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface, c: LayerSurfaceConfigure, _: u32) {
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface, c: LayerSurfaceConfigure, _: u32) {
+        if self.overlay_surface_id.as_ref() != Some(&layer.wl_surface().id()) {
+            return;
+        }
         let size = c.new_size;
         // A zero side means "your choice"; with a full-screen anchor niri always sends the output size, so
         // zero is kept as "not configured" rather than guessed.
@@ -211,10 +457,19 @@ impl SeatHandler for State {
     fn seat_state(&mut self) -> &mut SeatState {
         &mut self.seat_state
     }
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_seat(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        if self.text_input.is_none() {
+            if let Some(mgr) = self.text_input_manager.as_ref() {
+                self.text_input = Some(mgr.get_text_input(&seat, qh, ManagerData));
+            }
+        }
+    }
     fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, cap: Capability) {
         if cap == Capability::Keyboard && self.keyboard.is_none() {
             self.keyboard = self.seat_state.get_keyboard(qh, &seat, None).ok();
+        }
+        if cap == Capability::Pointer && self.pointer.is_none() {
+            self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
         }
     }
     fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, cap: Capability) {
@@ -222,26 +477,126 @@ impl SeatHandler for State {
             if let Some(k) = self.keyboard.take() {
                 k.release();
             }
+            self.clear_input_state();
+        }
+        if cap == Capability::Pointer {
+            if let Some(p) = self.pointer.take() {
+                p.release();
+            }
+            self.pointer_events.clear();
+            self.scroll_accum = 0.0;
         }
     }
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {
+        self.clear_input_state();
+        if let Some(p) = self.pointer.take() {
+            p.release();
+        }
+        self.pointer_events.clear();
+        self.scroll_accum = 0.0;
+        self.text_input_entered = false;
+        if let Some(ti) = self.text_input.take() {
+            ti.destroy();
+        }
+    }
 }
 
 impl KeyboardHandler for State {
-    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {
+    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, surface: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {
+        if self.overlay_surface_id.as_ref() != Some(&surface.id()) {
+            return;
+        }
         self.focused = true;
     }
-    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {
-        self.focused = false;
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, surface: &wl_surface::WlSurface, _: u32) {
+        if self.overlay_surface_id.as_ref() != Some(&surface.id()) {
+            return;
+        }
+        self.clear_input_state();
     }
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, e: KeyEvent) {
-        self.keys.push(KeyPress { keysym: e.keysym.raw(), text: e.utf8 });
+        let press = KeyPress { keysym: e.keysym.raw(), text: e.utf8 };
+        let has_surface = self.overlay_surface_id.is_some();
+        arm_repeat_if_active(&mut self.repeat, self.focused, has_surface, e.raw_code, &press, self.mods, Instant::now());
+        self.keys.push((press, self.mods));
     }
-    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, e: KeyEvent) {
-        self.keys.push(KeyPress { keysym: e.keysym.raw(), text: e.utf8 });
+    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {
+        // KeyRepeat drives repeat deterministically from wl_keyboard::Event::RepeatInfo; ignore wl_keyboard v10
+        // KeyState::Repeated events if ever delivered so keys never double-repeat.
     }
-    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
-    fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: Modifiers, _: RawModifiers, _: u32) {}
+    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, e: KeyEvent) {
+        self.repeat.key_up(e.raw_code);
+    }
+    fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, modifiers: Modifiers, _: RawModifiers, _: u32) {
+        self.mods = KeyMods {
+            shift: modifiers.shift,
+            ctrl: modifiers.ctrl,
+            alt: modifiers.alt,
+        };
+    }
+    fn update_repeat_info(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, info: RepeatInfo) {
+        match info {
+            RepeatInfo::Repeat { rate, delay } => {
+                self.repeat.set_rate(rate.get() as i32, delay);
+            }
+            RepeatInfo::Disable => {
+                self.repeat.set_rate(0, 0);
+            }
+        }
+    }
+}
+
+impl PointerHandler for State {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for ev in events {
+            if self.overlay_surface_id.as_ref() != Some(&ev.surface.id()) {
+                continue;
+            }
+            let (x, y) = (ev.position.0 as f32, ev.position.1 as f32);
+            match ev.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if let Some(PointerInput::Move { x: prev_x, y: prev_y }) = self.pointer_events.last_mut() {
+                        *prev_x = x;
+                        *prev_y = y;
+                    } else {
+                        self.pointer_events.push(PointerInput::Move { x, y });
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    self.scroll_accum = 0.0;
+                }
+                PointerEventKind::Press { button, .. } => {
+                    if button == BTN_LEFT {
+                        self.pointer_events.push(PointerInput::LeftClick { x, y });
+                    } else if button == BTN_RIGHT {
+                        self.pointer_events.push(PointerInput::RightClick { x, y });
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let delta = if vertical.value120 != 0 {
+                        vertical.value120 as f64 / 120.0
+                    } else if vertical.discrete != 0 {
+                        vertical.discrete as f64
+                    } else {
+                        vertical.absolute / 15.0
+                    };
+                    self.scroll_accum += delta;
+                    let steps = self.scroll_accum.trunc() as i32;
+                    if steps != 0 {
+                        self.scroll_accum -= steps as f64;
+                        self.pointer_events.push(PointerInput::Scroll { steps });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 impl ShmHandler for State {
@@ -276,6 +631,9 @@ pub struct Wl {
     compositor: CompositorState,
     screencopy: ZwlrScreencopyManagerV1,
     layer: Option<LayerSurface>,
+    active_output: Option<wl_output::WlOutput>,
+    ime_active: bool,
+    ime_cursor_rect: Option<(i32, i32, i32, i32)>,
 }
 
 impl Wl {
@@ -289,6 +647,7 @@ impl Wl {
         let layer_shell = LayerShell::bind(&globals, &qh).map_err(|_| SurfaceError::MissingGlobal("zwlr_layer_shell_v1"))?;
         let shm = Shm::bind(&globals, &qh).map_err(|_| SurfaceError::MissingGlobal("wl_shm"))?;
         let screencopy = bind_screencopy(&globals, &qh)?;
+        let text_input_manager: Option<ZwpTextInputManagerV3> = globals.bind(&qh, 1..=1, ManagerData).ok();
         let mut state = State {
             registry_state: RegistryState::new(&globals),
             seat_state: SeatState::new(&globals, &qh),
@@ -296,30 +655,94 @@ impl Wl {
             shm,
             keyboard: None,
             keys: vec![],
+            mods: KeyMods::default(),
+            repeat: KeyRepeat::new(),
+            pointer: None,
+            pointer_events: vec![],
+            scroll_accum: 0.0,
             focused: false,
+            overlay_surface_id: None,
+            scale_factor: 1,
+            scale_changed: false,
             configured: None,
             resized: false,
             closed: false,
             capture: Capture::default(),
+            text_input_manager,
+            text_input: None,
+            text_input_entered: false,
+            ime: ImeState::default(),
+            ime_outputs: Vec::new(),
+            ime_serial: 0,
         };
         queue.roundtrip(&mut state).map_err(|e| SurfaceError::Protocol(e.to_string()))?;
         queue.roundtrip(&mut state).map_err(|e| SurfaceError::Protocol(e.to_string()))?;
+        if state.text_input.is_none() {
+            if let (Some(mgr), Some(seat)) = (state.text_input_manager.as_ref(), state.seat_state.seats().next()) {
+                state.text_input = Some(mgr.get_text_input(&seat, &qh, ManagerData));
+            }
+        }
         if state.output_state.outputs().next().is_none() {
             return Err(SurfaceError::NoOutput);
         }
-        Ok(Wl { conn, queue, state, layer_shell, compositor, screencopy, layer: None })
+        Ok(Wl {
+            conn,
+            queue,
+            state,
+            layer_shell,
+            compositor,
+            screencopy,
+            layer: None,
+            active_output: None,
+            ime_active: false,
+            ime_cursor_rect: None,
+        })
     }
 
     /// Logical size of the output the overlay covers, when the compositor has said it.
     pub fn output_size(&self) -> Option<(i32, i32)> {
-        let o = self.live_output().ok()?;
+        let o = self
+            .active_output
+            .as_ref()
+            .filter(|o| o.is_alive())
+            .cloned()
+            .or_else(|| self.choose_live_output().ok())?;
         self.state.output_state.info(&o).and_then(|i| i.logical_size)
     }
 
-    /// An output the compositor still advertises (the first listed). Chosen at every use: a removed output's
-    /// object is dead and a request naming it would never be answered.
-    fn live_output(&self) -> Result<wl_output::WlOutput, SurfaceError> {
-        self.state.output_state.outputs().find(|o| o.is_alive()).ok_or(SurfaceError::NoOutput)
+    /// Selects the focused live output via `niri msg --json focused-output`, falling back to the first live output.
+    fn choose_live_output(&self) -> Result<wl_output::WlOutput, SurfaceError> {
+        let live: Vec<wl_output::WlOutput> = self.state.output_state.outputs().filter(|o| o.is_alive()).collect();
+        if live.is_empty() {
+            return Err(SurfaceError::NoOutput);
+        }
+        let metas: Vec<OutputMeta> = live
+            .iter()
+            .map(|o| match self.state.output_state.info(o) {
+                Some(info) => OutputMeta {
+                    name: info.name,
+                    scale_factor: info.scale_factor.max(1),
+                    logical_size: info.logical_size,
+                },
+                None => OutputMeta {
+                    name: None,
+                    scale_factor: 1,
+                    logical_size: None,
+                },
+            })
+            .collect();
+        let focused = query_niri_focused_output_name();
+        let idx = choose_output_index(focused.as_deref(), &metas).ok_or(SurfaceError::NoOutput)?;
+        live.into_iter().nth(idx).ok_or(SurfaceError::NoOutput)
+    }
+
+    fn ensure_active_output(&mut self) -> Result<wl_output::WlOutput, SurfaceError> {
+        if let Some(o) = self.active_output.as_ref().filter(|o| o.is_alive()) {
+            return Ok(o.clone());
+        }
+        let chosen = self.choose_live_output()?;
+        self.active_output = Some(chosen.clone());
+        Ok(chosen)
     }
 
     /// Dispatches compositor events until `done` holds, or fails with a named error after `LIMIT`.
@@ -338,13 +761,18 @@ impl Wl {
     /// Captures the output. Call before `show`, so the overlay is not in its own snapshot.
     pub fn snapshot(&mut self) -> Result<SnapshotImage, SurfaceError> {
         self.state.capture = Capture::default();
-        let output = self.live_output()?;
+        self.active_output = None;
+        let output = self.ensure_active_output()?;
         let qh = self.queue.handle();
         let frame = self.screencopy.capture_output(0, &output, &qh, FrameData);
         let waited = self.pump_until("the screencopy frame", |s| s.capture.ready || s.capture.failed.is_some());
         frame.destroy();
-        waited?;
+        if let Err(e) = waited {
+            self.active_output = None;
+            return Err(e);
+        }
         if let Some(msg) = self.state.capture.failed.take() {
+            self.active_output = None;
             return Err(SnapshotError::Failed(msg).into());
         }
         let c = &mut self.state.capture;
@@ -352,9 +780,24 @@ impl Wl {
         let format = c.format.expect("set before ready");
         let y_invert = c.y_invert;
         let buf = c.buffer.as_ref().expect("copied before ready");
-        let physical = convert(format, w, h, stride, y_invert, &buf.map)?;
-        let transform = self.state.output_state.info(&output).map(|i| i.transform).ok_or(SurfaceError::NoOutput)?;
-        Ok(to_logical(&physical, transform)?)
+        let physical = match convert(format, w, h, stride, y_invert, &buf.map) {
+            Ok(p) => p,
+            Err(e) => {
+                self.active_output = None;
+                return Err(e.into());
+            }
+        };
+        let Some(transform) = self.state.output_state.info(&output).map(|i| i.transform) else {
+            self.active_output = None;
+            return Err(SurfaceError::NoOutput);
+        };
+        match to_logical(&physical, transform) {
+            Ok(img) => Ok(img),
+            Err(e) => {
+                self.active_output = None;
+                Err(e.into())
+            }
+        }
     }
 
     /// The `wl_display*` for Vulkan.
@@ -371,6 +814,21 @@ impl Wl {
         self.state.configured
     }
 
+    /// Active surface buffer scale factor (>= 1).
+    pub fn scale_factor(&self) -> i32 {
+        self.state.scale_factor
+    }
+
+    /// Physical swapchain extent for the configured overlay (`logical * scale_factor`).
+    pub fn physical_size(&self) -> Option<(u32, u32)> {
+        self.size().map(|logical| physical_size(logical, self.state.scale_factor))
+    }
+
+    /// True once after the compositor changed the overlay surface's scale factor while shown.
+    pub fn take_scale_changed(&mut self) -> bool {
+        std::mem::take(&mut self.state.scale_changed)
+    }
+
     /// True once after the compositor changed the overlay's size.
     pub fn take_resized(&mut self) -> bool {
         std::mem::take(&mut self.state.resized)
@@ -379,7 +837,11 @@ impl Wl {
     /// True once after the compositor closed the overlay (for example the output went away).
     pub fn take_closed(&mut self) -> bool {
         // The layer stays until the caller has released everything drawn on it (`hide`).
-        std::mem::take(&mut self.state.closed)
+        let closed = std::mem::take(&mut self.state.closed);
+        if closed {
+            self.state.reset_overlay_state();
+        }
+        closed
     }
 
     pub fn has_keyboard_focus(&self) -> bool {
@@ -388,6 +850,92 @@ impl Wl {
 
     pub fn take_keys(&mut self) -> Vec<KeyPress> {
         std::mem::take(&mut self.state.keys)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect()
+    }
+
+    pub fn take_keys_with_mods(&mut self) -> Vec<(KeyPress, KeyMods)> {
+        std::mem::take(&mut self.state.keys)
+    }
+
+    pub fn take_pointer_events(&mut self) -> Vec<PointerInput> {
+        std::mem::take(&mut self.state.pointer_events)
+    }
+
+    pub fn has_text_input(&self) -> bool {
+        self.state.text_input.is_some()
+    }
+
+    pub fn take_ime_events(&mut self) -> Vec<ImeOutput> {
+        std::mem::take(&mut self.state.ime_outputs)
+    }
+
+    /// Synchronizes `zwp_text_input_v3` enablement and cursor rectangle with `Screen::Skill`.
+    pub fn sync_ime(&mut self, active: bool, cursor_rect: Option<(i32, i32, i32, i32)>) {
+        if !self.state.text_input_entered {
+            self.ime_active = false;
+            self.ime_cursor_rect = None;
+            return;
+        }
+        let Some(ti) = self.state.text_input.as_ref() else {
+            return;
+        };
+        if active && !self.ime_active {
+            ti.enable();
+            ti.set_content_type(ContentHint::None, ContentPurpose::Normal);
+            if let Some((x, y, w, h)) = cursor_rect {
+                ti.set_cursor_rectangle(x, y, w, h);
+            }
+            ti.commit();
+            self.state.ime_serial = self.state.ime_serial.wrapping_add(1);
+            self.ime_active = true;
+            self.ime_cursor_rect = cursor_rect;
+        } else if active && cursor_rect != self.ime_cursor_rect {
+            if let Some((x, y, w, h)) = cursor_rect {
+                ti.set_cursor_rectangle(x, y, w, h);
+                ti.commit();
+                self.state.ime_serial = self.state.ime_serial.wrapping_add(1);
+                self.ime_cursor_rect = cursor_rect;
+            }
+        } else if !active && self.ime_active {
+            ti.disable();
+            ti.commit();
+            self.state.ime_serial = self.state.ime_serial.wrapping_add(1);
+            self.ime_active = false;
+            self.ime_cursor_rect = None;
+        }
+    }
+
+    /// Clears local IME preedit state and resets compositor/fcitx5 preedit when Skill discards composing text.
+    pub fn reset_ime(&mut self) {
+        let _ = self.state.ime.leave();
+        self.state.ime_outputs.clear();
+        if self.ime_active && self.state.text_input_entered {
+            if let Some(ti) = self.state.text_input.as_ref() {
+                ti.disable();
+                ti.enable();
+                ti.set_content_type(ContentHint::None, ContentPurpose::Normal);
+                if let Some((x, y, w, h)) = self.ime_cursor_rect {
+                    ti.set_cursor_rectangle(x, y, w, h);
+                }
+                ti.commit();
+                self.state.ime_serial = self.state.ime_serial.wrapping_add(1);
+            }
+        }
+    }
+
+    /// Duration until the next scheduled key-repeat tick, or `None` when no repeating key is held.
+    pub fn next_repeat_timeout(&self, now: Instant) -> Option<Duration> {
+        self.state
+            .repeat
+            .next_deadline()
+            .map(|deadline| deadline.saturating_duration_since(now))
+    }
+
+    /// Emits due key-repeat events at `now` without timer drift.
+    pub fn poll_repeats(&mut self, now: Instant) -> Vec<(KeyPress, KeyMods)> {
+        self.state.repeat.poll_due(now)
     }
 
     /// Waits for compositor events or `extra_fd`, up to `timeout` (None = forever), and dispatches events.
@@ -437,14 +985,27 @@ fn bind_screencopy(globals: &GlobalList, qh: &QueueHandle<State>) -> Result<Zwlr
 
 impl Surface for Wl {
     fn show(&mut self) -> Result<(u32, u32), SurfaceError> {
-        if self.layer.is_some() && self.state.configured.is_some() {
-            return Ok(self.state.configured.expect("checked"));
+        if self.layer.is_some() {
+            if let Some(size) = self.state.configured {
+                return Ok(size);
+            }
         }
+        let output = self.ensure_active_output()?;
+        let scale = self
+            .state
+            .output_state
+            .info(&output)
+            .map(|i| i.scale_factor.max(1))
+            .unwrap_or(1);
         let qh = self.queue.handle();
         self.state.closed = false;
         self.state.configured = None;
-        let output = self.live_output()?;
+        self.state.resized = false;
+        self.state.scale_factor = scale;
+        self.state.scale_changed = false;
         let surface = self.compositor.create_surface(&qh);
+        self.state.overlay_surface_id = Some(surface.id());
+        surface.set_buffer_scale(scale);
         let layer = self.layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("p3r-desktop"), Some(&output));
         layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
         layer.set_exclusive_zone(-1);
@@ -455,23 +1016,249 @@ impl Surface for Wl {
         let waited = self.pump_until("the layer surface configure", |s| s.configured.is_some() || s.closed);
         if let Err(e) = waited {
             self.layer = None;
+            self.active_output = None;
+            self.state.reset_overlay_state();
             return Err(e);
         }
         if self.state.closed {
             self.state.closed = false;
             self.layer = None;
+            self.active_output = None;
+            self.state.reset_overlay_state();
             return Err(SurfaceError::Closed);
         }
+        self.state.scale_changed = false;
+        self.state.resized = false;
         Ok(self.state.configured.expect("pump exits when configured"))
     }
 
     fn hide(&mut self) {
+        self.sync_ime(false, None);
+        self.ime_active = false;
+        self.ime_cursor_rect = None;
         self.layer = None;
-        self.state.configured = None;
+        self.active_output = None;
+        self.state.reset_overlay_state();
         let _ = self.queue.flush();
     }
 
     fn is_visible(&self) -> bool {
         self.layer.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choose_output_index_picks_focused_output_and_falls_back_cleanly() {
+        assert_eq!(choose_output_index(Some("HDMI-A-1"), &[]), None);
+        let outputs = vec![
+            OutputMeta {
+                name: Some("eDP-1".into()),
+                scale_factor: 2,
+                logical_size: Some((1920, 1080)),
+            },
+            OutputMeta {
+                name: Some("HDMI-A-1".into()),
+                scale_factor: 1,
+                logical_size: Some((1920, 1080)),
+            },
+        ];
+        assert_eq!(choose_output_index(Some("HDMI-A-1"), &outputs), Some(1));
+        assert_eq!(choose_output_index(Some("eDP-1"), &outputs), Some(0));
+        assert_eq!(choose_output_index(Some("DP-3"), &outputs), Some(0));
+        assert_eq!(choose_output_index(None, &outputs), Some(0));
+    }
+
+    #[test]
+    fn parse_niri_focused_output_name_handles_valid_and_garbage() {
+        let valid = br#"{"name":"HDMI-A-1","make":"ASUSTek","logical":{"scale":1.0}}"#;
+        assert_eq!(
+            parse_niri_focused_output_name(valid),
+            Some("HDMI-A-1".to_string())
+        );
+        assert_eq!(parse_niri_focused_output_name(b""), None);
+        assert_eq!(parse_niri_focused_output_name(b"not-json"), None);
+        assert_eq!(parse_niri_focused_output_name(br#"{"name":123}"#), None);
+        assert_eq!(parse_niri_focused_output_name(br#"{"name":""}"#), None);
+        assert_eq!(parse_niri_focused_output_name(br#"{}"#), None);
+    }
+
+    #[test]
+    fn physical_size_scales_logical_extent_and_clamps_non_positive_scale() {
+        assert_eq!(physical_size((1920, 1080), 2), (3840, 2160));
+        assert_eq!(physical_size((1920, 1080), 1), (1920, 1080));
+        assert_eq!(physical_size((1920, 1080), 0), (1920, 1080));
+        assert_eq!(physical_size((1920, 1080), -3), (1920, 1080));
+    }
+
+    #[test]
+    fn query_niri_focused_output_skips_when_socket_unset_and_times_out_on_hung_process() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("invoked");
+        let stub = dir.path().join("stub-niri");
+        std::fs::write(
+            &stub,
+            format!("#!/bin/sh\ntouch '{}'\nsleep 5\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Empty or missing socket must not spawn at all.
+        assert_eq!(
+            query_niri_focused_output_name_with(
+                stub.to_str().unwrap(),
+                Some(""),
+                Duration::from_millis(100),
+            ),
+            None
+        );
+        assert!(!marker.exists(), "empty NIRI_SOCKET must not spawn niri");
+
+        // Hung process must be killed and return None within bounded timeout.
+        let t0 = Instant::now();
+        let got = query_niri_focused_output_name_with(
+            stub.to_str().unwrap(),
+            Some("/tmp/nonexistent-niri.sock"),
+            Duration::from_millis(100),
+        );
+        let elapsed = t0.elapsed();
+        assert_eq!(got, None);
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "hung niri query took {elapsed:?}"
+        );
+
+        // Valid JSON response when NIRI_SOCKET is set returns the output name.
+        let ok_stub = dir.path().join("stub-niri-ok");
+        std::fs::write(&ok_stub, "#!/bin/sh\necho '{\"name\":\"HDMI-A-1\"}'\n").unwrap();
+        std::fs::set_permissions(&ok_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            query_niri_focused_output_name_with(
+                ok_stub.to_str().unwrap(),
+                Some("/tmp/valid-niri.sock"),
+                Duration::from_millis(250),
+            ),
+            Some("HDMI-A-1".to_string())
+        );
+    }
+
+    #[test]
+    fn modifier_keysym_does_not_arm_or_cancel_held_key_repeat() {
+        assert!(is_modifier_keysym(0xffe1)); // Shift_L
+        assert!(is_modifier_keysym(0xffe3)); // Control_L
+        assert!(is_modifier_keysym(0xffe9)); // Alt_L
+        assert!(is_modifier_keysym(0xffeb)); // Super_L
+        assert!(is_modifier_keysym(0xfe03)); // ISO_Level3_Shift
+        assert!(!is_modifier_keysym(0xff54)); // Down
+        assert!(!is_modifier_keysym(b'a' as u32));
+
+        let mut repeat = KeyRepeat::new();
+        repeat.set_rate(25, 100);
+        let t0 = Instant::now();
+        let down = KeyPress {
+            keysym: 0xff54,
+            text: None,
+        };
+        let shift = KeyPress {
+            keysym: 0xffe1,
+            text: None,
+        };
+
+        // Disarmed when unfocused or no active surface.
+        assert!(!arm_repeat_if_active(&mut repeat, false, true, 108, &down, KeyMods::default(), t0));
+        assert!(!arm_repeat_if_active(&mut repeat, true, false, 108, &down, KeyMods::default(), t0));
+        assert_eq!(repeat.next_deadline(), None);
+
+        // Armed for Down when focused and active.
+        assert!(arm_repeat_if_active(&mut repeat, true, true, 108, &down, KeyMods::default(), t0));
+        let deadline = repeat.next_deadline().expect("Down armed");
+
+        // Pressing Shift_L must neither arm Shift nor cancel Down's repeat.
+        assert!(!arm_repeat_if_active(
+            &mut repeat,
+            true,
+            true,
+            42,
+            &shift,
+            KeyMods { shift: true, ctrl: false, alt: false },
+            t0 + Duration::from_millis(20),
+        ));
+        assert_eq!(repeat.next_deadline(), Some(deadline));
+        repeat.key_up(42);
+        assert_eq!(repeat.next_deadline(), Some(deadline));
+    }
+
+    #[test]
+    fn scale_factor_changed_ignores_foreign_surface_and_updates_without_commit() {
+        let mut scale = 1;
+        let mut changed = false;
+        let mut applied = Vec::new();
+
+        // Foreign surface must be ignored completely.
+        apply_scale_factor_update(&mut scale, &mut changed, false, 2, |s| applied.push(s));
+        assert_eq!(scale, 1);
+        assert!(!changed);
+        assert!(applied.is_empty());
+
+        // Same scale on active surface is a no-op.
+        apply_scale_factor_update(&mut scale, &mut changed, true, 1, |s| applied.push(s));
+        assert_eq!(scale, 1);
+        assert!(!changed);
+        assert!(applied.is_empty());
+
+        // Scale change on active surface updates scale, sets flag, calls set_buffer_scale once.
+        apply_scale_factor_update(&mut scale, &mut changed, true, 2, |s| applied.push(s));
+        assert_eq!(scale, 2);
+        assert!(changed);
+        assert_eq!(applied, vec![2]);
+    }
+
+    #[test]
+    fn capability_removal_clears_focus_mods_and_repeat() {
+        let mut repeat = KeyRepeat::new();
+        repeat.set_rate(25, 100);
+        let t0 = Instant::now();
+        let down = KeyPress {
+            keysym: 0xff54,
+            text: None,
+        };
+        let mut focused = true;
+        let mut mods = KeyMods {
+            shift: true,
+            ctrl: true,
+            alt: false,
+        };
+        assert!(arm_repeat_if_active(&mut repeat, focused, true, 108, &down, mods, t0));
+        assert!(repeat.next_deadline().is_some());
+
+        clear_keyboard_input_state(&mut focused, &mut mods, &mut repeat);
+        assert!(!focused);
+        assert_eq!(mods, KeyMods::default());
+        assert_eq!(repeat.next_deadline(), None);
+        assert!(repeat.poll_due(t0 + Duration::from_secs(1)).is_empty());
+    }
+
+    #[test]
+    fn pick_capture_format_replaces_unsupported_with_supported_and_keeps_first_supported() {
+        assert_eq!(
+            pick_capture_format(None, wl_shm::Format::Abgr2101010),
+            Some(wl_shm::Format::Abgr2101010)
+        );
+        assert_eq!(
+            pick_capture_format(Some(wl_shm::Format::Abgr2101010), wl_shm::Format::Xrgb8888),
+            Some(wl_shm::Format::Xrgb8888)
+        );
+        assert_eq!(
+            pick_capture_format(Some(wl_shm::Format::Xrgb8888), wl_shm::Format::Argb8888),
+            Some(wl_shm::Format::Xrgb8888)
+        );
+        assert_eq!(
+            pick_capture_format(Some(wl_shm::Format::Abgr2101010), wl_shm::Format::Rgb565),
+            Some(wl_shm::Format::Abgr2101010)
+        );
     }
 }

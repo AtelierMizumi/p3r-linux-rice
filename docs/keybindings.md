@@ -1,0 +1,87 @@
+# Key Bindings (`p3r-niri.kdl` + `DesktopErgonomic` / `P3rGame` + Pointer + IPC Deep-Links)
+
+## 1. Compositor & Desktop Session Bindings (`session/p3r-niri.kdl`)
+
+On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (inside `scripts/preview-desktop.sh --interactive`, `Alt` replaces `Super` to avoid colliding with your host compositor):
+
+| Shortcut | Action |
+|---|---|
+| `Super+Space` / `Super+D` | Toggle `p3r-daemon` Camp Menu overlay (`p3r-niri-session --toggle`) |
+| `Super+Return` / `Super+T` | Open P3R-themed Kitty terminal (`p3r-kitty.conf`) |
+| `Super+O` / `Super+Tab` | Toggle Niri workspace overview |
+| `Super+Q` / `Super+F` / `Super+V` | Close window / Maximize column / Toggle floating |
+| `Super+Arrows` / `Super+Shift+Arrows` | Focus / Move window column |
+| `Super+1..9` / `Super+Shift+1..9` | Switch workspace / Move window to workspace |
+| `Super+Shift+L` | Lock screen (`p3r-niri-session --lock` → Quickshell PAM `WlSessionLock`) |
+| `Print` / `Super+Shift+S` | Interactive screenshot (`niri` screenshot) |
+| `XF86AudioRaiseVolume` / `LowerVolume` / `Mute` | `wpctl` volume + `p3r-shell` OSD |
+| `XF86MonBrightnessUp` / `Down` | `brightnessctl` backlight + `p3r-shell` OSD |
+| `Super+Shift+/` / `Super+Shift+E` | Show Niri hotkey overlay / Quit session |
+
+## 2. Camp Menu Root Entries & Sub-screens (`p3r-daemon`)
+
+Inside the Root Camp Menu, all 9 entries map directly (`1–9` instant jump on Root):
+
+1. `SKILL` → Application launcher (`fcitx5` IME search + fuzzy ranking)
+2. `ITEM` → Clipboard history (`cliphist` / `wl-paste`) & recent files (`recently-used.xbel`)
+3. `EQUIP` → Audio sinks (`wpctl`), display brightness + adaptive Motion Budget & Bluetooth (`bluetoothctl`)
+4. `PERSONA` → Live Niri windows, workspaces & Overview switcher
+5. `STATUS` → System vitals (CPU, RAM, disk, battery, thermals) & ACPI power profile
+6. `QUEST` → Personal tasks (`quests.json`), user `systemd` services & Arch package telemetry
+7. `SOCIAL LINK` (`COMMU`) → NetworkManager profiles, Wi-Fi radio & 10-pip signal scan
+8. `CALENDAR` → Interactive monthly grid, synodic Moon Phase countdown & daily agenda notes
+9. `SYSTEM` → Power & Config menu (`SHORTCUTS`, `CONFIG`, `NETWORK`, `LOCK`, `SLEEP`, `RESTART`, `LOG OUT`)
+
+## 3. Navigation Profiles (`DesktopErgonomic` Default & `P3rGame`)
+
+### `DesktopErgonomic` (Default)
+
+| Context | Key / Input | Action |
+|---|---|---|
+| Non-text menus (`Root`, `Item`..`Calendar`, `System`, `Config`, `Shortcuts`) | `j` / `k` / `h` / `l` or Arrow keys | Down / Up / Left / Right (`W`/`A`/`S`/`D`/`SpaceBar`/`Z`/`M` also active) |
+| Non-text menus | `Tab` / `Shift+Tab` | Next / Previous item or tab |
+| Non-text menus | `g` / `G` (`Home` / `End`), `PageUp` / `PageDown` | Jump to first / last (or Today on `Calendar`) or page / month step |
+| Non-text menus | `1`–`9` | Instant select (`Root`: open entry `1..9`; M10 lists / `System` / `Config`: slot jump) |
+| Non-text menus | `r` / `F5` | Refresh live snapshot in-place (`Item`..`Calendar`, including Wi-Fi scan on `Commu`) |
+| Non-text menus | `/` | Jump straight to `SKILL` application search |
+| Non-text menus | `Escape` / `q` | Back to previous screen or hide overlay |
+| `SKILL` launcher | Printable keys | Append directly to fuzzy search filter (or `fcitx5` IME preedit) |
+| `SKILL` launcher | `Ctrl+J` / `Ctrl+N`, `Ctrl+K` / `Ctrl+P` | Next / Previous matched application |
+| `SKILL` launcher | `Tab` / `Shift+Tab` | Cycle categories (`Recent`, `All apps`, `Games`, `Tools`) |
+| `SKILL` launcher | `Ctrl+W` / `Ctrl+U` / `BackSpace` | Delete word / Clear search filter / Delete char |
+| `SKILL` launcher | `Home` / `End` / `PageUp` / `PageDown` | First / Last / Page navigation |
+| All screens (Wayland `wl_pointer`) | Hover, Left-Click, Right-Click, Scroll | Focus hovered row, activate clicked item, go back, or scroll list |
+
+### `P3rGame` (`DefaultInput.ini` Strict Profile)
+
+Set `"profile": "p3r_game"` in `keybindings.json` to restore strict `P3R/Config/DefaultInput.ini` bindings (`W/S/A/D`, `SpaceBar`, `L` as Cancel, `Z/M`) plus arrow keys/`Return`/`Escape`/`BackSpace`, without `j/k/h/l`, `1-9`, `/`, `Tab`, or `Ctrl+*` shortcuts.
+
+## 4. IPC Deep-Link Commands
+
+Target any screen or Config group directly from compositor hotkeys or scripts:
+
+```bash
+p3r-daemon show [root|skill|item|equip|persona|status|quest|commu|calendar|system|config|audio|display|network|power|input|shortcuts]
+p3r-daemon toggle [root|skill|item|equip|persona|status|quest|commu|calendar|system|config|audio|display|network|power|input|shortcuts]
+```
+*(Aliases also accepted: `stats` → `status`, `social` / `social-link` → `commu`.)*
+
+- When hidden: opens directly onto the requested target.
+- When already visible on a different screen: switches smoothly to the target without closing.
+- `toggle <target>` while already viewing `<target>` hides the overlay cleanly.
+
+## 5. Owner Override File (`keybindings.json`)
+
+Create `${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/keybindings.json` (or pass `--keymap PATH` / `P3R_KEYBINDINGS=PATH`):
+
+```json
+{
+  "profile": "desktop_ergonomic",
+  "confirm": ["Return", "F1"],
+  "cancel": ["Escape", "q"],
+  "up": ["Up", "k"],
+  "down": ["Down", "j"]
+}
+```
+
+Supported `"profile"` values: `"desktop_ergonomic"` (default) and `"p3r_game"`. Supported override keys: `"up"`, `"down"`, `"left"`, `"right"`, `"confirm"`, `"cancel"`, `"backspace"`. Supported key names include XKB/UE names (`Return`, `Escape`, `BackSpace`, `SpaceBar`, `Tab`, `Home`, `End`, `PageUp`, `PageDown`, `Up`, `Down`, `Left`, `Right`, `F1`..`F12`, and single printable ASCII keys). Malformed JSON fails startup visibly with a `KeyMap` error instead of silently falling back.

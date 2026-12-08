@@ -29,6 +29,34 @@ pub fn fit(prefix: &[f32], max_width: f32, ellipsis_width: f32) -> usize {
     (0..n).rev().find(|&k| prefix[k] + ellipsis_width <= max_width).unwrap_or(0)
 }
 
+/// Binary-search counterpart to [`fit`] for `n` graphemes whose full width is `full_width`. Calls
+/// `prefix_width(k)` only `O(log n)` times (never for `k == 0`).
+pub fn fit_search(
+    n: usize,
+    full_width: f32,
+    max_width: f32,
+    ellipsis_width: f32,
+    mut prefix_width: impl FnMut(usize) -> f32,
+) -> usize {
+    if full_width <= max_width {
+        return n;
+    }
+    if n == 0 || ellipsis_width > max_width {
+        return 0;
+    }
+    let mut lo = 0usize;
+    let mut hi = n;
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2;
+        if prefix_width(mid) + ellipsis_width <= max_width {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
 /// Marquee speed and rests. Placeholders: the game's own timing is unknown (`render.chosen_constants.m4`).
 pub const MARQUEE_PX_PER_S: f32 = 40.0;
 pub const MARQUEE_REST_S: f32 = 1.0;
@@ -60,6 +88,7 @@ use crate::ui_pass::{Blend, UiItem, UiVertex};
 use cosmic_text::{fontdb, Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent};
 use p3r_data::Texture;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TextError {
@@ -157,6 +186,7 @@ pub struct FontSet {
     primary: String,
     atlas: Atlas,
     last_id: Option<u64>,
+    cached_atlas: Option<(u64, Arc<Texture>)>,
     /// Shaped lines by (text, px bits): shaping dominates the cost of a frame, and labels rarely change.
     shaped: HashMap<(String, u32), std::rc::Rc<Shaped>>,
     /// What to draw for (text, px bits, max width bits): the text itself or its cut form with an ellipsis.
@@ -204,7 +234,7 @@ impl FontSet {
         let primary = faces.first().map(|f| f.family.clone()).ok_or(TextError::NoGameFont)?;
         db.load_system_fonts();
         let locale = "en-US".to_string();
-        Ok(FontSet { fs: FontSystem::new_with_locale_and_db(locale, db), swash: SwashCache::new(), game_ids, primary, faces, coverage: HashMap::new(), atlas: Atlas::new(), last_id: None, shaped: HashMap::new(), fitted: HashMap::new() })
+        Ok(FontSet { fs: FontSystem::new_with_locale_and_db(locale, db), swash: SwashCache::new(), game_ids, primary, faces, coverage: HashMap::new(), atlas: Atlas::new(), last_id: None, cached_atlas: None, shaped: HashMap::new(), fitted: HashMap::new() })
     }
 
     pub fn primary_family(&self) -> &str {
@@ -312,14 +342,17 @@ impl FontSet {
         }
         let ew = self.measure("…", px);
         let gs = graphemes(text);
-        let mut pw = vec![0.0];
+        let mut ends = Vec::with_capacity(gs.len() + 1);
+        ends.push(0);
         let mut end = 0;
         for g in &gs {
             end += g.len();
-            pw.push(self.measure(&text[..end], px));
+            ends.push(end);
         }
-        let k = fit(&pw, max_width, ew);
-        let kept: usize = gs[..k].iter().map(|g| g.len()).sum();
+        let k = fit_search(gs.len(), full_width, max_width, ew, |i| {
+            self.measure(&text[..ends[i]], px)
+        });
+        let kept = ends[k];
         let f = Fitted { text: format!("{}…", &text[..kept]), cut: true, full_width };
         self.fitted.insert(key, f.clone());
         f
@@ -398,8 +431,20 @@ impl FontSet {
         }
         let id = self.atlas_texture_id();
         self.last_id = Some(id);
-        let texture = Texture { width: ATLAS_SIZE, height: ATLAS_SIZE, srgb: false, rgba8: self.atlas.rgba.clone() };
-        Ok((Some(UiItem { vertices, indices, texture, texture_id: Some(id), blend: Blend::Alpha }), report))
+        let texture = match self.cached_atlas.as_ref() {
+            Some((ver, tex)) if *ver == id => Arc::clone(tex),
+            _ => {
+                let tex = Arc::new(Texture {
+                    width: ATLAS_SIZE,
+                    height: ATLAS_SIZE,
+                    srgb: false,
+                    rgba8: self.atlas.rgba.clone(),
+                });
+                self.cached_atlas = Some((id, Arc::clone(&tex)));
+                tex
+            }
+        };
+        Ok((Some(UiItem { vertices, indices, texture, texture_id: Some(id), blend: Blend::Alpha, stencil: crate::StencilMode::None }), report))
     }
 
     /// Atlas rectangle `[x, y, w, h]` and `[left, top]` bearing of a glyph; `None` for glyphs with no pixels.

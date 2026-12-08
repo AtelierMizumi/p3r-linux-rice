@@ -364,5 +364,108 @@
     "sourceFrames": "4d6x1CIgLSc frames 7200, 7300-7450, 7855-8060 (7950) and raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/*.anim.json",
     "method": "Cross-checked .anim.json sequence metadata (numFrames, framesPerSecond, durationSec, Root/Jnt_C_Center_00 tracks) against 4d6x1CIgLSc frames 7200, 7300-7450, and 7950. Clip names and durations match the SYSTEM and Config sequences, while full 3D pose/camera verification remains blocked by camp.compose_pass (the Camp scene capture camera and composition chain live in native xrd777 code / unextracted assets).",
     "toolVersion": "python3 json + PIL 13.0.0"
+  },
+  {
+    "id": "measured.camp.hero_gauss_mask",
+    "value": {
+      "script": "scripts/analyze-hero-gauss-masks.py",
+      "masks": {
+        "Top": {
+          "frame": 543,
+          "alphaMean": 43.72,
+          "zeroFraction": 0.6371,
+          "softFraction": 0.2969,
+          "opaqueFraction": 0.066,
+          "gradMax": 0.052,
+          "highAlphaCentroidXY": [178.2, 208.3],
+          "corrAlphaGradVsFootageGrad": 0.0149
+        },
+        "Skill": {
+          "frame": 380,
+          "alphaMinMax": [0, 155],
+          "alphaMean": 7.12,
+          "zeroFraction": 0.7781,
+          "softFraction": 0.2219,
+          "opaqueFraction": 0.0,
+          "gradMax": 0.0598,
+          "corrAlphaGradVsFootageGrad": -0.0239
+        },
+        "Item": {
+          "frame": 640,
+          "alphaMean": 170.13,
+          "zeroFraction": 0.1308,
+          "softFraction": 0.4035,
+          "opaqueFraction": 0.4657,
+          "gradMax": 0.0874,
+          "lowAlphaCentroidXY": [484.7, 356.7],
+          "corrAlphaGradVsFootageGrad": 0.0562
+        },
+        "System": {
+          "frame": 7200,
+          "alphaMinMax": [5, 31],
+          "alphaMean": 9.05,
+          "gradMax": 0.0056,
+          "corrAlphaGradVsFootageGrad": 0.004
+        },
+        "Config": {
+          "frame": 7950,
+          "alphaMean": 8.13,
+          "zeroFraction": 0.9501,
+          "softFraction": 0.0277,
+          "opaqueFraction": 0.0222,
+          "gradMax": 0.0607,
+          "highAlphaCentroidXY": [1222.9, 114.9],
+          "corrAlphaGradVsFootageGrad": -0.0261
+        }
+      },
+      "conclusion": "Soft screen-space Gaussian/vignette masks (gradMax <= 0.0874, RGB constant 127..128, near-zero edge correlation -0.0261..0.0562), not binary character silhouettes; native shader consumer still unextracted."
+    },
+    "sourceFrames": "4d6x1CIgLSc frames 543, 380, 640, 7200, 7950 vs raw/textures/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMask*.png",
+    "method": "scripts/analyze-hero-gauss-masks.py: 1280x720 RGB/alpha summary, 4-direction Sobel gradient magnitude on normalized alpha and footage BT.709 luma, centroid and Pearson correlation.",
+    "toolVersion": "python3 PIL 13.0.0 numpy 2.5.5"
+  },
+  {
+    "id": "measured.ui.colours",
+    "value": {
+      "script": "scripts/measure-ui-colours.py",
+      "thresholds": {
+        "minPixels": 40,
+        "maxChannelStd": 12.0
+      },
+      "rootFrame543": {
+        "accepted": {
+          "whiteSelectedWedge": { "medianRgb": [255, 255, 255], "pixelCount": 2904, "stdMax": 2.2 },
+          "redSelectedLabel": { "medianRgb": [254, 0, 0], "pixelCount": 2063, "stdMax": 6.39 },
+          "blackSelectedDropShadow": { "medianRgb": [0, 0, 0], "pixelCount": 1928, "stdMax": 3.64 },
+          "cyanUnselectedLabels": { "medianRgb": [106, 248, 253], "pixelCount": 18192, "stdMax": 11.22 }
+        },
+        "rejected": {}
+      },
+      "skillFrame380": {
+        "accepted": {
+          "whiteSelectedRowBar": { "medianRgb": [255, 255, 255], "pixelCount": 10155, "stdMax": 1.27 },
+          "costDarkBoxFill": { "medianRgb": [0, 0, 0], "pixelCount": 945, "stdMax": 2.29 },
+          "selectedRowDarkText": { "medianRgb": [0, 0, 0], "pixelCount": 92, "stdMax": 9.16 }
+        },
+        "rejected": {
+          "unselectedRowCyanText": { "medianRgb": [44, 234, 255], "pixelCount": 397, "stdMax": 29.63, "reason": "channel std 29.63 > 12.0" }
+        }
+      },
+      "systemFrame7200": {
+        "accepted": {
+          "whiteSelectedWedge": { "medianRgb": [255, 255, 255], "pixelCount": 7984, "stdMax": 2.21 },
+          "redSelectedLabel": { "medianRgb": [254, 0, 0], "pixelCount": 8173, "stdMax": 6.09 },
+          "giantBlackSystemText": { "medianRgb": [0, 0, 0], "pixelCount": 36266, "stdMax": 0.6 }
+        },
+        "rejected": {
+          "unselectedWhiteLabelStroke": { "medianRgb": [224, 249, 255], "pixelCount": 918, "stdMax": 19.21, "reason": "channel std 19.21 > 12.0" },
+          "unselectedCyanLabelStroke": { "medianRgb": [101, 227, 252], "pixelCount": 3182, "stdMax": 34.21, "reason": "channel std 34.21 > 12.0" },
+          "darkCircleTranslucentArc": { "medianRgb": [0, 0, 90], "pixelCount": 9013, "stdMax": 16.26, "reason": "channel std 16.26 > 12.0" }
+        }
+      }
+    },
+    "sourceFrames": "4d6x1CIgLSc frames 000543.png (Root), 000380.png (Skill), 007200.png (System)",
+    "method": "scripts/measure-ui-colours.py (unit-tested in scripts/test_measure_ui_colours.py): ROI predicates with 4-connected 1px interior erosion where thick fills permit; accepts median RGB only when pixelCount >= 40 and max per-channel std <= 12.0.",
+    "toolVersion": "python3 PIL 13.0.0 numpy 2.5.5"
   }
 ]

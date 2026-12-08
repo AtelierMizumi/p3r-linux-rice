@@ -1,0 +1,7 @@
+# p3r-desktop-fresh managed
+[Desktop Entry]
+Name=P3R Desktop (Niri)
+Comment=Persona 3 Reload–inspired niri Wayland session
+Exec=/usr/local/bin/p3r-niri-session
+Type=Application
+DesktopNames=niri

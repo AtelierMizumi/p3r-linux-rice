@@ -128,6 +128,7 @@ fn wpctl_parses_volume_and_muted_and_rejects_garbage() {
         FakeRunner::ok(""),
         FakeRunner::ok("Volume: NaN\n"),
         FakeRunner::ok("Volume: -0.5\n"),
+        FakeRunner::ok("Volume: -0.0\n"),
         FakeRunner::ok("not-volume\n"),
         FakeRunner::ok(""),
         FakeRunner::ok(""),
@@ -143,7 +144,7 @@ fn wpctl_parses_volume_and_muted_and_rejects_garbage() {
     assert!(a2.muted);
     assert_eq!(a2.sink_name, "Default Audio Sink");
 
-    for case in ["empty", "NaN", "negative", "prefix"] {
+    for case in ["empty", "NaN", "negative", "negative zero", "prefix"] {
         let err = read_audio(&runner).unwrap_err();
         assert!(
             matches!(err, ActionError::Parse(_)),

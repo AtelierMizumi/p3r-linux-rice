@@ -31,6 +31,18 @@ L10N_PREFER_JSON_ASSETS = [
 # Game fonts (the first is the primary family of the text pass).
 FONTS = ["Amrys-Medium", "FOT-SkipPro-E", "Font_FOT-SkipStd-E"]
 
+# Extracted UI audio cues (CRI ACB/AWB-decoded WAVs; see audio/manifest.json).
+UI_CUES = (
+    "0000_Sys_Cursor.wav",
+    "0001_ok_1.wav",
+    "0002_cancel.wav",
+    "0003_camp_open.wav",
+    "0004_camp_close.wav",
+    "0005_page.wav",
+    "0008_error.wav",
+    "0028_Sys_Configue_Switch.wav",
+)
+
 
 def resolve_l10n_json(raw_dir, rel):
     en_from = f"json/L10N/en/{CAMP}/{rel}.json"
@@ -55,9 +67,22 @@ def merge_recipe(existing, new_entries):
     return {"schema": existing["schema"], "entries": merged}
 
 
+def resolve_audio_dir(raw_dir, explicit_audio_dir):
+    if explicit_audio_dir:
+        return explicit_audio_dir
+    for candidate in (
+        os.path.join(raw_dir, "audio/cues"),
+        os.path.join(os.path.dirname(os.path.abspath(raw_dir)), "audio/cues"),
+    ):
+        if os.path.isdir(candidate):
+            return candidate
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--raw", required=True, help="extract directory (holds json/ and textures/)")
+    ap.add_argument("--audio-dir", help="directory holding extracted UI cue WAVs (audio/cues)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--copy-to", help="dev extract directory to copy the chosen files into")
     ap.add_argument("--merge", action="store_true", help="merge into existing {\"schema\": 1, \"entries\": [...]} at --out")
@@ -66,11 +91,12 @@ def main():
     entries, copies, problems = [], [], []
 
     def add(id_, from_, source):
-        if not os.path.exists(os.path.join(a.raw, from_)):
+        src = os.path.join(a.raw, from_)
+        if not os.path.exists(src):
             problems.append(f"missing file {from_} for {id_}")
             return
         entries.append({"id": id_, "from": from_, "class": "asset", "source": source})
-        copies.append(from_)
+        copies.append((src, from_))
 
     for rel in JSON_ASSETS:
         add(f"{CAMP}/{rel}.json", f"json/{CAMP}/{rel}.json", f"P3R/Content/{CAMP}/{rel}.uasset")
@@ -84,6 +110,8 @@ def main():
 
     for f in FONTS:
         add(f"Xrd777/Font/{f}.otf", f"fonts/Xrd777/Font/{f}.otf", f"P3R/Content/Xrd777/Font/{f}.ufont")
+
+    add("P3R/Config/DefaultInput.ini", "raw/P3R/Config/DefaultInput.ini", "P3R/Config/DefaultInput.ini")
 
     spr_path = os.path.join(a.raw, spr_from)
     if os.path.exists(spr_path):
@@ -103,13 +131,26 @@ def main():
             for ext in ("png", "tex.json"):
                 add(f"{CAMP}/Root/Texture/{n}.{ext}", f"{chosen}.{ext}", source)
 
+    audio_dir = resolve_audio_dir(a.raw, a.audio_dir)
+    if audio_dir is not None:
+        for cue in UI_CUES:
+            src = os.path.join(audio_dir, cue)
+            rel = f"audio/cues/{cue}"
+            if not os.path.exists(src):
+                problems.append(f"missing audio cue {src} for {rel}")
+                continue
+            entries.append({"id": rel, "from": rel, "class": "asset", "source": rel})
+            copies.append((src, rel))
+
     if problems:
         sys.exit("\n".join(problems))
     if a.copy_to:
-        for rel in copies:
+        for src, rel in copies:
             dst = os.path.join(a.copy_to, rel)
+            if os.path.abspath(src) == os.path.abspath(dst):
+                continue
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copyfile(os.path.join(a.raw, rel), dst)
+            shutil.copyfile(src, dst)
     if a.merge:
         with open(a.out) as fp:
             existing = json.load(fp)

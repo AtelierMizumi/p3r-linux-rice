@@ -1,20 +1,35 @@
 //! Renders full unclipped 1920x1080 offscreen previews of Root, SYSTEM, LOCK confirm modal,
 //! CONFIG main, and CONFIG Audio (with failure banner) via `p3r_render::Renderer`.
 //! Usage: cargo run --release --example preview_offscreen -p p3r-daemon -- [OUT_DIR]
-use p3r_actions::settings::{
-    AudioState, DisplayState, InputState, NetworkState, PowerState, SettingsSnapshot,
+use p3r_actions::camp::{
+    AudioSink, BluetoothDevice, CalendarDate, CalendarNote, CalendarSnapshot, ClipboardEntry,
+    CommuSnapshot, DiskUsage, EquipSnapshot, ItemSnapshot, NiriWindow, NiriWorkspace,
+    PersonaSnapshot, QuestSnapshot, QuestTask, RecentFile, SavedConnection, StatusSnapshot,
+    UserService, WifiAp,
 };
-use p3r_data::{Pack, Spr, Texture};
+use p3r_actions::desktop::App;
+use p3r_actions::settings::{
+    AudioState, DisplayState, InputState, MotionMode, NetworkState, PowerState, SettingsSnapshot,
+};
+use p3r_data::{CampParamSkill, Pack, Spr, Texture, Uim};
 use p3r_daemon::app::{load_config, load_root, load_system};
+use p3r_daemon::policy::Screen;
 use p3r_daemon::screens::{
-    backdrop_item, build_config_items, build_root_items, build_system_items, fit_viewport,
-    placeholder_params,
+    backdrop_item, build_camp_items, build_config_items, build_root_hud, build_root_items,
+    build_root_vfx_layers, build_skill_items, build_system_items, fit_viewport,
+    placeholder_crosshair, placeholder_params, project_evoker_canvas, push_m7_backdrop,
+    push_m7_backdrop_and_hero, push_m7_hero, snapshot_texture, CampStageAssets, RootVfxAssets,
 };
 use p3r_daemon::snapshot::SnapshotImage;
 use p3r_render::text::{FontSet, TextSpec};
-use p3r_render::{Policy, RenderedImage, Renderer, UiItem};
-use p3r_ui::{ConfigEvent, ConfigState, RootEntry, SystemEvent, SystemParams, SystemState};
+use p3r_render::{BackdropPass, HeroPass, Policy, RenderedImage, Renderer, UiItem};
+use p3r_ui::{
+    categories_from, CampScreenKind, CampSnapshot, CampState, ConfigEvent, ConfigState,
+    RootAnimClock, RootEntry, RootStatusText, SkillData, SkillEvent, SkillState, SystemEvent,
+    SystemParams, SystemState,
+};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const OUT_W: u32 = 1920;
 const OUT_H: u32 = 1080;
@@ -94,16 +109,19 @@ fn save_rgba_png(path: &Path, img: &RenderedImage) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn render_and_save(
+#[allow(clippy::too_many_arguments)]
+fn render_and_save_sized(
     renderer: &Renderer,
     fonts: &mut FontSet,
     atlas_id: &mut Option<u64>,
     backdrop: &SnapshotImage,
+    out_w: u32,
+    out_h: u32,
     scene_items: Vec<UiItem>,
     specs: Option<&[TextSpec]>,
     out_path: &Path,
 ) -> Result<(), String> {
-    let mut items = vec![backdrop_item(backdrop, (OUT_W, OUT_H))];
+    let mut items = vec![backdrop_item(backdrop, (out_w, out_h))];
     items.extend(scene_items);
     if let Some(specs) = specs {
         let (text_item, _) = fonts.build(specs).map_err(|e| e.to_string())?;
@@ -115,11 +133,33 @@ fn render_and_save(
         }
     }
     let img = renderer
-        .draw_ui(OUT_W, OUT_H, [0.0, 0.0, 0.0, 1.0], &items)
+        .draw_ui(out_w, out_h, [0.0, 0.0, 0.0, 1.0], &items)
         .map_err(|e| e.to_string())?;
     save_rgba_png(out_path, &img)?;
     println!("wrote {}", out_path.display());
     Ok(())
+}
+
+fn render_and_save(
+    renderer: &Renderer,
+    fonts: &mut FontSet,
+    atlas_id: &mut Option<u64>,
+    backdrop: &SnapshotImage,
+    scene_items: Vec<UiItem>,
+    specs: Option<&[TextSpec]>,
+    out_path: &Path,
+) -> Result<(), String> {
+    render_and_save_sized(
+        renderer,
+        fonts,
+        atlas_id,
+        backdrop,
+        OUT_W,
+        OUT_H,
+        scene_items,
+        specs,
+        out_path,
+    )
 }
 
 fn run() -> Result<(), String> {
@@ -134,11 +174,13 @@ fn run() -> Result<(), String> {
     let read = |id: &str| pack.read(id).map_err(|e| format!("{id}: {e}"));
     let spr = Spr::from_json(&read(&format!("{CAMP}/Root/Texture/SPR_UI_Camp.json"))?)
         .map_err(|e| e.to_string())?;
-    let tex12 = Texture::from_png_and_meta(
-        &read(&format!("{CAMP}/Root/Texture/T_UI_Camp_12_texture.png"))?,
-        &read(&format!("{CAMP}/Root/Texture/T_UI_Camp_12_texture.tex.json"))?,
-    )
-    .map_err(|e| e.to_string())?;
+    let tex12 = Arc::new(
+        Texture::from_png_and_meta(
+            &read(&format!("{CAMP}/Root/Texture/T_UI_Camp_12_texture.png"))?,
+            &read(&format!("{CAMP}/Root/Texture/T_UI_Camp_12_texture.tex.json"))?,
+        )
+        .map_err(|e| e.to_string())?,
+    );
     let font_bytes: Result<Vec<Vec<u8>>, String> =
         ["Amrys-Medium", "FOT-SkipPro-E", "Font_FOT-SkipStd-E"]
             .iter()
@@ -149,12 +191,12 @@ fn run() -> Result<(), String> {
     let renderer = Renderer::new(Policy::intel_igpu()).map_err(|e| e.to_string())?;
 
     let backdrop = synthetic_backdrop();
-    let white = Texture {
+    let white = Arc::new(Texture {
         width: 1,
         height: 1,
         srgb: false,
         rgba8: vec![255; 4],
-    };
+    });
     let vp = fit_viewport((OUT_W, OUT_H));
     let root_params = placeholder_params();
     let sys_params = SystemParams::default();
@@ -246,6 +288,434 @@ fn run() -> Result<(), String> {
         audio_items,
         Some(&audio_specs),
         &out_dir.join("m5-full-config-audio.png"),
+    )?;
+
+    let param = CampParamSkill::from_json(&read(&format!("{CAMP}/Param/DT_CampParamSkill.json"))?)
+        .map_err(|e| e.to_string())?;
+    let gun_loop = Uim::from_json(&read(&format!("{CAMP}/Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop.json"))?)
+        .map_err(|e| e.to_string())?;
+    let skill_data = SkillData {
+        crosshair: placeholder_crosshair(&param),
+        param,
+        gun_loop,
+    };
+    let sample_apps = vec![
+        App { id: "app-kitty.desktop".into(), name: "Kitty Terminal (app)".into(), comment: None, icon: None, categories: vec!["Utility".into()], exec: "/bin/true".into(), try_exec: None, terminal: false, path: None, desktop_file: "/x".into() },
+        App { id: "app-firefox.desktop".into(), name: "App Launcher Sample".into(), comment: None, icon: None, categories: vec!["Utility".into()], exec: "/bin/true".into(), try_exec: None, terminal: false, path: None, desktop_file: "/x".into() },
+        App { id: "app-vi.desktop".into(), name: "Tiếng Việt & 日本語 App".into(), comment: None, icon: None, categories: vec!["Utility".into()], exec: "/bin/true".into(), try_exec: None, terminal: false, path: None, desktop_file: "/x".into() },
+    ];
+
+    // 6. Skill screen with live IME preedit ("Filter: app[あい]")
+    let mut sk_ime = SkillState::new(categories_from(&sample_apps, &["app-kitty.desktop".into()]), 8);
+    sk_ime.apply(SkillEvent::NextCategory, 0.0);
+    sk_ime.apply(SkillEvent::Filter("app".into()), 0.0);
+    sk_ime.set_preedit(Some("あい".into()));
+    let (sk_items, sk_specs) = build_skill_items(&sk_ime, &skill_data, 0.0, 0.0, None, &white, vp)
+        .map_err(|e| e.to_string())?;
+    render_and_save(
+        &renderer,
+        &mut fonts,
+        &mut atlas_id,
+        &backdrop,
+        sk_items,
+        Some(&sk_specs),
+        &out_dir.join("m6-skill-ime-preedit.png"),
+    )?;
+
+    // 7. HiDPI 2x (3840x2160) Root & Skill
+    let (w2, h2) = (3840u32, 2160u32);
+    let vp2 = fit_viewport((w2, h2));
+    let root_2x = build_root_items(
+        &root_data,
+        &spr,
+        &tex12,
+        &root_params,
+        RootEntry::Skill,
+        &white,
+        vp2,
+    )
+    .map_err(|e| e.to_string())?;
+    render_and_save_sized(
+        &renderer,
+        &mut fonts,
+        &mut atlas_id,
+        &backdrop,
+        w2,
+        h2,
+        root_2x,
+        None,
+        &out_dir.join("m6-hidpi2x-root.png"),
+    )?;
+
+    let mut sk_2x = SkillState::new(categories_from(&sample_apps, &[]), 8);
+    sk_2x.apply(SkillEvent::NextCategory, 0.0);
+    let (sk2_items, sk2_specs) = build_skill_items(&sk_2x, &skill_data, 0.0, 0.0, None, &white, vp2)
+        .map_err(|e| e.to_string())?;
+    render_and_save_sized(
+        &renderer,
+        &mut fonts,
+        &mut atlas_id,
+        &backdrop,
+        w2,
+        h2,
+        sk2_items,
+        Some(&sk2_specs),
+        &out_dir.join("m6-hidpi2x-skill.png"),
+    )?;
+
+    // 8. M7 full 1920x1080 renders (4x MSAA + BackdropPass + HeroPass + bone-projected crosshair)
+    let stage = CampStageAssets::load(&pack).map_err(|e| e.to_string())?;
+    let mut backdrop_pass = BackdropPass::new(&renderer, stage.backdrop_textures())
+        .map_err(|e| e.to_string())?;
+    let mut hero_pass = HeroPass::new(&renderer, &stage.hero).map_err(|e| e.to_string())?;
+    let snap_tex = snapshot_texture(backdrop.clone());
+
+    let mut save_m7 = |screen: Screen,
+                       elapsed: f32,
+                       bg_time: f32,
+                       build: &mut dyn FnMut(
+                           &HeroPass<'_>,
+                           &p3r_data::Clip,
+                           f32,
+                           &p3r_render::HeroCamera,
+                           &mut Vec<UiItem>,
+                       ) -> Result<Option<Vec<TextSpec>>, String>,
+                       file: &str|
+     -> Result<(), String> {
+        let (clip, clip_t, cam, look, mask_id, mask_tex) = stage.pose_for(screen, elapsed);
+        let mut items = Vec::new();
+        push_m7_backdrop_and_hero(
+            &mut backdrop_pass,
+            &mut hero_pass,
+            &stage,
+            Some(9001),
+            &snap_tex,
+            &white,
+            (OUT_W, OUT_H),
+            bg_time,
+            clip,
+            clip_t,
+            &cam,
+            look,
+            mask_id,
+            mask_tex,
+            &mut items,
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(specs) = build(&hero_pass, clip, clip_t, &cam, &mut items)? {
+            let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
+            items.extend(text_item);
+            if let Some(old) = atlas_id.replace(fonts.atlas_texture_id()) {
+                if old != fonts.atlas_texture_id() {
+                    renderer.forget_ui_texture(old);
+                }
+            }
+        }
+        let img = renderer
+            .draw_ui(OUT_W, OUT_H, [0.0, 0.0, 0.0, 1.0], &items)
+            .map_err(|e| e.to_string())?;
+        let p = out_dir.join(file);
+        save_rgba_png(&p, &img)?;
+        println!("wrote {}", p.display());
+        Ok(())
+    };
+
+    // m7-root: CampTopLoop (skip Start clip so steady pose is centered on screen).
+    save_m7(
+        Screen::Root,
+        stage.top_start.duration + 0.1,
+        1.2,
+        &mut |_, _, _, _, items| {
+            items.extend(
+                build_root_items(
+                    &root_data,
+                    &spr,
+                    &tex12,
+                    &root_params,
+                    RootEntry::Skill,
+                    &white,
+                    vp,
+                )
+                .map_err(|e| e.to_string())?,
+            );
+            let (hud_items, hud_specs) = build_root_hud(RootEntry::Skill, None, &white, vp);
+            items.extend(hud_items);
+            Ok(Some(hud_specs))
+        },
+        "m7-root.png",
+    )?;
+
+    // m7-skill: CampSkillLoop + bone-projected Evoker crosshair
+    let mut m7_skill_data = skill_data;
+    save_m7(
+        Screen::Skill,
+        stage.skill_start.duration + 0.1,
+        1.4,
+        &mut |hp, clip, t, cam, items| {
+            if let Some(anchor) = project_evoker_canvas(hp, &stage, clip, t, cam, (OUT_W, OUT_H), vp) {
+                m7_skill_data.crosshair.anchor = anchor;
+            }
+            let (sk_items, sk_specs) =
+                build_skill_items(&sk_ime, &m7_skill_data, 0.0, 0.0, None, &white, vp)
+                    .map_err(|e| e.to_string())?;
+            items.extend(sk_items);
+            Ok(Some(sk_specs))
+        },
+        "m7-skill.png",
+    )?;
+
+    // m7-system: SYSTEMTOP at 4.2s (Makoto drifting smoothly through the right foreground)
+    save_m7(
+        Screen::System,
+        4.2,
+        1.6,
+        &mut |_, _, _, _, items| {
+            let sys_steady = SystemState::new();
+            let (si, ss) =
+                build_system_items(&sys_steady, &system_data, &sys_params, None, &white, vp)
+                    .map_err(|e| e.to_string())?;
+            items.extend(si);
+            Ok(Some(ss))
+        },
+        "m7-system.png",
+    )?;
+
+    // m7-config: SYSTEMCONFIGLOOP + Display detail showing Motion Budget
+    save_m7(
+        Screen::Config,
+        stage.config_start.duration + 0.1,
+        1.8,
+        &mut |_, _, _, _, items| {
+            let mut cfg_disp = ConfigState::open_group(synthetic_settings(), p3r_ui::ConfigGroup::Display);
+            cfg_disp.apply(ConfigEvent::Confirm);
+            let (ci, cs) =
+                build_config_items(&cfg_disp, &config_data, None, &white, vp)
+                    .map_err(|e| e.to_string())?;
+            items.extend(ci);
+            Ok(Some(cs))
+        },
+        "m7-config.png",
+    )?;
+
+    // 9. M10 full 1920x1080 renders for all 7 remaining Root screens
+    let m10_samples = [
+        (
+            CampScreenKind::Item,
+            CampSnapshot::Item(ItemSnapshot {
+                clipboard: vec![
+                    ClipboardEntry { id: "101".into(), preview: "P3R_NO_AUDIO=1 cargo test --release --workspace".into() },
+                    ClipboardEntry { id: "102".into(), preview: "https://github.com/ateliermizumi/p3r-desktop-fresh".into() },
+                    ClipboardEntry { id: "103".into(), preview: "cliphist decode 42 | wl-copy".into() },
+                ],
+                recent_files: vec![
+                    RecentFile { name: "README.md".into(), path: "/home/u/README.md".into(), folder: "p3r-desktop-fresh".into() },
+                ],
+            }),
+            "m10-item.png",
+        ),
+        (
+            CampScreenKind::Equip,
+            CampSnapshot::Equip(EquipSnapshot {
+                audio: Ok(AudioState { volume_pct: 60, muted: false, sink_name: "Tiger Lake Smart Sound".into() }),
+                sinks: vec![
+                    AudioSink { id: 48, name: "Built-in Speakers (Tiger Lake)".into(), volume_pct: Some(60), muted: false, is_default: true },
+                    AudioSink { id: 61, name: "Sony WH-1000XM5 Bluetooth".into(), volume_pct: Some(75), muted: false, is_default: false },
+                ],
+                display: Ok(DisplayState { brightness_pct: Some(75), outputs: vec!["eDP-1 (1920x1080)".into()] }),
+                bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: true }],
+            }),
+            "m10-equip.png",
+        ),
+        (
+            CampScreenKind::Persona,
+            CampSnapshot::Persona(PersonaSnapshot {
+                windows: vec![
+                    NiriWindow { id: 101, title: "p3r-desktop-fresh — Antigravity".into(), app_id: "kitty".into(), workspace_id: Some(1), is_focused: true },
+                    NiriWindow { id: 102, title: "ArchWiki — Niri & Wayland IPC".into(), app_id: "firefox".into(), workspace_id: Some(1), is_focused: false },
+                    NiriWindow { id: 103, title: "btop — Intel Iris Xe iGPU Monitor".into(), app_id: "kitty".into(), workspace_id: Some(2), is_focused: false },
+                ],
+                workspaces: vec![
+                    NiriWorkspace { id: 1, idx: 1, name: Some("Code".into()), output: Some("eDP-1".into()), is_active: true, is_focused: true, window_count: 2 },
+                    NiriWorkspace { id: 2, idx: 2, name: Some("Telemetry".into()), output: Some("eDP-1".into()), is_active: false, is_focused: false, window_count: 1 },
+                ],
+            }),
+            "m10-persona.png",
+        ),
+        (
+            CampScreenKind::Status,
+            CampSnapshot::Status(StatusSnapshot {
+                cpu_model: "12th Gen Intel Core i5-12450H".into(),
+                load_avg: [0.85, 0.72, 0.64],
+                cpu_pct: 18,
+                mem_used_mib: 6240,
+                mem_total_mib: 16048,
+                mem_pct: 39,
+                disks: vec![DiskUsage { mount: "/".into(), used_gib: 112.4, total_gib: 450.0, pct: 25 }],
+                battery_pct: Some(88),
+                battery_status: "Charging (AC)".into(),
+                temp_c: Some(48.5),
+                uptime: "3h 42m".into(),
+                kernel: "6.12.1-cachyos".into(),
+                os_name: "Arch Linux".into(),
+                power: Ok(PowerState {
+                    profile: Some("balanced".into()),
+                    choices: vec!["low-power".into(), "balanced".into(), "performance".into()],
+                    battery_summary: Some("88% (Charging)".into()),
+                }),
+                gpu_note: "Intel Iris Xe (iGPU active · dGPU isolated)".into(),
+            }),
+            "m10-status.png",
+        ),
+        (
+            CampScreenKind::Quest,
+            CampSnapshot::Quest(QuestSnapshot {
+                tasks: vec![
+                    QuestTask { id: "q1".into(), title: "Verify Intel iGPU active & NVIDIA idle".into(), detail: "0 NVIDIA FDs".into(), done: true },
+                    QuestTask { id: "q2".into(), title: "Inspect all 7 M10 Camp screen renders".into(), detail: "1920x1080 PNG proof".into(), done: false },
+                    QuestTask { id: "q3".into(), title: "Check Arch Linux package updates".into(), detail: "pacman -Qq telemetry".into(), done: false },
+                ],
+                services: vec![
+                    UserService { unit: "pipewire.service".into(), state: "active".into(), sub_state: "running".into(), description: "PipeWire".into() },
+                ],
+                package_count: Some(1124),
+                last_upgrade: Some("2026-12-07 21:30".into()),
+            }),
+            "m10-quest.png",
+        ),
+        (
+            CampScreenKind::Commu,
+            CampSnapshot::Commu(CommuSnapshot {
+                wifi_enabled: Some(true),
+                connections: vec![
+                    SavedConnection { name: "Atelier-5G".into(), conn_type: "802-11-wireless".into(), device: "wlan0".into(), active: true },
+                    SavedConnection { name: "Office-VPN".into(), conn_type: "wireguard".into(), device: "".into(), active: false },
+                ],
+                wifi_aps: vec![
+                    WifiAp { in_use: true, ssid: "Atelier-5G".into(), signal: 92, security: "WPA2".into() },
+                    WifiAp { in_use: false, ssid: "Cafe-Guest".into(), signal: 54, security: "WPA2".into() },
+                ],
+            }),
+            "m10-commu.png",
+        ),
+        (
+            CampScreenKind::Calendar,
+            CampSnapshot::Calendar(CalendarSnapshot {
+                today: CalendarDate { year: 2026, month: 12, day: 8 },
+                notes: vec![
+                    CalendarNote { date: "2026-12-08".into(), title: "Complete Milestone 10 Screens".into(), category: "Release".into() },
+                    CalendarNote { date: "2026-12-12".into(), title: "System Upgrade & Backup".into(), category: "Ops".into() },
+                ],
+            }),
+            "m10-calendar.png",
+        ),
+    ];
+
+    for (i, (kind, snap, filename)) in m10_samples.into_iter().enumerate() {
+        let mut st = CampState::new(kind, snap, MotionMode::Balanced);
+        if kind == CampScreenKind::Commu {
+            let _ = st.apply(p3r_ui::CampEvent::NextTab);
+        }
+        let elapsed = stage.steady_elapsed(Screen::Camp(kind));
+        save_m7(
+            Screen::Camp(kind),
+            elapsed,
+            1.1 + i as f32 * 0.25,
+            &mut |_, _, _, _, items| {
+                let (ci, cs) =
+                    build_camp_items(&st, &root_data.plg, None, &white, vp)
+                        .map_err(|e| e.to_string())?;
+                items.extend(ci);
+                Ok(Some(cs))
+            },
+            filename,
+        )?;
+    }
+
+    // 10. M8 full 1920x1080 Root VFX renders (crisp T_UI_Camp_00 sprites, stencil cutout, Makoto depth sandwich, badge, suiteki)
+    let root_vfx = RootVfxAssets::load(&pack).map_err(|e| e.to_string())?;
+    let m8_status = RootStatusText {
+        primary: "THU 12/03  05:25".into(),
+        secondary: "BAT 100% (AC) · VOL 50%".into(),
+    };
+    let mut save_m8_root = |sel: RootEntry,
+                            hero_elapsed: f32,
+                            bg_time: f32,
+                            clock: RootAnimClock,
+                            file: &str|
+     -> Result<(), String> {
+        let (clip, clip_t, cam, look, mask_id, mask_tex) = stage.pose_for(Screen::Root, hero_elapsed);
+        let mut items = Vec::new();
+        push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, &mut items)
+            .map_err(|e| e.to_string())?;
+        let (pre_hero, post_hero, specs) = build_root_vfx_layers(
+            &root_data,
+            &spr,
+            &root_vfx,
+            sel,
+            &clock,
+            &m8_status,
+            None,
+            &white,
+            vp,
+        )
+        .map_err(|e| e.to_string())?;
+        items.extend(pre_hero);
+        push_m7_hero(
+            &backdrop_pass,
+            &mut hero_pass,
+            &stage,
+            &white,
+            (OUT_W, OUT_H),
+            clip,
+            clip_t,
+            &cam,
+            look,
+            mask_id,
+            mask_tex,
+            &mut items,
+        )
+        .map_err(|e| e.to_string())?;
+        items.extend(post_hero);
+        let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
+        items.extend(text_item);
+        if let Some(old) = atlas_id.replace(fonts.atlas_texture_id()) {
+            if old != fonts.atlas_texture_id() {
+                renderer.forget_ui_texture(old);
+            }
+        }
+        let img = renderer
+            .draw_ui(OUT_W, OUT_H, [0.0, 0.0, 0.0, 1.0], &items)
+            .map_err(|e| e.to_string())?;
+        let p = out_dir.join(file);
+        save_rgba_png(&p, &img)?;
+        println!("wrote {}", p.display());
+        Ok(())
+    };
+
+    save_m8_root(
+        RootEntry::Skill,
+        stage.top_start.duration + 0.1,
+        1.2,
+        RootAnimClock::steady(),
+        "m8-root-skill.png",
+    )?;
+    save_m8_root(
+        RootEntry::System,
+        stage.top_start.duration + 0.1,
+        1.4,
+        RootAnimClock::steady(),
+        "m8-root-system.png",
+    )?;
+    save_m8_root(
+        RootEntry::Skill,
+        0.16,
+        0.16,
+        RootAnimClock {
+            is_initial_enter: true,
+            elapsed_enter_sec: 0.16,
+            elapsed_select_sec: 0.16,
+        },
+        "m8-root-enter.png",
     )?;
 
     Ok(())
