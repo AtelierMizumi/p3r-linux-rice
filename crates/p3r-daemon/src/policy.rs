@@ -863,6 +863,12 @@ impl Controller {
             Intent::Cancel => ConfigEvent::Back,
             _ => return Action::None,
         };
+        self.run_config(event, intent)
+    }
+
+    fn run_config(&mut self, event: ConfigEvent, intent: Intent) -> Action {
+        let Some(config) = self.config.as_mut() else { return Action::None };
+        let was_in_detail = config.in_detail();
         match config.apply(event) {
             ConfigOutcome::Back => {
                 self.pending_cues.push(UiCue::Cancel);
@@ -1095,7 +1101,16 @@ impl Controller {
             return;
         }
         let Some(cfg) = self.config.as_mut() else { return };
-        if !cfg.in_detail() {
+        if cfg.in_detail() {
+            if let Some(ConfigHit::Row(i) | ConfigHit::Level(i, _)) = hit {
+                if i != cfg.setting_row() && i < cfg.editable_rows() {
+                    let _ = cfg.apply(ConfigEvent::SelectRow(i));
+                    self.pending_cues.push(UiCue::Cursor);
+                    self.policy.mark_dirty();
+                    self.policy.mark_activity(now);
+                }
+            }
+        } else {
             if let Some(ConfigHit::Group(i)) = hit {
                 if let Some(&target_group) = ConfigGroup::ALL.get(i) {
                     if cfg.selected_group() != target_group {
@@ -1113,9 +1128,21 @@ impl Controller {
         if self.screen != Screen::Config {
             return Action::None;
         }
-        let ConfigHit::Group(i) = hit;
         let Some(cfg) = self.config.as_mut() else {
             return Action::None;
+        };
+        self.policy.mark_activity(now);
+        let i = match hit {
+            ConfigHit::Group(i) => i,
+            ConfigHit::Row(i) => {
+                let _ = cfg.apply(ConfigEvent::SelectRow(i));
+                self.policy.mark_dirty();
+                return self.key_config(Intent::Confirm);
+            }
+            ConfigHit::Level(i, at) => {
+                self.policy.mark_dirty();
+                return self.run_config(ConfigEvent::SetLevel(i, at), Intent::Confirm);
+            }
         };
         if i >= ConfigGroup::ALL.len() {
             return Action::None;

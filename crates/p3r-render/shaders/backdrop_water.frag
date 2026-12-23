@@ -37,7 +37,8 @@ void main() {
     deep = mix(deep, vec3(0.010, 0.095, 0.720), smoothstep(0.60, 0.95, uv.y));
     vec3 water = mix(sky, deep, smoothstep(0.38, 0.52, uv.y));
     vec3 below = mix(vec3(0.050, 0.290, 0.780), vec3(0.010, 0.095, 0.600), uv.y);
-    water = mix(below, water, p.surface);
+    below = mix(below, below * vec3(0.20, 0.22, 0.50), max(-p.surface, 0.0));
+    water = mix(below, water, max(p.surface, 0.0));
     // Below full strength the picture only darkens, so text over it reads at least as well as over plain water.
     float gain = texture(u_Picture, refractedUv).r * 1.4;
     gain = mix(1.0, p.picture < 1.0 ? min(gain / 1.14, 1.0) : gain, p.picture);
@@ -60,7 +61,7 @@ void main() {
         vec2 cell = vec2(mod(tile, 3.0), floor(tile / 3.0));
         vec4 shapes = texture(u_WaterLight, (cell * TILE + clamp(at, vec2(0.5), TILE - 0.5)) / (TILE * vec2(3.0, 5.0)));
         vec2 on = mod(p.light_shape, 2.0) < 0.5 ? shapes.rg : shapes.ba;
-        col += (vec3(0.827, 1.0, 1.0) * 0.294 * on.x + vec3(0.0, 0.831, 0.945) * 0.196 * on.y) * p.light * p.surface;
+        col += (vec3(0.827, 1.0, 1.0) * 0.294 * on.x + vec3(0.0, 0.831, 0.945) * 0.196 * on.y) * p.light * max(p.surface, 0.0);
     }
 
     out_color = vec4(clamp(col, 0.0, 1.0), 1.0);

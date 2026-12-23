@@ -459,6 +459,13 @@ pub struct StatusBadgeSnapshot {
     pub telemetry_line: String,
 }
 
+impl StatusBadgeSnapshot {
+    /// Day of the month, from "WED 12/23  20:53".
+    pub fn day(&self) -> Option<u8> {
+        self.clock_line.split('/').nth(1)?.get(..2)?.parse().ok()
+    }
+}
+
 fn format_compact_battery(sysfs_root: &Path) -> Option<String> {
     let bat_dir = find_battery_dir(sysfs_root)?;
     let cap = read_optional_trimmed(&bat_dir.join("capacity")).ok().flatten()?;
@@ -677,6 +684,14 @@ mod status_badge_tests {
                 stderr: String::new(),
             })
         }
+    }
+
+    #[test]
+    fn the_badge_knows_the_day() {
+        let day = |s: &str| StatusBadgeSnapshot { clock_line: s.into(), telemetry_line: String::new() }.day();
+        assert_eq!(day("T4 12/23  12:25"), Some(23));
+        assert_eq!(day("MON 01/07  00:00"), Some(7));
+        assert_eq!((day("P3R DESKTOP"), day("X 1/"), day("X 1/é")), (None, None, None));
     }
 
     #[test]

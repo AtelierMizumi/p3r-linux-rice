@@ -718,6 +718,9 @@ fn camp_layers(
         over.push(sprite(s)?);
     }
     let mut texts = art.texts;
+    if banner.is_some() {
+        texts.retain(|t| !matches!(t.role, "help" | "help_edge" | "key_centre"));
+    }
     let mut quads = Vec::new();
     for i in art.icons {
         let Some([u0, v0, u1, v1]) = icons.uv(&i.key) else {
@@ -762,46 +765,43 @@ pub fn build_skill_items(
     camp_layers(art, plg, sheet, icons, Some(clock), banner, white, viewport)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_system_items(
     state: &SystemState,
     data: &SystemData,
     params: &SystemParams,
+    sheet: &Sheet,
+    icons: &IconSheet,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
-) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
-    let scene = system_scene(state, data, params).map_err(|e| AppError::Render(e.to_string()))?;
-    let mut items = shapes_to_items(&scene.shapes, white, viewport);
-    maybe_push_banner_bg(&mut items, banner, white, viewport);
-    let specs = text_specs(&scene.texts, viewport, None, banner);
-    Ok((items, specs))
+) -> Result<CampLayers, AppError> {
+    let art = system_scene(state, data, params).map_err(|e| AppError::Render(e.to_string()))?;
+    camp_layers(art, &data.plg, sheet, icons, None, banner, white, viewport)
 }
 
 pub fn build_config_items(
     state: &ConfigState,
     data: &ConfigData,
+    sheet: &Sheet,
+    icons: &IconSheet,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
-) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
-    let scene = config_scene(state, data).map_err(|e| AppError::Render(e.to_string()))?;
-    let mut items = shapes_to_items(&scene.shapes, white, viewport);
-    maybe_push_banner_bg(&mut items, banner, white, viewport);
-    let specs = text_specs(&scene.texts, viewport, None, banner);
-    Ok((items, specs))
+) -> Result<CampLayers, AppError> {
+    let art = config_scene(state, data).map_err(|e| AppError::Render(e.to_string()))?;
+    camp_layers(art, &data.plg, sheet, icons, None, banner, white, viewport)
 }
 
 pub fn build_shortcuts_items(
     data: &ConfigData,
+    sheet: &Sheet,
+    icons: &IconSheet,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
-) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
-    let scene = shortcuts_scene(data).map_err(|e| AppError::Render(e.to_string()))?;
-    let mut items = shapes_to_items(&scene.shapes, white, viewport);
-    maybe_push_banner_bg(&mut items, banner, white, viewport);
-    let specs = text_specs(&scene.texts, viewport, None, banner);
-    Ok((items, specs))
+) -> Result<CampLayers, AppError> {
+    camp_layers(shortcuts_scene(), &data.plg, sheet, icons, None, banner, white, viewport)
 }
 
 pub fn build_camp_items(
@@ -844,7 +844,8 @@ pub fn hero_style(screen: Screen) -> HeroStyle {
         Screen::Camp(CampScreenKind::Equip) => (true, Some([60.0, 0.0]), false),
         Screen::Camp(CampScreenKind::Status) => (true, Some([-70.0, -50.0]), false),
         Screen::Camp(CampScreenKind::Commu) => (true, Some([90.0, 10.0]), false),
-        Screen::Camp(CampScreenKind::Calendar) => (false, None, false),
+        Screen::Camp(CampScreenKind::Calendar) | Screen::Shortcuts => (false, None, false),
+        Screen::Config => (true, Some([34.0, 42.0]), false),
         _ => (true, None, false),
     };
     let [w, h] = CANVAS;
@@ -910,8 +911,9 @@ impl CampLight {
         let uv = match screen {
             Screen::Skill | Screen::Camp(CampScreenKind::Status | CampScreenKind::Commu) => [1.0, 0.0, 0.0, 1.0],
             Screen::Camp(CampScreenKind::Item | CampScreenKind::Persona) => [0.0, 1.0, 1.0, 0.0],
-            Screen::Camp(_) => [1.0, 1.0, 0.0, 0.0],
-            _ => return Vec::new(),
+            Screen::Camp(_) | Screen::Config => [1.0, 1.0, 0.0, 0.0],
+            Screen::System | Screen::Shortcuts => [0.0, 0.0, 1.0, 1.0],
+            Screen::Root => return Vec::new(),
         };
         self.shards(seconds, viewport, uv, 0.75)
     }
@@ -966,6 +968,16 @@ pub struct CampStageAssets {
     /// Start and loop of Equip, Stats, Quest, Persona and Social Link. A pack made before 2026-12-23 lacks them: those screens
     /// then borrow the pose of another one.
     own: [Option<(Clip, Clip)>; 5],
+}
+
+/// In the game Makoto sinks past the menu for half a minute and is gone. Here he sinks for a moment, takes hold of the number
+/// (footage frame 7455) and sways there. All in seconds.
+const SYSTEM_FALL: f32 = 1.6;
+const SYSTEM_REST: f32 = 6.2;
+
+fn system_clip_time(elapsed: f32) -> f32 {
+    let left = (1.0 - elapsed / SYSTEM_FALL).clamp(0.0, 1.0);
+    SYSTEM_REST - SYSTEM_FALL * left * left + 0.06 * (1.0 - ((elapsed - SYSTEM_FALL).max(0.0) * 1.3).cos())
 }
 
 /// Metres, right and up.
@@ -1112,7 +1124,9 @@ impl CampStageAssets {
             Some((a, b)) => (a, b),
             None => (start, lp),
         };
-        let (clip, t) = if elapsed_in_screen < start.duration {
+        let (clip, t) = if screen == Screen::System {
+            (start, system_clip_time(elapsed_in_screen).min(start.duration))
+        } else if elapsed_in_screen < start.duration {
             (start, elapsed_in_screen)
         } else {
             let over = elapsed_in_screen - start.duration;
@@ -1155,7 +1169,7 @@ impl CampStageAssets {
         let start_dur = match screen {
             Screen::Root => self.top_start.duration,
             Screen::Skill => self.skill_start.duration,
-            Screen::System => self.system_top.duration,
+            Screen::System => SYSTEM_FALL,
             Screen::Config | Screen::Shortcuts => self.config_start.duration,
             Screen::Camp(CampScreenKind::Item | CampScreenKind::Equip) => self.item_start.duration,
             Screen::Camp(CampScreenKind::Persona) => self.skill_start.duration,
@@ -1201,7 +1215,9 @@ pub fn water_surface(screen: Screen) -> f32 {
         Screen::Root => 1.0,
         Screen::Camp(CampScreenKind::Item) => 0.3,
         Screen::Camp(_) => 0.7,
-        _ => 0.2,
+        Screen::Skill | Screen::System | Screen::Shortcuts => 0.2,
+        // Dark, as in the game: there the light comes from the player in his hand.
+        Screen::Config => -0.5,
     }
 }
 
@@ -1502,37 +1518,35 @@ mod tests {
     }
 
     #[test]
-    fn banner_does_not_overlap_system_help_bar() {
+    fn makoto_sinks_to_the_number_and_stays_there() {
+        assert!((system_clip_time(0.0) - (SYSTEM_REST - SYSTEM_FALL)).abs() < 1e-4);
+        assert!((system_clip_time(SYSTEM_FALL) - SYSTEM_REST).abs() < 1e-4);
+        let mut last = system_clip_time(0.0);
+        for i in 1..3600 {
+            let t = system_clip_time(i as f32 / 30.0);
+            assert!((t - last).abs() < 0.08, "no jump at frame {i}");
+            assert!(i < 48 || (t - SYSTEM_REST).abs() < 0.13, "still there after {} s", i / 30);
+            last = t;
+        }
+    }
+
+    #[test]
+    fn a_banner_shares_its_line_with_no_other_text() {
         let (data, white) = system_test_fixture();
-        let state = SystemState::new();
-        let params = SystemParams::default();
-        let vp = fit_viewport((1920, 1080));
-
-        let scene = system_scene(&state, &data, &params).unwrap();
-        let help_bar = scene.shapes.iter().find(|s| s.name == "system:help_bar").unwrap();
-        let help_max_y = help_bar.vertices.iter().map(|v| v.pos[1]).fold(f32::NEG_INFINITY, f32::max);
-        assert_eq!(help_max_y, 969.0);
-
-        let (items_without, _) = build_system_items(&state, &data, &params, None, &white, vp).unwrap();
-        let (items, specs) = build_system_items(&state, &data, &params, Some("Lock failed"), &white, vp).unwrap();
-        assert_eq!(items.len(), items_without.len() + 1);
-
-        let banner_bg = items.last().unwrap();
-        let banner_y0 = banner_bg.vertices.iter().map(|v| v.pos[1]).fold(f32::INFINITY, f32::min);
-        let banner_y1 = banner_bg.vertices.iter().map(|v| v.pos[1]).fold(f32::NEG_INFINITY, f32::max);
-        assert!(
-            banner_y0 > help_max_y,
-            "banner y0 ({banner_y0}) must be strictly greater than system:help_bar max y ({help_max_y})"
-        );
-        assert!(banner_y1 <= 1080.0, "banner y1 ({banner_y1}) must stay inside 1080.0");
-
-        let banner_spec = specs.last().unwrap();
-        assert_eq!(banner_spec.text, "Lock failed");
-        assert!(banner_spec.y >= 980.0, "banner TextSpec.y ({}) must be >= 980.0", banner_spec.y);
-        assert!(
-            banner_spec.y + banner_spec.px * 1.25 <= 1080.0,
-            "banner text must stay inside 1080.0"
-        );
+        let (state, params, vp) = (SystemState::new(), SystemParams::default(), fit_viewport((1920, 1080)));
+        let build = |banner| build_system_items(&state, &data, &params, &Sheet::blank(), &IconSheet::default(), banner, &white, vp).unwrap();
+        let (without, with) = (build(None), build(Some("Lock failed")));
+        assert_eq!(with.over.len(), without.over.len() + 1);
+        let ys = |i: &UiItem| i.vertices.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.pos[1]), b.max(v.pos[1])));
+        let (y0, y1) = ys(with.over.last().unwrap());
+        assert!(y0 >= 980.0 && y1 <= 1080.0);
+        let (banner, rest) = with.specs.split_last().unwrap();
+        assert_eq!(banner.text, "Lock failed");
+        assert!(banner.y >= y0 && banner.y + banner.px * 1.25 <= y1 + 1.0);
+        for t in rest {
+            assert!(t.y + t.px * 1.25 <= y0 + 2.0 || t.y >= y1, "{:?} at {} lies on the banner", t.text, t.y);
+        }
+        assert!(without.specs.iter().any(|t| t.text == "Enter"), "the keys come back with the next frame");
     }
 
     #[test]

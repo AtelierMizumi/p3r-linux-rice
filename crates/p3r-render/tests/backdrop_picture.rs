@@ -12,6 +12,10 @@ fn picture(f: impl Fn(u32, u32) -> f32) -> Texture {
 }
 
 fn water(pic: &Texture, strength: f32) -> Option<Vec<[f32; 3]>> {
+    water_at(pic, strength, 1.0)
+}
+
+fn water_at(pic: &Texture, strength: f32, surface: f32) -> Option<Vec<[f32; 3]>> {
     let r = match Renderer::new(Policy::intel_igpu()) {
         Ok(r) => r,
         Err(e @ (RenderError::NoLoader(_) | RenderError::Select(_))) => {
@@ -24,7 +28,7 @@ fn water(pic: &Texture, strength: f32) -> Option<Vec<[f32; 3]>> {
     let grey = Texture { width: 1, height: 1, srgb: false, rgba8: vec![128, 128, 128, 255] };
     let none = Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] };
     let mut pass = BackdropPass::new(&r, BackdropTextures { wave_warp_0: &grey, wave_warp_1: &grey, caustics: &none, water_light: &none }).unwrap();
-    let id = pass.render(Some(1), pic, (W, H), 0.0, &BackdropParams { picture: strength, light: 0.0, ..Default::default() }).unwrap();
+    let id = pass.render(Some(1), pic, (W, H), 0.0, &BackdropParams { picture: strength, light: 0.0, surface, ..Default::default() }).unwrap();
     let v = |x: f32, y: f32| UiVertex { pos: [x * W as f32, y * H as f32], uv: [x, y], rgba: [255; 4] };
     let item = UiItem {
         vertices: vec![v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)],
@@ -86,4 +90,14 @@ fn the_range_follows_the_picture() {
     assert!((r.low - 0.2).abs() < 0.01 && (r.high - 0.6).abs() < 0.01 && (r.mean - 0.5).abs() < 0.05, "{r:?}");
     let flat = tone_range(&picture(|_, _| 0.3));
     assert!((flat.high - flat.low - 0.12).abs() < 1e-4);
+}
+
+#[test]
+fn night_water_is_darker_and_still_shows_the_picture() {
+    let pic = bars(0.1, 0.9);
+    let (Some(day), Some(night)) = (water_at(&pic, 0.8, 0.0), water_at(&pic, 0.8, -1.0)) else { return };
+    assert!(mean(&night) < mean(&day) * 0.65, "{} {}", mean(&night), mean(&day));
+    let row = &night[(H as usize / 2) * W as usize..][..W as usize];
+    let (lo, hi) = row.iter().fold((1f32, 0f32), |(l, h), p| (l.min(p[2]), h.max(p[2])));
+    assert!(hi > lo * 1.3, "{lo} to {hi}");
 }

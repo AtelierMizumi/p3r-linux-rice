@@ -26,7 +26,8 @@ pub struct BackdropParams {
     pub caustics_intensity: f32,
     /// Strength of the sunlight on the water.
     pub light: f32,
-    /// 1: the bright water surface of the Root menu; 0: deep water, for screens with text at the top.
+    /// 1: the bright water surface of the Root menu; 0: deep water, for screens with text at the top;
+    /// -1: water at night.
     pub surface: f32,
 }
 

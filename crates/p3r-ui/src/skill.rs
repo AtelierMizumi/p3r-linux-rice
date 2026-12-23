@@ -495,11 +495,6 @@ pub mod layout {
     pub const CAT_STEP: f32 = crate::art::LEFT_STEP;
 }
 
-pub(crate) fn rect(name: String, x: f32, y: f32, w: f32, h: f32, rgba: [u8; 4]) -> SceneItem {
-    let v = |px, py| SceneVertex { pos: [px, py], uv: [0.0, 0.0], rgba };
-    SceneItem { name, vertices: vec![v(x, y), v(x + w, y), v(x, y + h), v(x + w, y + h)], indices: vec![0, 1, 2, 2, 1, 3] }
-}
-
 pub const SKILL_FPS: f32 = 60.0;
 
 /// `t` is the screen's clock (the crosshair turns against it); `loop_t` is the time inside the crosshair's Loop

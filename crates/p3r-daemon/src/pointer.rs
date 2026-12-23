@@ -2,11 +2,12 @@
 use p3r_actions::camp::days_in_month;
 use p3r_data::{root_label_sprite, Spr};
 use p3r_ui::camp::layout as camp_layout;
-use p3r_ui::config::{ROW_STEP_Y, SEL_BAR_X, SEL_BAR_W};
+use p3r_ui::config::layout as config_layout;
+use p3r_ui::system::{confirm_rects, words};
 use p3r_ui::skill::layout as skill_layout;
 use p3r_ui::{
     CampScreenKind, CampState, ConfigGroup, ConfigState, RootData, RootEntry, SkillState,
-    SystemData, SystemParams, SystemState, SYSTEM_ENTRIES,
+    SystemData, SystemParams, SystemState,
 };
 
 const CANVAS_W: f32 = 1920.0;
@@ -57,9 +58,13 @@ pub enum SystemHit {
     ConfirmOk,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConfigHit {
     Group(usize),
+    /// A row of the open group.
+    Row(usize),
+    /// The track of a row, and how far along it (0 to 1).
+    Level(usize, f32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,50 +157,39 @@ pub fn hit_test_system(
     params: &SystemParams,
 ) -> Option<SystemHit> {
     if state.pending_confirm().is_some() {
-        const BTN_Y: f32 = 560.0;
-        const BTN_W: f32 = 280.0;
-        const BTN_H: f32 = 72.0;
-        const CANCEL_X: f32 = 640.0;
-        const CONFIRM_X: f32 = 1000.0;
-        if in_rect(canvas, CANCEL_X, BTN_Y, BTN_W, BTN_H) {
-            return Some(SystemHit::ConfirmCancel);
-        }
-        if in_rect(canvas, CONFIRM_X, BTN_Y, BTN_W, BTN_H) {
-            return Some(SystemHit::ConfirmOk);
-        }
-        return None;
-    }
-
-    let sel_idx = state.selected();
-    for (i, entry) in SYSTEM_ENTRIES.iter().enumerate() {
-        let row_name = if i == sel_idx {
-            entry.slot.on_row()
+        let [cancel, confirm] = confirm_rects();
+        let hit = |r: [f32; 4]| in_rect(canvas, r[0], r[1], r[2], r[3]);
+        return if hit(cancel) {
+            Some(SystemHit::ConfirmCancel)
+        } else if hit(confirm) {
+            Some(SystemHit::ConfirmOk)
         } else {
-            entry.slot.off_row()
+            None
         };
-        let Some(row) = data.layout.row(row_name) else {
-            continue;
-        };
-        let x = params.menu_anchor[0] + row.x;
-        let y = params.menu_anchor[1] + row.y;
-        let h = (44.0 * row.scale * 1.25).max(36.0);
-        let w = (CANVAS_W - x).max(200.0);
-        if in_rect(canvas, x - 16.0, y, w + 16.0, h) {
-            return Some(SystemHit::Entry(i));
-        }
     }
-    None
+    // The words crowd each other: the one whose middle line is nearest wins.
+    let words = words(state, data, params).ok()?;
+    let near = words.iter().enumerate().filter_map(|(i, w)| Some((i, w.hit(canvas)?)));
+    near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| SystemHit::Entry(i))
 }
 
-/// Tests left-hand Config category rows in `Screen::Config`.
-pub fn hit_test_config(canvas: [f32; 2], _state: &ConfigState) -> Option<ConfigHit> {
-    for i in 0..ConfigGroup::ALL.len() {
-        let y0 = 201.0 + i as f32 * ROW_STEP_Y;
-        if in_rect(canvas, SEL_BAR_X, y0, SEL_BAR_W, 72.0) {
-            return Some(ConfigHit::Group(i));
-        }
+/// Tests the groups of `Screen::Config`, or the rows and tracks of the open one.
+pub fn hit_test_config(canvas: [f32; 2], state: &ConfigState) -> Option<ConfigHit> {
+    let open = state.in_detail();
+    let rows = if open { state.editable_rows() } else { ConfigGroup::ALL.len() };
+    let i = (0..rows).find(|i| {
+        let [x, y, w, h] = config_layout::row_rect(*i, open);
+        in_rect(canvas, x, y, w, h)
+    })?;
+    if !open {
+        return Some(ConfigHit::Group(i));
     }
-    None
+    // The whole height of the row takes the click: the track itself is thin.
+    let at = config_layout::track_rect(state, i).map(|[x, _, w, _]| (canvas[0] - x) / w);
+    Some(match at {
+        Some(at) if (-0.03..=1.03).contains(&at) => ConfigHit::Level(i, at.clamp(0.0, 1.0)),
+        _ => ConfigHit::Row(i),
+    })
 }
 
 /// Tests tabs, list rows, Status power bar, or Calendar grid days in `Screen::Camp(_)`.
@@ -377,19 +371,35 @@ mod tests {
             hit_test_system([sys_params.menu_anchor[0] + 40.0, sys_params.menu_anchor[1] + 145.0], &sys, &sys_data, &sys_params),
             Some(SystemHit::Entry(2))
         );
+        for i in 0..7 {
+            sys.apply(SystemEvent::SelectIndex(i));
+            for (k, w) in words(&sys, &sys_data, &sys_params).unwrap().iter().enumerate() {
+                assert_eq!(hit_test_system(w.centre, &sys, &sys_data, &sys_params), Some(SystemHit::Entry(k)), "{} while {i} is chosen", w.text);
+            }
+        }
+        sys.apply(SystemEvent::SelectIndex(0));
         // LOCK confirmation modal blocks underlying rows and hits Cancel/Confirm buttons cleanly.
         for _ in 0..3 {
             sys.apply(SystemEvent::Down);
         }
         sys.apply(SystemEvent::Confirm);
         assert_eq!(hit_test_system([sys_params.menu_anchor[0] + 40.0, sys_params.menu_anchor[1] + 10.0], &sys, &sys_data, &sys_params), None);
-        assert_eq!(hit_test_system([700.0, 590.0], &sys, &sys_data, &sys_params), Some(SystemHit::ConfirmCancel));
-        assert_eq!(hit_test_system([1100.0, 590.0], &sys, &sys_data, &sys_params), Some(SystemHit::ConfirmOk));
+        assert_eq!(hit_test_system([700.0, 610.0], &sys, &sys_data, &sys_params), Some(SystemHit::ConfirmCancel));
+        assert_eq!(hit_test_system([1100.0, 610.0], &sys, &sys_data, &sys_params), Some(SystemHit::ConfirmOk));
 
         let cfg = ConfigState::new(stub_snapshot());
         assert_eq!(hit_test_config([200.0, 230.0], &cfg), Some(ConfigHit::Group(0)));
-        assert_eq!(hit_test_config([200.0, 230.0 + ROW_STEP_Y * 4.0], &cfg), Some(ConfigHit::Group(4)));
+        assert_eq!(hit_test_config([200.0, 230.0 + config_layout::ROW_STEP * 4.0], &cfg), Some(ConfigHit::Group(4)));
         assert_eq!(hit_test_config([900.0, 230.0], &cfg), None);
+
+        let mut cfg = cfg;
+        cfg.apply(p3r_ui::ConfigEvent::Confirm); // Audio
+        let [x, y, w, _] = config_layout::track_rect(&cfg, 0).unwrap();
+        assert_eq!(hit_test_config([x + w / 2.0, y], &cfg), Some(ConfigHit::Level(0, 0.5)));
+        assert_eq!(hit_test_config([x + w + 5.0, y], &cfg), Some(ConfigHit::Level(0, 1.0)), "the end is easy to reach");
+        assert_eq!(hit_test_config([200.0, 230.0], &cfg), Some(ConfigHit::Row(0)));
+        assert_eq!(hit_test_config([x + w / 2.0, y + config_layout::ROW_STEP], &cfg), Some(ConfigHit::Row(1)));
+        assert_eq!(hit_test_config([200.0, 230.0 + config_layout::ROW_STEP * 2.0], &cfg), None, "the output is only read");
     }
 
     #[test]

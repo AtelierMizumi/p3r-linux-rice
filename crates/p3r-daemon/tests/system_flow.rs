@@ -292,3 +292,22 @@ fn config_shortcuts_and_m10_camp_opened_from_root_return_to_root_on_escape() {
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
     assert_eq!(c.screen, Screen::Root);
 }
+
+#[test]
+fn the_mouse_opens_a_group_and_sets_its_values() {
+    use p3r_daemon::pointer::ConfigHit;
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_config(None, ok_snapshot(), t);
+    c.policy.after_present(t);
+    c.hover_config(Some(ConfigHit::Row(1)), t);
+    assert!(!c.config.as_ref().unwrap().in_detail(), "rows belong to an open group");
+    assert_eq!(c.click_config(ConfigHit::Group(0), t), Action::None);
+    assert!(c.config.as_ref().unwrap().in_detail());
+    c.policy.after_present(t);
+    c.hover_config(Some(ConfigHit::Row(1)), t);
+    assert_eq!(c.config.as_ref().unwrap().setting_row(), 1);
+    assert_eq!(c.click_config(ConfigHit::Row(1), t), Action::RunConfig(ConfigCommand::ToggleMute));
+    assert_eq!(c.click_config(ConfigHit::Level(0, 0.4), t), Action::RunConfig(ConfigCommand::SetVolume(60)));
+}

@@ -15,7 +15,7 @@ use p3r_data::{CampParamSkill, Pack, Spr, Texture, Uim};
 use p3r_daemon::app::{load_config, load_root, load_system};
 use p3r_daemon::policy::Screen;
 use p3r_daemon::screens::{
-    backdrop_item, build_camp_items, build_config_items, build_root_hud, build_root_items,
+    backdrop_item, build_camp_items, build_config_items, build_shortcuts_items, build_root_hud, build_root_items,
     build_root_vfx_layers, build_skill_items, build_system_items, fit_viewport, hero_style, load_sheet,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, push_m7_backdrop,
     push_m7_hero, snapshot_texture, water_surface, CampLight, CampStageAssets, RootVfxAssets,
@@ -203,7 +203,7 @@ fn run() -> Result<(), String> {
     });
     let vp = fit_viewport((OUT_W, OUT_H));
     let root_params = placeholder_params();
-    let sys_params = SystemParams::default();
+    let sys_params = SystemParams { day: Some(23), ..Default::default() };
     let mut atlas_id: Option<u64> = None;
 
     // 1. Root
@@ -225,73 +225,6 @@ fn run() -> Result<(), String> {
         root_items,
         None,
         &out_dir.join("m5-full-root.png"),
-    )?;
-
-    // 2. SYSTEM steady
-    let mut sys = SystemState::new();
-    let (sys_items, sys_specs) =
-        build_system_items(&sys, &system_data, &sys_params, None, &white, vp)
-            .map_err(|e| e.to_string())?;
-    render_and_save(
-        &renderer,
-        &mut fonts,
-        &mut atlas_id,
-        &backdrop,
-        sys_items,
-        Some(&sys_specs),
-        &out_dir.join("m5-full-system.png"),
-    )?;
-
-    // 3. SYSTEM LOCK confirm modal
-    for _ in 0..3 {
-        sys.apply(SystemEvent::Down);
-    }
-    sys.apply(SystemEvent::Confirm);
-    let (confirm_items, confirm_specs) =
-        build_system_items(&sys, &system_data, &sys_params, None, &white, vp)
-            .map_err(|e| e.to_string())?;
-    render_and_save(
-        &renderer,
-        &mut fonts,
-        &mut atlas_id,
-        &backdrop,
-        confirm_items,
-        Some(&confirm_specs),
-        &out_dir.join("m5-full-system-confirm.png"),
-    )?;
-
-    // 4. CONFIG main
-    let mut cfg = ConfigState::new(synthetic_settings());
-    let (cfg_items, cfg_specs) =
-        build_config_items(&cfg, &config_data, None, &white, vp).map_err(|e| e.to_string())?;
-    render_and_save(
-        &renderer,
-        &mut fonts,
-        &mut atlas_id,
-        &backdrop,
-        cfg_items,
-        Some(&cfg_specs),
-        &out_dir.join("m5-full-config.png"),
-    )?;
-
-    // 5. CONFIG Audio detail with failure banner
-    cfg.apply(ConfigEvent::Confirm);
-    let (audio_items, audio_specs) = build_config_items(
-        &cfg,
-        &config_data,
-        Some("Audio action failed: stub wpctl permission denied"),
-        &white,
-        vp,
-    )
-    .map_err(|e| e.to_string())?;
-    render_and_save(
-        &renderer,
-        &mut fonts,
-        &mut atlas_id,
-        &backdrop,
-        audio_items,
-        Some(&audio_specs),
-        &out_dir.join("m5-full-config-audio.png"),
     )?;
 
     let param = CampParamSkill::from_json(&read(&format!("{CAMP}/Param/DT_CampParamSkill.json"))?)
@@ -397,6 +330,8 @@ fn run() -> Result<(), String> {
         if std::env::var("P3R_PREVIEW_ONLY").is_ok_and(|w| !file.contains(&w)) {
             return Ok(());
         }
+        // P3R_PREVIEW_SECONDS: how long the screen has been open, to look for a pose.
+        let elapsed = std::env::var("P3R_PREVIEW_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(elapsed);
         let (clip, clip_t, cam, look, mask_id, mask_tex) = stage.pose_for(screen, elapsed);
         let mut items = Vec::new();
         push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(screen), &mut items)
@@ -513,37 +448,63 @@ fn run() -> Result<(), String> {
         "m10-skill.png",
     )?;
 
-    // m7-system: SYSTEMTOP at 4.2s (Makoto drifting smoothly through the right foreground)
-    save_m7(
-        Screen::System,
-        4.2,
-        1.6,
-        &mut |_, _, _, _, _, items| {
-            let sys_steady = SystemState::new();
-            let (si, ss) =
-                build_system_items(&sys_steady, &system_data, &sys_params, None, &white, vp)
-                    .map_err(|e| e.to_string())?;
-            items.extend(si);
-            Ok(Some(ss))
-        },
-        "m7-system.png",
-    )?;
+    // System with the first, a middle and the last word chosen, and the question.
+    for (i, ask, file) in [(0, false, "m11-system.png"), (3, false, "m11-system-sleep.png"), (6, false, "m11-system-last.png"), (5, true, "m11-system-ask.png")] {
+        save_m7(
+            Screen::System,
+            stage.steady_elapsed(Screen::System),
+            1.6,
+            &mut |_, _, _, _, under, items| {
+                let mut st = SystemState::new();
+                st.apply(SystemEvent::SelectIndex(i));
+                if ask {
+                    st.apply(SystemEvent::Confirm);
+                }
+                let l = build_system_items(&st, &system_data, &sys_params, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
+                under.extend(l.under);
+                items.extend(l.over);
+                Ok(Some(l.specs))
+            },
+            file,
+        )?;
+    }
 
-    // m7-config: SYSTEMCONFIGLOOP + Display detail showing Motion Budget
+    // Config closed, and every group open.
+    for (g, file) in [
+        (None, "m11-config.png"),
+        (Some(p3r_ui::ConfigGroup::Audio), "m11-config-audio.png"),
+        (Some(p3r_ui::ConfigGroup::Display), "m11-config-display.png"),
+        (Some(p3r_ui::ConfigGroup::Network), "m11-config-network.png"),
+        (Some(p3r_ui::ConfigGroup::Power), "m11-config-power.png"),
+    ] {
+        save_m7(
+            Screen::Config,
+            stage.config_start.duration + 0.1,
+            1.8,
+            &mut |_, _, _, _, under, items| {
+                let mut st = ConfigState::open_group(synthetic_settings(), g.unwrap_or(p3r_ui::ConfigGroup::Audio));
+                if g.is_some() {
+                    st.apply(ConfigEvent::Confirm);
+                }
+                let l = build_config_items(&st, &config_data, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
+                under.extend(l.under);
+                items.extend(l.over);
+                Ok(Some(l.specs))
+            },
+            file,
+        )?;
+    }
     save_m7(
-        Screen::Config,
-        stage.config_start.duration + 0.1,
+        Screen::Shortcuts,
+        0.0,
         1.8,
-        &mut |_, _, _, _, _, items| {
-            let mut cfg_disp = ConfigState::open_group(synthetic_settings(), p3r_ui::ConfigGroup::Display);
-            cfg_disp.apply(ConfigEvent::Confirm);
-            let (ci, cs) =
-                build_config_items(&cfg_disp, &config_data, None, &white, vp)
-                    .map_err(|e| e.to_string())?;
-            items.extend(ci);
-            Ok(Some(cs))
+        &mut |_, _, _, _, under, items| {
+            let l = build_shortcuts_items(&config_data, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
+            under.extend(l.under);
+            items.extend(l.over);
+            Ok(Some(l.specs))
         },
-        "m7-config.png",
+        "m11-shortcuts.png",
     )?;
 
     // 9. M10 full 1920x1080 renders for all 7 remaining Root screens

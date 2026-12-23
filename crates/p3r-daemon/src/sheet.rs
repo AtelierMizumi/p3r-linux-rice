@@ -18,6 +18,11 @@ const WIDTH: u32 = 2048;
 const GAP: u32 = 2;
 
 impl Sheet {
+    #[cfg(test)]
+    pub fn blank() -> Self {
+        Self { texture: Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }), cells: HashMap::new() }
+    }
+
     /// `load` reads one texture of the atlas by its name (`T_UI_Camp_02_texture`).
     pub fn build(spr: &Spr, mut load: impl FnMut(&str) -> Result<Texture, AppError>) -> Result<Self, AppError> {
         let missing = |id: usize| AppError::Pack(format!("SPR_UI_Camp has no usable sprite {id}"));

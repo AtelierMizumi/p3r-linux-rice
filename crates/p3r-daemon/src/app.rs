@@ -376,7 +376,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         .map(|n| read(&format!("Xrd777/Font/{n}.otf")))
         .collect();
     let mut fonts = FontSet::load(font_bytes?).map_err(|e| AppError::Render(e.to_string()))?;
-    let sys_params = SystemParams::default();
+    let mut sys_params = SystemParams::default();
     let white = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
     let rec_path = recents_path(&cfg);
     let settings_path = default_settings_path();
@@ -599,6 +599,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             root_last_selection = ctl.selection;
                             root_selected_at = now_show;
                             let badge = read_status_badge(Path::new("/sys"), &OsRunner);
+                            sys_params.day = badge.day();
                             status_badge = RootStatusText {
                                 primary: badge.clock_line,
                                 secondary: badge.telemetry_line,
@@ -775,6 +776,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         | Screen::Camp(CampScreenKind::Equip | CampScreenKind::Status | CampScreenKind::Commu)
                 ) {
                     let badge = read_status_badge(Path::new("/sys"), &OsRunner);
+                    sys_params.day = badge.day();
                     status_badge = RootStatusText {
                         primary: badge.clock_line,
                         secondary: badge.telemetry_line,
@@ -918,80 +920,23 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             items.extend(l.over);
                             Some(l.specs)
                         }
-                        Screen::System => {
-                            push_m7_hero(
-                                &backdrop_pass,
-                                &mut hero_pass,
-                                &stage,
-                                &white,
-                                out,
-                                hero_style(ctl.screen),
-                                clip,
-                                clip_t,
-                                &hero_cam,
-                                hero_look,
-                                mask_id,
-                                mask_tex,
-                                &mut items,
-                            )?;
-                            let Some(sys) = ctl.system.as_ref() else {
-                                break Err(PresentError::Other("system screen without state".into()));
+                        Screen::System | Screen::Config | Screen::Shortcuts | Screen::Camp(_) => {
+                            let missing = |what: &str| PresentError::Other(format!("{what} screen without state"));
+                            let l = match ctl.screen {
+                                Screen::System => {
+                                    let Some(sys) = ctl.system.as_ref() else { break Err(missing("system")) };
+                                    build_system_items(sys, &system_data, &sys_params, &sheet, &icons.sheet, banner, &white, vp)?
+                                }
+                                Screen::Config => {
+                                    let Some(cfg_state) = ctl.config.as_ref() else { break Err(missing("config")) };
+                                    build_config_items(cfg_state, &config_data, &sheet, &icons.sheet, banner, &white, vp)?
+                                }
+                                Screen::Shortcuts => build_shortcuts_items(&config_data, &sheet, &icons.sheet, banner, &white, vp)?,
+                                _ => {
+                                    let Some(camp_state) = ctl.camp.as_ref() else { break Err(missing("camp")) };
+                                    build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?
+                                }
                             };
-                            let (built, specs) =
-                                build_system_items(sys, &system_data, &sys_params, banner, &white, vp)?;
-                            items.extend(built);
-                            Some(specs)
-                        }
-                        Screen::Config => {
-                            push_m7_hero(
-                                &backdrop_pass,
-                                &mut hero_pass,
-                                &stage,
-                                &white,
-                                out,
-                                hero_style(ctl.screen),
-                                clip,
-                                clip_t,
-                                &hero_cam,
-                                hero_look,
-                                mask_id,
-                                mask_tex,
-                                &mut items,
-                            )?;
-                            let Some(cfg_state) = ctl.config.as_ref() else {
-                                break Err(PresentError::Other("config screen without state".into()));
-                            };
-                            let (built, specs) =
-                                build_config_items(cfg_state, &config_data, banner, &white, vp)?;
-                            items.extend(built);
-                            Some(specs)
-                        }
-                        Screen::Shortcuts => {
-                            push_m7_hero(
-                                &backdrop_pass,
-                                &mut hero_pass,
-                                &stage,
-                                &white,
-                                out,
-                                hero_style(ctl.screen),
-                                clip,
-                                clip_t,
-                                &hero_cam,
-                                hero_look,
-                                mask_id,
-                                mask_tex,
-                                &mut items,
-                            )?;
-                            let (built, specs) =
-                                build_shortcuts_items(&config_data, banner, &white, vp)?;
-                            items.extend(built);
-                            Some(specs)
-                        }
-                        Screen::Camp(_) => {
-                            let Some(camp_state) = ctl.camp.as_ref() else {
-                                break Err(PresentError::Other("camp screen without state".into()));
-                            };
-                            let l = build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?;
                             items.extend(l.under);
                             push_m7_hero(
                                 &backdrop_pass,

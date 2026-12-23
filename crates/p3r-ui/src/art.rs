@@ -2,6 +2,7 @@
 //! Everything is on the 1920x1080 canvas. Positions and colours are measured on the 1280x720 footage
 //! (`p3r-reload-menu/data/measurements/*-layout.json`) unless a comment says otherwise.
 
+use crate::letters::{Letter, LETTERS};
 use crate::root::{mul, unpack, ColourOrder, SceneError, SceneItem, SceneVertex};
 use crate::skill::TextRun;
 use p3r_data::Plg;
@@ -158,6 +159,25 @@ pub fn ring(name: impl Into<String>, c: [f32; 2], r0: f32, r1: f32, rgba: Rgba) 
     }
 }
 
+/// A soft round light: `rgba` in the middle, nothing at the edge.
+pub fn glow(name: impl Into<String>, c: [f32; 2], r: [f32; 2], rgba: Rgba) -> SceneItem {
+    const N: u32 = 48;
+    const RINGS: u32 = 8;
+    let mut vertices = Vec::new();
+    for k in 0..=RINGS {
+        let t = k as f32 / RINGS as f32;
+        let fade = (1.0 - t * t).powi(2);
+        let rgba = [rgba[0], rgba[1], rgba[2], (rgba[3] as f32 * fade).round() as u8];
+        vertices.extend((0..=N).map(|i| {
+            let (s, co) = (i as f32 / N as f32 * std::f32::consts::TAU).sin_cos();
+            SceneVertex { pos: [c[0] + r[0] * t * co, c[1] + r[1] * t * s], uv: [0.0, 0.0], rgba }
+        }));
+    }
+    let row = N + 1;
+    let quad = |k: u32, i: u32| [k * row + i, (k + 1) * row + i, k * row + i + 1, k * row + i + 1, (k + 1) * row + i, (k + 1) * row + i + 1];
+    SceneItem { name: name.into(), vertices, indices: (0..RINGS).flat_map(|k| (0..N).flat_map(move |i| quad(k, i))).collect() }
+}
+
 /// A polygon of `PLG_UI_Camp`, turned by `angle` degrees about its own origin.
 pub fn plg_shape(plg: &Plg, name: &str, pos: [f32; 2], scale: f32, angle: f32, tint: Rgba) -> Result<SceneItem, SceneError> {
     let p = plg.polygon(name).ok_or_else(|| SceneError::MissingPolygon(name.to_string()))?;
@@ -227,6 +247,99 @@ pub fn wrap(s: &str, px: f32, width: f32, lines: usize) -> Vec<String> {
                 break;
             }
             out.push(String::new());
+        }
+    }
+    out
+}
+
+/// A word in the heavy slanted capitals of the menus, set about its own middle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Word<'a> {
+    pub text: &'a str,
+    pub centre: [f32; 2],
+    /// Height of a capital, and the size its width is taken from: they differ where a word is squeezed.
+    pub cap: [f32; 2],
+    pub angle: f32,
+}
+
+/// Height of a capital in `LETTERS`.
+const CAP: f32 = 8000.0;
+
+impl Word<'_> {
+    /// Width at a cap height of 1.
+    pub fn width(text: &str) -> f32 {
+        letters_of(text).map(|l| l.1 as f32).sum::<f32>() / CAP
+    }
+
+    /// Whether `p` lies in the box around the word, and how far from its middle line (0 to 1).
+    pub fn hit(&self, p: [f32; 2]) -> Option<f32> {
+        let (s, c) = self.angle.to_radians().sin_cos();
+        let (dx, dy) = (p[0] - self.centre[0], p[1] - self.centre[1]);
+        let across = (dx * c + dy * s).abs() / (Word::width(self.text) * self.cap[0] / 2.0);
+        let down = (dy * c - dx * s).abs() / (self.cap[1] / 2.0);
+        (across <= 1.0 && down <= 1.0).then_some(down)
+    }
+
+    fn triangles(&self) -> Vec<[[f32; 2]; 3]> {
+        let (s, c) = self.angle.to_radians().sin_cos();
+        let mut pen = -Word::width(self.text) / 2.0;
+        let mut out = Vec::new();
+        for (_, advance, pts, idx) in letters_of(self.text) {
+            let at = |i: u16| {
+                let [x, y] = pts[i as usize];
+                let (x, y) = ((pen + x as f32 / CAP) * self.cap[0], (0.5 - y as f32 / CAP) * self.cap[1]);
+                [self.centre[0] + x * c - y * s, self.centre[1] + x * s + y * c]
+            };
+            out.extend(idx.chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]));
+            pen += *advance as f32 / CAP;
+        }
+        out
+    }
+
+    pub fn shape(&self, name: impl Into<String>, rgba: Rgba) -> SceneItem {
+        mesh(name, self.triangles().iter().map(|t| t.as_slice()), rgba)
+    }
+
+    /// The part of the word that lies on a convex plane.
+    pub fn shape_on(&self, name: impl Into<String>, plane: &[[f32; 2]], rgba: Rgba) -> SceneItem {
+        let parts: Vec<_> = self.triangles().iter().map(|t| clip(t, plane)).collect();
+        mesh(name, parts.iter().map(|p| p.as_slice()), rgba)
+    }
+}
+
+fn letters_of(text: &str) -> impl Iterator<Item = &'static Letter> + '_ {
+    text.chars().filter_map(|c| LETTERS.iter().find(|l| l.0 == c.to_ascii_uppercase()))
+}
+
+fn mesh<'a>(name: impl Into<String>, polys: impl Iterator<Item = &'a [[f32; 2]]>, rgba: Rgba) -> SceneItem {
+    let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+    for p in polys.filter(|p| p.len() > 2) {
+        let first = vertices.len() as u32;
+        vertices.extend(p.iter().map(|q| SceneVertex { pos: *q, uv: [0.0, 0.0], rgba }));
+        indices.extend((1..p.len() as u32 - 1).flat_map(|i| [first, first + i, first + i + 1]));
+    }
+    SceneItem { name: name.into(), vertices, indices }
+}
+
+/// `poly` cut to the convex `plane` (Sutherland and Hodgman).
+fn clip(poly: &[[f32; 2]], plane: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let side = |a: [f32; 2], b: [f32; 2], p: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    let n = plane.len();
+    let turn = (1..n - 1).map(|i| side(plane[0], plane[i], plane[i + 1])).sum::<f32>().signum();
+    let mut out = poly.to_vec();
+    for i in 0..n {
+        let (a, b) = (plane[i], plane[(i + 1) % n]);
+        let from = std::mem::take(&mut out);
+        for (k, &p) in from.iter().enumerate() {
+            let q = from[(k + 1) % from.len()];
+            let (dp, dq) = (side(a, b, p) * turn, side(a, b, q) * turn);
+            if dp >= 0.0 {
+                out.push(p);
+            }
+            if (dp >= 0.0) != (dq >= 0.0) {
+                let t = dp / (dp - dq);
+                out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+            }
         }
     }
     out
@@ -359,3 +472,47 @@ pub const LEFT_H: f32 = 82.0;
 pub const LEFT_STEP: f32 = 90.0;
 /// Colours of the wedges, the party members' own.
 pub const WEDGES: [Rgba; 5] = [[41, 158, 235, 255], [191, 36, 178, 255], [45, 70, 225, 255], [204, 184, 31, 255], [230, 107, 31, 255]];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(s: &SceneItem) -> f32 {
+        s.indices
+            .chunks_exact(3)
+            .map(|t| {
+                let [a, b, c] = [0, 1, 2].map(|i| s.vertices[t[i] as usize].pos);
+                ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_word_is_as_wide_and_high_as_it_says_and_stands_on_its_middle() {
+        let w = Word { text: "SHUT DOWN", centre: [500.0, 300.0], cap: [80.0, 80.0], angle: 0.0 };
+        let s = w.shape("w", WHITE);
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for v in &s.vertices {
+            for k in 0..2 {
+                lo[k] = lo[k].min(v.pos[k]);
+                hi[k] = hi[k].max(v.pos[k]);
+            }
+        }
+        assert!((hi[1] - lo[1] - 80.0).abs() < 4.0, "{lo:?} {hi:?}");
+        assert!((hi[0] - lo[0] - Word::width("SHUT DOWN") * 80.0).abs() < 20.0);
+        assert!(((lo[0] + hi[0]) / 2.0 - 500.0).abs() < 12.0 && ((lo[1] + hi[1]) / 2.0 - 300.0).abs() < 2.0);
+        assert!(w.hit([500.0, 300.0]).is_some() && w.hit([500.0, 345.0]).is_none());
+        let turned = Word { angle: 90.0, ..w };
+        assert!(turned.hit([500.0, 440.0]).is_some() && turned.hit([600.0, 300.0]).is_none());
+    }
+
+    #[test]
+    fn a_word_cut_by_a_plane_loses_nothing_and_stays_on_it() {
+        let w = Word { text: "LOG OUT", centre: [0.0, 0.0], cap: [90.0, 90.0], angle: -6.0 };
+        let whole = area(&w.shape("w", WHITE));
+        let halves = [[[-900.0, -900.0], [10.0, -900.0], [10.0, 900.0], [-900.0, 900.0]], [[10.0, -900.0], [10.0, 900.0], [900.0, 900.0], [900.0, -900.0]]];
+        let parts = halves.map(|h| w.shape_on("h", &h, WHITE));
+        assert!((area(&parts[0]) + area(&parts[1]) - whole).abs() < whole * 1e-3);
+        assert!(parts[0].vertices.iter().all(|v| v.pos[0] <= 10.01) && parts[1].vertices.iter().all(|v| v.pos[0] >= 9.99));
+    }
+}

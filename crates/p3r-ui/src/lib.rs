@@ -8,7 +8,8 @@ pub use root::{
 };
 
 pub mod art;
-pub use art::{plg_shape, Art, IconAt, Piece, SpriteAt, ICON_SIDE};
+mod letters;
+pub use art::{plg_shape, Art, IconAt, Piece, SpriteAt, Word, ICON_SIDE};
 mod camp_art;
 pub mod skill;
 pub use skill::{
@@ -17,10 +18,10 @@ pub use skill::{
 };
 
 pub mod system;
-pub use system::{system_scene, ConfirmChoice, PendingConfirm, SystemData, SystemEntry, SystemEntryKind, SystemEvent, SystemOutcome, SystemParams, SystemScene, SystemState, SYSTEM_ENTRIES};
+pub use system::{system_scene, ConfirmChoice, PendingConfirm, SystemData, SystemEntry, SystemEntryKind, SystemEvent, SystemOutcome, SystemParams, SystemState, SYSTEM_ENTRIES};
 
 pub mod config;
-pub use config::{config_scene, shortcuts_scene, ConfigCommand, ConfigData, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigScene, ConfigState};
+pub use config::{config_scene, shortcuts_scene, ConfigCommand, ConfigData, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState};
 pub mod camp;
 pub use camp::{camp_scene, CampCommand, CampEvent, CampOutcome, CampScene, CampScreenKind, CampSnapshot, CampState};
 pub use p3r_actions::settings::MotionMode;
