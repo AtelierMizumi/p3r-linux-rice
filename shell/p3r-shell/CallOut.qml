@@ -2,11 +2,12 @@ import QtQuick
 import "Notes.js" as Notes
 
 // A notification inside the strip: the sender's card drops in, three planes follow 50 ms apart, two ripples answer the
-// two notes of the chime, the text appears, and it folds into the red count. Units are the strip's own (64 high).
+// two notes of the message sound, the text appears, and it folds into the red count. Units are the strip's own (64 high).
 Item {
     id: call
     required property var theme
     property var note: null
+    property int beat: 140
     property real room: 620
     readonly property real span: Math.max(300, Math.min(620, room))
     readonly property bool open: note !== null
@@ -78,8 +79,12 @@ Item {
             NumberAnimation { target: call; property: "c"; to: 1; duration: 260; easing.type: Easing.OutQuart }
         }
         SequentialAnimation {
+            PauseAnimation { duration: 100 + call.beat }
+            ScriptAction { script: far.start() }
+        }
+        SequentialAnimation {
             PauseAnimation { duration: 240 }
-            ScriptAction { script: { far.start(); enter.reached = true; } }
+            ScriptAction { script: enter.reached = true }
             NumberAnimation { target: call; property: "letters"; to: 1; duration: 430 }
         }
     }

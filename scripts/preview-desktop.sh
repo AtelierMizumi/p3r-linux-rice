@@ -79,7 +79,7 @@ export XDG_STATE_HOME="$tmp/state"
 export P3R_SKIP_FCITX5="\${P3R_SKIP_FCITX5:-0}"
 export P3R_SKIP_POLKIT=1
 export P3R_SKIP_CLIPHIST=1
-export P3R_NO_AUDIO="\${P3R_NO_AUDIO:-1}"
+export P3R_NO_AUDIO="\${P3R_NO_AUDIO:-0}"
 exec "$ROOT/scripts/p3r-niri-session.sh" "\$@"
 EOS
 chmod +x "$tmp/session-wrapper.sh"

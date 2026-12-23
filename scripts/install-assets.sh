@@ -61,3 +61,9 @@ fi
 
 echo "pack ready: $pack"
 echo "unknown values still open: $(jq 'length' "$ROOT/data/unknown.json") (see data/unknown.json)"
+
+# The shell's notification sound stays beside the pack, so an older pack keeps working without it.
+if [[ -n "$audio_cues" && -f "$audio_cues/0506_Sys_Mail_Open.wav" ]]; then
+  mkdir -p "$(dirname "$pack")/sounds"
+  cp "$audio_cues/0506_Sys_Mail_Open.wav" "$(dirname "$pack")/sounds/notify.wav"
+fi

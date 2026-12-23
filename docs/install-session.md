@@ -22,7 +22,8 @@ The repository never runs `sudo` or modifies your existing `KDE Plasma`, `Niri â
 
 ```bash
 cargo build --release -p p3r-daemon
-# Optional UI sound cues: pass --audio-cues "$P3R_EXTRACT_DIR/audio/cues" to scripts/install-assets.sh
+# Optional game sounds: pass --audio-cues "$P3R_EXTRACT_DIR/audio/cues" to scripts/install-assets.sh. It packs the
+# menu cues and puts the message sound in <pack>/../sounds/notify.wav. P3R_SFX_VOLUME (0 to 1) sets the menu level.
 ```
 
 2. Verify the live desktop stack (wallpaper + HUD + Kitty + Camp Menu), headless nested tests, and SDDM greeter locally before installing:

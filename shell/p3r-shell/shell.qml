@@ -14,7 +14,9 @@ ShellRoot {
     Component.onCompleted: Quickshell.watchFiles = false
     readonly property string picturePath: Quickshell.env("P3R_WALLPAPER_STYLE") === "picture" ? (Quickshell.env("P3R_WALLPAPER") || "") : ""
     readonly property bool darkHour: Quickshell.env("P3R_DARK_HOUR") !== "0"
-    readonly property string chime: Quickshell.env("P3R_NO_AUDIO") === "1" ? "" : Qt.resolvedUrl("chime.wav").toString().replace("file://", "")
+    // The game's own message sound when the owner has it (install-assets.sh), else the bundled chime.
+    readonly property string ownSound: Quickshell.env("P3R_NOTIFY_SOUND") || ""
+    readonly property string chime: Quickshell.env("P3R_NO_AUDIO") === "1" ? "" : ownSound || Qt.resolvedUrl("chime.wav").toString().replace("file://", "")
     readonly property string sessionBin: Quickshell.env("P3R_SESSION_BIN") || "/usr/local/bin/p3r-niri-session"
     readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
 
@@ -74,9 +76,12 @@ ShellRoot {
     NoteServer {
         id: notes
         darkHourNow: theme.periodKey === "dark"
+        // Milliseconds between the sound's two notes: the game's message 270, the chime 140.
+        beat: root.ownSound !== "" ? 270 : 140
         onChimed: {
             if (root.chime !== "")
-                Quickshell.execDetached(["pw-play", "--volume", "0.45", root.chime]);
+                // The game's sound is about 7 dB hotter than the chime.
+                    Quickshell.execDetached(["pw-play", "--volume", root.ownSound !== "" ? "0.2" : "0.45", root.chime]);
         }
     }
 

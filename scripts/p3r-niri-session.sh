@@ -285,6 +285,10 @@ run_shell() {
   if [[ -z "${P3R_WALLPAPER_STYLE:-}" && -n "$wp" && "$wp" == "$(current_wallpaper)" ]]; then
     env_args+=("P3R_WALLPAPER_STYLE=picture")
   fi
+  local notify="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/sounds/notify.wav"
+  if [[ -z "${P3R_NOTIFY_SOUND:-}" && -f "$notify" ]]; then
+    env_args+=("P3R_NOTIFY_SOUND=$notify")
+  fi
   if [[ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" ]]; then
     env_args+=("__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json")
   fi

@@ -576,6 +576,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
 
         // Any command or key may have changed menu state: publish it now, not at the next (possibly slow) present.
         let had_actions = !actions.is_empty();
+        // A key's sound starts before its action runs: loading apps or reading settings takes a third of a second.
+        drain_cues(&mut ctl, audio.as_ref());
         for action in actions {
             match action {
                 Action::Quit => return Ok(()),
@@ -605,6 +607,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 secondary: badge.telemetry_line,
                             };
                             ctl.shown();
+                            // Before a direct target loads its data.
+                            drain_cues(&mut ctl, audio.as_ref());
                             if let Some(dl_target) = target_opt {
                                 if dl_target != DeepLinkTarget::Root {
                                     ctl.mark_direct();

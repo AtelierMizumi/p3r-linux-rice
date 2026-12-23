@@ -866,6 +866,18 @@
       "source": "P3R/Content/Xrd777/UI/Common/Material/T_UI_Common_Dummy_00_Alp.uasset"
     },
     {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.uasset"
+    },
+    {
       "id": "Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskTop.png",
       "from": "textures/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskTop.png",
       "class": "asset",

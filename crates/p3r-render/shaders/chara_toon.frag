@@ -30,6 +30,7 @@ layout(set = 1, binding = 2) uniform MaterialUbo {
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) in vec3 v_world_norm;
 layout(location = 2) in vec3 v_world_pos;
+layout(location = 3) in vec3 v_local_pos;
 
 layout(location = 0) out vec4 out_color;
 
@@ -64,6 +65,18 @@ void main() {
         : fallback_bg;
 
     float mode = u_mat.grad_b.w;
+
+    // 4: Status only. The game paints the protagonist's other face into the broken glass under his hand at run time.
+    // The picture is laid on the polygon itself, so it follows the hand. The two rows were fitted to where the game's
+    // frame has it (1:1 at 1080p, turned 3.7 degrees). The picture sits in the shadow slot.
+    if (mode > 3.5) {
+        vec3 p = vec3(v_local_pos.x, v_local_pos.z, 1.0);
+        vec2 q = vec2(dot(p, vec3(-4.097, 5.889, 0.387)), dot(p, vec3(10.647, 8.195, 0.513)));
+        // The game shows this picture darker than it is stored: its skin (209,217,243) reads (159,175,224) on screen
+        // and its grey hair black, which is the stored colour taken to linear light once more.
+        out_color = vec4(srgb_to_linear(texture(u_shadow_tex, clamp(q, 0.0, 1.0)).rgb), 1.0);
+        return;
+    }
 
     // 1: CaRtOp backdrop cutout (hair/jacket silhouette)
     if (mode > 0.5 && mode < 1.5) {

@@ -197,6 +197,7 @@ Variants {
                 anchors.leftMargin: 10
                 room: right.x - x - 24
                 note: bar.speaks ? hud.notes.current : null
+                beat: hud.notes.beat
                 onFinished: hud.notes.fold()
                 onChosen: id => hud.notes.choose(id)
                 onClosed: id => hud.notes.close(id)

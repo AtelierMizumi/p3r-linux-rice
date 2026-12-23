@@ -22,6 +22,7 @@ layout(std430, set = 0, binding = 1) readonly buffer BonesSsbo {
 layout(location = 0) out vec2 v_uv;
 layout(location = 1) out vec3 v_world_norm;
 layout(location = 2) out vec3 v_world_pos;
+layout(location = 3) out vec3 v_local_pos; // before skinning: stays with the part as it moves
 
 void main() {
     mat4 m_skin =
@@ -38,6 +39,7 @@ void main() {
     vec3 world_norm = dot(skinned_n, skinned_n) > 1e-8 ? normalize(skinned_n) : vec3(0.0, 1.0, 0.0);
 
     v_uv = in_uv;
+    v_local_pos = in_pos;
     v_world_norm = world_norm;
     v_world_pos = world_pos.xyz;
     gl_Position = u_frame.view_proj * world_pos;

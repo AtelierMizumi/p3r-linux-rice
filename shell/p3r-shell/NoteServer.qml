@@ -12,6 +12,7 @@ Item {
     property bool darkHourNow: false
     readonly property bool quiet: quietByHand || darkHourNow
     property bool logOpen: false
+    property int beat: 140
 
     property var state: Notes.empty()
     readonly property var current: state.current

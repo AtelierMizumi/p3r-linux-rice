@@ -179,3 +179,74 @@ fn evoker_bone_projects_inside_skill_canvas() {
         pt
     );
 }
+
+#[test]
+fn the_hole_under_his_hand_on_status_shows_his_other_face() {
+    let Some((pack, r)) = setup() else { return };
+    let assets = HeroAssets::load(&pack).unwrap();
+    let cams = CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap()).unwrap();
+    let clip = Clip::from_glb(
+        &pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0010_BASE_CampSTATUSLoop.glb").unwrap(),
+    )
+    .unwrap();
+    let mut pass = HeroPass::new(&r, &assets).unwrap();
+    let cam = HeroCamera::from_camp_row(cams.row("Status").unwrap(), "Status");
+    let ui_id = pass
+        .render(&assets, Some(&clip), 0.0, &cam, None, None, &HeroBlitParams::default(), (1920, 1080))
+        .unwrap();
+    let (vertices, indices) = quad(1920.0, 1080.0);
+    let item = UiItem {
+        vertices,
+        indices,
+        texture_id: Some(ui_id),
+        texture: Arc::new(Texture { width: 1920, height: 1080, srgb: false, rgba8: vec![] }),
+        blend: Blend::Alpha,
+        stencil: StencilMode::None,
+    };
+    let img = r.draw_ui(1920, 1080, [0.0, 0.0, 0.0, 1.0], &[item]).unwrap();
+    // The eye of the face in the broken glass, at the place the game's frame has it.
+    let cyan = (340..420)
+        .flat_map(|y| (1320..1400).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let p = &img.rgba[(y * 1920 + x) * 4..];
+            p[0] < 0.3 && p[1] > 0.6 && p[2] > 0.75
+        })
+        .count();
+    assert!(cyan > 150, "no eye in the glass: {cyan} cyan pixels");
+    // The hair beside it is black in the game's frame, not the grey the picture is stored in.
+    let hair = &img.rgba[(420 * 1920 + 1400) * 4..];
+    assert!(hair[..3].iter().all(|&c| c < 0.15), "hair in the glass is {:?}", &hair[..3]);
+}
+
+#[test]
+fn the_face_stays_in_the_glass_while_his_hand_moves() {
+    let Some((pack, r)) = setup() else { return };
+    let assets = HeroAssets::load(&pack).unwrap();
+    let cams = CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap()).unwrap();
+    let clip = Clip::from_glb(
+        &pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0009_BASE_CampSTATUSStart.glb").unwrap(),
+    )
+    .unwrap();
+    let mut pass = HeroPass::new(&r, &assets).unwrap();
+    let cam = HeroCamera::from_camp_row(cams.row("Status").unwrap(), "Status");
+    let ui_id = pass
+        .render(&assets, Some(&clip), 0.2, &cam, None, None, &HeroBlitParams::default(), (1920, 1080))
+        .unwrap();
+    let (vertices, indices) = quad(1920.0, 1080.0);
+    let item = UiItem {
+        vertices,
+        indices,
+        texture_id: Some(ui_id),
+        texture: Arc::new(Texture { width: 1920, height: 1080, srgb: false, rgba8: vec![] }),
+        blend: Blend::Alpha,
+        stencil: StencilMode::None,
+    };
+    // A blue ground, so that pure black can only be a part of the glass the picture does not reach.
+    let img = r.draw_ui(1920, 1080, [0.1, 0.3, 0.7, 1.0], &[item]).unwrap();
+    // Only around the glass: the cable further right is black by design.
+    let bare = (180..630)
+        .flat_map(|y| (1000..1660).map(move |x| (x, y)))
+        .filter(|&(x, y)| img.rgba[(y * 1920 + x) * 4..][..3].iter().all(|&c| c == 0.0))
+        .count();
+    assert!(bare < 200, "{bare} bare pixels in the glass while the hand is moving");
+}

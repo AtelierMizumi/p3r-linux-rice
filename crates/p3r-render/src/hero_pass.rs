@@ -19,6 +19,10 @@ pub const HERO_FINAL_UI_ID: u64 = (1 << 61) | 1;
 const MODELS: &str = "Xrd777/Characters/Player/PC0051/Models";
 const COMMON_TEXTURES: &str = "Xrd777/Characters/Common/Textures";
 const EXCLUDED_BONES: &str = "Jnt_C_AttachRoot";
+const STATUS_TEXTURES: &str = "Xrd777/UI/Camp/Status/Textures";
+/// The picture inside the broken glass, and the material of the black polygon it is painted on.
+const GLASS_FACE: &str = "T_UI_Camp_Status_Character_Glass_0001";
+const GLASS_MATERIAL: &str = "_C002_01_";
 const CM_PER_M: f32 = 100.0;
 const CAMP_FOV_H_DEG: f32 = 37.35;
 const MAX_BONES_PER_MESH: usize = 256;
@@ -94,7 +98,7 @@ pub struct HeroAssets {
 }
 
 fn find_tex(pack: &Pack, name: &str) -> Result<Option<Texture>, RenderError> {
-    for dir in [MODELS, COMMON_TEXTURES] {
+    for dir in [MODELS, COMMON_TEXTURES, STATUS_TEXTURES] {
         let png_id = format!("{dir}/{name}.png");
         if pack.entry(&png_id).is_some() {
             let png = pack.read(&png_id).map_err(data_err)?;
@@ -183,6 +187,8 @@ impl HeroAssets {
             "T_PC0051_E000_00_Col",
             "T_CH_White_00_Col",
             "T_CH_Black_00_Col",
+            // Absent from older packs: the glass then stays black.
+            GLASS_FACE,
         ] {
             if !textures.contains_key(fallback) {
                 if let Some(t) = find_tex(pack, fallback)? {
@@ -226,6 +232,8 @@ pub struct HeroCamera {
     /// Added to the direction towards the camera, in view space (see [`camp_light_offset`]).
     pub light_offset_view: Vec3,
     pub contour: Option<OutlineParams>,
+    /// The Status screen, where the broken glass shows a face.
+    pub glass_face: bool,
 }
 
 impl Default for HeroCamera {
@@ -238,6 +246,7 @@ impl Default for HeroCamera {
             chara_rot_deg: [0.0; 3],
             light_offset_view: camp_light_offset("Top"),
             contour: camp_contour("Top"),
+            glass_face: false,
         }
     }
 }
@@ -260,6 +269,7 @@ impl HeroCamera {
             chara_rot_deg: [row.chara_rot[0], row.chara_rot[1], row.chara_rot[2]],
             light_offset_view: camp_light_offset(screen),
             contour: camp_contour(screen),
+            glass_face: screen == "Status",
         }
     }
 
@@ -482,6 +492,7 @@ struct MaterialUboData {
     mode: ShaderMode,
     has_color_tex: f32,
     has_shadow_tex: f32,
+    glass: bool,
 }
 
 pub struct HeroPass<'r> {
@@ -916,6 +927,7 @@ impl<'r> HeroPass<'r> {
             std::mem::size_of::<FrameUbo>(),
         )?;
 
+        let glass_face = GLASS_FACE.to_string();
         // Prepare descriptor sets and UBOs for all unique materials.
         let mut mat_index: HashMap<String, usize> = HashMap::new();
         let mut materials = Vec::new();
@@ -948,7 +960,8 @@ impl<'r> HeroPass<'r> {
                 0.0
             };
 
-            let s_name = inst.textures.get("ShadowColorTex");
+            let glass = mat_name.contains(GLASS_MATERIAL) && tex_map.contains_key(GLASS_FACE);
+            let s_name = if glass { Some(&glass_face) } else { inst.textures.get("ShadowColorTex") };
             let shadow_view = s_name
                 .and_then(|n| tex_map.get(n))
                 .map(|&i| textures[i].view)
@@ -1038,6 +1051,7 @@ impl<'r> HeroPass<'r> {
                     mode,
                     has_color_tex: has_color,
                     has_shadow_tex: has_shadow,
+                    glass,
                 },
             });
         }
@@ -1354,7 +1368,7 @@ impl<'r> HeroPass<'r> {
                 toon: b.toon,
                 rim_and_bg: [rim[0], rim[1], rim[2], has_bg],
                 grad_a: [grad_a[0], grad_a[1], grad_a[2], grad_off],
-                grad_b: [grad_b[0], grad_b[1], grad_b[2], b.mode.as_f32()],
+                grad_b: [grad_b[0], grad_b[1], grad_b[2], if b.glass && camera.glass_face { 4.0 } else { b.mode.as_f32() }],
                 sphere_color: [0.15, 0.62, 1.0, 0.8],
                 sphere_params: [0.30, 0.45, 620.0 / 1080.0 * drawn.1 as f32, 0.55],
                 extra: [b.has_color_tex, b.has_shadow_tex, 0.015, 1.0],

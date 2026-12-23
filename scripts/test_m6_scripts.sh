@@ -500,6 +500,63 @@ else
   bad "p3r-niri-session --shell falls back when the remembered wallpaper is gone"
 fi
 
+# With the game's cues at hand, the notification sound lands beside the pack, outside the repository.
+mkdir -p "$W/cues" "$W/inst"
+for c in $(jq -r '.entries[] | select(.id | startswith("audio/cues/")) | .from' "$ROOT/data/pack-recipe.json"); do : > "$W/cues/$(basename "$c")"; done
+printf 'mail' > "$W/cues/0506_Sys_Mail_Open.wav"
+XDG_STATE_HOME="$W/state" P3R_AES_KEY="DUMMYKEY" P3R_EXTRACT_BIN="$W/ok-extract" P3R_PACK_BIN="$W/ok-pack" \
+  "$SPACE_ROOT/scripts/install-assets.sh" --paks "$W" --pack "$W/inst/pack" --audio-cues "$W/cues" >/dev/null 2>&1
+if [[ "$(cat "$W/inst/sounds/notify.wav" 2>/dev/null)" == mail ]]; then
+  pass "install-assets puts the game's notification sound beside the pack"
+else
+  bad "install-assets puts the game's notification sound beside the pack"
+fi
+
+# The interactive preview is for trying the desktop by hand, so it plays the menu's sounds; a capture run does not.
+PV="$W/pv"
+mkdir -p "$PV/scripts" "$PV/session" "$PV/target/release" "$PV/out" "$PV/bin"
+cp "$ROOT/scripts/preview-desktop.sh" "$PV/scripts/"
+cp "$ROOT/session/p3r-niri.kdl" "$PV/session/"
+: > "$PV/out/desktop-wallpaper-1080p.png"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$PV/target/release/p3r-daemon"
+cat > "$PV/bin/niri" <<'X'
+#!/usr/bin/env bash
+[[ "$1" == validate ]] && exit 0
+cp "$(dirname "$2")/session-wrapper.sh" "${PV_WRAPPER:?}"
+X
+chmod +x "$PV/target/release/p3r-daemon" "$PV/bin/niri"
+preview_audio() {
+  rm -f "$PV/wrapper.sh"
+  env -u P3R_NO_AUDIO "$@" PATH="$PV/bin:$PATH" PV_WRAPPER="$PV/wrapper.sh" \
+    "$PV/scripts/preview-desktop.sh" --interactive >/dev/null 2>&1 || return 1
+  grep '^export P3R_NO_AUDIO=' "$PV/wrapper.sh"
+}
+if [[ "$(preview_audio)" == 'export P3R_NO_AUDIO="${P3R_NO_AUDIO:-0}"' ]]; then
+  pass "preview-desktop --interactive plays sounds unless P3R_NO_AUDIO says otherwise"
+else
+  bad "preview-desktop --interactive plays sounds unless P3R_NO_AUDIO says otherwise"
+fi
+
+# The shell's notification sound is the owner's own file when there is one; without it the bundled chime stays.
+mkdir -p "$W/data/p3r-desktop/sounds"
+notify_shell() {
+  rm -f "$W/qs.env"
+  env -u P3R_NOTIFY_SOUND P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" \
+    XDG_DATA_HOME="$W/data" XDG_CACHE_HOME="$W/cache" XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" \
+    QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" "$SESSION_SCRIPT" --shell >/dev/null 2>&1
+}
+if notify_shell && ! grep -q '^P3R_NOTIFY_SOUND=' "$W/qs.env"; then
+  pass "p3r-niri-session --shell keeps the bundled chime without an own sound"
+else
+  bad "p3r-niri-session --shell keeps the bundled chime without an own sound"
+fi
+: > "$W/data/p3r-desktop/sounds/notify.wav"
+if notify_shell && grep -qx "P3R_NOTIFY_SOUND=$W/data/p3r-desktop/sounds/notify.wav" "$W/qs.env"; then
+  pass "p3r-niri-session --shell hands the shell the owner's notification sound"
+else
+  bad "p3r-niri-session --shell hands the shell the owner's notification sound"
+fi
+
 # Desktop wallpaper generator produces valid 1920x1080 PNG
 if python3 "$ROOT/scripts/render-desktop-wallpaper.py" --out "$W/wp-test.png" >/dev/null 2>&1 \
   && python3 -c "from PIL import Image; im=Image.open('$W/wp-test.png'); assert im.size==(1920,1080); ext=im.getextrema(); assert any(hi>lo+50 for lo,hi in ext)"; then
