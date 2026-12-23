@@ -6,23 +6,35 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 
 | Shortcut | Action |
 |---|---|
-| `Super+Space` / `Super+D` | Toggle `p3r-daemon` Camp Menu overlay (`p3r-niri-session --toggle`) |
+| `Super+Space` | Camp Menu Root, from any screen; again closes (`p3r-niri-session --toggle root`) |
+| `Super+D` | `SKILL`: search apps, open windows and desktop pages |
+| `Super+S` | `EQUIP`: sound, Bluetooth, brightness |
+| `Super+Shift+V` | `ITEM`: clipboard and recent files |
+| `Super+Alt+S` | `CONFIG` |
+| `Super+N` | Messages: arrows to choose, `Enter` opens, `Del` closes, `Shift+Del` closes all, `M` quiet (`--notes`) |
+| `Super+Shift+N` | Quiet: messages are only counted (`--quiet`) |
 | `Super+Return` / `Super+T` | Open P3R-themed Kitty terminal (`p3r-kitty.conf`) |
 | `Super+O` / `Super+Tab` | Toggle Niri workspace overview |
 | `Super+Q` / `Super+F` / `Super+V` | Close window / Maximize column / Toggle floating |
 | `Super+Arrows` / `Super+Shift+Arrows` | Focus / Move window column |
+| `Super+Shift+H` / `Super+Shift+L` | Move column left / right |
+| `Super+Alt+V` | Switch focus between floating and tiling |
 | `Super+1..9` / `Super+Shift+1..9` | Switch workspace / Move window to workspace |
-| `Super+Shift+L` | Lock screen (`p3r-niri-session --lock` → Quickshell PAM `WlSessionLock`) |
+| `Super+Escape` | Lock screen (`p3r-niri-session --lock` → Quickshell PAM `WlSessionLock`) |
 | `Print` / `Super+Shift+S` | Interactive screenshot (`niri` screenshot) |
 | `XF86AudioRaiseVolume` / `LowerVolume` / `Mute` | `wpctl` volume + `p3r-shell` OSD |
 | `XF86MonBrightnessUp` / `Down` | `brightnessctl` backlight + `p3r-shell` OSD |
 | `Super+Shift+/` / `Super+Shift+E` | Show Niri hotkey overlay / Quit session |
 
+Environment of the shell, for trying things out: `P3R_FAKE_TIME=2026-12-24T00:10` pins the clock, `P3R_DARK_HOUR=0`
+turns the Dark Hour (00:00-01:00, green, messages only counted) off, `P3R_WALLPAPER_STYLE=picture` keeps the installed
+picture instead of the water.
+
 ## 2. Camp Menu Root Entries & Sub-screens (`p3r-daemon`)
 
 Inside the Root Camp Menu, all 9 entries map directly (`1–9` instant jump on Root):
 
-1. `SKILL` → Application launcher (`fcitx5` IME search + fuzzy ranking)
+1. `SKILL` → Search and launcher (`fcitx5` IME + fuzzy ranking). From the first tab a search covers every application, open windows and desktop pages
 2. `ITEM` → Clipboard history (`cliphist` / `wl-paste`) & recent files (`recently-used.xbel`)
 3. `EQUIP` → Audio sinks (`wpctl`), display brightness + adaptive Motion Budget & Bluetooth (`bluetoothctl`)
 4. `PERSONA` → Live Niri windows, workspaces & Overview switcher
@@ -30,7 +42,7 @@ Inside the Root Camp Menu, all 9 entries map directly (`1–9` instant jump on R
 6. `QUEST` → Personal tasks (`quests.json`), user `systemd` services & Arch package telemetry
 7. `SOCIAL LINK` (`COMMU`) → NetworkManager profiles, Wi-Fi radio & 10-pip signal scan
 8. `CALENDAR` → Interactive monthly grid, synodic Moon Phase countdown & daily agenda notes
-9. `SYSTEM` → Power & Config menu (`SHORTCUTS`, `CONFIG`, `NETWORK`, `LOCK`, `SLEEP`, `RESTART`, `LOG OUT`)
+9. `SYSTEM` → Power & Config menu (`SHORTCUTS`, `CONFIG`, `LOCK`, `SLEEP`, `LOG OUT`, `RESTART`, `SHUT DOWN`)
 
 ## 3. Navigation Profiles (`DesktopErgonomic` Default & `P3rGame`)
 
@@ -38,13 +50,15 @@ Inside the Root Camp Menu, all 9 entries map directly (`1–9` instant jump on R
 
 | Context | Key / Input | Action |
 |---|---|---|
-| Non-text menus (`Root`, `Item`..`Calendar`, `System`, `Config`, `Shortcuts`) | `j` / `k` / `h` / `l` or Arrow keys | Down / Up / Left / Right (`W`/`A`/`S`/`D`/`SpaceBar`/`Z`/`M` also active) |
+| `Root` | Any letter | Starts a search with that letter (`Space` confirms, digits jump) |
+| Every menu | Arrow keys | Down / Up / Left / Right |
+| Non-text menus except `Root` (`Item`..`Calendar`, `System`, `Config`, `Shortcuts`) | `j` / `k` / `h` / `l` | Down / Up / Left / Right (`W`/`A`/`S`/`D`/`SpaceBar`/`Z`/`M` also active) |
 | Non-text menus | `Tab` / `Shift+Tab` | Next / Previous item or tab |
-| Non-text menus | `g` / `G` (`Home` / `End`), `PageUp` / `PageDown` | Jump to first / last (or Today on `Calendar`) or page / month step |
+| Non-text menus (letters not on `Root`) | `g` / `G` (`Home` / `End`), `PageUp` / `PageDown` | Jump to first / last (or Today on `Calendar`) or page / month step |
 | Non-text menus | `1`–`9` | Instant select (`Root`: open entry `1..9`; M10 lists / `System` / `Config`: slot jump) |
-| Non-text menus | `r` / `F5` | Refresh live snapshot in-place (`Item`..`Calendar`, including Wi-Fi scan on `Commu`) |
+| Non-text menus (letters not on `Root`) | `r` / `F5` | Refresh live snapshot in-place (`Item`..`Calendar`, including Wi-Fi scan on `Commu`) |
 | Non-text menus | `/` | Jump straight to `SKILL` application search |
-| Non-text menus | `Escape` / `q` | Back to previous screen or hide overlay |
+| Non-text menus | `Escape` (`q` except on `Root`) | Back to previous screen, or to work after a direct open |
 | `SKILL` launcher | Printable keys | Append directly to fuzzy search filter (or `fcitx5` IME preedit) |
 | `SKILL` launcher | `Ctrl+J` / `Ctrl+N`, `Ctrl+K` / `Ctrl+P` | Next / Previous matched application |
 | `SKILL` launcher | `Tab` / `Shift+Tab` | Cycle categories (`Recent`, `All apps`, `Games`, `Tools`) |
@@ -69,6 +83,8 @@ p3r-daemon toggle [root|skill|item|equip|persona|status|quest|commu|calendar|sys
 - When hidden: opens directly onto the requested target.
 - When already visible on a different screen: switches smoothly to the target without closing.
 - `toggle <target>` while already viewing `<target>` hides the overlay cleanly.
+- A screen opened directly from the desktop goes back to work with `Escape`; Root is only shown when asked for.
+- `p3r-niri-session --toggle [screen]` takes the names above and exits 64 for any other name.
 
 ## 5. Owner Override File (`keybindings.json`)
 
