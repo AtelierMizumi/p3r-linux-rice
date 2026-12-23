@@ -16,6 +16,22 @@ JSON_ASSETS = [
     "Layout/DT_UILayout_CampRoot", "Layout/DT_UITriangularCursor_CampRoot", "Param/DT_CampParamTop",
     # Skill screen (M4). The S_In and L_In crosshair motions are empty in the extract (skill.gun_in_assets): not packed.
     "Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop", "Param/DT_CampParamSkill", "Layout/DT_UILayout_CampSkill", "Layout/DT_UILayout_CampSkill2",
+    # Sunlight on the water of the Root menu: 30 shapes in two layers.
+    *(f"Root/Uim/UIM_UI_Camp_Top_WaterLight_{layer}_{i:02d}" for layer in "ab" for i in range(30)),
+]
+
+# Textures outside the sprite atlas: the glass shards.
+TEXTURES = [f"Material/Textures/Hologram/T_UI_HologramMask_{m}_00_Alp" for m in "ABCD"]
+
+# Makoto's own pose on Equip, Stats, Quest and Social Link.
+ANIM_DIR = "Xrd777/Characters/Player/PC0051/AnmUI"
+ANIMS = [
+    f"A_PC0051_UIA{n}"
+    for n in (
+        "0007_BASE_Campequip", "0008_BASE_CampequipLoop", "0009_BASE_CampSTATUSStart", "0010_BASE_CampSTATUSLoop",
+        "0011_BASE_CampQUEST", "0012_BASE_CampQUESTLoop",
+        "0013_BASE_CommuStart", "0014_BASE_CommuLoop", "0015_BASE_CommuListStart", "0016_BASE_CommuListLoop",
+    )
 ]
 
 # JSON assets that prefer L10N/en when present, falling back to the unlocalised path.
@@ -100,6 +116,13 @@ def main():
 
     for rel in JSON_ASSETS:
         add(f"{CAMP}/{rel}.json", f"json/{CAMP}/{rel}.json", f"P3R/Content/{CAMP}/{rel}.uasset")
+
+    for rel in TEXTURES:
+        for ext in ("png", "tex.json"):
+            add(f"{CAMP}/{rel}.{ext}", f"textures/{CAMP}/{rel}.{ext}", f"P3R/Content/{CAMP}/{rel}.uasset")
+
+    for name in ANIMS:
+        add(f"{ANIM_DIR}/{name}.glb", f"raw/anims/{ANIM_DIR}/{name}.glb", f"P3R/Content/{ANIM_DIR}/{name}.uasset")
 
     spr_from = None
     for rel in L10N_PREFER_JSON_ASSETS:

@@ -29,6 +29,9 @@ fn test_plg() -> Plg {
     for m in 1..=12 {
         names.push(format!("CALENDAR{m}"));
     }
+    for d in 0..10 {
+        names.push(format!("Top_Num_{d}"));
+    }
     let polys: Vec<String> = names.iter().map(|n| poly(n)).collect();
     let json = format!(
         r#"{{"exports":[{{"Type":"PlgAsset","Properties":{{"PlgData":{{"PlgDatas":[{}]}}}}}}]}}"#,
@@ -48,6 +51,7 @@ fn sample_item() -> ItemSnapshot {
             path: "/home/u/Documents/notes.md".into(),
             folder: "Documents".into(),
         }],
+        folders: Default::default(),
     }
 }
 
@@ -94,6 +98,8 @@ fn sample_persona() -> PersonaSnapshot {
             app_id: "firefox".into(),
             workspace_id: Some(1),
             is_focused: true,
+            place: Some((1, 1)),
+            size: (952, 1008),
         }],
         workspaces: vec![NiriWorkspace {
             id: 1,
@@ -133,6 +139,7 @@ fn sample_status() -> StatusSnapshot {
             battery_summary: Some("88% (Charging)".into()),
         }),
         gpu_note: "Intel Iris Xe (iGPU active · dGPU isolated)".into(),
+                swap_used_mib: 812, swap_total_mib: 8192, net_bytes: Some((9_400_000_000, 1_100_000_000)), gpu_mhz: Some((650, 1300)),
     }
 }
 
@@ -170,6 +177,7 @@ fn sample_commu() -> CommuSnapshot {
             signal: 86,
             security: "WPA2".into(),
         }],
+        bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false }],
     }
 }
 
@@ -310,4 +318,204 @@ fn camp_scene_builds_clean_single_line_layout_for_all_seven_screens() {
             assert!(t.x >= 0.0 && t.x + t.max_width <= 1920.0, "{:?} text {:?} x={} w={}", st.kind(), t.role, t.x, t.max_width);
         }
     }
+}
+
+fn all_states() -> Vec<CampState> {
+    let new = |k, s| CampState::new(k, s, MotionMode::Balanced);
+    vec![
+        new(CampScreenKind::Item, CampSnapshot::Item(sample_item())),
+        new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip())),
+        new(CampScreenKind::Persona, CampSnapshot::Persona(sample_persona())),
+        new(CampScreenKind::Status, CampSnapshot::Status(sample_status())),
+        new(CampScreenKind::Quest, CampSnapshot::Quest(sample_quest())),
+        new(CampScreenKind::Commu, CampSnapshot::Commu(sample_commu())),
+        new(CampScreenKind::Calendar, CampSnapshot::Calendar(sample_calendar())),
+    ]
+}
+
+fn area(p: &p3r_ui::SceneItem) -> f32 {
+    p.indices
+        .chunks(3)
+        .map(|t| {
+            let [a, b, c] = [0, 1, 2].map(|i| p.vertices[t[i] as usize].pos);
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0
+        })
+        .sum()
+}
+
+#[test]
+fn nothing_large_is_drawn_over_makoto() {
+    // The old screens put a dark panel of 790,000 square pixels in front of him.
+    for st in all_states() {
+        let sc = camp_scene(&st, &test_plg()).unwrap();
+        // The Quest board is the exception: it lies beside his face, as in the game (footage frame 4700).
+        for s in sc.shapes.iter().filter(|s| !(st.kind() == CampScreenKind::Quest && s.name.starts_with("board"))) {
+            assert!(area(s) < 130_000.0, "{:?}: {} covers {}", st.kind(), s.name, area(s));
+        }
+        assert!(!sc.under.is_empty(), "{:?}: no planes behind him", st.kind());
+    }
+}
+
+#[test]
+fn exactly_one_row_is_white_and_edged_in_red() {
+    for st in all_states() {
+        let sc = camp_scene(&st, &test_plg()).unwrap();
+        let n = |name: &str| sc.shapes.iter().filter(|s| s.name == name).count();
+        let want = usize::from(st.kind() != CampScreenKind::Calendar);
+        assert_eq!((n("focus"), n("focus_edge")), (want, want), "{:?}", st.kind());
+    }
+}
+
+#[test]
+fn the_selected_row_shows_its_whole_text_below_the_list() {
+    let long = "a long clipboard entry that no single row could ever show in full, with the part that matters at the very end: XYZZY";
+    let mut s = sample_item();
+    s.clipboard[0].preview = long.into();
+    let st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(s), MotionMode::Balanced);
+    let sc = camp_scene(&st, &test_plg()).unwrap();
+    let info: Vec<&str> = sc.texts.iter().filter(|t| t.role == "camp_info").map(|t| t.text.as_str()).collect();
+    assert!(info.len() > 1 && info.join(" ").ends_with("XYZZY"), "{info:?}");
+}
+
+#[test]
+fn a_list_longer_than_the_screen_gets_a_scrollbar_that_moves() {
+    let mut s = sample_item();
+    s.clipboard = (0..40).map(|i| ClipboardEntry { id: i.to_string(), preview: format!("clip {i}") }).collect();
+    let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(s), MotionMode::Balanced);
+    let top = |st: &CampState| {
+        let sc = camp_scene(st, &test_plg()).unwrap();
+        sc.shapes.iter().find(|s| s.name == "scroll_thumb").expect("a thumb").vertices[0].pos[1]
+    };
+    let a = top(&st);
+    st.apply(CampEvent::Last);
+    assert!(top(&st) > a + 50.0);
+    let rows = camp_scene(&st, &test_plg()).unwrap().texts.iter().filter(|t| t.role == "camp_row_left").count();
+    assert_eq!(rows, p3r_ui::camp::layout::visible_rows(CampScreenKind::Item));
+}
+
+#[test]
+fn every_month_fits_above_the_guide_line() {
+    use p3r_ui::camp::layout::day_rect;
+    for year in 2026..2029 {
+        for month in 1..=12u8 {
+            for day in 1..=p3r_actions::camp::days_in_month(year, month) {
+                let [x, y, w, h] = day_rect(year, month, day);
+                assert!(x >= 0.0 && x + w <= 1130.0 && y + h <= 1010.0, "{year}-{month}-{day}: {x} {y}");
+            }
+        }
+    }
+    // August 2026 starts on a Saturday: six weeks.
+    assert!(day_rect(2026, 8, 31)[1] > day_rect(2026, 8, 30)[1]);
+}
+
+fn window(id: u64, ws: u64, place: Option<(u16, u16)>) -> NiriWindow {
+    NiriWindow { id, title: format!("Window {id}"), app_id: "firefox".into(), workspace_id: Some(ws), is_focused: id == 1, place, size: (952, 1008) }
+}
+
+fn workspace(id: u64) -> NiriWorkspace {
+    NiriWorkspace { id, idx: id as u8, name: None, output: None, is_active: id == 1, is_focused: id == 1, window_count: 0 }
+}
+
+/// The seven screens holding `n` of everything.
+fn filled(n: usize) -> Vec<CampState> {
+    let file = |i: usize| RecentFile { name: format!("a rather long file name number {i}.tar.gz"), path: format!("/home/u/{i}"), folder: "Downloads".into() };
+    let files = || (0..n).map(file).collect::<Vec<_>>();
+    let mut item = sample_item();
+    item.clipboard = (0..n).map(|i| ClipboardEntry { id: i.to_string(), preview: format!("clip {i}") }).collect();
+    item.recent_files = files();
+    item.folders = [files(), files(), files(), files()];
+    let mut quest = sample_quest();
+    quest.tasks = (0..n).map(|i| QuestTask { id: i.to_string(), title: format!("task {i}"), detail: "why ".repeat(80), done: i % 2 == 0 }).collect();
+    let mut commu = sample_commu();
+    commu.bluetooth = (0..n).map(|i| BluetoothDevice { mac: format!("{i}"), name: format!("Headset {i}"), connected: false }).collect();
+    let mut cal = sample_calendar();
+    cal.notes = (0..n).map(|i| CalendarNote { date: format!("2026-12-{:02}", 9 + i % 20), title: format!("Appointment {i} with a long name that goes on"), category: "X".into() }).collect();
+    let persona = PersonaSnapshot { windows: (1..=n as u64).map(|i| window(i, 1 + i % 7, (i % 5 != 0).then_some((i as u16, 1)))).collect(), workspaces: (1..=n as u64).map(workspace).collect() };
+    let mut status = sample_status();
+    if n == 0 {
+        (status.swap_total_mib, status.net_bytes, status.gpu_mhz) = (0, None, None);
+        status.disks.clear();
+    }
+    let new = |k, s| CampState::new(k, s, MotionMode::Balanced);
+    vec![
+        new(CampScreenKind::Item, CampSnapshot::Item(item)),
+        new(CampScreenKind::Persona, CampSnapshot::Persona(persona)),
+        new(CampScreenKind::Status, CampSnapshot::Status(status)),
+        new(CampScreenKind::Quest, CampSnapshot::Quest(quest)),
+        new(CampScreenKind::Commu, CampSnapshot::Commu(commu)),
+        new(CampScreenKind::Calendar, CampSnapshot::Calendar(cal)),
+    ]
+}
+
+#[test]
+fn every_page_stays_on_the_screen_and_off_the_guide_with_nothing_one_and_twenty() {
+    for n in [0, 1, 20] {
+        for mut st in filled(n) {
+            for tab in 0..st.tabs().len() {
+                if st.kind() != CampScreenKind::Calendar {
+                    st.apply(CampEvent::SelectTab(tab));
+                }
+                for last in [false, true] {
+                    if last && st.kind() != CampScreenKind::Calendar {
+                        st.apply(CampEvent::Last);
+                    }
+                    let sc = camp_scene(&st, &test_plg()).unwrap();
+                    for t in sc.texts.iter().filter(|t| !t.role.starts_with("guide") && !t.role.starts_with("key")) {
+                        let (r, b) = (t.x + t.max_width, t.y + t.h);
+                        assert!(t.x >= 0.0 && t.y >= 0.0 && r <= 1920.0 && b <= 1070.0, "{:?} {n}: {} at {} {} to {r} {b}", st.kind(), t.role, t.x, t.y);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_item_screen_opens_the_file_of_the_page_it_shows() {
+    let mut s = sample_item();
+    s.folders[2] = vec![RecentFile { name: "shot.png".into(), path: "/shots/shot.png".into(), folder: "Screenshots".into() }];
+    let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(s), MotionMode::Balanced);
+    st.apply(CampEvent::SelectTab(4));
+    assert_eq!((st.tabs()[4], st.row_count()), ("Screenshots", 1));
+    assert_eq!(st.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::OpenFile("/shots/shot.png".into())));
+    st.apply(CampEvent::SelectTab(5));
+    assert_eq!((st.row_count(), st.apply(CampEvent::Confirm)), (0, CampOutcome::None));
+}
+
+#[test]
+fn a_paired_device_follows_the_saved_networks() {
+    let mut st = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(sample_commu()), MotionMode::Balanced);
+    assert_eq!(st.row_count(), 3); // Wi-Fi, one network, one headset
+    st.apply(CampEvent::Down);
+    assert!(matches!(st.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::SetConnectionActive { .. })));
+    st.apply(CampEvent::Down);
+    assert_eq!(st.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::SetBluetooth { mac: "AA:BB:CC:11:22:33".into(), connect: true }));
+}
+
+#[test]
+fn the_map_shows_the_chosen_window_among_the_others() {
+    let s = PersonaSnapshot { windows: vec![window(1, 1, Some((2, 1))), window(2, 1, Some((1, 1))), window(3, 1, Some((1, 2))), window(4, 2, None)], workspaces: vec![workspace(1), workspace(2)] };
+    let mut st = CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(s), MotionMode::Balanced);
+    let tiles = |st: &CampState| camp_scene(st, &test_plg()).unwrap().shapes.into_iter().filter(|s| s.name == "map_window").map(|s| (s.vertices[0].pos, s.vertices[0].rgba)).collect::<Vec<_>>();
+    let white = |t: &[([f32; 2], [u8; 4])]| t.iter().position(|t| t.1 == [255; 4]).unwrap();
+    let t = tiles(&st);
+    assert_eq!(t.len(), 4);
+    // Columns from left to right: windows 2 and 3 share the first, window 1 is right of them.
+    assert_eq!(white(&t), 2);
+    assert!(t[0].0[0] == t[1].0[0] && t[1].0[1] > t[0].0[1] && t[2].0[0] > t[0].0[0]);
+    st.apply(CampEvent::Down);
+    assert_eq!(white(&tiles(&st)), 0);
+}
+
+#[test]
+fn the_calendar_names_the_next_two_notes_and_then_the_moon() {
+    let titles = |cal: CalendarSnapshot| {
+        let st = CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(cal), MotionMode::Balanced);
+        camp_scene(&st, &test_plg()).unwrap().texts.into_iter().filter(|t| t.role.starts_with("coming")).map(|t| t.text).collect::<Vec<_>>()
+    };
+    let mut cal = sample_calendar(); // today is 8 December; its only note is today's
+    assert_eq!(titles(cal.clone())[..2], ["New moon", "12/9, tomorrow"]);
+    let note = |d: &str, t: &str| CalendarNote { date: d.into(), title: t.into(), category: String::new() };
+    cal.notes = vec![note("2027-01-02", "Later"), note("2026-12-10", "Exam")];
+    assert_eq!(titles(cal), ["Exam", "12/10, in 2 days", "Later", "1/2, in 25 days"]);
 }

@@ -83,6 +83,10 @@ fn power_actions_invoke_expected_commands_and_report_failures() {
     run_power_action(PowerAction::Restart, &runner).unwrap();
     run_power_action(PowerAction::LogOut, &runner).unwrap();
 
+    let off = FakeRunner::new(vec![FakeRunner::ok("")]);
+    run_power_action(PowerAction::ShutDown, &off).unwrap();
+    assert_eq!(off.calls(), [("systemctl".to_string(), vec!["poweroff".to_string()])]);
+
     let err = run_power_action(PowerAction::Sleep, &runner).unwrap_err();
     assert!(matches!(err, ActionError::Failed { .. }), "{err}");
     let msg = err.to_string();
@@ -418,4 +422,18 @@ fn input_and_snapshot_aggregate_backend_results() {
     let inp = read_input(&r2).unwrap();
     assert_eq!(inp.ime_status, "active");
     assert_eq!(inp.keyboard_layout, "English (US)");
+}
+
+#[test]
+fn focusing_a_window_that_is_gone_is_an_error() {
+    // niri answers 0 for an unknown id, so the list has to be asked first.
+    let list = r#"[{"id":7,"title":"Docs","app_id":"firefox","workspace_id":1,"is_focused":false}]"#;
+    let gone = FakeRunner::new(vec![FakeRunner::ok(list)]);
+    let err = p3r_actions::camp::focus_niri_window(42, &gone).unwrap_err();
+    assert_eq!(err.to_string(), "That window is already closed");
+    assert_eq!(gone.calls().len(), 1, "no focus request for a closed window");
+
+    let open = FakeRunner::new(vec![FakeRunner::ok(list), FakeRunner::ok("")]);
+    p3r_actions::camp::focus_niri_window(7, &open).unwrap();
+    assert_eq!(open.calls()[1].1, ["msg", "action", "focus-window", "--id", "7"]);
 }

@@ -1,0 +1,361 @@
+//! Flat pieces shared by the Camp sub-screens: slanted planes, game sprites, the guide line and the key prompts.
+//! Everything is on the 1920x1080 canvas. Positions and colours are measured on the 1280x720 footage
+//! (`p3r-reload-menu/data/measurements/*-layout.json`) unless a comment says otherwise.
+
+use crate::root::{mul, unpack, ColourOrder, SceneError, SceneItem, SceneVertex};
+use crate::skill::TextRun;
+use p3r_data::Plg;
+
+pub type Rgba = [u8; 4];
+pub const WHITE: Rgba = [255; 4];
+pub const BLACK: Rgba = [0, 0, 0, 255];
+/// Unselected list text.
+pub const CYAN: Rgba = [0, 252, 255, 255];
+/// Upper edge of the one selected row.
+pub const EDGE_RED: Rgba = [235, 0, 0, 255];
+/// Giant cropped titles on the white planes.
+pub const TITLE_GREY: Rgba = [179, 179, 179, 255];
+pub const CARD_NAVY: Rgba = [12, 12, 85, 255];
+pub const CARD_CYAN: Rgba = [105, 255, 255, 255];
+/// Makoto's shadow where it falls on a white plane.
+pub const SHADOW_GREY: Rgba = [154, 163, 182, 255];
+const GUIDE_DARK: Rgba = [0, 8, 48, 235];
+
+/// Something drawn behind Makoto.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Piece {
+    /// An opaque plane that catches Makoto's shadow.
+    Plate(SceneItem),
+    Shape(SceneItem),
+    Sprite(SpriteAt),
+    /// A polygon of `PLG_UI_Camp`.
+    Plg { name: &'static str, pos: [f32; 2], scale: f32, angle: f32, tint: Rgba },
+}
+
+/// A sprite of `SPR_UI_Camp` by index.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpriteAt {
+    pub id: usize,
+    pub pos: [f32; 2],
+    /// The point of the sprite that lies on `pos` and that it turns about, in sprite pixels from its top left corner.
+    /// `None` is the middle.
+    pub pivot: Option<[f32; 2]>,
+    pub scale: [f32; 2],
+    pub angle: f32,
+    pub tint: Rgba,
+}
+
+/// Every sprite a sub-screen draws. The daemon packs exactly these into one small texture.
+pub mod sprite {
+    pub const DIGIT0: usize = 970;
+    pub const INFO: usize = 193;
+    pub const SLASH: usize = 243;
+    pub const NEW: usize = 291;
+    pub const DOT: usize = 296;
+    pub const DOT_RING: usize = 297;
+    pub const CARD: usize = 750;
+    pub const RANK: usize = 780;
+    /// Rank digits 1..=10.
+    pub const RANK1: usize = 781;
+    pub const LIST: usize = 807;
+    pub const SOCIAL_LINK: usize = 808;
+    pub const COL_NO: usize = 866;
+    pub const COL_QUEST: usize = 867;
+    pub const COL_NAME: usize = 868;
+    pub const COL_STATUS: usize = 870;
+    pub const BOX: usize = 923;
+    /// Small month numbers 1..=12.
+    pub const MONTH1: usize = 1191;
+    pub const MOON_FULL: usize = 1205;
+    pub const MOON_NEW: usize = 1206;
+    pub const MOON_LAST: usize = 1207;
+    pub const MOON_FIRST: usize = 1208;
+    /// Day numbers 1..=31.
+    pub const DAY1: usize = 1211;
+    pub const TRIANGLE: usize = 1243;
+    pub const NOTE_DOT: usize = 1245;
+    pub const TODAY: usize = 1246;
+    pub const SUNDAY: usize = 1253;
+    pub const CALENDAR: usize = 1279;
+
+    pub fn all() -> Vec<usize> {
+        let mut v = vec![
+            INFO, SLASH, NEW, DOT, DOT_RING, CARD, RANK, LIST, SOCIAL_LINK, COL_NO,
+            COL_QUEST, COL_NAME, COL_STATUS, BOX, MOON_FULL, MOON_NEW, MOON_LAST, MOON_FIRST, TRIANGLE, NOTE_DOT, TODAY, CALENDAR,
+        ];
+        v.extend(DIGIT0..DIGIT0 + 10);
+        v.extend(RANK1..RANK1 + 10);
+        v.extend(MONTH1..MONTH1 + 12);
+        v.extend(DAY1..DAY1 + 31);
+        v.extend(SUNDAY..SUNDAY + 7);
+        v
+    }
+}
+
+/// What one screen is made of, back to front: `under`, Makoto, `shapes`, `sprites`, `texts`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Art {
+    pub under: Vec<Piece>,
+    pub shapes: Vec<SceneItem>,
+    pub sprites: Vec<SpriteAt>,
+    pub icons: Vec<IconAt>,
+    pub texts: Vec<TextRun>,
+}
+
+/// The picture of an application on top of the shapes; its first letter where there is none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IconAt {
+    /// Desktop file id, or the name its window gives.
+    pub key: String,
+    pub letter: TextRun,
+    pub centre: [f32; 2],
+}
+
+/// Side of an application's picture on the canvas.
+pub const ICON_SIDE: f32 = 44.0;
+
+/// A convex polygon.
+pub fn poly(name: impl Into<String>, pts: &[[f32; 2]], rgba: Rgba) -> SceneItem {
+    SceneItem {
+        name: name.into(),
+        vertices: pts.iter().map(|p| SceneVertex { pos: *p, uv: [0.0, 0.0], rgba }).collect(),
+        indices: (1..pts.len().saturating_sub(1) as u32).flat_map(|i| [0, i, i + 1]).collect(),
+    }
+}
+
+/// A box whose sides lean: the lower edge is shifted by `lean`.
+pub fn slab(name: impl Into<String>, [x, y, w, h]: [f32; 4], lean: f32, rgba: Rgba) -> SceneItem {
+    poly(name, &[[x, y], [x + w, y], [x + w + lean, y + h], [x + lean, y + h]], rgba)
+}
+
+/// A box with round corners.
+pub fn pill(name: impl Into<String>, [x, y, w, h]: [f32; 4], r: f32, rgba: Rgba) -> SceneItem {
+    let r = r.min(h / 2.0).min(w / 2.0);
+    let corners = [(x + w - r, y + r, -90.0f32), (x + w - r, y + h - r, 0.0), (x + r, y + h - r, 90.0), (x + r, y + r, 180.0)];
+    let pts: Vec<[f32; 2]> = corners
+        .iter()
+        .flat_map(|(cx, cy, a0)| {
+            (0..=6).map(move |k| {
+                let a = (a0 + 15.0 * k as f32).to_radians();
+                [cx + r * a.cos(), cy + r * a.sin()]
+            })
+        })
+        .collect();
+    poly(name, &pts, rgba)
+}
+
+/// A flat ring from radius `r0` to `r1`.
+pub fn ring(name: impl Into<String>, c: [f32; 2], r0: f32, r1: f32, rgba: Rgba) -> SceneItem {
+    const N: u32 = 180;
+    let at = |k: u32, r: f32| {
+        let a = (k as f32 / N as f32) * std::f32::consts::TAU;
+        SceneVertex { pos: [c[0] + r * a.cos(), c[1] + r * a.sin()], uv: [0.0, 0.0], rgba }
+    };
+    SceneItem {
+        name: name.into(),
+        vertices: (0..=N).flat_map(|k| [at(k, r0), at(k, r1)]).collect(),
+        indices: (0..N).flat_map(|k| [2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 2, 2 * k + 1, 2 * k + 3]).collect(),
+    }
+}
+
+/// A polygon of `PLG_UI_Camp`, turned by `angle` degrees about its own origin.
+pub fn plg_shape(plg: &Plg, name: &str, pos: [f32; 2], scale: f32, angle: f32, tint: Rgba) -> Result<SceneItem, SceneError> {
+    let p = plg.polygon(name).ok_or_else(|| SceneError::MissingPolygon(name.to_string()))?;
+    let (s, c) = angle.to_radians().sin_cos();
+    Ok(SceneItem {
+        name: format!("camp_plg:{name}"),
+        vertices: p
+            .vertices
+            .iter()
+            .zip(&p.colors_packed)
+            .map(|(v, col)| {
+                let (x, y) = (v[0] * scale, v[1] * scale);
+                SceneVertex { pos: [pos[0] + x * c - y * s, pos[1] + x * s + y * c], uv: [0.0, 0.0], rgba: mul(unpack(*col, ColourOrder::Rgba), tint) }
+            })
+            .collect(),
+        indices: p.indices.clone(),
+    })
+}
+
+/// Rough width of a line of text. Only for layout decisions (wrapping, spacing of the key prompts): drawing measures.
+pub fn text_width(s: &str, px: f32) -> f32 {
+    s.chars()
+        .map(|c| match c {
+            'i' | 'l' | 'I' | 'j' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => 0.27,
+            ' ' | 't' | 'f' | 'r' | '(' | ')' | '[' | ']' | '-' | '/' => 0.36,
+            'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.86,
+            c if c.is_ascii_uppercase() => 0.64,
+            c if c.is_ascii() => 0.52,
+            c if (c as u32) < 0x1100 => 0.56,
+            _ => 1.0,
+        })
+        .sum::<f32>()
+        * px
+}
+
+/// Breaks `s` into at most `lines` lines of `width`; the last one carries all the rest (drawing cuts it).
+pub fn wrap(s: &str, px: f32, width: f32, lines: usize) -> Vec<String> {
+    let mut out: Vec<String> = vec![String::new()];
+    for word in s.split_whitespace() {
+        let mut word = word.to_string();
+        loop {
+            let last = out.len() == lines;
+            let cur = out.last_mut().expect("never empty");
+            let joined = if cur.is_empty() { word.clone() } else { format!("{cur} {word}") };
+            if last || text_width(&joined, px) <= width {
+                *cur = joined;
+                break;
+            }
+            if !cur.is_empty() {
+                out.push(String::new());
+                continue;
+            }
+            // One word wider than the line (a path, a link): cut it.
+            let mut head = String::new();
+            for c in word.chars() {
+                if text_width(&head, px) + text_width(&c.to_string(), px) > width {
+                    break;
+                }
+                head.push(c);
+            }
+            if head.is_empty() {
+                head.extend(word.chars().next());
+            }
+            word = word[head.len()..].to_string();
+            *cur = head;
+            if word.is_empty() {
+                break;
+            }
+            out.push(String::new());
+        }
+    }
+    out
+}
+
+impl Art {
+    pub fn text(&mut self, role: &'static str, text: impl Into<String>, [x, y, w, h]: [f32; 4], px: f32, color: Rgba) {
+        self.texts.push(TextRun { role, text: text.into(), x, y, max_width: w, h, px, color, selected: false });
+    }
+
+    /// White text with a dark edge, readable on water and on the white planes alike.
+    pub fn text_edged(&mut self, role: &'static str, edge_role: &'static str, text: &str, at: [f32; 4], px: f32) {
+        for [dx, dy] in [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0], [-1.5, 1.5], [1.5, 1.5], [1.5, -1.5], [-1.5, -1.5], [3.0, 3.0]] {
+            self.text(edge_role, text, [at[0] + dx, at[1] + dy, at[2] - 3.0, at[3]], px, GUIDE_DARK);
+        }
+        self.text(role, text, [at[0], at[1], at[2] - 3.0, at[3]], px, WHITE);
+    }
+
+    pub fn sprite(&mut self, id: usize, centre: [f32; 2], scale: f32, tint: Rgba) {
+        self.sprites.push(SpriteAt { id, pos: centre, pivot: None, scale: [scale; 2], angle: 0.0, tint });
+    }
+
+    pub fn sprite_at(&mut self, id: usize, top_left: [f32; 2], scale: f32, tint: Rgba) {
+        self.sprites.push(SpriteAt { id, pos: top_left, pivot: Some([0.0, 0.0]), scale: [scale; 2], angle: 0.0, tint });
+    }
+
+    /// A number in the slanted digits of the party list; `right` is where it ends.
+    pub fn digits(&mut self, n: usize, right: f32, top: f32, scale: f32, tint: Rgba) {
+        let s = n.to_string();
+        let step = 23.0 * scale;
+        for (i, c) in s.bytes().enumerate() {
+            let x = right - step * (s.len() - i) as f32;
+            self.sprite_at(sprite::DIGIT0 + (c - b'0') as usize, [x, top], scale, tint);
+        }
+    }
+
+    /// The one white bar of a screen, with its red upper edge.
+    pub fn focus(&mut self, [x, y, w, h]: [f32; 4], lean: f32) {
+        self.shapes.push(slab("focus_edge", [x + 5.0, y - 7.0, w, h * 0.7], lean * 0.7, EDGE_RED));
+        self.shapes.push(slab("focus", [x, y, w, h], lean, WHITE));
+    }
+
+    /// Red arrows on both sides of the tabs.
+    pub fn chevrons(&mut self, left: [f32; 2], right: [f32; 2], scale: f32) {
+        for (at, dir) in [(left, 1.0), (right, -1.0)] {
+            let mut part = |pts: &[[f32; 2]], c: Rgba| {
+                let pts: Vec<[f32; 2]> = pts.iter().map(|p| [at[0] + (p[0] - 26.0) * scale * dir, at[1] + (p[1] - 36.0) * scale]).collect();
+                self.shapes.push(poly("chevron", &pts, c));
+            };
+            part(&[[-10.0, 36.0], [46.0, -8.0], [46.0, 80.0]], [255, 70, 88, 130]);
+            for up in [1.0f32, -1.0] {
+                let y = |v: f32| 36.0 + (v - 36.0) * up;
+                part(&[[0.0, 36.0], [52.0, y(-1.0)], [52.0, y(15.0)], [20.0, 36.0]], [225, 20, 36, 255]);
+                part(&[[5.5, 36.0], [48.5, y(5.0)], [48.5, y(13.0)], [14.5, 36.0]], WHITE);
+            }
+        }
+    }
+
+    /// A slanted scrollbar: black track, white thumb.
+    pub fn scrollbar(&mut self, [x, y, w, h]: [f32; 4], lean: f32, first: usize, shown: usize, total: usize) {
+        if total <= shown {
+            return;
+        }
+        let at = |t: f32| x + lean * t;
+        let part = |name: &str, t0: f32, t1: f32, pad: f32, c: Rgba| {
+            poly(name, &[[at(t0) - pad, y + h * t0 - pad], [at(t0) + w + pad, y + h * t0 - pad], [at(t1) + w + pad, y + h * t1 + pad], [at(t1) - pad, y + h * t1 + pad]], c)
+        };
+        let len = (shown as f32 / total as f32).max(0.12);
+        let t = first as f32 / (total - shown) as f32 * (1.0 - len);
+        self.shapes.push(part("scroll_track", 0.0, 1.0, 3.0, BLACK));
+        self.shapes.push(part("scroll_thumb", t, t + len, 0.0, WHITE));
+    }
+
+    pub fn app_icon(&mut self, key: &str, name: &str, centre: [f32; 2], color: Rgba) {
+        self.text("icon_centre", name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), [centre[0] - 50.0, centre[1] - 18.0, 100.0, 36.0], 27.0, color);
+        let letter = self.texts.pop().expect("just added");
+        self.icons.push(IconAt { key: key.into(), letter, centre });
+    }
+
+    /// The `Info` tag and the full text of what is selected, wrapped.
+    pub fn info(&mut self, text: &str, [x, y]: [f32; 2], width: f32, lines: usize, color: Rgba) {
+        if text.is_empty() {
+            return;
+        }
+        self.sprite_at(sprite::INFO, [x, y + 5.0], 0.95, color);
+        for (i, line) in wrap(text, 29.0, width, lines).into_iter().enumerate() {
+            self.text("camp_info", line, [x + 100.0, y + 41.0 * i as f32, width + 40.0, 40.0], 29.0, color);
+        }
+    }
+
+    /// The question at the lower right, its line, and the keys that answer it.
+    pub fn guide(&mut self, question: &str, keys: &[(&str, &str)]) {
+        const RIGHT: f32 = 1866.0;
+        self.text_edged("guide_right", "guide_edge_right", question, [RIGHT - 800.0, 930.0, 800.0, 50.0], 34.0);
+        let x = RIGHT - text_width(question, 34.0) - 10.0;
+        self.shapes.push(slab("guide_line", [x, 984.0, 1920.0 - x, 4.0], 0.0, GUIDE_DARK));
+        self.shapes.push(slab("guide_line", [x, 984.0, 1920.0 - x, 2.0], 0.0, WHITE));
+        let mut x = RIGHT;
+        for (key, label) in keys.iter().rev() {
+            let lw = text_width(label, 27.0) + 6.0;
+            x -= lw;
+            self.text_edged("help", "help_edge", label, [x, 1010.0, lw + 24.0, 44.0], 27.0);
+            let kw = (text_width(key, 20.0) + 26.0).max(38.0);
+            x -= kw + 10.0;
+            self.shapes.push(pill("key_edge", [x - 3.0, 1012.0, kw + 6.0, 40.0], 20.0, [10, 24, 104, 255]));
+            self.shapes.push(pill("key_ring", [x, 1015.0, kw, 34.0], 17.0, WHITE));
+            self.shapes.push(pill("key", [x + 2.5, 1017.5, kw - 5.0, 29.0], 14.5, [10, 24, 104, 255]));
+            self.text("key_centre", *key, [x, 1014.0, kw, 35.0], 20.0, WHITE);
+            x -= 26.0;
+        }
+    }
+
+    /// A black slanted bar of the left-hand list, like a row of the party list: coloured wedge, name, slash.
+    pub fn left_row(&mut self, name: String, y: f32, wedge: Rgba, label: &str, selected: bool, role: &'static str) {
+        let h = LEFT_H;
+        if selected {
+            self.shapes.push(poly("left_shadow", &[[0.0, y - 5.0], [848.0, y - 5.0], [835.0, y + h - 3.0], [0.0, y + h - 3.0]], TITLE_GREY));
+        }
+        self.shapes.push(poly(name, &[[0.0, y], [840.0, y], [827.0, y + h], [0.0, y + h]], if selected { WHITE } else { BLACK }));
+        self.shapes.push(poly("left_wedge", &[[30.0, y], [104.0, y], [218.0, y + h], [144.0, y + h]], wedge));
+        self.sprite_at(sprite::SLASH, [457.0, y + 14.0], 0.93, wedge);
+        self.text(role, label, [232.0, y, 226.0, h], 33.0, if selected { BLACK } else { WHITE });
+        self.texts.last_mut().expect("just added").selected = selected;
+    }
+}
+
+/// Height and spacing of `left_row`.
+pub const LEFT_Y: f32 = 114.0;
+pub const LEFT_H: f32 = 82.0;
+pub const LEFT_STEP: f32 = 90.0;
+/// Colours of the wedges, the party members' own.
+pub const WEDGES: [Rgba; 5] = [[41, 158, 235, 255], [191, 36, 178, 255], [45, 70, 225, 255], [204, 184, 31, 255], [230, 107, 31, 255]];

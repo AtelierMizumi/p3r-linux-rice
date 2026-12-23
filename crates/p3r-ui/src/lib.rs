@@ -7,6 +7,9 @@ pub use root::{
     ROOT_CRISP_SPRITES, ROOT_LINE_FG_SPRITE, ROOT_SUITEKI_FRAMES, ROOT_SUITEKI_START,
 };
 
+pub mod art;
+pub use art::{plg_shape, Art, IconAt, Piece, SpriteAt, ICON_SIDE};
+mod camp_art;
 pub mod skill;
 pub use skill::{
     categories_from, delete_last_word, fuzzy_score, skill_scene, AppRef, Category, Crosshair,

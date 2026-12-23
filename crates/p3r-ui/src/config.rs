@@ -903,15 +903,16 @@ pub fn config_scene(state: &ConfigState, data: &ConfigData) -> Result<ConfigScen
     Ok(ConfigScene { shapes, texts })
 }
 
-const SHORTCUT_BINDINGS: [(&str, &str); 8] = [
-    ("Super+Space / Super+D", "Toggle P3R Camp Menu overlay"),
-    ("Super+Enter / Super+T", "Open P3R-themed Kitty terminal"),
-    ("Super+O / Super+Tab", "Toggle Niri workspace overview"),
+/// Every session key here is checked against `session/p3r-niri.kdl` by a test.
+pub const SHORTCUT_BINDINGS: [(&str, &str); 8] = [
+    ("Super+Space / Super+D", "Camp menu / Search apps, windows, pages"),
+    ("Super+S / Super+Shift+V", "Sound, Bluetooth, brightness / Clipboard"),
+    ("Super+N / Super+Shift+N", "Messages / Quiet: only count them"),
+    ("Super+Enter / Super+O", "Terminal / Overview of workspaces"),
     ("Super+Q / Super+F / Super+V", "Close / Maximize / Float window"),
-    ("j/k/h/l, 1-9, /, Tab, q", "Ergonomic menu navigation & quick search"),
-    ("Ctrl+J/K/N/P, Ctrl+W/U", "Navigate matches & edit search filter in SKILL"),
-    ("Hover / Click / Scroll", "Point & click selection, right-click back"),
-    ("p3r-daemon show <screen>", "IPC deep-link (skill, system, audio, display...)"),
+    ("Super+Alt+S / Super+Escape", "Settings / Lock"),
+    ("Arrows, Tab, 1-9, letters", "Move in the menu; letters start a search"),
+    ("Esc / Right-click", "Back, or straight back to your work"),
 ];
 
 /// Builds the read-only Shortcuts overlay reusing the Config background/title polygons (`config.subscreen_layout`).

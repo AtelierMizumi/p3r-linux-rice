@@ -116,6 +116,11 @@ fn printable_text(k: &KeyPress) -> Option<String> {
         .cloned()
 }
 
+fn is_one_letter(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(char::is_alphabetic) && chars.next().is_none()
+}
+
 /// Optional owner keybinding overrides loaded from `keybindings.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -273,6 +278,11 @@ impl KeyMap {
                 return Some(binding.intent.clone());
             }
             if self.profile == NavigationProfile::DesktopErgonomic {
+                if screen == Screen::Root {
+                    if let Some(text) = printable_text(press).filter(|t| is_one_letter(t)) {
+                        return Some(Intent::Text(text));
+                    }
+                }
                 if let Some(intent) = ergonomic_non_skill_intent(keysym, mods.shift) {
                     return Some(intent);
                 }
@@ -555,19 +565,22 @@ mod tests {
         let shifted = KeyMods { shift: true, ctrl: false, alt: false };
         let ctrl = KeyMods { shift: false, ctrl: true, alt: false };
 
-        for screen in [Screen::Root, Screen::System, Screen::Config, Screen::Shortcuts] {
+        // On Root letters start a search instead (`letters_on_root_are_text_in_the_ergonomic_profile`).
+        for screen in [Screen::System, Screen::Config, Screen::Shortcuts] {
             assert_eq!(km.intent_for(screen, &kp(b'j' as u32, Some("j")), nomod), Some(Intent::Down));
             assert_eq!(km.intent_for(screen, &kp(b'k' as u32, Some("k")), nomod), Some(Intent::Up));
             assert_eq!(km.intent_for(screen, &kp(b'h' as u32, Some("h")), nomod), Some(Intent::Left));
             assert_eq!(km.intent_for(screen, &kp(b'l' as u32, Some("l")), nomod), Some(Intent::Right));
             assert_eq!(km.intent_for(screen, &kp(b'q' as u32, Some("q")), nomod), Some(Intent::Cancel));
             assert_eq!(km.intent_for(screen, &kp(b'r' as u32, Some("r")), nomod), Some(Intent::Refresh));
+            assert_eq!(km.intent_for(screen, &kp(b'g' as u32, Some("g")), nomod), Some(Intent::First));
+            assert_eq!(km.intent_for(screen, &kp(b'G' as u32, Some("G")), shifted), Some(Intent::Last));
+        }
+        for screen in [Screen::Root, Screen::System, Screen::Config, Screen::Shortcuts] {
             assert_eq!(km.intent_for(screen, &kp(XK_F5, None), nomod), Some(Intent::Refresh));
             assert_eq!(km.intent_for(screen, &kp(b'/' as u32, Some("/")), nomod), Some(Intent::QuickSearch));
             assert_eq!(km.intent_for(screen, &kp(b'1' as u32, Some("1")), nomod), Some(Intent::JumpSlot(0)));
             assert_eq!(km.intent_for(screen, &kp(b'9' as u32, Some("9")), nomod), Some(Intent::JumpSlot(8)));
-            assert_eq!(km.intent_for(screen, &kp(b'g' as u32, Some("g")), nomod), Some(Intent::First));
-            assert_eq!(km.intent_for(screen, &kp(b'G' as u32, Some("G")), shifted), Some(Intent::Last));
             assert_eq!(km.intent_for(screen, &kp(XK_TAB, None), nomod), Some(Intent::NextTab));
             assert_eq!(km.intent_for(screen, &kp(XK_TAB, None), shifted), Some(Intent::PrevTab));
             assert_eq!(km.intent_for(screen, &kp(0xfe20, None), nomod), Some(Intent::PrevTab));
@@ -595,6 +608,28 @@ mod tests {
         assert_eq!(km.intent_for(Screen::Skill, &kp(XK_PAGE_DOWN, None), nomod), Some(Intent::PageDown));
         assert_eq!(km.intent_for(Screen::Skill, &kp(XK_HOME, None), nomod), Some(Intent::First));
         assert_eq!(km.intent_for(Screen::Skill, &kp(XK_END, None), nomod), Some(Intent::Last));
+    }
+
+    #[test]
+    fn letters_on_root_are_text_in_the_ergonomic_profile() {
+        let km = KeyMap::from_pack_and_config(SAMPLE_INI.as_bytes(), None).expect("valid keymap");
+        let nomod = KeyMods::default();
+        let shifted = KeyMods { shift: true, ctrl: false, alt: false };
+        let ctrl = KeyMods { shift: false, ctrl: true, alt: false };
+        for ch in ['j', 'q', 'g', 's', 'w', 'l'] {
+            let t = ch.to_string();
+            assert_eq!(km.intent_for(Screen::Root, &kp(ch as u32, Some(&t)), nomod), Some(Intent::Text(t)));
+        }
+        assert_eq!(km.intent_for(Screen::Root, &kp(b'F' as u32, Some("F")), shifted), Some(Intent::Text("F".into())));
+        assert_eq!(km.intent_for(Screen::Root, &kp(b'j' as u32, Some("j")), ctrl), None);
+        assert_eq!(km.intent_for(Screen::Root, &kp(b'1' as u32, Some("1")), nomod), Some(Intent::JumpSlot(0)));
+        assert_eq!(km.intent_for(Screen::Root, &kp(b'/' as u32, Some("/")), nomod), Some(Intent::QuickSearch));
+        assert_eq!(km.intent_for(Screen::Root, &kp(b' ' as u32, Some(" ")), nomod), Some(Intent::Confirm));
+
+        let own = KeyMap::from_pack_and_config(SAMPLE_INI.as_bytes(), Some(br#"{"down":["j"]}"#)).unwrap();
+        assert_eq!(own.intent_for(Screen::Root, &kp(b'j' as u32, Some("j")), nomod), Some(Intent::Down));
+        let game = KeyMap::from_pack_and_config(SAMPLE_INI.as_bytes(), Some(br#"{"profile":"p3r_game"}"#)).unwrap();
+        assert_eq!(game.intent_for(Screen::Root, &kp(b's' as u32, Some("s")), nomod), Some(Intent::Down));
     }
 
     #[test]

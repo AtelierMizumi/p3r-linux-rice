@@ -223,8 +223,9 @@ pub struct HeroCamera {
     pub camera_rot_deg: [f32; 3],
     pub chara_pos: Vec3,
     pub chara_rot_deg: [f32; 3],
-    pub light_dir: Vec3,
-    pub env_fill: [f32; 3],
+    /// Added to the direction towards the camera, in view space (see [`camp_light_offset`]).
+    pub light_offset_view: Vec3,
+    pub contour: Option<OutlineParams>,
 }
 
 impl Default for HeroCamera {
@@ -235,18 +236,15 @@ impl Default for HeroCamera {
             camera_rot_deg: [0.0; 3],
             chara_pos: Vec3::ZERO,
             chara_rot_deg: [0.0; 3],
-            light_dir: Vec3::new(0.25, 0.35, 0.90).normalize(),
-            env_fill: [0.75, 0.85, 1.0],
+            light_offset_view: camp_light_offset("Top"),
+            contour: camp_contour("Top"),
         }
     }
 }
 
 impl HeroCamera {
-    pub fn from_camp_row(
-        row: &CampCameraRow,
-        look: Option<&CampCharaLookAdjustEntry>,
-    ) -> Self {
-        let mut cam = Self {
+    pub fn from_camp_row(row: &CampCameraRow, screen: &str) -> Self {
+        Self {
             fov_h_deg: CAMP_FOV_H_DEG,
             camera_pos: Vec3::new(
                 row.camera_pos[0] / CM_PER_M,
@@ -260,20 +258,9 @@ impl HeroCamera {
                 -row.chara_pos[1] / CM_PER_M,
             ),
             chara_rot_deg: [row.chara_rot[0], row.chara_rot[1], row.chara_rot[2]],
-            ..Default::default()
-        };
-        if let Some(l) = look {
-            let lp = Vec3::new(l.light_position[1], l.light_position[2], -l.light_position[0]);
-            if lp.length_squared() > 1e-6 {
-                cam.light_dir = lp.normalize();
-            }
-            cam.env_fill = [
-                l.rt_shadow_color[0],
-                l.rt_shadow_color[1],
-                l.rt_shadow_color[2],
-            ];
+            light_offset_view: camp_light_offset(screen),
+            contour: camp_contour(screen),
         }
-        cam
     }
 
     pub fn view_matrix(&self) -> Mat4 {
@@ -312,6 +299,8 @@ pub struct HeroBlitParams {
     pub clip_bot_x: f32,
     pub clip_feather: f32,
     pub mask_strength: f32,
+    /// 1 draws the whole figure as the flat dark silhouette of the Item screen.
+    pub silhouette: f32,
 }
 
 impl Default for HeroBlitParams {
@@ -319,11 +308,13 @@ impl Default for HeroBlitParams {
         Self {
             shadow_offset_px: [18.0, 12.0],
             shadow_color: [0.008, 0.032, 0.14],
-            shadow_opacity: 0.45,
+            // None: a copy of the whole figure behind him also draws the parts that are meant to vanish into the water.
+            shadow_opacity: 0.0,
             clip_top_x: 1.0,
             clip_bot_x: 1.0,
             clip_feather: 0.015,
             mask_strength: 0.0,
+            silhouette: 0.0,
         }
     }
 }
@@ -344,7 +335,8 @@ struct FrameUbo {
     view_proj: [[f32; 4]; 4],
     view: [[f32; 4]; 4],
     chara_world: [[f32; 4]; 4],
-    light_dir: [f32; 4],
+    light_offset_view: [f32; 4],
+    camera_pos: [f32; 4],
     viewport_and_px: [f32; 4],
 }
 
@@ -354,7 +346,8 @@ struct MaterialUbo {
     light_color: [f32; 4],
     shadow_color: [f32; 4],
     fill_color: [f32; 4],
-    env_fill: [f32; 4],
+    shadow2_color: [f32; 4],
+    toon: [f32; 4],
     rim_and_bg: [f32; 4],
     grad_a: [f32; 4],
     grad_b: [f32; 4],
@@ -363,11 +356,86 @@ struct MaterialUbo {
     extra: [f32; 4],
 }
 
+/// The model carries its own contour: a hull with inverted faces around the shirt and the face only. Hair, jacket and
+/// accessories have none, so nothing else may be drawn as a line.
+pub fn is_outline_material(name: &str) -> bool {
+    name.contains("OlOp")
+}
+
+/// `DT_CampParamCommon` `LightVecOfs<screen>`: the light sits at the camera, moved by this much in view space
+/// (converted to X right, Y up, looking down -Z). The table is not in the asset pack, so the rows are kept here.
+pub fn camp_light_offset(screen: &str) -> Vec3 {
+    let [r, g, b] = match screen {
+        "Top" => [0.019, 0.2, 0.8],
+        "Skill" => [0.924983, -1.822039, -3.102031],
+        "Equip" => [-2.6272, 0.720352, -9.75043],
+        "Status" => [0.030713, 1.0, 0.029557],
+        "Quest" => [1.6, 0.9, -0.3],
+        "Commu" => [359.74295, 36.61006, -132.63817],
+        "System" | "Config" => [0.285715, 0.899283, -0.304762], // Config has no row of its own
+        _ => [0.0; 3], // Item, Persona and Calendar carry zeros
+    };
+    Vec3::new(r, g, -b)
+}
+
+/// Contour of one screen: `DT_CampParamCommon` `Edit_<screen>_FillColor/Near/Far` (linear colour, centimetres). `None`
+/// leaves the values of the outline material.
+pub fn camp_contour(screen: &str) -> Option<OutlineParams> {
+    let (color_linear, near, far) = match screen {
+        // The table says [0.332, 0.543, 0.807]; the game multiplies it further. This is the line itself, sRGB
+        // (110, 151, 186), measured on the white neck in the Root footage.
+        "Top" => ([0.156, 0.309, 0.491], 0.08, 0.65),
+        "Skill" => ([0.079888, 0.103164, 0.161458], 0.09, 0.6),
+        "Item" => ([0.027746, 0.082817, 0.255208], 0.06, 0.1),
+        "Equip" => ([0.572086, 0.666188, 0.791667], 0.18, 0.1),
+        "Status" => ([0.594618, 0.639159, 0.713542], 0.07, 0.1),
+        "Quest" => ([0.230578, 0.350557, 0.651042], 0.1, 0.1),
+        "Commu" => ([0.052084, 0.638404, 0.666667], 0.001, 1.3),
+        "System" => ([0.0, 0.222931, 0.78125], 0.1, 0.45),
+        "Config" => ([0.390784, 0.441357, 0.568], 0.1, 0.1),
+        _ => return None,
+    };
+    Some(OutlineParams { color_linear, near_width_m: near / CM_PER_M, far_width_m: far / CM_PER_M })
+}
+
+/// Outline colour and widths exactly as `MI_PC0051_OlOpCamp` carries them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OutlineParams {
+    /// `FillColor` rgb (linear, as stored in the material).
+    pub color_linear: [f32; 3],
+    /// `LineWidthNear`, converted from centimetres to metres.
+    pub near_width_m: f32,
+    /// `LineWidthFar`, converted from centimetres to metres.
+    pub far_width_m: f32,
+}
+
+/// Reads the outline parameters from the extracted outline material. A missing parameter is
+/// an error naming it; nothing is defaulted and no minimum width is imposed.
+pub fn outline_params(m: &MaterialInstance) -> Result<OutlineParams, RenderError> {
+    let missing = |name: &str| data_err(format!("{}: missing outline parameter {name}", m.name));
+    let fc = m.colors.get("FillColor").copied().ok_or_else(|| missing("FillColor"))?;
+    let near = m.scalars.get("LineWidthNear").copied().ok_or_else(|| missing("LineWidthNear"))?;
+    let far = m.scalars.get("LineWidthFar").copied().ok_or_else(|| missing("LineWidthFar"))?;
+    Ok(OutlineParams {
+        color_linear: [fc[0], fc[1], fc[2]],
+        near_width_m: near / CM_PER_M,
+        far_width_m: far / CM_PER_M,
+    })
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct OutlinePush {
     line_color_and_near: [f32; 4],
     far_and_sign: [f32; 4],
+}
+
+impl From<OutlineParams> for OutlinePush {
+    fn from(p: OutlineParams) -> Self {
+        let [r, g, b] = p.color_linear;
+        // The hull's normals point inwards, so a negative width makes it larger.
+        Self { line_color_and_near: [r, g, b, p.near_width_m], far_and_sign: [p.far_width_m, -1.0, 0.0, 0.0] }
+    }
 }
 
 #[repr(C)]
@@ -380,13 +448,14 @@ struct BlitPush {
     clip_bot_x: f32,
     clip_feather: f32,
     mask_strength: f32,
+    silhouette: f32,
 }
 
 struct GpuSection {
     ibuf: OwnedBuffer,
     index_count: u32,
     mat_idx: usize,
-    draw_outline: bool,
+    is_outline: bool,
 }
 
 struct GpuMesh {
@@ -408,7 +477,8 @@ struct MaterialUboData {
     light_color: [f32; 4],
     shadow_color: [f32; 4],
     fill_color: [f32; 4],
-    toon_threshold: f32,
+    shadow2_color: [f32; 4],
+    toon: [f32; 4],
     mode: ShaderMode,
     has_color_tex: f32,
     has_shadow_tex: f32,
@@ -437,8 +507,10 @@ pub struct HeroPass<'r> {
     textures: Vec<OwnedImage>,
     materials: Vec<GpuMaterial>,
     meshes: Vec<GpuMesh>,
-    outline_push: OutlinePush,
+    outline_push: Option<OutlinePush>,
     bound_backdrop_view: Option<vk::ImageView>,
+    samples: vk::SampleCountFlags,
+    supersample: Option<f32>,
     rt_hero_msaa: Option<OwnedImage>,
     rt_hero_depth: Option<OwnedImage>,
     rt_hero_resolved: Option<OwnedImage>,
@@ -464,9 +536,25 @@ fn color_tex_name_for(mat_name: &str, inst: &MaterialInstance) -> Option<String>
     }
 }
 
+/// Premultiplied colour in linear light, stored as sRGB so eight bits are enough.
+const DRAWN_FORMAT: vk::Format = vk::Format::R8G8B8A8_SRGB;
+/// What the UI pass reads: straight colour, already sRGB.
+const FINAL_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+
+/// 1.5 times the size at 1080p: 2 is a little finer still but takes 4.8 ms a frame on the Intel GPU instead of 2.9
+/// (`examples/bench_hero.rs`). Larger screens have finer pixels.
+pub fn supersample_for((w, h): (u32, u32)) -> f32 {
+    match w as u64 * h as u64 {
+        0..=2_500_000 => 1.5,
+        _ => 1.0,
+    }
+}
+
 impl<'r> HeroPass<'r> {
     pub fn new(r: &'r Renderer, assets: &HeroAssets) -> Result<Self, RenderError> {
         let d = &r.device;
+        // Two samples at 1.5 times the size are 4.5 for a pixel of the screen, and the inside is finer too.
+        let samples = if r.msaa_samples == vk::SampleCountFlags::TYPE_1 { vk::SampleCountFlags::TYPE_1 } else { vk::SampleCountFlags::TYPE_2 };
         let clamp_sampler = unsafe {
             d.create_sampler(
                 &vk::SamplerCreateInfo::default()
@@ -698,7 +786,7 @@ impl<'r> HeroPass<'r> {
                     .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
                     .line_width(1.0);
                 let ms = vk::PipelineMultisampleStateCreateInfo::default()
-                    .rasterization_samples(r.msaa_samples);
+                    .rasterization_samples(samples);
                 let ds = vk::PipelineDepthStencilStateCreateInfo::default()
                     .depth_test_enable(true)
                     .depth_write_enable(true)
@@ -709,7 +797,7 @@ impl<'r> HeroPass<'r> {
                 let dyn_s = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
                 let dynamic =
                     vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_s);
-                let fmts = [vk::Format::R16G16B16A16_SFLOAT];
+                let fmts = [DRAWN_FORMAT];
                 let mut rendering = vk::PipelineRenderingCreateInfo::default()
                     .color_attachment_formats(&fmts)
                     .depth_attachment_format(vk::Format::D32_SFLOAT);
@@ -731,7 +819,7 @@ impl<'r> HeroPass<'r> {
             };
 
         let toon_pipe = mk_3d_pipe(toon_vs, toon_fs, toon_layout, vk::CullModeFlags::BACK)?;
-        let outline_pipe = mk_3d_pipe(out_vs, out_fs, outline_layout, vk::CullModeFlags::FRONT)?;
+        let outline_pipe = mk_3d_pipe(out_vs, out_fs, outline_layout, vk::CullModeFlags::BACK)?;
 
         let blit_pipe = {
             let stages = [
@@ -761,7 +849,7 @@ impl<'r> HeroPass<'r> {
             let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&att);
             let dyn_s = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
             let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_s);
-            let fmts = [vk::Format::R16G16B16A16_SFLOAT];
+            let fmts = [FINAL_FORMAT];
             let mut rendering =
                 vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&fmts);
             let pci = vk::GraphicsPipelineCreateInfo::default()
@@ -917,17 +1005,20 @@ impl<'r> HeroPass<'r> {
                 .scalars
                 .get("ShadowColorDesaturation")
                 .copied()
-                .unwrap_or(0.5);
+                .unwrap_or(0.0);
             let paint = inst
                 .scalars
                 .get("PaintIntensity_TS")
                 .copied()
-                .unwrap_or(0.25);
+                .unwrap_or(0.0);
             let threshold = inst
                 .scalars
                 .get("ToonThreshold_TS")
                 .copied()
                 .unwrap_or(0.0);
+
+            let scalar = |name: &str, base: f32| inst.scalars.get(name).copied().unwrap_or(base);
+            let shadow2 = inst.colors.get("Shadow2Color").copied().unwrap_or(shadow);
 
             mat_index.insert(mat_name.clone(), materials.len());
             materials.push(GpuMaterial {
@@ -937,7 +1028,13 @@ impl<'r> HeroPass<'r> {
                     light_color: [light[0], light[1], light[2], paint],
                     shadow_color: [shadow[0], shadow[1], shadow[2], desat],
                     fill_color: fill,
-                    toon_threshold: threshold,
+                    shadow2_color: [shadow2[0], shadow2[1], shadow2[2], scalar("BaseSoftness_TS", 0.1)],
+                    toon: [
+                        threshold,
+                        scalar("ToonSoftness_TS", 0.1),
+                        scalar("Toon2Softness_TS", 0.1),
+                        scalar("ToonDarkness_TS", 0.0),
+                    ],
                     mode,
                     has_color_tex: has_color,
                     has_shadow_tex: has_shadow,
@@ -1029,13 +1126,12 @@ impl<'r> HeroPass<'r> {
                     std::mem::size_of_val(s.indices.as_slice()),
                 )?;
                 ibuf.write_bytes(d, slice_bytes(&s.indices))?;
-                // Draw outlines on solid parts (avoid double-extruding eyes so iris stays razor crisp).
-                let draw_outline = materials[mat_idx].base.mode != ShaderMode::CaEyOp;
+                let is_outline = is_outline_material(&s.material);
                 sections.push(GpuSection {
                     ibuf,
                     index_count: s.indices.len() as u32,
                     mat_idx,
-                    draw_outline,
+                    is_outline,
                 });
             }
 
@@ -1058,24 +1154,13 @@ impl<'r> HeroPass<'r> {
         }
         .map_err(vk_err)?[0];
 
-        let outline_push = {
-            let om = assets.outline_material.as_ref();
-            let fc = om
-                .and_then(|m| m.colors.get("FillColor").copied())
-                .unwrap_or([0.04, 0.08, 0.22, 1.0]);
-            let near_m = om
-                .and_then(|m| m.scalars.get("LineWidthNear").copied())
-                .unwrap_or(0.05)
-                / CM_PER_M;
-            let far_m = om
-                .and_then(|m| m.scalars.get("LineWidthFar").copied())
-                .unwrap_or(0.65)
-                / CM_PER_M;
-            OutlinePush {
-                line_color_and_near: [fc[0], fc[1], fc[2], near_m.max(0.0012)],
-                far_and_sign: [far_m.max(0.004), 1.0, 0.0, 0.0],
-            }
-        };
+        // No outline material in the pack: no outline is drawn (never invented values).
+        let outline_push = assets
+            .outline_material
+            .as_ref()
+            .map(outline_params)
+            .transpose()?
+            .map(OutlinePush::from);
 
         Ok(Self {
             r,
@@ -1102,11 +1187,18 @@ impl<'r> HeroPass<'r> {
             meshes,
             outline_push,
             bound_backdrop_view: None,
+            samples,
+            supersample: None,
             rt_hero_msaa: None,
             rt_hero_depth: None,
             rt_hero_resolved: None,
             rt_hero_final: None,
         })
+    }
+
+    /// How many times larger than the screen he is drawn before averaging, 1 to 2. Chosen by size when not set.
+    pub fn set_supersample(&mut self, factor: f32) {
+        self.supersample = Some(factor.clamp(1.0, 2.0));
     }
 
     pub fn upload_hero_mask(&mut self, id: u64, tex: &Texture) -> Result<(), RenderError> {
@@ -1121,8 +1213,8 @@ impl<'r> HeroPass<'r> {
         Ok(())
     }
 
-    fn ensure_targets(&mut self, extent: (u32, u32)) -> Result<bool, RenderError> {
-        if self.rt_hero_final.as_ref().is_some_and(|rt| rt.extent == extent) {
+    fn ensure_targets(&mut self, extent: (u32, u32), drawn: (u32, u32)) -> Result<bool, RenderError> {
+        if self.rt_hero_final.as_ref().is_some_and(|rt| rt.extent == extent) && self.rt_hero_resolved.as_ref().is_some_and(|rt| rt.extent == drawn) {
             return Ok(false);
         }
         self.r.unregister_external_ui_view(HERO_FINAL_UI_ID);
@@ -1142,31 +1234,31 @@ impl<'r> HeroPass<'r> {
 
         self.rt_hero_msaa = Some(OwnedImage::create(
             self.r,
-            vk::Format::R16G16B16A16_SFLOAT,
-            extent,
-            self.r.msaa_samples,
+            DRAWN_FORMAT,
+            drawn,
+            self.samples,
             vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
             vk::ImageAspectFlags::COLOR,
         )?);
         self.rt_hero_depth = Some(OwnedImage::create(
             self.r,
             vk::Format::D32_SFLOAT,
-            extent,
-            self.r.msaa_samples,
+            drawn,
+            self.samples,
             vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
             vk::ImageAspectFlags::DEPTH,
         )?);
         self.rt_hero_resolved = Some(OwnedImage::create(
             self.r,
-            vk::Format::R16G16B16A16_SFLOAT,
-            extent,
+            DRAWN_FORMAT,
+            drawn,
             vk::SampleCountFlags::TYPE_1,
             vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::COLOR,
         )?);
         self.rt_hero_final = Some(OwnedImage::create(
             self.r,
-            vk::Format::R16G16B16A16_SFLOAT,
+            FINAL_FORMAT,
             extent,
             vk::SampleCountFlags::TYPE_1,
             vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
@@ -1192,7 +1284,11 @@ impl<'r> HeroPass<'r> {
         extent: (u32, u32),
     ) -> Result<u64, RenderError> {
         let extent = (extent.0.max(1), extent.1.max(1));
-        self.ensure_targets(extent)?;
+        let factor = self.supersample.unwrap_or_else(|| supersample_for(extent));
+        let largest = self.r.max_dim as f32;
+        let drawn = [extent.0, extent.1].map(|v| (v as f32 * factor).round().min(largest) as u32);
+        let drawn = (drawn[0], drawn[1]);
+        self.ensure_targets(extent, drawn)?;
         let d = &self.r.device;
 
         // 1. Update shared camera/light FrameUbo.
@@ -1204,8 +1300,9 @@ impl<'r> HeroPass<'r> {
             view_proj: view_proj.to_cols_array_2d(),
             view: view.to_cols_array_2d(),
             chara_world: chara_world.to_cols_array_2d(),
-            light_dir: [camera.light_dir.x, camera.light_dir.y, camera.light_dir.z, camera.fov_h_deg],
-            viewport_and_px: [extent.0 as f32, extent.1 as f32, 0.0, 0.0],
+            light_offset_view: camera.light_offset_view.extend(0.0).to_array(),
+            camera_pos: camera.camera_pos.extend(1.0).to_array(),
+            viewport_and_px: [drawn.0 as f32, drawn.1 as f32, 0.0, 0.0],
         };
         self.frame_ubo.write_bytes(d, bytes_of(&frame))?;
 
@@ -1253,12 +1350,13 @@ impl<'r> HeroPass<'r> {
                 light_color: b.light_color,
                 shadow_color: b.shadow_color,
                 fill_color: b.fill_color,
-                env_fill: [camera.env_fill[0], camera.env_fill[1], camera.env_fill[2], b.toon_threshold],
+                shadow2_color: b.shadow2_color,
+                toon: b.toon,
                 rim_and_bg: [rim[0], rim[1], rim[2], has_bg],
                 grad_a: [grad_a[0], grad_a[1], grad_a[2], grad_off],
                 grad_b: [grad_b[0], grad_b[1], grad_b[2], b.mode.as_f32()],
                 sphere_color: [0.15, 0.62, 1.0, 0.8],
-                sphere_params: [0.30, 0.45, 620.0, 0.55],
+                sphere_params: [0.30, 0.45, 620.0 / 1080.0 * drawn.1 as f32, 0.55],
                 extra: [b.has_color_tex, b.has_shadow_tex, 0.015, 1.0],
             };
             mat.ubo.write_bytes(d, bytes_of(&ubo))?;
@@ -1308,9 +1406,13 @@ impl<'r> HeroPass<'r> {
             clip_bot_x: blit.clip_bot_x,
             clip_feather: blit.clip_feather,
             mask_strength,
+            silhouette: blit.silhouette,
         };
-        let outline_push = self.outline_push;
-        let use_msaa = self.r.msaa_samples != vk::SampleCountFlags::TYPE_1;
+        let outline_push = self.outline_push.map(|p| match camera.contour {
+            Some(c) => OutlinePush::from(c),
+            None => p,
+        });
+        let use_msaa = self.samples != vk::SampleCountFlags::TYPE_1;
 
         submit_one_shot(self.r, |cb| {
             let area = vk::Rect2D {
@@ -1321,7 +1423,8 @@ impl<'r> HeroPass<'r> {
                 },
             };
 
-            // Pass 1: 4x MSAA 3D Makoto (Toon + Outline) -> resolved into RT_HeroResolved.
+            let drawn_area = vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width: drawn.0, height: drawn.1 } };
+            // Pass 1: supersampled 3D Makoto (Toon + Outline) -> resolved into RT_HeroResolved.
             image_barrier(
                 d,
                 cb,
@@ -1392,29 +1495,32 @@ impl<'r> HeroPass<'r> {
                     depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 },
                 });
             let ri = vk::RenderingInfo::default()
-                .render_area(area)
+                .render_area(drawn_area)
                 .layer_count(1)
                 .color_attachments(&catt)
                 .depth_attachment(&datt);
 
             let vp_3d = [vk::Viewport {
                 x: 0.0,
-                y: extent.1 as f32,
-                width: extent.0 as f32,
-                height: -(extent.1 as f32),
+                y: drawn.1 as f32,
+                width: drawn.0 as f32,
+                height: -(drawn.1 as f32),
                 min_depth: 0.0,
                 max_depth: 1.0,
             }];
             unsafe {
                 d.cmd_begin_rendering(cb, &ri);
                 d.cmd_set_viewport(cb, 0, &vp_3d);
-                d.cmd_set_scissor(cb, 0, &[area]);
+                d.cmd_set_scissor(cb, 0, &[drawn_area]);
 
                 // Draw Toon surfaces.
                 d.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.toon_pipe);
                 for gm in &self.meshes {
                     d.cmd_bind_vertex_buffers(cb, 0, &[gm.vbuf.buffer], &[0]);
                     for sec in &gm.sections {
+                        if sec.is_outline {
+                            continue;
+                        }
                         let sets = [gm.set0, self.materials[sec.mat_idx].set1];
                         d.cmd_bind_descriptor_sets(
                             cb,
@@ -1429,32 +1535,34 @@ impl<'r> HeroPass<'r> {
                     }
                 }
 
-                // Draw Backface-Extruded Ink Outlines.
-                d.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.outline_pipe);
-                d.cmd_push_constants(
-                    cb,
-                    self.outline_layout,
-                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                    0,
-                    bytes_of(&outline_push),
-                );
-                for gm in &self.meshes {
-                    let sets = [gm.set0];
-                    d.cmd_bind_descriptor_sets(
+                // Draw backface-extruded outlines (only when the pack has the outline material).
+                if let Some(outline_push) = &outline_push {
+                    d.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.outline_pipe);
+                    d.cmd_push_constants(
                         cb,
-                        vk::PipelineBindPoint::GRAPHICS,
                         self.outline_layout,
+                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
                         0,
-                        &sets,
-                        &[],
+                        bytes_of(outline_push),
                     );
-                    d.cmd_bind_vertex_buffers(cb, 0, &[gm.vbuf.buffer], &[0]);
-                    for sec in &gm.sections {
-                        if !sec.draw_outline {
-                            continue;
+                    for gm in &self.meshes {
+                        let sets = [gm.set0];
+                        d.cmd_bind_descriptor_sets(
+                            cb,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            self.outline_layout,
+                            0,
+                            &sets,
+                            &[],
+                        );
+                        d.cmd_bind_vertex_buffers(cb, 0, &[gm.vbuf.buffer], &[0]);
+                        for sec in &gm.sections {
+                            if !sec.is_outline {
+                                continue;
+                            }
+                            d.cmd_bind_index_buffer(cb, sec.ibuf.buffer, 0, vk::IndexType::UINT32);
+                            d.cmd_draw_indexed(cb, sec.index_count, 1, 0, 0, 0);
                         }
-                        d.cmd_bind_index_buffer(cb, sec.ibuf.buffer, 0, vk::IndexType::UINT32);
-                        d.cmd_draw_indexed(cb, sec.index_count, 1, 0, 0, 0);
                     }
                 }
                 d.cmd_end_rendering(cb);

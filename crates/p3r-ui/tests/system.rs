@@ -133,7 +133,7 @@ fn up_and_down_wrap_across_7_slots() {
     assert_eq!(s.apply(SystemEvent::Up), SystemOutcome::None);
     assert_eq!(s.selected(), 6);
     assert_eq!(s.selected_entry().slot, SystemSlot::BackToTitle);
-    assert_eq!(s.selected_entry().label, "LOG OUT");
+    assert_eq!(s.selected_entry().label, "SHUT DOWN");
 
     assert_eq!(s.apply(SystemEvent::Down), SystemOutcome::None);
     assert_eq!(s.selected(), 0);
@@ -148,7 +148,7 @@ fn up_and_down_wrap_across_7_slots() {
 }
 
 #[test]
-fn confirm_on_config_and_network_and_shortcuts_returns_open_outcomes() {
+fn confirm_on_config_and_shortcuts_returns_open_outcomes() {
     let mut s = SystemState::new();
     assert_eq!(s.apply(SystemEvent::Confirm), SystemOutcome::OpenShortcuts);
     assert!(s.pending_confirm().is_none());
@@ -157,18 +157,13 @@ fn confirm_on_config_and_network_and_shortcuts_returns_open_outcomes() {
     assert_eq!(s.selected_entry().label, "CONFIG");
     assert_eq!(s.apply(SystemEvent::Confirm), SystemOutcome::OpenConfig);
     assert!(s.pending_confirm().is_none());
-
-    s.apply(SystemEvent::Down);
-    assert_eq!(s.selected_entry().label, "NETWORK");
-    assert_eq!(s.apply(SystemEvent::Confirm), SystemOutcome::OpenNetwork);
-    assert!(s.pending_confirm().is_none());
 }
 
 #[test]
 fn power_actions_require_explicit_confirm_and_default_to_cancel() {
     let mut s = SystemState::new();
-    // Move to LOCK (index 3)
-    for _ in 0..3 {
+    // Move to LOCK (index 2)
+    for _ in 0..2 {
         s.apply(SystemEvent::Down);
     }
     assert_eq!(s.selected_entry().label, "LOCK");
@@ -205,10 +200,11 @@ fn power_actions_require_explicit_confirm_and_default_to_cancel() {
 
     // All 4 power actions default to Cancel and toggle via Left/Right/Up/Down.
     for (idx, expected_action) in [
-        (3, PowerAction::Lock),
-        (4, PowerAction::Sleep),
+        (2, PowerAction::Lock),
+        (3, PowerAction::Sleep),
+        (4, PowerAction::LogOut),
         (5, PowerAction::Restart),
-        (6, PowerAction::LogOut),
+        (6, PowerAction::ShutDown),
     ] {
         while s.selected() != idx {
             s.apply(SystemEvent::Down);
@@ -373,7 +369,9 @@ fn system_scene_uses_table_on_off_offsets_wedges_and_help_y_933() {
         (unsel_text.x, unsel_text.y),
         (p.menu_anchor[0] + off_tut.x, p.menu_anchor[1] + off_tut.y)
     );
-    assert_eq!(unsel_text.color, p.label_tint);
+    // SHORTCUTS lies partly under CONFIG's cursor here; a label away from it keeps the table's tint.
+    assert_eq!(unsel_text.color, p3r_ui::system::LABEL_OVER_CURSOR);
+    assert_eq!(items[4].color, p.label_tint);
     assert!(
         (unsel_text.px - sel_text.px * off_tut.scale).abs() < 1e-3,
         "OFF text px ({}) should equal ON px ({}) * off.scale ({})",
@@ -397,7 +395,6 @@ fn system_scene_uses_table_on_off_offsets_wedges_and_help_y_933() {
     assert!(help_bar.vertices[0].pos[0] <= help.x && help_bar.vertices[3].pos[0] >= help.x + help.max_width);
 
     // Confirmation modal scene items & Cancel/Confirm highlights.
-    s.apply(SystemEvent::Down); // NETWORK
     s.apply(SystemEvent::Down); // LOCK
     s.apply(SystemEvent::Confirm);
     let modal_cancel = system_scene(&s, &data, &p).unwrap();
@@ -467,4 +464,63 @@ fn missing_table_row_returns_scene_error() {
         matches!(err_cursor, SceneError::MissingRow(_)),
         "expected MissingRow, got {err_cursor:?}"
     );
+}
+
+#[test]
+fn shut_down_is_last_and_asks_first() {
+    let labels: Vec<&str> = SYSTEM_ENTRIES.iter().map(|e| e.label).collect();
+    assert_eq!(labels, ["SHORTCUTS", "CONFIG", "LOCK", "SLEEP", "LOG OUT", "RESTART", "SHUT DOWN"]);
+    let mut s = SystemState::new();
+    s.apply(SystemEvent::SelectIndex(6));
+    assert_eq!(s.apply(SystemEvent::Confirm), SystemOutcome::None);
+    let p = s.pending_confirm().unwrap();
+    assert_eq!((p.prompt.as_str(), p.choice), ("Shut down the computer?", ConfirmChoice::Cancel));
+    assert_eq!(s.apply(SystemEvent::Confirm), SystemOutcome::None, "a double Enter cancels");
+    s.apply(SystemEvent::Confirm);
+    s.apply(SystemEvent::Right);
+    assert_eq!(s.apply(SystemEvent::Confirm), SystemOutcome::ExecutePower(PowerAction::ShutDown));
+}
+
+#[test]
+fn the_shortcuts_page_names_only_keys_the_session_binds() {
+    let kdl = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../session/p3r-niri.kdl")).unwrap();
+    let bound = |key: &str| {
+        let key = key.replace("Super", "Mod").replace("Enter", "Return");
+        kdl.lines().any(|l| l.trim_start().split_whitespace().next() == Some(key.as_str()))
+    };
+    let mut seen = 0;
+    for (keys, _) in p3r_ui::config::SHORTCUT_BINDINGS {
+        for key in keys.split(" / ").filter(|k| k.starts_with("Super+")) {
+            assert!(bound(key), "{key} is not in p3r-niri.kdl");
+            seen += 1;
+        }
+    }
+    assert!(seen >= 10, "only {seen} session keys are listed");
+    for key in ["Super+Space", "Super+D", "Super+N", "Super+S", "Super+Escape"] {
+        let rows = p3r_ui::config::SHORTCUT_BINDINGS.iter().filter(|(k, _)| k.split(" / ").any(|k| k == key)).count();
+        assert_eq!(rows, 1, "{key}");
+    }
+}
+
+#[test]
+fn a_label_under_the_cursor_stays_readable_on_white_and_on_navy() {
+    let data = system_data(true);
+    let p = params();
+    let mut s = SystemState::new();
+    while s.selected_entry().label != "SHUT DOWN" {
+        s.apply(SystemEvent::Down);
+    }
+    let sc = system_scene(&s, &data, &p).unwrap();
+    let colour = |label: &str| sc.texts.iter().find(|t| t.role == "system_item" && t.text == label).unwrap().color;
+    assert_ne!(colour("RESTART"), p.label_tint, "cyan on the white cursor cannot be read");
+    assert_eq!(colour("LOCK"), p.label_tint, "labels away from the cursor keep the game's cyan");
+
+    let lum = |c: [u8; 4]| {
+        let f = |v: u8| { let v = v as f32 / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+        0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+    };
+    let contrast = |a, b| { let (a, b) = (lum(a), lum(b)); (a.max(b) + 0.05) / (a.min(b) + 0.05) };
+    for back in [p.wedge_white, [13, 26, 92, 255]] {
+        assert!(contrast(colour("RESTART"), back) >= 3.0, "{back:?}: {}", contrast(colour("RESTART"), back));
+    }
 }

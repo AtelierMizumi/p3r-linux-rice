@@ -10,7 +10,8 @@ layout(set = 0, binding = 0) uniform FrameUbo {
     mat4 view_proj;
     mat4 view;
     mat4 chara_world;
-    vec4 light_dir;
+    vec4 light_offset_view;
+    vec4 camera_pos;
     vec4 viewport_and_px;
 } u_frame;
 
@@ -40,7 +41,7 @@ void main() {
 
     vec4 view_pos = u_frame.view * world_pos;
     float view_depth = max(0.1, -view_pos.z);
-    float dist_lerp = clamp(view_depth * 0.127324, 0.0, 1.0);
+    float dist_lerp = clamp(view_depth * 0.07, 0.0, 1.0);
     float world_width = mix(p.line_color_and_near.w, p.far_and_sign.x, dist_lerp);
 
     world_pos.xyz += world_norm * (world_width * p.far_and_sign.y);

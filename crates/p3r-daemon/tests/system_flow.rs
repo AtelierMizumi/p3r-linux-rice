@@ -106,8 +106,8 @@ fn power_action_requires_confirm_and_failure_keeps_menu_open_with_banner() {
     assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::OpenSystem);
     c.open_system(t);
 
-    // Move down 3 slots from SHORTCUTS -> CONFIG -> NETWORK -> LOCK.
-    for _ in 0..3 {
+    // Move down 2 slots from SHORTCUTS -> CONFIG -> LOCK.
+    for _ in 0..2 {
         assert_eq!(c.key_at(Some(Intent::Down), t), Action::None);
     }
     assert_eq!(c.system.as_ref().unwrap().selected_entry().label, "LOCK");
@@ -197,11 +197,7 @@ fn escape_walks_config_detail_to_list_to_system_to_root_to_hide() {
     c.shown();
     c.open_system(t);
     c.key_at(Some(Intent::Down), t); // CONFIG
-    c.key_at(Some(Intent::Down), t); // NETWORK
-    assert_eq!(
-        c.key_at(Some(Intent::Confirm), t),
-        Action::OpenConfig(Some(ConfigGroup::Network))
-    );
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::OpenConfig(None));
     c.open_config(Some(ConfigGroup::Network), ok_snapshot(), t);
     assert_eq!(c.config.as_ref().unwrap().selected_group(), ConfigGroup::Network);
     assert!(!c.config.as_ref().unwrap().in_detail());

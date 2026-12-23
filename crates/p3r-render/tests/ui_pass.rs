@@ -179,3 +179,36 @@ fn stencil_write_and_test_splits_label_into_two_colours() {
     assert!(near(px(&img, 16, 32), [0.0, 0.0, 0.0, 1.0]), "outside wedge should be black: {:?}", px(&img, 16, 32));
     assert!(near(px(&img, 44, 32), [1.0, 0.0, 0.0, 1.0]), "inside wedge should be red: {:?}", px(&img, 44, 32));
 }
+
+#[test]
+fn drawing_on_an_opaque_picture_keeps_it_opaque() {
+    // A see-through edge in the output lets the desktop shine through as a stray line round Makoto.
+    let Some(r) = renderer_or_skip() else { return };
+    for blend in [Blend::Alpha, Blend::Premultiplied, Blend::Additive, Blend::Absorb] {
+        let (verts, idx) = quad(0.0, 0.0, 4.0, 4.0, [100, 100, 100, 128]);
+        let img = r.draw_ui(4, 4, [0.0, 0.0, 1.0, 1.0], &[item(verts, idx, white(), blend)]).unwrap();
+        assert!((px(&img, 2, 2)[3] - 1.0).abs() < 1e-3, "alpha {}", px(&img, 2, 2)[3]);
+    }
+}
+
+#[test]
+fn absorb_takes_colour_away_from_what_is_below() {
+    let Some(r) = renderer_or_skip() else { return };
+    let (verts, idx) = quad(0.0, 0.0, 4.0, 4.0, [255, 0, 51, 255]);
+    let img = r.draw_ui(4, 4, [1.0, 1.0, 1.0, 1.0], &[item(verts, idx, white(), Blend::Absorb)]).unwrap();
+    assert!(near(px(&img, 2, 2), [0.0, 1.0, 0.8, 1.0]), "{:?}", px(&img, 2, 2));
+}
+
+#[test]
+fn a_flat_quad_takes_only_the_shape_from_its_texture() {
+    let Some(r) = renderer_or_skip() else { return };
+    // Left texel opaque red, right one empty: as a silhouette it is a green left half.
+    let tex = Arc::new(Texture { width: 2, height: 1, srgb: false, rgba8: vec![255, 0, 0, 255, 0, 0, 255, 0] });
+    let (mut verts, idx) = quad(0.0, 0.0, 80.0, 40.0, [0, 255, 0, 255]);
+    for v in &mut verts {
+        v.uv[0] += p3r_render::FLAT_U;
+    }
+    let img = r.draw_ui(80, 40, [0.0, 0.0, 0.0, 1.0], &[item(verts, idx, tex, Blend::Alpha)]).unwrap();
+    assert!(near(px(&img, 5, 20), [0.0, 1.0, 0.0, 1.0]), "{:?}", px(&img, 5, 20));
+    assert!(near(px(&img, 75, 20), [0.0, 0.0, 0.0, 1.0]), "{:?}", px(&img, 75, 20));
+}

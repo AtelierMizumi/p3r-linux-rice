@@ -72,7 +72,7 @@ fn hero_pass_renders_makoto_with_eyes_and_outline_non_empty() {
     let render_pose = |pass: &mut HeroPass<'_>, clip: &Clip, t: f32, cam_key: &str, look_key: &str| {
         let cam = HeroCamera::from_camp_row(
             cam_table.row(cam_key).unwrap(),
-            look_table.for_screen(look_key),
+            look_key,
         );
         let ui_id = pass
             .render(
@@ -132,6 +132,12 @@ fn hero_pass_renders_makoto_with_eyes_and_outline_non_empty() {
     assert!(cfg_lit * 100 / total >= 2, "Config Makoto should draw non-empty pixels: {cfg_lit}/{total}");
     assert!(top_cyan > 50, "Root Makoto should contain cyan/cobalt tones: {top_cyan}");
 
+    // The face and shirt of the Root pose are paper white, as in the game. Cyan cloth (red near 0) is a colour of its own;
+    // pale blue skin (red between) is the tint that must stay a small shade.
+    let white = top_img.rgba.chunks_exact(4).filter(|p| p[0] > 0.9 && p[1] > 0.9 && p[2] > 0.9).count();
+    let tinted = top_img.rgba.chunks_exact(4).filter(|p| p[0] > 0.5 && p[0] <= 0.9 && p[1] > 0.7 && p[2] > 0.7).count();
+    assert!(white > tinted * 3, "skin is tinted: {tinted} pale blue against {white} white pixels");
+
     // Root and Skill poses must differ significantly.
     let diff: f32 = top_img
         .rgba
@@ -150,10 +156,6 @@ fn evoker_bone_projects_inside_skill_canvas() {
     let cam_table =
         CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap())
             .unwrap();
-    let look_table = CampCharaLookAdjust::from_json(
-        &pack.read("Astrea/UI/Camp/Param/DT_CampCharaLookAdjust.json").unwrap(),
-    )
-    .unwrap();
     let clip_skill =
         Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0004_BASE_CampSkillLoop.glb").unwrap())
             .unwrap();
@@ -161,7 +163,7 @@ fn evoker_bone_projects_inside_skill_canvas() {
     let pass = HeroPass::new(&r, &assets).unwrap();
     let cam = HeroCamera::from_camp_row(
         cam_table.row("Skill").unwrap(),
-        look_table.for_screen("Skill"),
+        "Skill",
     );
 
     let pt = pass

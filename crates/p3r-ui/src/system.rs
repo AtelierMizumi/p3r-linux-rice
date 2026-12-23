@@ -30,7 +30,6 @@ const RIGHT_MARGIN: f32 = 36.0;
 pub enum SystemEntryKind {
     Shortcuts,
     OpenConfig,
-    OpenNetwork,
     Power(PowerAction),
 }
 
@@ -58,21 +57,21 @@ pub const SYSTEM_ENTRIES: [SystemEntry; 7] = [
     },
     SystemEntry {
         slot: SystemSlot::Dictionary,
-        label: "NETWORK",
-        help: "Open network and Wi-Fi settings",
-        kind: SystemEntryKind::OpenNetwork,
-    },
-    SystemEntry {
-        slot: SystemSlot::DataLoad,
         label: "LOCK",
         help: "Lock the current Wayland session",
         kind: SystemEntryKind::Power(PowerAction::Lock),
     },
     SystemEntry {
-        slot: SystemSlot::DataSave,
+        slot: SystemSlot::DataLoad,
         label: "SLEEP",
         help: "Suspend the system to RAM",
         kind: SystemEntryKind::Power(PowerAction::Sleep),
+    },
+    SystemEntry {
+        slot: SystemSlot::DataSave,
+        label: "LOG OUT",
+        help: "End the p3r-niri Wayland session",
+        kind: SystemEntryKind::Power(PowerAction::LogOut),
     },
     SystemEntry {
         slot: SystemSlot::Rollback,
@@ -82,9 +81,9 @@ pub const SYSTEM_ENTRIES: [SystemEntry; 7] = [
     },
     SystemEntry {
         slot: SystemSlot::BackToTitle,
-        label: "LOG OUT",
-        help: "End the p3r-niri Wayland session",
-        kind: SystemEntryKind::Power(PowerAction::LogOut),
+        label: "SHUT DOWN",
+        help: "Turn the computer off",
+        kind: SystemEntryKind::Power(PowerAction::ShutDown),
     },
 ];
 
@@ -119,7 +118,6 @@ pub enum SystemOutcome {
     None,
     Back,
     OpenConfig,
-    OpenNetwork,
     OpenShortcuts,
     ExecutePower(PowerAction),
 }
@@ -129,6 +127,7 @@ fn power_prompt(action: PowerAction) -> String {
         PowerAction::Lock => "Lock the current Wayland session?".to_string(),
         PowerAction::Sleep => "Suspend the system to RAM?".to_string(),
         PowerAction::Restart => "Restart the computer?".to_string(),
+        PowerAction::ShutDown => "Shut down the computer?".to_string(),
         PowerAction::LogOut => "End the p3r-niri Wayland session?".to_string(),
     }
 }
@@ -224,7 +223,6 @@ impl SystemState {
                 match entry.kind {
                     SystemEntryKind::Shortcuts => SystemOutcome::OpenShortcuts,
                     SystemEntryKind::OpenConfig => SystemOutcome::OpenConfig,
-                    SystemEntryKind::OpenNetwork => SystemOutcome::OpenNetwork,
                     SystemEntryKind::Power(action) => {
                         // Safety invariant: default confirmation choice MUST be Cancel.
                         self.pending_confirm = Some(PendingConfirm {
@@ -280,6 +278,15 @@ pub struct SystemData {
 pub struct SystemScene {
     pub shapes: Vec<SceneItem>,
     pub texts: Vec<TextRun>,
+}
+
+/// Readable on the white cursor and on the navy behind it alike (about 4:1 on both).
+pub const LABEL_OVER_CURSOR: [u8; 4] = [31, 128, 216, 255];
+
+fn in_triangle(p: [f32; 2], t: &[[f32; 2]; 3]) -> bool {
+    let side = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    let (a, b, c) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
+    (a >= 0.0 && b >= 0.0 && c >= 0.0) || (a <= 0.0 && b <= 0.0 && c <= 0.0)
 }
 
 /// Canvas anchors (`system.plg_transforms`) and tints (`measured.ui.colours` `giantBlackSystemText` `[0,0,0]` for `"SYSTEM"`).
@@ -474,6 +481,7 @@ pub fn system_scene(
         .row(sel_on_name)
         .ok_or_else(|| SceneError::MissingRow(sel_on_name.to_string()))?;
 
+    let mut white = [[0.0; 2]; 3];
     for (suffix, kind, colour) in [
         ("_R", "wedge_red", params.wedge_red),
         ("_W", "wedge_white", params.wedge_white),
@@ -493,7 +501,12 @@ pub fn system_scene(
                 uv: [0.0, 0.0],
                 rgba: colour,
             })
-            .collect();
+            .collect::<Vec<_>>();
+        if suffix == "_W" {
+            for (corner, v) in white.iter_mut().zip(&vertices) {
+                *corner = v.pos;
+            }
+        }
         shapes.push(SceneItem {
             name: format!("{kind}:{}", sel_entry.label),
             vertices,
@@ -517,8 +530,16 @@ pub fn system_scene(
         let px = BASE_ITEM_PX * row.scale;
         let h = px * 1.25;
         let max_width = (CANVAS_W - x - 24.0).max(120.0);
+        // The cursor may reach under a neighbour, whose cyan would vanish on its white.
+        let est_w = entry.label.chars().count() as f32 * px * 0.62;
+        let on_white = (0..=8).any(|k| {
+            let at = x + est_w * k as f32 / 8.0;
+            [0.35, 0.6, 0.85].iter().any(|f| in_triangle([at, y + h * f], &white))
+        });
         let color = if is_sel {
             params.label_tint_selected
+        } else if on_white {
+            LABEL_OVER_CURSOR
         } else {
             params.label_tint
         };

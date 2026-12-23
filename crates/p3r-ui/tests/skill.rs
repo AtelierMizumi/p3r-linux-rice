@@ -31,6 +31,21 @@ fn categories_are_recent_all_games_tools_and_recent_follows_recents() {
 }
 
 #[test]
+fn nine_lists_in_a_fixed_order_and_an_application_in_each_it_belongs_to() {
+    let all = [app("w", "Web", &["Network"]), app("m", "Player", &["AudioVideo"]), app("o", "Writer", &["Office"]), app("d", "Editor", &["Development", "Utility"]),
+        app("s", "Monitor", &["System"]), app("g", "Chess", &["Game"]), app("x", "Plain", &["Qt"])];
+    let cats = categories_from(&all, &[]);
+    let names: Vec<&str> = cats.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Recent", "All apps", "Games", "Internet", "Media", "Office", "Development", "System", "Tools"]);
+    let of = |n: &str| cats.iter().find(|c| c.name == n).unwrap().apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>();
+    assert_eq!((of("Development"), of("Tools")), (vec!["d"], vec!["d"]));
+    assert_eq!(of("All apps").len(), 7);
+    // The ninth row ends above the bottom of the screen.
+    use p3r_ui::skill::layout::{CAT_H, CAT_STEP, CAT_Y};
+    assert!(CAT_Y + CAT_STEP * 8.0 + CAT_H < 1000.0);
+}
+
+#[test]
 fn down_wraps_within_category_and_up_wraps_back() {
     let mut s = state(3);
     s.apply(SkillEvent::NextCategory, 0.0); // All apps
@@ -263,39 +278,24 @@ fn skill_scene_renders_live_ime_preedit_even_when_committed_filter_is_empty() {
 #[test]
 fn skill_scene_uses_measured_footage_colours() {
     let mut s = state(5);
-    s.apply(SkillEvent::NextCategory, 0.0); // Category 1 ("All apps") selected, row 0 selected
+    s.apply(SkillEvent::NextCategory, 0.0); // "All apps" selected, row 0 selected
     s.apply(SkillEvent::Filter("a".into()), 0.0);
     let sc = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
-
-    let cat0_bg = sc.shapes.iter().find(|i| i.name == "category-0").unwrap();
-    let cat1_bg = sc.shapes.iter().find(|i| i.name == "category-1").unwrap();
-    assert_eq!(cat0_bg.vertices[0].rgba, [5, 20, 90, 153]);
-    assert_eq!(cat1_bg.vertices[0].rgba, [255, 255, 255, 255]);
-
-    let cats: Vec<_> = sc.texts.iter().filter(|t| t.role == "category").collect();
-    assert_eq!(cats[0].color, [255, 255, 255, 255]);
-    assert_eq!(cats[1].color, [0, 0, 0, 255]);
-
-    let filter = sc.texts.iter().find(|t| t.role == "filter").unwrap();
-    assert_eq!(filter.color, [106, 248, 253, 255]);
-
-    let row0_bg = sc.shapes.iter().find(|i| i.name == "row-0").unwrap();
-    let row1_bg = sc.shapes.iter().find(|i| i.name == "row-1").unwrap();
-    assert_eq!(row0_bg.vertices[0].rgba, [255, 255, 255, 255]);
-    assert_eq!(row1_bg.vertices[0].rgba, [5, 20, 90, 153]);
-
-    let scrim = sc.shapes.iter().find(|i| i.name == "skill:scrim").unwrap();
-    assert_eq!(scrim.vertices[0].rgba, [9, 18, 48, 165]);
-    let cat_accent = sc.shapes.iter().find(|i| i.name == "category-accent").unwrap();
-    assert_eq!(cat_accent.vertices[0].rgba, [250, 29, 73, 255]);
-    let row_accent = sc.shapes.iter().find(|i| i.name == "row-accent").unwrap();
-    assert_eq!(row_accent.vertices[0].rgba, [250, 29, 73, 255]);
-    assert!(sc.shapes.iter().any(|i| i.name == "skill:help_bar"));
-    assert!(sc.texts.iter().any(|t| t.role == "help"));
-
+    let shape = |n: &str| sc.shapes.iter().find(|i| i.name == n).unwrap_or_else(|| panic!("no {n}"));
+    // Lists are black slanted bars with one white one, as the party rows are (footage frame 440).
+    assert_eq!(shape("category-0").vertices[0].rgba, [0, 0, 0, 255]);
+    assert_eq!(shape("category-1").vertices[0].rgba, [255, 255, 255, 255]);
+    assert!(shape("category-1").vertices[1].pos[0] > shape("category-1").vertices[2].pos[0], "the right end is cut at a slant");
+    // Apps: one white bar with a red upper edge, no plate behind the others.
+    assert_eq!(shape("focus").vertices[0].rgba, [255, 255, 255, 255]);
+    assert_eq!(shape("focus_edge").vertices[0].rgba, [235, 0, 0, 255]);
+    assert!(sc.shapes.iter().all(|i| !i.name.starts_with("row-") && i.name != "skill:scrim"));
     let rows: Vec<_> = sc.texts.iter().filter(|t| t.role == "row").collect();
     assert_eq!(rows[0].color, [0, 0, 0, 255]);
-    assert_eq!(rows[1].color, [106, 248, 253, 255]);
+    assert_eq!(rows[1].color, [0, 252, 255, 255]);
+    assert!(rows[1].x < rows[0].x, "each row starts 9 px further left");
+    assert!(sc.texts.iter().any(|t| t.role == "help"));
+    assert!(sc.under.len() >= 4, "three white planes and the title stand behind Makoto");
 }
 
 #[test]
@@ -353,4 +353,36 @@ fn delete_word_and_clear_filter_and_page_jump_events_work_utf8_safely() {
     assert_eq!(s.selected(), Some(0));
     s.apply(SkillEvent::SelectIndex(12), 0.1);
     assert_eq!(s.selected(), Some(12));
+}
+
+#[test]
+fn searching_from_the_first_tab_covers_everything_once() {
+    let a = |id: &str, name: &str| AppRef { id: id.into(), name: name.into() };
+    let cats = vec![
+        Category { name: "Recent".into(), apps: vec![a("kitty", "Kitty")] },
+        Category { name: "All apps".into(), apps: vec![a("firefox", "Firefox"), a("kitty", "Kitty")] },
+        Category { name: "Games".into(), apps: vec![] },
+    ];
+    let mut s = SkillState::new(cats, 8);
+    s.set_extras(vec![a("window:7", "Fire report")]);
+    let ids = |s: &SkillState| s.visible().iter().map(|x| x.id.clone()).collect::<Vec<_>>();
+
+    assert_eq!(ids(&s), ["kitty"], "without a filter the tab is just Recent");
+    s.apply(SkillEvent::Filter("kitty".into()), 0.0);
+    assert_eq!(ids(&s), ["kitty"], "listed once though two tabs hold it");
+    s.apply(SkillEvent::Filter("fire".into()), 0.0);
+    let found = ids(&s);
+    assert!(found.contains(&"firefox".into()) && found.contains(&"window:7".into()), "{found:?}");
+    s.apply(SkillEvent::SelectCategory(2), 0.0);
+    assert!(s.visible().is_empty(), "other tabs keep narrowing");
+}
+
+#[test]
+fn skill_opens_on_the_first_list_with_something_in_it() {
+    let mut s = SkillState::new(categories_from(&apps(3), &[]), 8);
+    s.start_on_filled_list();
+    assert_eq!(s.visible().len(), 3);
+    let mut none = SkillState::new(categories_from(&[], &[]), 8);
+    none.start_on_filled_list();
+    assert!(none.visible().is_empty());
 }

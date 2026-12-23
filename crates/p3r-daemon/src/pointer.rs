@@ -1,5 +1,5 @@
 //! Wayland pointer events and backend-neutral canvas hit-testing (`1920x1080`).
-use p3r_actions::camp::{days_in_month, weekday_mon0, CalendarDate};
+use p3r_actions::camp::days_in_month;
 use p3r_data::{root_label_sprite, Spr};
 use p3r_ui::camp::layout as camp_layout;
 use p3r_ui::config::{ROW_STEP_Y, SEL_BAR_X, SEL_BAR_W};
@@ -20,6 +20,28 @@ pub enum PointerInput {
     LeftClick { x: f32, y: f32 },
     RightClick { x: f32, y: f32 },
     Scroll { steps: i32 },
+}
+
+/// A menu opened by keyboard appears under a resting mouse. Only a mouse that really moves may choose something.
+#[derive(Debug, Default)]
+pub struct RestingPointer(Option<(f32, f32)>);
+
+impl RestingPointer {
+    /// The surface came under the pointer.
+    pub fn enter(&mut self, x: f32, y: f32) {
+        self.0 = Some((x, y));
+    }
+
+    /// True when this motion is the hand's. Compositors may repeat the entry position as a motion.
+    pub fn moved(&mut self, x: f32, y: f32) -> bool {
+        if let Some((ex, ey)) = self.0 {
+            if (x - ex).abs() < 1.0 && (y - ey).abs() < 1.0 {
+                return false;
+            }
+            self.0 = None;
+        }
+        true
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,11 +71,11 @@ pub enum CampHit {
 
 /// Converts surface-local logical coordinates `(x, y)` to `1920x1080` canvas coordinates.
 /// Returns `None` if `viewport` has non-positive size or the pointer falls outside it.
-pub fn surface_to_canvas(x: f32, y: f32, scale_factor: i32, viewport: [f32; 4]) -> Option<[f32; 2]> {
+pub fn surface_to_canvas(x: f32, y: f32, scale: f32, viewport: [f32; 4]) -> Option<[f32; 2]> {
     if viewport[2] <= 0.0 || viewport[3] <= 0.0 {
         return None;
     }
-    let scale = scale_factor.max(1) as f32;
+    let scale = scale.max(0.1);
     let px = x * scale;
     let py = y * scale;
     if px < viewport[0]
@@ -178,64 +200,23 @@ pub fn hit_test_config(canvas: [f32; 2], _state: &ConfigState) -> Option<ConfigH
 
 /// Tests tabs, list rows, Status power bar, or Calendar grid days in `Screen::Camp(_)`.
 pub fn hit_test_camp(canvas: [f32; 2], state: &CampState) -> Option<CampHit> {
-    let tabs = state.tabs();
-    if tabs.len() > 1 {
-        for i in 0..tabs.len() {
-            let x = camp_layout::TAB_X + i as f32 * (camp_layout::TAB_W + camp_layout::TAB_GAP);
-            if in_rect(canvas, x, camp_layout::TAB_Y, camp_layout::TAB_W, camp_layout::TAB_H) {
-                return Some(CampHit::Tab(i));
-            }
+    let hit = |r: [f32; 4]| in_rect(canvas, r[0], r[1], r[2], r[3]);
+    let kind = state.kind();
+    let tabs = state.tabs().len();
+    if tabs > 1 {
+        if let Some(i) = (0..tabs).find(|i| hit(camp_layout::tab_rect(kind, *i))) {
+            return Some(CampHit::Tab(i));
         }
     }
-
-    match state.kind() {
+    match kind {
         CampScreenKind::Calendar => {
-            let first_dow = weekday_mon0(CalendarDate {
-                year: state.cal_view_year(),
-                month: state.cal_view_month(),
-                day: 1,
-            }) as usize;
-            let total_days = days_in_month(state.cal_view_year(), state.cal_view_month());
-            for day in 1..=total_days {
-                let slot = first_dow + (day as usize - 1);
-                let col = slot % 7;
-                let row = slot / 7;
-                if row >= 6 {
-                    continue;
-                }
-                let x = camp_layout::CAL_X + col as f32 * camp_layout::CAL_CELL_W;
-                let y = camp_layout::CAL_Y + row as f32 * camp_layout::CAL_CELL_H;
-                if in_rect(
-                    canvas,
-                    x,
-                    y,
-                    camp_layout::CAL_CELL_W - camp_layout::CAL_GAP,
-                    camp_layout::CAL_CELL_H - camp_layout::CAL_GAP,
-                ) {
-                    return Some(CampHit::Day(day));
-                }
-            }
-            None
+            let (y, m) = (state.cal_view_year(), state.cal_view_month());
+            (1..=days_in_month(y, m)).find(|d| hit(camp_layout::day_rect(y, m, *d))).map(CampHit::Day)
         }
-        CampScreenKind::Status => {
-            if in_rect(canvas, 1256.0, 560.0, 548.0, 72.0) {
-                Some(CampHit::Row(0))
-            } else {
-                None
-            }
-        }
+        CampScreenKind::Status => hit(camp_layout::power_rect()).then_some(CampHit::Row(0)),
         _ => {
-            let count = state
-                .row_count()
-                .saturating_sub(state.scroll())
-                .min(camp_layout::VISIBLE_ROWS);
-            for slot in 0..count {
-                let y = camp_layout::ROW_Y0 + camp_layout::ROW_STEP * slot as f32;
-                if in_rect(canvas, camp_layout::ROW_X, y, camp_layout::ROW_W, camp_layout::ROW_H) {
-                    return Some(CampHit::Row(state.scroll() + slot));
-                }
-            }
-            None
+            let count = state.row_count().saturating_sub(state.scroll()).min(camp_layout::visible_rows(kind));
+            (0..count).find(|slot| hit(camp_layout::row_rect(kind, *slot))).map(|slot| CampHit::Row(state.scroll() + slot))
         }
     }
 }
@@ -243,6 +224,17 @@ pub fn hit_test_camp(canvas: [f32; 2], state: &CampState) -> Option<CampHit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resting_mouse_chooses_nothing_until_it_moves() {
+        let mut p = RestingPointer::default();
+        p.enter(960.0, 540.0);
+        assert!(!p.moved(960.0, 540.0), "the entry position repeated");
+        assert!(p.moved(962.0, 540.0));
+        assert!(p.moved(960.0, 540.0), "once moving, every position counts");
+        p.enter(10.0, 10.0);
+        assert!(!p.moved(10.4, 10.0), "every opening starts at rest");
+    }
     use p3r_actions::settings::{
         AudioState, DisplayState, InputState, NetworkState, PowerState, SettingsSnapshot,
     };
@@ -329,14 +321,14 @@ mod tests {
     fn surface_to_canvas_handles_hidpi_scaling_and_pillarboxing() {
         // 2x HiDPI 1920x1080 logical -> 3840x2160 physical viewport.
         let vp = [0.0, 0.0, 3840.0, 2160.0];
-        let pt = surface_to_canvas(960.0, 540.0, 2, vp).unwrap();
+        let pt = surface_to_canvas(960.0, 540.0, 2.0, vp).unwrap();
         assert!((pt[0] - 960.0).abs() < 1e-3);
         assert!((pt[1] - 540.0).abs() < 1e-3);
 
         // Ultrawide letterbox viewport: x=320..2240; point at logical x=100 falls outside.
         let uw_vp = [320.0, 0.0, 1920.0, 1080.0];
-        assert_eq!(surface_to_canvas(100.0, 500.0, 1, uw_vp), None);
-        assert_eq!(surface_to_canvas(320.0, 540.0, 1, uw_vp), Some([0.0, 540.0]));
+        assert_eq!(surface_to_canvas(100.0, 500.0, 1.0, uw_vp), None);
+        assert_eq!(surface_to_canvas(320.0, 540.0, 1.0, uw_vp), Some([0.0, 540.0]));
     }
 
     #[test]
@@ -402,7 +394,7 @@ mod tests {
 
     #[test]
     fn hit_test_camp_detects_tabs_rows_and_calendar_days() {
-        use p3r_actions::camp::{CalendarSnapshot, ClipboardEntry, ItemSnapshot};
+        use p3r_actions::camp::{CalendarDate, CalendarSnapshot, ClipboardEntry, ItemSnapshot};
         use p3r_ui::{CampSnapshot, MotionMode};
 
         let items: Vec<ClipboardEntry> = (0..12)
@@ -410,17 +402,21 @@ mod tests {
             .collect();
         let st = CampState::new(
             CampScreenKind::Item,
-            CampSnapshot::Item(ItemSnapshot { clipboard: items, recent_files: vec![] }),
+            CampSnapshot::Item(ItemSnapshot { clipboard: items, recent_files: vec![], folders: Default::default() }),
             MotionMode::Balanced,
         );
-        assert_eq!(
-            hit_test_camp([camp_layout::TAB_X + camp_layout::TAB_W + camp_layout::TAB_GAP + 20.0, camp_layout::TAB_Y + 20.0], &st),
-            Some(CampHit::Tab(1))
-        );
-        assert_eq!(
-            hit_test_camp([camp_layout::ROW_X + 40.0, camp_layout::ROW_Y0 + camp_layout::ROW_STEP * 2.0 + 10.0], &st),
-            Some(CampHit::Row(2))
-        );
+        let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+        for kind in CampScreenKind::ALL {
+            for i in 0..kind.tabs().len().min(3) {
+                if kind.tabs().len() > 1 {
+                    let probe = CampState::new(kind, st.snapshot().clone(), MotionMode::Balanced);
+                    assert_eq!(hit_test_camp(mid(camp_layout::tab_rect(kind, i)), &probe), Some(CampHit::Tab(i)), "{kind:?} tab {i}");
+                }
+            }
+        }
+        for slot in 0..camp_layout::visible_rows(CampScreenKind::Item) {
+            assert_eq!(hit_test_camp(mid(camp_layout::row_rect(CampScreenKind::Item, slot)), &st), Some(CampHit::Row(slot)));
+        }
 
         let cal = CampState::new(
             CampScreenKind::Calendar,
@@ -430,10 +426,8 @@ mod tests {
             }),
             MotionMode::Balanced,
         );
-        // 2026-12-01 is Tuesday -> column 1, row 0.
-        assert_eq!(
-            hit_test_camp([camp_layout::CAL_X + camp_layout::CAL_CELL_W + 20.0, camp_layout::CAL_Y + 20.0], &cal),
-            Some(CampHit::Day(1))
-        );
+        for day in 1..=31 {
+            assert_eq!(hit_test_camp(mid(camp_layout::day_rect(2026, 12, day)), &cal), Some(CampHit::Day(day)));
+        }
     }
 }

@@ -346,7 +346,7 @@ fn all_nine_root_entries_and_seven_m10_camp_screens_route_and_settle_idle() {
             ClipboardEntry { id: "1".into(), preview: "first".into() },
             ClipboardEntry { id: "2".into(), preview: "second".into() },
         ],
-        recent_files: vec![],
+        recent_files: vec![], folders: Default::default(),
     };
     c.open_camp(CampState::new(CampScreenKind::Item, CampSnapshot::Item(snap.clone()), MotionMode::Reduced), t0);
     c.policy.after_present(t0);
@@ -363,4 +363,68 @@ fn all_nine_root_entries_and_seven_m10_camp_screens_route_and_settle_idle() {
         c.click_camp(CampHit::Row(1), t0),
         Action::RunCamp(CampCommand::CopyClipboard(snap.clipboard[1].clone()))
     );
+}
+
+#[test]
+fn a_direct_open_goes_back_to_work_not_to_root() {
+    let t = Instant::now();
+    let skill = || SkillState::new(vec![], 8);
+    let mut c = Controller::default();
+    c.shown();
+    c.mark_direct();
+    c.open_skill(skill(), t);
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide);
+
+    // Switching directly to another screen keeps the way back.
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::System)), Action::OpenSystem);
+    c.open_system(t);
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide);
+
+    // Going to Root on purpose makes it an ordinary visit again.
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Root)), Action::None);
+    c.open_skill(skill(), t);
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!(c.screen, Screen::Root);
+
+    c.mark_direct();
+    c.hidden();
+    c.shown();
+    c.open_skill(skill(), t);
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None, "closing forgets it");
+}
+
+#[test]
+fn every_direct_screen_goes_back_to_work() {
+    let t = Instant::now();
+    let settings = || p3r_actions::settings::SettingsSnapshot {
+        audio: Err("off".into()), display: Err("off".into()), network: Err("off".into()),
+        power: Err("off".into()), input: Err("off".into()),
+    };
+    let items = p3r_actions::camp::ItemSnapshot { clipboard: vec![], recent_files: vec![], folders: Default::default() };
+    let direct = || {
+        let mut c = Controller::default();
+        c.shown();
+        c.mark_direct();
+        c
+    };
+    let mut c = direct();
+    c.open_camp(CampState::new(CampScreenKind::Item, CampSnapshot::Item(items), MotionMode::Reduced), t);
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide, "camp");
+    let mut c = direct();
+    c.open_shortcuts();
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide, "shortcuts");
+    let mut c = direct();
+    c.open_config(None, settings(), t);
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide, "config");
+
+    // Inside SYSTEM, a page still goes back to SYSTEM first.
+    let mut c = direct();
+    c.open_system(t);
+    c.open_shortcuts();
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!(c.screen, Screen::System);
+    // But switching from SYSTEM to CONFIG with its own key does not leave SYSTEM in the way.
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Config)), Action::OpenConfig(None));
+    c.open_config(None, settings(), t);
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide);
 }

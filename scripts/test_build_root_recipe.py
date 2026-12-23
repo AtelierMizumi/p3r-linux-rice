@@ -21,6 +21,19 @@ BASE_JSON = (
     "Layout/DT_UILayout_CampSkill",
     "Layout/DT_UILayout_CampSkill2",
     "Param/DT_CampParamSystem",
+    *(f"Root/Uim/UIM_UI_Camp_Top_WaterLight_{layer}_{i:02d}" for layer in "ab" for i in range(30)),
+)
+
+SHARD_MASKS = tuple(f"Material/Textures/Hologram/T_UI_HologramMask_{m}_00_Alp" for m in "ABCD")
+
+ANIM_DIR = "Xrd777/Characters/Player/PC0051/AnmUI"
+ANIMS = tuple(
+    f"{ANIM_DIR}/A_PC0051_UIA{n}.glb"
+    for n in (
+        "0007_BASE_Campequip", "0008_BASE_CampequipLoop", "0009_BASE_CampSTATUSStart", "0010_BASE_CampSTATUSLoop",
+        "0011_BASE_CampQUEST", "0012_BASE_CampQUESTLoop",
+        "0013_BASE_CommuStart", "0014_BASE_CommuLoop", "0015_BASE_CommuListStart", "0016_BASE_CommuListLoop",
+    )
 )
 
 L10N_JSON = (
@@ -73,6 +86,11 @@ def fake_raw(root, textures, en=(), base=(), en_json=L10N_JSON, base_spr_only=Fa
             write(os.path.join(root, f"json/L10N/en/{CAMP}/{rel}.json"), payload)
     for rel in BASE_JSON:
         write(os.path.join(root, f"json/{CAMP}/{rel}.json"))
+    for rel in SHARD_MASKS:
+        for ext in ("png", "tex.json"):
+            write(os.path.join(root, f"textures/{CAMP}/{rel}.{ext}"))
+    for rel in ANIMS:
+        write(os.path.join(root, f"raw/anims/{rel}"), b"GLB")
     for f in ("Amrys-Medium", "FOT-SkipPro-E", "Font_FOT-SkipStd-E"):
         write(os.path.join(root, f"fonts/Xrd777/Font/{f}.otf"), b"FONT")
     write(os.path.join(root, "raw/P3R/Config/DefaultInput.ini"), b"[/Script/Engine.InputSettings]\n")
@@ -214,6 +232,9 @@ class BuildRootRecipeTests(unittest.TestCase):
             self.assertIn("M1/Mesh.glb", by_id)
             self.assertEqual(by_id[f"{CAMP}/Root/Texture/SPR_UI_Camp.json"]["from"], f"json/L10N/en/{CAMP}/Root/Texture/SPR_UI_Camp.json")
             self.assertIn(f"{CAMP}/Layout/DT_UILayout_CampSystem.json", by_id)
+            self.assertIn(f"{CAMP}/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_29.json", by_id)
+            self.assertIn(f"{CAMP}/{SHARD_MASKS[3]}.png", by_id)
+            self.assertIn(ANIMS[5], by_id)
 
     def test_audio_dir_adds_8_cues_with_copy_to_and_merge(self):
         with tempfile.TemporaryDirectory() as t:

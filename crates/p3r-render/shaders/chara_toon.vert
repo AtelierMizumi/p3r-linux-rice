@@ -10,7 +10,8 @@ layout(set = 0, binding = 0) uniform FrameUbo {
     mat4 view_proj;
     mat4 view;
     mat4 chara_world;
-    vec4 light_dir;       // xyz = normalized light direction in world space
+    vec4 light_offset_view;
+    vec4 camera_pos;       // xyz = normalized light direction in world space
     vec4 viewport_and_px; // xy = viewport size, zw = backdrop offset px
 } u_frame;
 
@@ -20,7 +21,7 @@ layout(std430, set = 0, binding = 1) readonly buffer BonesSsbo {
 
 layout(location = 0) out vec2 v_uv;
 layout(location = 1) out vec3 v_world_norm;
-layout(location = 2) out vec3 v_view_norm;
+layout(location = 2) out vec3 v_world_pos;
 
 void main() {
     mat4 m_skin =
@@ -35,11 +36,9 @@ void main() {
     vec3 local_n = dot(in_normal, in_normal) > 1e-8 ? in_normal : vec3(0.0, 1.0, 0.0);
     vec3 skinned_n = mat3(model) * local_n;
     vec3 world_norm = dot(skinned_n, skinned_n) > 1e-8 ? normalize(skinned_n) : vec3(0.0, 1.0, 0.0);
-    vec3 view_n_raw = mat3(u_frame.view) * world_norm;
-    vec3 view_norm = dot(view_n_raw, view_n_raw) > 1e-8 ? normalize(view_n_raw) : vec3(0.0, 0.0, 1.0);
 
     v_uv = in_uv;
     v_world_norm = world_norm;
-    v_view_norm = view_norm;
+    v_world_pos = world_pos.xyz;
     gl_Position = u_frame.view_proj * world_pos;
 }
