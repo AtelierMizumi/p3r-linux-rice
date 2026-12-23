@@ -29,7 +29,8 @@ Variants {
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
         color: wallpaper.theme.p.deep
 
-        readonly property bool pictured: picture.status === Image.Ready
+        // From the start, so the drawn desktop never flashes while the picture loads; it comes back if loading fails.
+        readonly property bool pictured: wallpaper.picturePath !== "" && picture.status !== Image.Error
         readonly property bool covered: {
             const ws = wallpaper.workspaces.find(w => w.is_active && (!w.output || w.output === modelData.name));
             return ws !== undefined && wallpaper.windows.some(w => w.workspace_id === ws.id);
@@ -41,7 +42,7 @@ Variants {
             const safe = s => ("" + s).replace(/[^A-Za-z0-9-]/g, "_");
             return Quickshell.env("XDG_RUNTIME_DIR") + "/p3r-wallpaper-" + safe(Quickshell.env("WAYLAND_DISPLAY")) + "-" + safe(modelData.name) + ".png";
         }
-        readonly property string menuKey: [wallpaper.theme.periodKey, wallpaper.nowDate.toDateString(), wallpaper.picturePath, pictured, width, height].join("|")
+        readonly property string menuKey: [wallpaper.theme.periodKey, wallpaper.nowDate.toDateString(), wallpaper.picturePath, picture.status, width, height].join("|")
         onMenuKeyChanged: menuDelay.restart()
         Component.onCompleted: menuDelay.restart()
         // After the colours have spread, and only when something changed.
@@ -69,6 +70,7 @@ Variants {
             source: wallpaper.picturePath !== "" ? "file://" + wallpaper.picturePath : ""
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
+            mipmap: true
         }
 
         Item {

@@ -477,6 +477,29 @@ else
   bad "p3r-niri-session --shell isolates Quickshell GPU vendor and passes wallpaper"
 fi
 
+# The owner's own wallpaper (the path Mizu remembers) stands on the desktop, ahead of the generated picture.
+mkdir -p "$W/cache/mizu/state" "$W/share-wp"
+: > "$W/mine.jpg"; : > "$W/share-wp/wallpaper.png"
+printf '%s' "$W/mine.jpg" > "$W/cache/mizu/state/wallpaper"
+own_shell() {
+  rm -f "$W/qs.env"
+  env -u P3R_WALLPAPER -u P3R_WALLPAPER_STYLE P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" \
+    P3R_SHARE_DIR="$W/share-wp" XDG_CACHE_HOME="$W/cache" XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" \
+    QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" "$SESSION_SCRIPT" --shell >/dev/null 2>&1
+}
+if own_shell && grep -qx "P3R_WALLPAPER=$W/mine.jpg" "$W/qs.env" && grep -qx "P3R_WALLPAPER_STYLE=picture" "$W/qs.env"; then
+  pass "p3r-niri-session --shell shows the owner's current wallpaper"
+else
+  bad "p3r-niri-session --shell shows the owner's current wallpaper"
+fi
+
+printf '%s' "$W/gone.jpg" > "$W/cache/mizu/state/wallpaper"
+if own_shell && grep -qx "P3R_WALLPAPER=$W/share-wp/wallpaper.png" "$W/qs.env" && ! grep -q "^P3R_WALLPAPER_STYLE=" "$W/qs.env"; then
+  pass "p3r-niri-session --shell falls back when the remembered wallpaper is gone"
+else
+  bad "p3r-niri-session --shell falls back when the remembered wallpaper is gone"
+fi
+
 # Desktop wallpaper generator produces valid 1920x1080 PNG
 if python3 "$ROOT/scripts/render-desktop-wallpaper.py" --out "$W/wp-test.png" >/dev/null 2>&1 \
   && python3 -c "from PIL import Image; im=Image.open('$W/wp-test.png'); assert im.size==(1920,1080); ext=im.getextrema(); assert any(hi>lo+50 for lo,hi in ext)"; then

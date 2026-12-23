@@ -8,7 +8,8 @@ import "Hud.js" as Hud
 ShellRoot {
     id: root
 
-    // The living wallpaper is the default; P3R_WALLPAPER_STYLE=picture shows P3R_WALLPAPER instead.
+    // P3R_WALLPAPER_STYLE=picture shows P3R_WALLPAPER (the session sets it when the owner has a wallpaper of their own);
+    // otherwise the drawn wallpaper is shown.
     // Files change under a running shell when a new version is installed; reloading then would drop a standing lock.
     Component.onCompleted: Quickshell.watchFiles = false
     readonly property string picturePath: Quickshell.env("P3R_WALLPAPER_STYLE") === "picture" ? (Quickshell.env("P3R_WALLPAPER") || "") : ""

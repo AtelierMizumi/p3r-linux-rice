@@ -55,11 +55,24 @@ find_shell_dir() {
   fi
 }
 
+# The wallpaper the owner is using now: the path the Mizu shell remembers, if the file is still there.
+current_wallpaper() {
+  local state="${XDG_CACHE_HOME:-$HOME/.cache}/mizu/state/wallpaper" path=""
+  [[ -f "$state" ]] || return 0
+  IFS= read -r path <"$state" || true
+  if [[ -n "$path" && -f "$path" ]]; then
+    echo "$path"
+  fi
+}
+
 find_wallpaper() {
-  local share
+  local share own
   share="$(find_share_dir)"
+  own="$(current_wallpaper)"
   if [[ -n "${P3R_WALLPAPER:-}" ]]; then
     echo "$P3R_WALLPAPER"
+  elif [[ -n "$own" ]]; then
+    echo "$own"
   elif [[ -f "$share/wallpaper.png" ]]; then
     echo "$share/wallpaper.png"
   elif [[ -f "$ROOT/out/desktop-wallpaper-1080p.png" ]]; then
@@ -268,6 +281,10 @@ run_shell() {
     "P3R_WALLPAPER=$wp"
     "P3R_SESSION_BIN=${P3R_SESSION_SELF:-$0}"
   )
+  # The owner's own wallpaper replaces the drawn desktop. P3R_WALLPAPER_STYLE=living keeps the drawn one.
+  if [[ -z "${P3R_WALLPAPER_STYLE:-}" && -n "$wp" && "$wp" == "$(current_wallpaper)" ]]; then
+    env_args+=("P3R_WALLPAPER_STYLE=picture")
+  fi
   if [[ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" ]]; then
     env_args+=("__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json")
   fi
