@@ -4,6 +4,7 @@
 #
 # Usage:
 #   scripts/preview-desktop.sh --interactive
+#   dbus-run-session -- scripts/preview-desktop.sh --interactive   (so notify-send inside it reaches its own strip)
 #   scripts/preview-desktop.sh --capture-dir out
 set -euo pipefail
 
@@ -98,7 +99,10 @@ if [[ "$mode" == "interactive" ]]; then
   cat <<'EOF'
 === P3R Desktop Nested Interactive Preview ===
 Nested niri Mod key = Alt (real SDDM session Mod key = Super):
-  Alt+Space / Alt+D   Toggle P3R Camp Menu
+  Alt+Space           Camp menu (type to search)
+  Alt+D               Search apps, windows and pages
+  Alt+S               Sound, Bluetooth, brightness
+  Alt+N / Alt+Shift+N Messages / Quiet
   Alt+Return / Alt+T  Open P3R-themed Kitty terminal
   Alt+O / Alt+Tab     Toggle Workspace Overview
   Alt+Shift+/         Show Hotkey Overlay
@@ -245,7 +249,7 @@ sleep 0.3
 
 # 4. Skill app launcher
 prev_frames="$(python3 -c "import json; print(json.load(open('$tmp/stats.json')).get('frames_presented', 0))")"
-"$keys_bin" enter right
+"$keys_bin" enter
 wait_stat "d.get('screen') == 'skill' and d.get('skill_category') == 'All apps' and d.get('frames_presented', 0) > $prev_frames"
 sleep 0.3
 "$daemon_bin" capture "$capture_dir/desktop-camp-skill.png"

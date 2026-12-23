@@ -163,6 +163,24 @@ PY
   return 1
 }
 
+shell_available() {
+  command -v "${P3R_QUICKSHELL_BIN:-quickshell}" >/dev/null 2>&1 && [[ -f "$(find_shell_dir)/shell.qml" ]]
+}
+
+mako_pid=""
+start_mako() {
+  [[ "${P3R_SKIP_MAKO:-0}" != "1" ]] && command -v mako >/dev/null 2>&1 || return 0
+  local mako_cfg state_dir
+  mako_cfg="$(find_mako_config)"
+  state_dir="$(state_log_dir)"
+  if [[ -f "$mako_cfg" ]]; then
+    mako -c "$mako_cfg" >>"$state_dir/mako.log" 2>&1 &
+  else
+    mako >>"$state_dir/mako.log" 2>&1 &
+  fi
+  mako_pid=$!
+}
+
 startup_init() {
   export_session_env
   local state_dir
@@ -203,15 +221,8 @@ startup_init() {
     fcitx5 -d --replace >/dev/null 2>&1 &
   fi
 
-  local mako_cfg
-  mako_cfg="$(find_mako_config)"
-  if [[ "${P3R_SKIP_MAKO:-0}" != "1" ]] && command -v mako >/dev/null 2>&1; then
-    if [[ -f "$mako_cfg" ]]; then
-      mako -c "$mako_cfg" >>"$state_dir/mako.log" 2>&1 &
-    else
-      mako >>"$state_dir/mako.log" 2>&1 &
-    fi
-  fi
+  # The shell shows notifications itself. mako speaks only where there is no shell, or after it gave up (run_shell).
+  shell_available || start_mako
 
   if [[ "${P3R_SKIP_POLKIT:-0}" != "1" && -x "/usr/lib/polkit-kde-authentication-agent-1" ]]; then
     /usr/lib/polkit-kde-authentication-agent-1 >>"$state_dir/polkit.log" 2>&1 &
@@ -277,6 +288,7 @@ run_shell() {
     local rc=0
     env "${env_args[@]}" "$qs_bin" -p "$shell_dir" >>"$state_dir/shell.log" 2>&1 || rc=$?
     if [[ $rc -eq 0 ]]; then
+      start_mako
       return 0
     fi
     local now
@@ -290,8 +302,19 @@ run_shell() {
     done
     crash_times=("${recent[@]}")
     if (( ${#crash_times[@]} >= crash_limit )); then
-      echo "p3r-shell: stopped after $crash_limit crashes in ${window_secs}s (see $state_dir/shell.log)" >&2
-      return 1
+      echo "p3r-shell: $crash_limit crashes in ${window_secs}s, next try in 30 s (see $state_dir/shell.log)" >&2
+      # Without the shell there is no bar and no lock screen: keep trying as long as the compositor lives.
+      start_mako
+      sleep_scaled 30
+      niri msg version >/dev/null 2>&1 || return 1
+      if [[ -n "$mako_pid" ]]; then
+        kill "$mako_pid" 2>/dev/null || true
+        wait "$mako_pid" 2>/dev/null || true
+        mako_pid=""
+      fi
+      crash_times=()
+      backoff=1
+      continue
     fi
     sleep_scaled "$backoff"
     backoff=$(( backoff < 4 ? backoff * 2 : 4 ))
@@ -405,10 +428,19 @@ supervise() {
 }
 
 toggle_menu() {
-  local daemon state_dir err=""
+  local daemon state_dir err="" screen="${1:-}"
+  case "$screen" in
+    "" | root | skill | item | equip | persona | status | quest | commu | calendar | system | config | audio | display | network | power | input | shortcuts) ;;
+    *)
+      echo "usage: p3r-niri-session --toggle [root|skill|item|equip|persona|status|quest|commu|calendar|system|config|audio|display|network|power|input|shortcuts]" >&2
+      return 64
+      ;;
+  esac
   daemon="$(find_daemon_bin)"
   state_dir="$(state_log_dir)"
-  if "$daemon" toggle >/dev/null 2>&1; then
+  # Menu and message list both take the whole keyboard: only one may be open.
+  send_shell_ipc "notes-close" || true
+  if "$daemon" toggle ${screen:+"$screen"} >/dev/null 2>&1; then
     return 0
   fi
   if [[ -f "$state_dir/daemon.log" ]]; then
@@ -445,7 +477,13 @@ lock_session() {
   if send_shell_ipc "lock"; then
     return 0
   fi
-  loginctl lock-session
+  loginctl lock-session || true
+  # logind accepts the request even when nothing listens, so never let it pass for a locked screen.
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -u critical "The screen may not be locked" "The desktop shell does not answer. Lock again in a moment." || true
+  fi
+  echo "p3r-niri-session: the shell does not answer; the screen may not be locked" >&2
+  return 1
 }
 
 adjust_volume() {
@@ -496,11 +534,18 @@ case "${1:-}" in
     supervise
     ;;
   --toggle)
-    toggle_menu
+    toggle_menu "${2:-}"
     ;;
   --terminal)
     shift
     launch_terminal "$@"
+    ;;
+  --notes)
+    "$(find_daemon_bin)" hide >/dev/null 2>&1 || true
+    send_shell_ipc "notes"
+    ;;
+  --quiet)
+    send_shell_ipc "quiet"
     ;;
   --lock)
     lock_session
@@ -524,7 +569,7 @@ case "${1:-}" in
     launch_niri "$cfg"
     ;;
   *)
-    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --lock | --vol +5%|-5%|mute | --bright +5%|-5%]" >&2
+    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5%]" >&2
     exit 2
     ;;
 esac

@@ -22,7 +22,7 @@ export P3R_APPS_DIR="$apps" P3R_RECENTS="\$XDG_RUNTIME_DIR/recents"
 dpid=\$!
 for _ in \$(seq 1 100); do [[ -S "\$XDG_RUNTIME_DIR/p3r-daemon.sock" ]] && break; sleep 0.1; done
 "$bin" show; sleep 1
-"$keys" enter right; sleep 1
+"$keys" enter; sleep 1
 "$bin" capture "$outdir/m4-skill-steady.png"
 KEYS_NO_WAIT=1 "$keys" down
 "$bin" capture "$outdir/m4-skill-turning.png"

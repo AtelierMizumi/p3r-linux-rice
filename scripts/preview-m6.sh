@@ -69,7 +69,7 @@ for _ in \$(seq 1 100); do [[ -S "\$XDG_RUNTIME_DIR/p3r-daemon.sock" ]] && break
 "$bin" show
 for _ in \$(seq 1 50); do grep -q '"focus":true' "\$XDG_RUNTIME_DIR/stats.json" 2>/dev/null && break; sleep 0.1; done
 sleep 0.2
-"$keys" enter right; sleep 0.5
+"$keys" enter; sleep 0.5
 "$bin" capture "$outdir/m6-nested-skill.png"
 "$keys" esc up enter; sleep 0.5
 "$bin" capture "$outdir/m6-nested-system.png"

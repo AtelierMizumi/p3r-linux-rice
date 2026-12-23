@@ -72,8 +72,8 @@ EOF
 
 case "$screen" in
   root) navigate=""; out="$here/out/m3-idle.json";;
-  skill) navigate="enter right"; out="$here/out/m4-idle-skill.json";;
-  skill-long) navigate="enter right up"; out="$here/out/m4-idle-skill-long.json";;
+  skill) navigate="enter"; out="$here/out/m4-idle-skill.json";;
+  skill-long) navigate="enter up"; out="$here/out/m4-idle-skill-long.json";;
   system) navigate="up enter"; out="$here/out/m5-idle-system.json";;
   config) navigate="up enter down enter"; out="$here/out/m5-idle-config.json";;
   m6) navigate=""; out="$here/out/m6-idle.json";;
