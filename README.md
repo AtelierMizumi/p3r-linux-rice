@@ -16,6 +16,9 @@
 
 ---
 
+> [!NOTE]
+> The menu, wallpaper and top bar have since been rebuilt on [`feat/daily-desktop`](https://github.com/AtelierMizumi/p3r-linux-rice/tree/feat/daily-desktop), not merged yet. The pictures below show the earlier version.
+
 ## Highlights
 
 - **Cohesive P3R Visual Language (Boot → Login → Desktop):** Styled uniformly using footage-measured P3R colours ([`data/measured/reference-frames.json`](data/measured/reference-frames.json)): deep navy `#091230`–`#0E2464`, crisp white `#FFFFFF` active bars/wedges, crimson `#FA1D49` outer rims, red `#FE0000` selected labels, and cyan `#6AF8FD`.
