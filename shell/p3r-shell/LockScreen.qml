@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.Pam
 
@@ -13,6 +14,15 @@ Item {
     property bool isError: false
     property bool busy: false
     property var nowDate: new Date()
+    /// The compositor confirmed that every screen is covered.
+    readonly property bool secure: sessionLock.secure
+
+    // niri stays locked when the shell dies, with nobody left to ask for the password. The mark tells the next shell
+    // to lock again and show the field.
+    readonly property string markPath: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/p3r-locked-" + (Quickshell.env("WAYLAND_DISPLAY") || "").split("/").pop()
+    FileView { id: mark; path: lockRoot.markPath; blockLoading: true; printErrors: false }
+    Component.onCompleted: if (mark.text() !== "") lockNow()
+    onLockedChanged: Quickshell.execDetached(["sh", "-c", locked ? 'echo locked > "$1"' : 'rm -f -- "$1"', "sh", markPath])
 
     function lockNow() {
         if (!locked) {

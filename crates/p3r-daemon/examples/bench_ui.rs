@@ -1,9 +1,9 @@
 //! Microbenchmark measuring CPU/frame time of 120 offscreen Skill frames with scrolling marquee text.
 //! Usage: cargo run --release --example bench_ui -p p3r-daemon -- [FRAMES=120]
 use p3r_actions::desktop::App;
-use p3r_data::{CampParamSkill, Pack, Texture, Uim};
+use p3r_data::{CampParamSkill, Pack, Plg, Spr, Texture, Uim};
 use p3r_daemon::screens::{
-    backdrop_item_cached, build_skill_items, fit_viewport, placeholder_crosshair, snapshot_texture,
+    backdrop_item_cached, build_skill_items, fit_viewport, load_sheet, placeholder_crosshair, snapshot_texture,
 };
 use p3r_daemon::snapshot::SnapshotImage;
 use p3r_render::text::FontSet;
@@ -36,6 +36,10 @@ fn main() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let gun_loop = Uim::from_json(&read(&format!("{CAMP}/Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop.json"))?)
         .map_err(|e| e.to_string())?;
+    let spr = Spr::from_json(&read(&format!("{CAMP}/Root/Texture/SPR_UI_Camp.json"))?).map_err(|e| e.to_string())?;
+    let sheet = load_sheet(&pack, &spr).map_err(|e| e.to_string())?;
+    let icons = p3r_daemon::icon_sheet::IconSheet::default();
+    let plg = Plg::from_json(&read(&format!("{CAMP}/Root/Plg/PLG_UI_Camp.json"))?).map_err(|e| e.to_string())?;
     let skill_data = SkillData {
         crosshair: placeholder_crosshair(&param),
         param,
@@ -89,9 +93,10 @@ fn main() -> Result<(), String> {
     for i in 0..2 {
         let clock = i as f32 / 60.0;
         let mut items = vec![backdrop_item_cached(&snap, Some(100), (w, h))];
-        let (built, specs) =
-            build_skill_items(&st, &skill_data, clock, 0.0, None, &white, vp).map_err(|e| e.to_string())?;
-        items.extend(built);
+        let l = build_skill_items(&st, &skill_data, &plg, &sheet, &icons, clock, 0.0, None, &white, vp).map_err(|e| e.to_string())?;
+        items.extend(l.under);
+        items.extend(l.over);
+        let specs = l.specs;
         let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
         items.extend(text_item);
         if let Some(old) = atlas_id.replace(fonts.atlas_texture_id()) {
@@ -110,9 +115,10 @@ fn main() -> Result<(), String> {
         let t0 = Instant::now();
         let clock = (i + 2) as f32 / 60.0;
         let mut items = vec![backdrop_item_cached(&snap, Some(100), (w, h))];
-        let (built, specs) =
-            build_skill_items(&st, &skill_data, clock, 0.0, None, &white, vp).map_err(|e| e.to_string())?;
-        items.extend(built);
+        let l = build_skill_items(&st, &skill_data, &plg, &sheet, &icons, clock, 0.0, None, &white, vp).map_err(|e| e.to_string())?;
+        items.extend(l.under);
+        items.extend(l.over);
+        let specs = l.specs;
         let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
         items.extend(text_item);
         if let Some(old) = atlas_id.replace(fonts.atlas_texture_id()) {

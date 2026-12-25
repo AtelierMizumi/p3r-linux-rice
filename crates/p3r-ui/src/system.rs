@@ -1,36 +1,18 @@
 //! The SYSTEM screen: state machine, mandatory confirmation gate for power actions, and backend-neutral scene.
 //!
-//! Asset-backed values:
-//! - `DT_UILayout_CampSystem` (`L10N/en`): `SYSTEM_ITEM_ON_*`, `SYSTEM_ITEM_OFF_*`, and `SYSTEM_HELP_*` (`Y == 933.0`).
-//! - `DT_UITriangularCursor_CampSystem` (`L10N/en`): `<prefix>_W` and `<prefix>_R` triangular cursor wedges.
-//! - `PLG_UI_Camp`: polygons `"blue"`, `"white"`, and `"SYSTEM"`.
-//! - `DT_CampParamSystem`: opening parameters and per-slot cursor/text metadata.
-//!
-//! Proposals & placeholders (recorded in `data/unknown.json`):
-//! - `system.labels_proposal`: the 7 desktop labels and actions in `SYSTEM_ENTRIES` are a desktop proposal mapped 1:1
-//!   onto the game's 7 `SystemSlot` positions (`Tutorial`..`BackToTitle`).
-//! - `ui.root_anchor`: `menu_anchor` defaults to `(1410.0, 164.0)` (visual reading good to ~12 px).
-//! - `system.plg_transforms`: screen-space offsets for `"blue"`, `"white"`, and `"SYSTEM"` on the 1920x1080 canvas.
-//! - `system.colours` & `render.chosen_constants.m5`: placeholder tints, base text sizes, and confirmation modal geometry.
+//! The disc, the title, the places and turns of the seven rows and the cursor triangles are the game's
+//! (`PLG_UI_Camp`, `DT_UILayout_CampSystem`, `DT_UITriangularCursor_CampSystem`, `DT_CampParamSystem`); anchors and colours are
+//! measured on footage frames 7100 to 8651 (`p3r-reload-menu/data/measurements/system-layout.json`). The words are ours.
 
-use crate::root::{mul, unpack, ColourOrder, SceneError, SceneItem, SceneVertex};
-use crate::skill::{rect, TextRun};
+use crate::art::*;
+use crate::root::{SceneError, SceneItem, SceneVertex};
 use p3r_actions::system::PowerAction;
 use p3r_data::{CampParamSystem, Plg, SystemSlot, TriangularCursor, UiLayout};
-
-const CANVAS_W: f32 = 1920.0;
-const CANVAS_H: f32 = 1080.0;
-
-/// Placeholder base font sizes and margins (`render.chosen_constants.m5`).
-const BASE_ITEM_PX: f32 = 44.0;
-const BASE_HELP_PX: f32 = 24.0;
-const RIGHT_MARGIN: f32 = 36.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemEntryKind {
     Shortcuts,
     OpenConfig,
-    OpenNetwork,
     Power(PowerAction),
 }
 
@@ -58,21 +40,21 @@ pub const SYSTEM_ENTRIES: [SystemEntry; 7] = [
     },
     SystemEntry {
         slot: SystemSlot::Dictionary,
-        label: "NETWORK",
-        help: "Open network and Wi-Fi settings",
-        kind: SystemEntryKind::OpenNetwork,
-    },
-    SystemEntry {
-        slot: SystemSlot::DataLoad,
         label: "LOCK",
         help: "Lock the current Wayland session",
         kind: SystemEntryKind::Power(PowerAction::Lock),
     },
     SystemEntry {
-        slot: SystemSlot::DataSave,
+        slot: SystemSlot::DataLoad,
         label: "SLEEP",
         help: "Suspend the system to RAM",
         kind: SystemEntryKind::Power(PowerAction::Sleep),
+    },
+    SystemEntry {
+        slot: SystemSlot::DataSave,
+        label: "LOG OUT",
+        help: "End the p3r-niri Wayland session",
+        kind: SystemEntryKind::Power(PowerAction::LogOut),
     },
     SystemEntry {
         slot: SystemSlot::Rollback,
@@ -82,9 +64,9 @@ pub const SYSTEM_ENTRIES: [SystemEntry; 7] = [
     },
     SystemEntry {
         slot: SystemSlot::BackToTitle,
-        label: "LOG OUT",
-        help: "End the p3r-niri Wayland session",
-        kind: SystemEntryKind::Power(PowerAction::LogOut),
+        label: "SHUT DOWN",
+        help: "Turn the computer off",
+        kind: SystemEntryKind::Power(PowerAction::ShutDown),
     },
 ];
 
@@ -119,7 +101,6 @@ pub enum SystemOutcome {
     None,
     Back,
     OpenConfig,
-    OpenNetwork,
     OpenShortcuts,
     ExecutePower(PowerAction),
 }
@@ -129,6 +110,7 @@ fn power_prompt(action: PowerAction) -> String {
         PowerAction::Lock => "Lock the current Wayland session?".to_string(),
         PowerAction::Sleep => "Suspend the system to RAM?".to_string(),
         PowerAction::Restart => "Restart the computer?".to_string(),
+        PowerAction::ShutDown => "Shut down the computer?".to_string(),
         PowerAction::LogOut => "End the p3r-niri Wayland session?".to_string(),
     }
 }
@@ -224,7 +206,6 @@ impl SystemState {
                 match entry.kind {
                     SystemEntryKind::Shortcuts => SystemOutcome::OpenShortcuts,
                     SystemEntryKind::OpenConfig => SystemOutcome::OpenConfig,
-                    SystemEntryKind::OpenNetwork => SystemOutcome::OpenNetwork,
                     SystemEntryKind::Power(action) => {
                         // Safety invariant: default confirmation choice MUST be Cancel.
                         self.pending_confirm = Some(PendingConfirm {
@@ -244,28 +225,15 @@ impl SystemState {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SystemParams {
-    /// Anchor of the SYSTEM layout rows on the 1920x1080 canvas (`ui.root_anchor`: reading `(1410.0, 164.0)`).
+    /// Where the rows of the SYSTEM layout count from, measured on the footage.
     pub menu_anchor: [f32; 2],
-    /// Canvas pixels per `PLG_UI_Camp` unit (`ui.plg_unit_scale`).
-    pub plg_unit_scale: f32,
-    pub colour_order: ColourOrder,
-    pub label_tint: [u8; 4],
-    pub label_tint_selected: [u8; 4],
-    pub wedge_white: [u8; 4],
-    pub wedge_red: [u8; 4],
+    /// Day of the month. The game hangs its month number there for Makoto to hold on to.
+    pub day: Option<u8>,
 }
 
 impl Default for SystemParams {
     fn default() -> Self {
-        Self {
-            menu_anchor: [1410.0, 164.0],
-            plg_unit_scale: 1.0,
-            colour_order: ColourOrder::Rgba,
-            label_tint: [106, 248, 253, 255],
-            label_tint_selected: [254, 0, 0, 255],
-            wedge_white: [255, 255, 255, 255],
-            wedge_red: [250, 29, 73, 255],
-        }
+        Self { menu_anchor: [1385.0, 128.0], day: None }
     }
 }
 
@@ -276,301 +244,131 @@ pub struct SystemData {
     pub param: CampParamSystem,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct SystemScene {
-    pub shapes: Vec<SceneItem>,
-    pub texts: Vec<TextRun>,
-}
+/// The unselected words in the three blues of the game, so that crowded neighbours stay apart; and where the cursor covers them.
+const WORDS: [Rgba; 7] = [CLEAR, ICE, CLEAR, DEEP, ICE, CLEAR, DEEP];
+const CLEAR: Rgba = [117, 230, 255, 255];
+const ICE: Rgba = [218, 252, 255, 255];
+const DEEP: Rgba = [40, 204, 250, 255];
+const WORD_ON_WHITE: Rgba = [20, 112, 204, 255];
+const PINK: Rgba = [249, 45, 180, 255];
+const DAY: Rgba = [136, 142, 168, 255];
+const NUMBERS: [&str; 10] = ["Top_Num_0", "Top_Num_1", "Top_Num_2", "Top_Num_3", "Top_Num_4", "Top_Num_5", "Top_Num_6", "Top_Num_7", "Top_Num_8", "Top_Num_9"];
+const RED: Rgba = [252, 0, 0, 255];
+/// Height of a capital at scale 1.
+const CAP: f32 = 88.0;
+/// The game's own words are at most this wide at scale 1.
+const WIDEST: f32 = 560.0;
 
-/// Canvas anchors (`system.plg_transforms`) and tints (`measured.ui.colours` `giantBlackSystemText` `[0,0,0]` for `"SYSTEM"`).
-const PLG_PLACEMENTS: [(&str, [f32; 2], [u8; 4]); 3] = [
-    ("blue", [1410.0, 420.0], [14, 28, 76, 245]),
-    ("white", [1345.0, 425.0], [255, 255, 255, 255]),
-    ("SYSTEM", [1410.0, -180.0], [0, 0, 0, 255]),
-];
-
-fn push_plg_polygon(
-    data: &SystemData,
-    params: &SystemParams,
-    name: &str,
-    origin: [f32; 2],
-    tint: [u8; 4],
-    shapes: &mut Vec<SceneItem>,
-) -> Result<(), SceneError> {
-    let k = params.plg_unit_scale;
-    let poly = data
-        .plg
-        .polygon(name)
-        .ok_or_else(|| SceneError::MissingPolygon(name.to_string()))?;
-    let vertices = poly
-        .vertices
-        .iter()
-        .zip(&poly.colors_packed)
-        .map(|(v, c)| SceneVertex {
-            pos: [origin[0] + v[0] * k, origin[1] + v[1] * k],
-            uv: [0.0, 0.0],
-            rgba: mul(unpack(*c, params.colour_order), tint),
-        })
-        .collect();
-    shapes.push(SceneItem {
-        name: format!("plg:{name}"),
-        vertices,
-        indices: poly.indices.clone(),
-    });
-    Ok(())
-}
-
-fn emit_plg_polygons(
-    data: &SystemData,
-    params: &SystemParams,
-    shapes: &mut Vec<SceneItem>,
-) -> Result<(), SceneError> {
-    shapes.push(rect(
-        "system:backdrop".into(),
-        0.0,
-        0.0,
-        CANVAS_W,
-        CANVAS_H,
-        [12, 24, 68, 200],
-    ));
-    let (blue_name, blue_origin, blue_tint) = PLG_PLACEMENTS[0];
-    push_plg_polygon(data, params, blue_name, blue_origin, blue_tint, shapes)?;
-    let (white_name, white_origin, white_tint) = PLG_PLACEMENTS[1];
-    push_plg_polygon(data, params, white_name, white_origin, white_tint, shapes)?;
-    shapes.push(rect(
-        "system:white_left".into(),
-        0.0,
-        0.0,
-        340.0,
-        CANVAS_H,
-        [255, 255, 255, 255],
-    ));
-    shapes.push(rect(
-        "system:white_bottom".into(),
-        0.0,
-        1015.0,
-        CANVAS_W,
-        CANVAS_H - 1015.0,
-        [255, 255, 255, 255],
-    ));
-    let (sys_name, sys_origin, sys_tint) = PLG_PLACEMENTS[2];
-    push_plg_polygon(data, params, sys_name, sys_origin, sys_tint, shapes)?;
-    Ok(())
-}
-
-fn emit_confirm_modal(
-    pending: &PendingConfirm,
-    shapes: &mut Vec<SceneItem>,
-    texts: &mut Vec<TextRun>,
-) {
-    // Placeholder confirmation modal geometry (`render.chosen_constants.m5`).
-    const PANEL_X: f32 = 560.0;
-    const PANEL_Y: f32 = 340.0;
-    const PANEL_W: f32 = 800.0;
-    const PANEL_H: f32 = 380.0;
-    const BTN_Y: f32 = 560.0;
-    const BTN_W: f32 = 280.0;
-    const BTN_H: f32 = 72.0;
-    const CANCEL_X: f32 = 640.0;
-    const CONFIRM_X: f32 = 1000.0;
-
-    shapes.push(rect(
-        "confirm:backdrop".into(),
-        0.0,
-        0.0,
-        CANVAS_W,
-        CANVAS_H,
-        [5, 10, 28, 190],
-    ));
-    shapes.push(rect(
-        "confirm:panel".into(),
-        PANEL_X,
-        PANEL_Y,
-        PANEL_W,
-        PANEL_H,
-        [12, 24, 68, 245],
-    ));
-    shapes.push(rect(
-        "confirm:stripe".into(),
-        PANEL_X,
-        PANEL_Y,
-        PANEL_W,
-        6.0,
-        [250, 29, 73, 255],
-    ));
-
-    texts.push(TextRun {
-        role: "confirm_prompt",
-        text: pending.prompt.clone(),
-        x: PANEL_X + 50.0,
-        y: PANEL_Y + 60.0,
-        max_width: PANEL_W - 100.0,
-        h: 60.0,
-        px: 32.0,
-        color: [255, 255, 255, 255],
-        selected: false,
-    });
-
-    for (name, label, bx, is_selected) in [
-        (
-            "confirm:cancel",
-            "Cancel",
-            CANCEL_X,
-            pending.choice == ConfirmChoice::Cancel,
-        ),
-        (
-            "confirm:confirm",
-            "Confirm",
-            CONFIRM_X,
-            pending.choice == ConfirmChoice::Confirm,
-        ),
-    ] {
-        let bg = if is_selected {
-            [250, 29, 73, 255]
-        } else {
-            [22, 34, 73, 230]
-        };
-        let fg = if is_selected {
-            [255, 255, 255, 255]
-        } else {
-            [207, 234, 255, 255]
-        };
-        shapes.push(rect(name.into(), bx, BTN_Y, BTN_W, BTN_H, bg));
-        texts.push(TextRun {
-            role: "confirm_button",
-            text: label.to_string(),
-            x: bx + 20.0,
-            y: BTN_Y,
-            max_width: BTN_W - 40.0,
-            h: BTN_H,
-            px: 30.0,
-            color: fg,
-            selected: is_selected,
-        });
+/// The seven entries as they are spelled on the screen; also what the mouse is tested against.
+pub fn words(state: &SystemState, data: &SystemData, params: &SystemParams) -> Result<[Word<'static>; 7], SceneError> {
+    let mut out = [Word { text: "", centre: [0.0; 2], cap: [1.0; 2], angle: 0.0 }; 7];
+    for (i, e) in SYSTEM_ENTRIES.iter().enumerate() {
+        let on = i == state.selected();
+        let name = if on { e.slot.on_row() } else { e.slot.off_row() };
+        let row = data.layout.row(name).ok_or_else(|| SceneError::MissingRow(name.to_string()))?;
+        let k = if on { data.param.cursor_on_text_scale[i] } else { [row.scale; 2] };
+        let across = CAP.min(WIDEST / Word::width(e.label));
+        out[i] = Word { text: e.label, centre: [params.menu_anchor[0] + row.x, params.menu_anchor[1] + row.y], cap: [across * k[0], CAP * k[1]], angle: row.angle };
     }
+    Ok(out)
 }
 
-/// Builds the SYSTEM screen scene: background/title polygons (`blue`, `white`, `SYSTEM`), `_W` and `_R`
-/// triangular cursor wedges for the selected slot, all 7 slot labels (`ON`/`OFF` layout offsets and scales),
-/// the bottom help line (`Y == 933.0`, safely clamped inside `1920.0`), and the confirmation modal when active.
-pub fn system_scene(
-    state: &SystemState,
-    data: &SystemData,
-    params: &SystemParams,
-) -> Result<SystemScene, SceneError> {
-    let mut shapes = Vec::new();
-    let mut texts = Vec::new();
+/// Cancel and Confirm.
+pub fn confirm_rects() -> [[f32; 4]; 2] {
+    [[640.0, 580.0, 280.0, 72.0], [1000.0, 580.0, 280.0, 72.0]]
+}
 
-    // Keep param consumed cleanly while transition curves remain unimplemented (`ui.anim_curves`).
-    let _ = data.param.in_menu_dist;
+fn confirm(a: &mut Art, p: &PendingConfirm) {
+    a.shapes.push(poly("confirm_dim", &[[0.0, 0.0], [1920.0, 0.0], [1920.0, 1080.0], [0.0, 1080.0]], [2, 4, 40, 150]));
+    // The band leans, what is read on it does not.
+    a.shapes.push(poly("confirm_edge", &[[0.0, 348.0], [1920.0, 288.0], [1920.0, 742.0], [0.0, 802.0]], WHITE));
+    a.shapes.push(poly("confirm_red", &[[0.0, 336.0], [1920.0, 270.0], [1920.0, 288.0], [0.0, 348.0]], EDGE_RED));
+    a.shapes.push(poly("confirm_band", &[[0.0, 354.0], [1920.0, 294.0], [1920.0, 736.0], [0.0, 796.0]], [8, 7, 74, 255]));
+    let word = Word { text: p.label, centre: [960.0, 545.0], cap: [250.0f32.min(1700.0 / Word::width(p.label)), 330.0], angle: -1.8 };
+    a.shapes.push(word.shape("confirm_word", [16, 18, 104, 255]));
+    a.text("confirm_prompt", &p.prompt, [640.0, 400.0, 900.0, 60.0], 46.0, WHITE);
+    let note = match p.action {
+        PowerAction::Lock => "Everything keeps running behind the lock.",
+        PowerAction::Sleep => "Open apps are still there when it wakes.",
+        PowerAction::LogOut | PowerAction::Restart | PowerAction::ShutDown => "Open apps are closed. Unsaved work in them is lost.",
+    };
+    a.text("confirm_note", note, [640.0, 468.0, 1100.0, 44.0], 29.0, CYAN);
+    for (r, label, choice) in [(confirm_rects()[0], "Cancel", ConfirmChoice::Cancel), (confirm_rects()[1], "Confirm", ConfirmChoice::Confirm)] {
+        let on = p.choice == choice;
+        if on {
+            a.focus(r, -12.0);
+        } else {
+            a.shapes.push(slab("confirm_choice", r, -12.0, BLACK));
+        }
+        a.text("confirm_button_centre", label, r, 33.0, if on { BLACK } else { WHITE });
+        a.texts.last_mut().expect("just added").selected = on;
+    }
+    a.guide("Are you sure?", &[("\u{2190} \u{2192}", "Choose"), ("Enter", "Answer"), ("Esc", "Cancel")]);
+}
 
-    emit_plg_polygons(data, params, &mut shapes)?;
-
-    let sel_idx = state.selected();
-    let sel_entry = state.selected_entry();
-    let sel_on_name = sel_entry.slot.on_row();
-    let sel_on_row = data
-        .layout
-        .row(sel_on_name)
-        .ok_or_else(|| SceneError::MissingRow(sel_on_name.to_string()))?;
-
-    for (suffix, kind, colour) in [
-        ("_R", "wedge_red", params.wedge_red),
-        ("_W", "wedge_white", params.wedge_white),
+/// The disc of water with the seven words, the giant title around it, and the question before a power action.
+pub fn system_scene(state: &SystemState, data: &SystemData, params: &SystemParams) -> Result<Art, SceneError> {
+    let mut a = Art::default();
+    for (name, pos, tint) in [
+        ("blue", [960.0, 515.0], [0, 10, 77, 245]),
+        ("white", [960.0, 515.0], WHITE),
+        ("SYSTEM", [1550.0, -210.0], BLACK),
     ] {
-        let row_name = format!("{}{suffix}", sel_entry.slot.cursor_prefix());
-        let corners = data
-            .cursors
-            .row(&row_name)
-            .ok_or_else(|| SceneError::MissingRow(row_name.clone()))?;
-        let vertices = corners
-            .iter()
-            .map(|c| SceneVertex {
-                pos: [
-                    params.menu_anchor[0] + sel_on_row.x + c[0],
-                    params.menu_anchor[1] + sel_on_row.y + c[1],
-                ],
+        data.plg.polygon(name).ok_or_else(|| SceneError::MissingPolygon(name.to_string()))?;
+        a.under.push(Piece::Plg { name, pos, scale: 1.0, angle: 0.0, tint });
+    }
+    // The white plane of the game ends inside a 16:9 screen when it does not swing in.
+    a.under.insert(2, Piece::Plate(slab("white_left", [0.0, 0.0, 340.0, 1080.0], 0.0, WHITE)));
+    a.under.insert(3, Piece::Plate(slab("white_floor", [0.0, 1100.0, 1920.0, 10.0], 0.0, WHITE)));
+
+    if let Some(day) = params.day.filter(|d| (1..=31).contains(d)) {
+        const SIZE: f32 = 1.15;
+        let digits: Vec<u8> = if day > 9 { vec![day / 10, day % 10] } else { vec![day] };
+        for (i, d) in digits.iter().enumerate() {
+            let name = NUMBERS[*d as usize];
+            let p = data.plg.polygon(name).ok_or_else(|| SceneError::MissingPolygon(name.into()))?;
+            // In the file the numbers lie on their side, each about a middle of its own.
+            let [x0, y0, x1, y1] = p.bounds;
+            let centre = [1000.0 - 262.0 * (digits.len() - 1 - i) as f32, 400.0];
+            let vertices = p.vertices.iter().map(|v| SceneVertex {
+                pos: [centre[0] + (v[1] - (y0 + y1) / 2.0) * SIZE, centre[1] - (v[0] - (x0 + x1) / 2.0) * SIZE],
                 uv: [0.0, 0.0],
-                rgba: colour,
-            })
-            .collect();
-        shapes.push(SceneItem {
-            name: format!("{kind}:{}", sel_entry.label),
-            vertices,
-            indices: vec![0, 1, 2],
-        });
+                rgba: DAY,
+            });
+            a.under.push(Piece::Shape(SceneItem { name: format!("day:{d}"), vertices: vertices.collect(), indices: p.indices.clone() }));
+        }
     }
 
-    for (i, entry) in SYSTEM_ENTRIES.iter().enumerate() {
-        let is_sel = i == sel_idx;
-        let row_name = if is_sel {
-            entry.slot.on_row()
-        } else {
-            entry.slot.off_row()
-        };
-        let row = data
-            .layout
-            .row(row_name)
-            .ok_or_else(|| SceneError::MissingRow(row_name.to_string()))?;
-        let x = params.menu_anchor[0] + row.x;
-        let y = params.menu_anchor[1] + row.y;
-        let px = BASE_ITEM_PX * row.scale;
-        let h = px * 1.25;
-        let max_width = (CANVAS_W - x - 24.0).max(120.0);
-        let color = if is_sel {
-            params.label_tint_selected
-        } else {
-            params.label_tint
-        };
-        texts.push(TextRun {
-            role: "system_item",
-            text: entry.label.to_string(),
-            x,
-            y,
-            max_width,
-            h,
-            px,
-            color,
-            selected: is_sel,
-        });
+    let sel = state.selected();
+    let words = words(state, data, params)?;
+    let corners = |suffix: &str| -> Result<[[f32; 2]; 3], SceneError> {
+        let name = format!("{}{suffix}", SYSTEM_ENTRIES[sel].slot.cursor_prefix());
+        let row = data.cursors.row(&name).ok_or(SceneError::MissingRow(name))?;
+        let k = data.param.cursor_on_cursor_scale[sel];
+        let (s, c) = data.param.cursor_on_cursor_angle[sel].to_radians().sin_cos();
+        let at = words[sel].centre;
+        Ok([0, 1, 2].map(|i| {
+            let (x, y) = (row[i][0] * k[0], row[i][1] * k[1]);
+            [at[0] + x * c - y * s, at[1] + x * s + y * c]
+        }))
+    };
+    let (pink, white) = (corners("_R")?, corners("_W")?);
+
+    let others = || words.iter().enumerate().filter(|(i, _)| *i != sel);
+    for (i, w) in others() {
+        a.shapes.push(w.shape(format!("item:{}", w.text), WORDS[i]));
     }
-
-    let help_row_name = sel_entry.slot.help_row();
-    let help_row = data
-        .layout
-        .row(help_row_name)
-        .ok_or_else(|| SceneError::MissingRow(help_row_name.to_string()))?;
-    let help_px = BASE_HELP_PX * help_row.scale;
-    let help_h = help_px * 1.25;
-    let est_w = (sel_entry.help.chars().count() as f32 * help_px * 0.60).max(240.0);
-    let help_x = help_row
-        .x
-        .min(CANVAS_W - RIGHT_MARGIN - est_w)
-        .max(RIGHT_MARGIN);
-    let help_max_w = (CANVAS_W - RIGHT_MARGIN - help_x).max(120.0);
-    shapes.push(rect(
-        "system:help_bar".into(),
-        help_x - 16.0,
-        help_row.y - 6.0,
-        help_max_w + 32.0,
-        help_h + 12.0,
-        [12, 22, 56, 235],
-    ));
-    texts.push(TextRun {
-        role: "help",
-        text: sel_entry.help.to_string(),
-        x: help_x,
-        y: help_row.y,
-        max_width: help_max_w,
-        h: help_h,
-        px: help_px,
-        color: [255, 255, 255, 255],
-        selected: false,
-    });
-
-    if let Some(pending) = state.pending_confirm() {
-        emit_confirm_modal(pending, &mut shapes, &mut texts);
+    a.shapes.push(poly("cursor_pink", &pink, PINK));
+    a.shapes.push(poly("cursor_white", &white, WHITE));
+    for (_, w) in others() {
+        a.shapes.push(w.shape_on("item_under_cursor", &white, WORD_ON_WHITE));
     }
+    a.shapes.push(words[sel].shape(format!("item:{}", words[sel].text), BLACK));
+    a.shapes.push(words[sel].shape_on("item_on_cursor", &white, RED));
 
-    Ok(SystemScene { shapes, texts })
+    match state.pending_confirm() {
+        Some(p) => confirm(&mut a, p),
+        None => a.guide(state.selected_entry().help, &[("Enter", "Select"), ("Esc", "Back")]),
+    }
+    Ok(a)
 }

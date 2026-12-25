@@ -2,6 +2,7 @@
 pub mod camp;
 pub mod desktop;
 pub mod exec;
+pub mod icons;
 pub mod launch;
 pub mod recents;
 pub mod runner;

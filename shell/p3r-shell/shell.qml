@@ -1,11 +1,22 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Mpris
+import Quickshell.Services.Pipewire
+import "Hud.js" as Hud
 
 ShellRoot {
     id: root
 
-    readonly property string wallpaperPath: Quickshell.env("P3R_WALLPAPER") || ""
+    // P3R_WALLPAPER_STYLE=picture shows P3R_WALLPAPER (the session sets it when the owner has a wallpaper of their own);
+    // otherwise the drawn wallpaper is shown.
+    // Files change under a running shell when a new version is installed; reloading then would drop a standing lock.
+    Component.onCompleted: Quickshell.watchFiles = false
+    readonly property string picturePath: Quickshell.env("P3R_WALLPAPER_STYLE") === "picture" ? (Quickshell.env("P3R_WALLPAPER") || "") : ""
+    readonly property bool darkHour: Quickshell.env("P3R_DARK_HOUR") !== "0"
+    // The game's own message sound when the owner has it (install-assets.sh), else the bundled chime.
+    readonly property string ownSound: Quickshell.env("P3R_NOTIFY_SOUND") || ""
+    readonly property string chime: Quickshell.env("P3R_NO_AUDIO") === "1" ? "" : ownSound || Qt.resolvedUrl("chime.wav").toString().replace("file://", "")
     readonly property string sessionBin: Quickshell.env("P3R_SESSION_BIN") || "/usr/local/bin/p3r-niri-session"
     readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
 
@@ -19,17 +30,65 @@ ShellRoot {
     property int batteryPct: -1
     property string batteryStatus: ""
     property string imeLabel: "EN"
-    property date nowDate: new Date()
+    property date nowDate: now()
     property bool pendingVolOsd: false
     property bool pendingBrightOsd: false
 
+    property int cpuPct: -1
+    property int memPct: -1
+    property string lastStat: ""
+
+    // Previews and tests set a fixed moment, for example P3R_FAKE_TIME=2026-12-24T00:10.
+    readonly property string fakeTime: Quickshell.env("P3R_FAKE_TIME") || ""
+    function now() {
+        return fakeTime !== "" ? new Date(fakeTime) : new Date();
+    }
+
     Theme {
         id: theme
+        periodKey: Hud.period(root.nowDate, root.darkHour).key
     }
 
     WallpaperLayer {
+        id: wallpaper
         theme: theme
-        wallpaperPath: root.wallpaperPath
+        nowDate: root.nowDate
+        workspaces: root.workspaces
+        windows: root.windows
+        mayMove: root.batteryStatus !== "Discharging" && !lockScreen.locked
+        picturePath: root.picturePath
+        beat: root.beat
+    }
+
+    // Music lights the water. The sound is only listened to while something plays and some water is in view.
+    readonly property bool playing: Mpris.players.values.some(p => p.isPlaying)
+    readonly property bool waterSeen: wallpaper.instances.some(w => w.awake)
+    property real beat: 0
+    PwNodePeakMonitor {
+        id: peaks
+        node: Pipewire.defaultAudioSink
+        enabled: root.playing && root.waterSeen
+        onPeakChanged: root.beat = Math.max(root.beat * 0.86, Math.min(1, peak * peak * 1.6))
+        onEnabledChanged: if (!enabled) root.beat = 0
+    }
+    PwObjectTracker { objects: [Pipewire.defaultAudioSink] }
+
+    NoteServer {
+        id: notes
+        darkHourNow: theme.periodKey === "dark"
+        // Milliseconds between the sound's two notes: the game's message 270, the chime 140.
+        beat: root.ownSound !== "" ? 270 : 140
+        onChimed: {
+            if (root.chime !== "")
+                // The game's sound is about 7 dB hotter than the chime.
+                    Quickshell.execDetached(["pw-play", "--volume", root.ownSound !== "" ? "0.2" : "0.45", root.chime]);
+        }
+    }
+
+    NoteLog {
+        theme: theme
+        notes: notes
+        output: root.focusedOutput
     }
 
     HudBar {
@@ -39,7 +98,10 @@ ShellRoot {
         focusedOutput: root.focusedOutput
         volumePct: root.volumePct
         muted: root.muted
-        brightnessPct: root.brightnessPct
+        cpuPct: root.cpuPct
+        memPct: root.memPct
+        notes: notes
+        darkHour: root.darkHour
         batteryPct: root.batteryPct
         batteryStatus: root.batteryStatus
         imeLabel: root.imeLabel
@@ -57,13 +119,39 @@ ShellRoot {
         theme: theme
     }
 
-    // 15s clock tick (zero idle 60fps animations)
+    // Load of the machine, read from /proc without starting a program. Nothing is redrawn while the numbers stay.
+    FileView { id: statFile; path: "/proc/stat"; blockLoading: true }
+    FileView { id: memFile; path: "/proc/meminfo"; blockLoading: true }
+    Timer {
+        // The second sample comes soon, so the CPU plate does not appear seconds after the others.
+        interval: root.cpuPct < 0 ? 800 : 4000
+        running: !lockScreen.locked
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: {
+            statFile.reload();
+            memFile.reload();
+            const stat = statFile.text();
+            const cpu = Hud.cpuPercent(root.lastStat, stat);
+            root.lastStat = stat;
+            // One or two points up and down are noise, not news.
+            if (cpu >= 0 && (root.cpuPct < 0 || Math.abs(cpu - root.cpuPct) > 2))
+                root.cpuPct = cpu;
+            const mem = Hud.memPercent(memFile.text());
+            if (mem >= 0)
+                root.memPct = mem;
+        }
+    }
+
+    // Slow tick for the clock and the states no event reports. The clock changes only when the minute does.
     Timer {
         interval: 15000
         running: true
         repeat: true
         onTriggered: {
-            root.nowDate = new Date();
+            const t = root.now();
+            if (Math.floor(t.getTime() / 60000) !== Math.floor(root.nowDate.getTime() / 60000))
+                root.nowDate = t;
             if (!statusPoll.running) {
                 statusPoll.running = true;
             }
@@ -71,14 +159,26 @@ ShellRoot {
     }
 
     // Event-driven Niri IPC state sync (workspaces & windows)
+    // An event during a query means its answer may already be old: ask once more afterwards.
+    property bool askAgain: false
     function refreshNiriState() {
-        if (!wsQuery.running) wsQuery.running = true;
-        if (!winQuery.running) winQuery.running = true;
+        if (wsQuery.running || winQuery.running) {
+            askAgain = true;
+            return;
+        }
+        askAgain = false;
+        wsQuery.running = true;
+        winQuery.running = true;
+    }
+    function queryDone() {
+        if (askAgain && !wsQuery.running && !winQuery.running)
+            Qt.callLater(refreshNiriState);
     }
 
     Process {
         id: wsQuery
         command: ["niri", "msg", "--json", "workspaces"]
+        onExited: root.queryDone()
         running: true
         stdout: SplitParser {
             onRead: function(line) {
@@ -100,6 +200,7 @@ ShellRoot {
     Process {
         id: winQuery
         command: ["niri", "msg", "--json", "windows"]
+        onExited: root.queryDone()
         running: true
         stdout: SplitParser {
             onRead: function(line) {
@@ -123,6 +224,8 @@ ShellRoot {
                     var ev = JSON.parse(line);
                     if (ev.WorkspacesChanged && ev.WorkspacesChanged.workspaces) {
                         root.workspaces = ev.WorkspacesChanged.workspaces;
+                        const front = root.workspaces.find(w => w.is_focused);
+                        root.focusedOutput = front && front.output || "";
                     } else if (ev.WorkspaceActivated || ev.WindowFocusChanged || ev.WindowsChanged || ev.WindowOpenedOrChanged || ev.WindowClosed || ev.WorkspaceUrgencyChanged) {
                         root.refreshNiriState();
                     }
@@ -149,8 +252,9 @@ ShellRoot {
             "v=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || echo 'Volume: 0.50'); " +
             "b=$(brightnessctl get 2>/dev/null || echo -1); " +
             "bm=$(brightnessctl max 2>/dev/null || echo 1); " +
-            "bat=$(cat /sys/class/power_supply/BAT0/capacity 2>/dev/null || echo -1); " +
-            "bs=$(cat /sys/class/power_supply/BAT0/status 2>/dev/null || echo ''); " +
+            "p=$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -n1); " + // BAT0 or BAT1, by machine
+            "bat=$(cat \"$p/capacity\" 2>/dev/null || echo -1); " +
+            "bs=$(cat \"$p/status\" 2>/dev/null || echo ''); " +
             "ime=$(fcitx5-remote 2>/dev/null || echo 1); " +
             "printf '%s|%s|%s|%s|%s|%s\\n' \"$v\" \"$b\" \"$bm\" \"$bat\" \"$bs\" \"$ime\""
         ]
@@ -209,15 +313,30 @@ ShellRoot {
     // Listen for systemd-logind Lock signal so `loginctl lock-session` (SYSTEM -> LOCK) triggers LockScreen.
     Process {
         id: logindMonitor
-        command: ["dbus-monitor", "--system", "type='signal',interface='org.freedesktop.login1.Session',member='Lock'"]
+        command: ["dbus-monitor", "--system", "type='signal',interface='org.freedesktop.login1.Session',member='Lock'",
+            "type='signal',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"]
         running: true
         stdout: SplitParser {
             onRead: function(line) {
-                if (line.indexOf("member=Lock") !== -1) {
+                // Before sleep, and once more on waking, where it does nothing if the lock already stands.
+                if (/member=(Lock|PrepareForSleep)\b/.test(line)) {
                     lockScreen.lockNow();
                 }
             }
         }
+        onExited: logindRestart.restart()
+    }
+    Timer {
+        id: logindRestart
+        interval: 2000
+        onTriggered: logindMonitor.running = true
+    }
+
+    // Sleep waits (logind allows about five seconds) until the lock covers the screen, so waking never shows the desktop.
+    Process {
+        command: ["systemd-inhibit", "--what=sleep", "--mode=delay", "--who=P3R Desktop", "--why=Locks the screen first", "cat"]
+        stdinEnabled: true // cat ends with this shell, however it ends: a leftover would delay every sleep
+        running: !lockScreen.secure
     }
 
     // IPC control socket for p3r-niri-session (--lock, --vol, --bright)
@@ -235,6 +354,12 @@ ShellRoot {
                         clientSock.flush();
                     } else if (cmd === "lock") {
                         lockScreen.lockNow();
+                    } else if (cmd === "notes") {
+                        notes.toggleLog();
+                    } else if (cmd === "notes-close") {
+                        notes.logOpen = false;
+                    } else if (cmd === "quiet") {
+                        notes.quietByHand = !notes.quietByHand;
                     } else if (cmd === "osd-vol") {
                         root.pendingVolOsd = true;
                         statusPoll.running = false;

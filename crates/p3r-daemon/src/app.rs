@@ -2,7 +2,7 @@
 use crate::audio::{build_audio_player, CuePlayer};
 use crate::ime::ime_should_be_active;
 use crate::input::{KeyMap, KeyMapError};
-use crate::ipc::{socket_path, IpcError, Listener};
+use crate::ipc::{socket_path, DeepLinkTarget, IpcError, Listener};
 use crate::policy::{Action, Controller, Screen};
 use crate::pointer::{
     hit_test_camp, hit_test_config, hit_test_root, hit_test_skill, hit_test_system,
@@ -10,18 +10,22 @@ use crate::pointer::{
 };
 pub use crate::screens::{
     backdrop_item, backdrop_item_cached, build_camp_items, build_config_items, build_root_hud,
-    build_root_items, build_root_scrim, build_root_vfx_layers, build_shortcuts_items,
-    build_skill_items, build_system_items, fit_viewport, identified_bindings,
+    build_root_items, build_root_scrim, build_root_vfx_layers, build_shortcuts_items, CampLight,
+    build_skill_items, build_system_items, fit_viewport, icon_px, ICONS_ID_BASE, hero_style, load_sheet, identified_bindings,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, push_m7_backdrop,
-    push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, snapshot_texture, text_specs,
+    push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, snapshot_texture, text_specs, water_surface,
     to_output, CampStageAssets, RootVfxAssets, CANVAS,
 };
+use crate::search::extras;
 use crate::snapshot::SnapshotImage;
+use crate::icon_sheet::Icons;
+use crate::wallpaper::Wallpapers;
 use crate::surface::{Surface, SurfaceError, Wl};
 use p3r_actions::camp::{
     connect_wifi_ssid, copy_clipboard_entry, default_calendar_notes_path, default_quests_path,
-    default_recent_fallback_dirs, default_xbel_path, focus_niri_window, focus_niri_workspace,
-    open_recent_file, read_calendar, read_commu, read_equip, read_items, read_persona, read_quests,
+    default_item_folders, default_recent_fallback_dirs, default_xbel_path, focus_niri_window, focus_niri_workspace,
+    open_recent_file, read_calendar, read_commu, read_equip, read_items, read_niri_windows,
+    read_persona, read_quests,
     read_status, restart_user_service, set_bluetooth_connected, set_connection_active,
     set_default_sink, toggle_quest_task, PersonaSnapshot,
 };
@@ -66,6 +70,7 @@ pub enum AppError {
     KeyMap(#[from] KeyMapError),
 }
 
+#[derive(Clone)]
 pub struct Config {
     pub pack: PathBuf,
     pub stats_file: Option<PathBuf>,
@@ -135,7 +140,7 @@ fn read_camp_snapshot(kind: CampScreenKind, rescan_wifi: bool) -> CampSnapshot {
         CampScreenKind::Item => {
             let xbel = default_xbel_path();
             let dirs = default_recent_fallback_dirs();
-            CampSnapshot::Item(read_items(&OsRunner, xbel.as_deref(), &dirs))
+            CampSnapshot::Item(read_items(&OsRunner, xbel.as_deref(), &dirs, &default_item_folders()))
         }
         CampScreenKind::Equip => CampSnapshot::Equip(read_equip(&OsRunner)),
         CampScreenKind::Persona => {
@@ -158,6 +163,17 @@ fn read_camp_snapshot(kind: CampScreenKind, rescan_wifi: bool) -> CampSnapshot {
             CampSnapshot::Calendar(read_calendar(&default_calendar_notes_path(), &OsRunner))
         }
     }
+}
+
+/// The search screen: applications by category, plus open windows and desktop pages for the search itself.
+/// Without an answer from niri the windows are simply missing.
+fn build_skill_state(apps: &[App], recents: &Path, data: &SkillData) -> SkillState {
+    let mut st = SkillState::new(categories_from(apps, &Recents::load(recents).top(10)), 8);
+    st.start_on_filled_list();
+    st.set_rotation_seconds(data.param.gun_next_frame as f32 / 60.0);
+    st.set_notes(apps.iter().filter_map(|a| Some((a.id.clone(), a.comment.clone()?))).collect());
+    st.set_extras(extras(&read_niri_windows(&OsRunner).unwrap_or_default()));
+    st
 }
 
 /// Executes a M10 Camp command. Returns `(result, hide_on_ok, rescan_wifi)`.
@@ -347,6 +363,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let read = |id: &str| pack.read(id).map_err(|e| AppError::Pack(format!("{id}: {e}")));
     let spr = Spr::from_json(&read(&format!("{CAMP}/Root/Texture/SPR_UI_Camp.json"))?)
         .map_err(|e| AppError::Pack(e.to_string()))?;
+    let sheet = load_sheet(&pack, &spr)?;
     let param = CampParamSkill::from_json(&read(&format!("{CAMP}/Param/DT_CampParamSkill.json"))?)
         .map_err(|e| AppError::Pack(e.to_string()))?;
     let gun_loop = Uim::from_json(&read(&format!("{CAMP}/Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop.json"))?)
@@ -359,7 +376,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         .map(|n| read(&format!("Xrd777/Font/{n}.otf")))
         .collect();
     let mut fonts = FontSet::load(font_bytes?).map_err(|e| AppError::Render(e.to_string()))?;
-    let sys_params = SystemParams::default();
+    let mut sys_params = SystemParams::default();
     let white = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
     let rec_path = recents_path(&cfg);
     let settings_path = default_settings_path();
@@ -370,6 +387,14 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         .map_err(|e| AppError::Render(e.to_string()))?;
     let mut backdrop_pass = BackdropPass::new(&renderer, stage.backdrop_textures())
         .map_err(|e| AppError::Render(e.to_string()))?;
+    // Baking takes a moment; the menu opens without sunlight if it is called up first.
+    let (light_tx, light_rx) = std::sync::mpsc::channel();
+    let light_pack = cfg.pack.clone();
+    std::thread::spawn(move || {
+        let made = Pack::open(&light_pack).map_err(|e| AppError::Pack(e.to_string())).and_then(|p| CampLight::load(&p));
+        let _ = light_tx.send(made);
+    });
+    let mut camp_light: Option<CampLight> = None;
     let mut hero_pass = HeroPass::new(&renderer, &stage.hero)
         .map_err(|e| AppError::Render(e.to_string()))?;
     let device = renderer.device_info().name.clone();
@@ -382,6 +407,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     ctl.policy.set_motion_mode(load_motion_mode(&settings_path));
     let mut present: Option<PresentTarget> = None;
     let mut snapshot: Option<(u64, Arc<Texture>)> = None;
+    let mut wallpapers = Wallpapers::from_env();
+    let mut icons = Icons::default();
     let mut backdrop_gen = 0u64;
     let mut frames_total = 0u64;
     let mut atlas_id: Option<u64> = None;
@@ -448,7 +475,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 let ptr_events = wl.take_pointer_events();
                 if !ptr_events.is_empty() {
                     let vp = fit_viewport(wl.physical_size().unwrap_or((1920, 1080)));
-                    let scale = wl.scale_factor();
+                    let scale = wl.scale();
                     for ev in ptr_events {
                         match ev {
                             PointerInput::Move { x, y } => {
@@ -549,6 +576,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
 
         // Any command or key may have changed menu state: publish it now, not at the next (possibly slow) present.
         let had_actions = !actions.is_empty();
+        // A key's sound starts before its action runs: loading apps or reading settings takes a third of a second.
+        drain_cues(&mut ctl, audio.as_ref());
         for action in actions {
             match action {
                 Action::Quit => return Ok(()),
@@ -557,11 +586,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         Action::ShowTarget(t) => Some(t),
                         _ => None,
                     };
-                    match show(&mut wl, &renderer) {
+                    match show(&mut wl, &renderer, &mut wallpapers) {
                         Ok((snap, target)) => {
                             forget_backdrop(&renderer, &mut snapshot);
                             backdrop_gen = backdrop_gen.wrapping_add(1);
-                            snapshot = Some((BACKDROP_ID_BASE + backdrop_gen, snapshot_texture(snap)));
+                            snapshot = Some((BACKDROP_ID_BASE + backdrop_gen, snap));
+                            icons.refresh(icon_px(fit_viewport(target.extent())), { let cfg = cfg.clone(); move || load_apps(&cfg) });
                             present = Some(target);
                             let now_show = Instant::now();
                             overlay_shown_at = now_show;
@@ -571,19 +601,22 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             root_last_selection = ctl.selection;
                             root_selected_at = now_show;
                             let badge = read_status_badge(Path::new("/sys"), &OsRunner);
+                            sys_params.day = badge.day();
                             status_badge = RootStatusText {
                                 primary: badge.clock_line,
                                 secondary: badge.telemetry_line,
                             };
                             ctl.shown();
+                            // Before a direct target loads its data.
+                            drain_cues(&mut ctl, audio.as_ref());
                             if let Some(dl_target) = target_opt {
+                                if dl_target != DeepLinkTarget::Root {
+                                    ctl.mark_direct();
+                                }
                                 match ctl.action_for_target(dl_target) {
                                     Action::OpenSkill => {
                                         apps = load_apps(&cfg);
-                                        let recents = Recents::load(&rec_path).top(10);
-                                        let mut st = SkillState::new(categories_from(&apps, &recents), 8);
-                                        st.set_rotation_seconds(skill_data.param.gun_next_frame as f32 / 60.0);
-                                        ctl.open_skill(st, now_show);
+                                        ctl.open_skill(build_skill_state(&apps, &rec_path, &skill_data), now_show);
                                     }
                                     Action::OpenSystem => ctl.open_system(now_show),
                                     Action::OpenConfig(group) => {
@@ -612,10 +645,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 }
                 Action::OpenSkill => {
                     apps = load_apps(&cfg);
-                    let recents = Recents::load(&rec_path).top(10);
-                    let mut st = SkillState::new(categories_from(&apps, &recents), 8);
-                    st.set_rotation_seconds(skill_data.param.gun_next_frame as f32 / 60.0);
-                    ctl.open_skill(st, Instant::now());
+                    ctl.open_skill(build_skill_state(&apps, &rec_path, &skill_data), Instant::now());
                 }
                 Action::Launch(id) => {
                     let result = match apps.iter().find(|a| a.id == id) {
@@ -724,7 +754,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         let ime_active = ime_should_be_active(ctl.is_visible(), focus, ctl.screen);
         let ime_rect = ime_active.then(|| {
             let out = wl.physical_size().unwrap_or((1920, 1080));
-            skill_cursor_rect(fit_viewport(out), wl.scale_factor())
+            skill_cursor_rect(fit_viewport(out), wl.scale())
         });
         wl.sync_ime(ime_active, ime_rect);
         if had_actions || had_ime_events || focus != last_focus {
@@ -750,6 +780,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         | Screen::Camp(CampScreenKind::Equip | CampScreenKind::Status | CampScreenKind::Commu)
                 ) {
                     let badge = read_status_badge(Path::new("/sys"), &OsRunner);
+                    sys_params.day = badge.day();
                     status_badge = RootStatusText {
                         primary: badge.clock_line,
                         secondary: badge.telemetry_line,
@@ -767,6 +798,19 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             root_selected_at = now;
         }
         ctl.expire(now);
+        match light_rx.try_recv() {
+            Ok(Ok(mut l)) => {
+                backdrop_pass.set_water_light(&l.water).map_err(|e| AppError::Render(e.to_string()))?;
+                l.water.rgba8 = Vec::new(); // on the GPU now
+                camp_light = Some(l);
+            }
+            Ok(Err(e)) => eprintln!("p3r-daemon: no sunlight and shards in the menu, run scripts/install-assets.sh: {e}"),
+            Err(_) => {}
+        }
+        if let Some(old) = icons.take() {
+            renderer.forget_ui_texture(ICONS_ID_BASE + old);
+            ctl.policy.mark_dirty();
+        }
         if ctl.policy.due(now) {
             if let (Some(t), Some((snap_id, snap_tex))) = (present.as_mut(), snapshot.as_ref()) {
                 let mut attempt = 0;
@@ -790,6 +834,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         &white,
                         out,
                         bg_time,
+                        water_surface(ctl.screen),
                         &mut items,
                     )?;
                     let banner = ctl.banner(now);
@@ -826,6 +871,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 &stage,
                                 &white,
                                 out,
+                                hero_style(ctl.screen),
                                 clip,
                                 clip_t,
                                 &hero_cam,
@@ -835,23 +881,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 &mut items,
                             )?;
                             items.extend(post_hero);
+                            if let Some(l) = &camp_light {
+                                items.extend(l.shard_items(bg_time, vp));
+                            }
                             Some(root_specs)
                         }
                         Screen::Skill => {
-                            push_m7_hero(
-                                &backdrop_pass,
-                                &mut hero_pass,
-                                &stage,
-                                &white,
-                                out,
-                                clip,
-                                clip_t,
-                                &hero_cam,
-                                hero_look,
-                                mask_id,
-                                mask_tex,
-                                &mut items,
-                            )?;
                             let Some(sk) = ctl.skill.as_ref() else {
                                 break Err(PresentError::Other("skill screen without state".into()));
                             };
@@ -866,18 +901,15 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             )
                             .unwrap_or_else(|| placeholder_crosshair(&skill_data.param).anchor);
                             let (clock, loop_t) = ctl.skill_time(now);
-                            let (built, specs) =
-                                build_skill_items(sk, &skill_data, clock, loop_t, banner, &white, vp)?;
-                            items.extend(built);
-                            Some(specs)
-                        }
-                        Screen::System => {
+                            let l = build_skill_items(sk, &skill_data, &data.plg, &sheet, &icons.sheet, clock, loop_t, banner, &white, vp)?;
+                            items.extend(l.under);
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
                                 &stage,
                                 &white,
                                 out,
+                                hero_style(ctl.screen),
                                 clip,
                                 clip_t,
                                 &hero_cam,
@@ -886,21 +918,37 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 mask_tex,
                                 &mut items,
                             )?;
-                            let Some(sys) = ctl.system.as_ref() else {
-                                break Err(PresentError::Other("system screen without state".into()));
+                            if let Some(g) = &camp_light {
+                                items.extend(g.shard_items_behind(ctl.screen, bg_time, vp));
+                            }
+                            items.extend(l.over);
+                            Some(l.specs)
+                        }
+                        Screen::System | Screen::Config | Screen::Shortcuts | Screen::Camp(_) => {
+                            let missing = |what: &str| PresentError::Other(format!("{what} screen without state"));
+                            let l = match ctl.screen {
+                                Screen::System => {
+                                    let Some(sys) = ctl.system.as_ref() else { break Err(missing("system")) };
+                                    build_system_items(sys, &system_data, &sys_params, &sheet, &icons.sheet, banner, &white, vp)?
+                                }
+                                Screen::Config => {
+                                    let Some(cfg_state) = ctl.config.as_ref() else { break Err(missing("config")) };
+                                    build_config_items(cfg_state, &config_data, &sheet, &icons.sheet, banner, &white, vp)?
+                                }
+                                Screen::Shortcuts => build_shortcuts_items(&config_data, &sheet, &icons.sheet, banner, &white, vp)?,
+                                _ => {
+                                    let Some(camp_state) = ctl.camp.as_ref() else { break Err(missing("camp")) };
+                                    build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?
+                                }
                             };
-                            let (built, specs) =
-                                build_system_items(sys, &system_data, &sys_params, banner, &white, vp)?;
-                            items.extend(built);
-                            Some(specs)
-                        }
-                        Screen::Config => {
+                            items.extend(l.under);
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
                                 &stage,
                                 &white,
                                 out,
+                                hero_style(ctl.screen),
                                 clip,
                                 clip_t,
                                 &hero_cam,
@@ -909,56 +957,11 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 mask_tex,
                                 &mut items,
                             )?;
-                            let Some(cfg_state) = ctl.config.as_ref() else {
-                                break Err(PresentError::Other("config screen without state".into()));
-                            };
-                            let (built, specs) =
-                                build_config_items(cfg_state, &config_data, banner, &white, vp)?;
-                            items.extend(built);
-                            Some(specs)
-                        }
-                        Screen::Shortcuts => {
-                            push_m7_hero(
-                                &backdrop_pass,
-                                &mut hero_pass,
-                                &stage,
-                                &white,
-                                out,
-                                clip,
-                                clip_t,
-                                &hero_cam,
-                                hero_look,
-                                mask_id,
-                                mask_tex,
-                                &mut items,
-                            )?;
-                            let (built, specs) =
-                                build_shortcuts_items(&config_data, banner, &white, vp)?;
-                            items.extend(built);
-                            Some(specs)
-                        }
-                        Screen::Camp(_) => {
-                            push_m7_hero(
-                                &backdrop_pass,
-                                &mut hero_pass,
-                                &stage,
-                                &white,
-                                out,
-                                clip,
-                                clip_t,
-                                &hero_cam,
-                                hero_look,
-                                mask_id,
-                                mask_tex,
-                                &mut items,
-                            )?;
-                            let Some(camp_state) = ctl.camp.as_ref() else {
-                                break Err(PresentError::Other("camp screen without state".into()));
-                            };
-                            let (built, specs) =
-                                build_camp_items(camp_state, &data.plg, banner, &white, vp)?;
-                            items.extend(built);
-                            Some(specs)
+                            if let Some(g) = &camp_light {
+                                items.extend(g.shard_items_behind(ctl.screen, bg_time, vp));
+                            }
+                            items.extend(l.over);
+                            Some(l.specs)
                         }
                     };
                     if let Some(specs) = specs {
@@ -1046,7 +1049,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         } else {
             None
         };
-        let timeout = opt_min(ctl.policy.next_wake(now), repeat_wake);
+        // Nothing else wakes the loop when the pictures are ready.
+        let icons_wake = icons.is_waiting().then_some(Duration::from_millis(30));
+        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), repeat_wake), icons_wake);
         wl.wait(Some(listener.as_raw_fd()), timeout)?;
     }
 }
@@ -1057,10 +1062,10 @@ fn forget_backdrop(renderer: &Renderer, snapshot: &mut Option<(u64, Arc<Texture>
     }
 }
 
-fn skill_cursor_rect(viewport: [f32; 4], scale: i32) -> (i32, i32, i32, i32) {
+fn skill_cursor_rect(viewport: [f32; 4], scale: f32) -> (i32, i32, i32, i32) {
     let [x0, y0] = to_output([1110.0, 75.0], viewport);
     let [x1, y1] = to_output([1830.0, 120.0], viewport);
-    let s = scale.max(1) as f32;
+    let s = scale.max(0.1);
     (
         (x0 / s).round() as i32,
         (y0 / s).round() as i32,
@@ -1103,12 +1108,14 @@ pub fn fallback_backdrop() -> SnapshotImage {
     }
 }
 
-fn show<'r>(wl: &mut Wl, renderer: &'r Renderer) -> Result<(SnapshotImage, PresentTarget<'r>), AppError> {
-    let snap = match wl.snapshot() {
+/// Opens the overlay and says what stands in the water: the wallpaper if the shell left it, else the whole screen.
+fn show<'r>(wl: &mut Wl, renderer: &'r Renderer, wallpapers: &mut Wallpapers) -> Result<(Arc<Texture>, PresentTarget<'r>), AppError> {
+    let wallpaper = wl.next_output().and_then(|(name, size)| wallpapers.load(&name, size));
+    let snap = match wallpaper.map_or_else(|| wl.snapshot().map(snapshot_texture), Ok) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("p3r-daemon: screencopy snapshot failed ({e}); using P3R navy fallback backdrop");
-            fallback_backdrop()
+            snapshot_texture(fallback_backdrop())
         }
     };
     let _ = wl.show()?;

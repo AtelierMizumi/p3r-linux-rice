@@ -11,3 +11,7 @@ Adopt `DesktopErgonomic` as the default `Navigation Profile` with full `wl_point
 ## Consequences
 - **Positive:** Immediate ergonomic productivity for Linux desktop users without losing authentic P3R controller/PC game keybindings for users who prefer `P3rGame`.
 - **Negative / Trade-off:** `Screen::Skill` and text-input modals must carefully separate `Ctrl+*` / non-printable navigation intents from `fcitx5` IME preedit composition.
+
+## Amendment, 2026-12-22 (approved by the owner)
+- In `DesktopErgonomic`, letters on **Root** start a search instead of moving the cursor: `j/k/h/l`, `q`, `r`, `g` lose their Root meaning. Arrows, `Tab`, digits, `/`, `Space` and `Escape` keep theirs. Every other menu keeps the Vim keys, and an owner override in `keybindings.json` still wins.
+- A screen opened directly over IPC goes back to work on `Escape`, not to Root.

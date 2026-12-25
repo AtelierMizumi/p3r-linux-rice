@@ -2,6 +2,7 @@
 use crate::ime::{delete_before_bytes, ImeOutput};
 use crate::input::Intent;
 use crate::ipc::{Command, DeepLinkTarget};
+use crate::search::{parse_id, SearchTarget};
 use crate::pointer::{CampHit, ConfigHit, SkillHit, SystemHit};
 use p3r_actions::settings::{MotionMode, SettingsSnapshot};
 use p3r_actions::system::PowerAction;
@@ -228,6 +229,10 @@ pub struct Controller {
     last_input: Option<Instant>,
     pending_cues: Vec<UiCue>,
     needs_ime_reset: bool,
+    /// The menu was opened straight onto a screen: leaving that screen goes back to work, not to Root.
+    direct: bool,
+    /// Letters typed on Root while Skill is being opened; `open_skill` moves them into the search box.
+    pending_search: String,
 }
 
 impl Default for Controller {
@@ -245,6 +250,8 @@ impl Default for Controller {
             last_input: None,
             pending_cues: Vec::new(),
             needs_ime_reset: false,
+            direct: false,
+            pending_search: String::new(),
         }
     }
 }
@@ -337,17 +344,30 @@ impl Controller {
             (Command::ShowTarget(t), false) | (Command::ToggleTarget(t), false) => {
                 Action::ShowTarget(t)
             }
-            (Command::ShowTarget(t), true) => self.action_for_target(t),
+            (Command::ShowTarget(t), true) => self.switch_to(t),
             (Command::ToggleTarget(t), true) => {
                 if self.matches_target(t) {
                     Action::Hide
                 } else {
-                    self.action_for_target(t)
+                    self.switch_to(t)
                 }
             }
             (Command::Hide, true) | (Command::Toggle, true) => Action::Hide,
             _ => Action::None,
         }
+    }
+
+    /// A deep link while the menu is open. After a direct open no earlier screen may stand between this one and work.
+    fn switch_to(&mut self, target: DeepLinkTarget) -> Action {
+        if self.direct {
+            self.system = None;
+        }
+        self.action_for_target(target)
+    }
+
+    /// Call right after `shown` when the menu was opened straight onto a screen other than Root.
+    pub fn mark_direct(&mut self) {
+        self.direct = true;
     }
 
     /// Call after the surface was mapped and the first frame can be drawn.
@@ -368,6 +388,8 @@ impl Controller {
         self.banner = None;
         self.opened = None;
         self.last_input = None;
+        self.direct = false;
+        self.pending_search.clear();
         if was_visible {
             self.pending_cues.push(UiCue::CampClose);
         }
@@ -387,15 +409,27 @@ impl Controller {
         self.camp = None;
         self.opened = None;
         self.last_input = None;
+        self.direct = false;
+        self.pending_search.clear();
         self.policy.clear_animation();
         self.policy.mark_dirty();
     }
 
-    fn return_from_subscreen(&mut self) {
+    /// Leaves a first-level screen: back to work after a direct open, otherwise back to Root.
+    fn leave(&mut self) -> Action {
+        if self.direct {
+            return Action::Hide;
+        }
+        self.return_to_root();
+        Action::None
+    }
+
+    fn return_from_subscreen(&mut self) -> Action {
         if self.system.is_some() {
             self.return_to_system();
+            Action::None
         } else {
-            self.return_to_root();
+            self.leave()
         }
     }
 
@@ -410,7 +444,11 @@ impl Controller {
         self.policy.mark_dirty();
     }
 
-    pub fn open_skill(&mut self, state: SkillState, now: Instant) {
+    pub fn open_skill(&mut self, mut state: SkillState, now: Instant) {
+        let typed = std::mem::take(&mut self.pending_search);
+        if !typed.is_empty() {
+            let _ = state.apply(SkillEvent::Filter(typed), 0.0);
+        }
         self.skill = Some(state);
         self.screen = Screen::Skill;
         self.opened = Some(now);
@@ -593,7 +631,18 @@ impl Controller {
     fn key_root(&mut self, intent: Intent) -> Action {
         let n = RootEntry::ALL.len();
         let at = RootEntry::ALL.iter().position(|e| *e == self.selection).unwrap_or(0);
+        if !self.pending_search.is_empty() {
+            // Skill is already asked for; keys of the same event batch may only add letters.
+            if let Intent::Text(t) = intent {
+                self.pending_search.push_str(&t);
+            }
+            return Action::None;
+        }
         match intent {
+            Intent::Text(t) if !t.is_empty() => {
+                self.pending_search = t;
+                self.activate_root_entry(RootEntry::Skill)
+            }
             Intent::Cancel => Action::Hide,
             Intent::Up | Intent::PrevTab => {
                 self.selection = RootEntry::ALL[(at + n - 1) % n];
@@ -623,6 +672,16 @@ impl Controller {
             Intent::JumpSlot(idx) if idx < n => self.activate_root_entry(RootEntry::ALL[idx]),
             Intent::Confirm => self.activate_root_entry(self.selection),
             _ => Action::None,
+        }
+    }
+
+    /// A search row was chosen: start the app, go to the window, or open the page.
+    fn choose(&mut self, id: String) -> Action {
+        self.pending_cues.push(UiCue::Confirm);
+        match parse_id(&id) {
+            SearchTarget::App(id) => Action::Launch(id),
+            SearchTarget::Window(id) => Action::RunCamp(CampCommand::FocusWindow(id)),
+            SearchTarget::Go(target) => self.action_for_target(target),
         }
     }
 
@@ -672,14 +731,10 @@ impl Controller {
             self.needs_ime_reset = true;
         }
         match outcome {
-            SkillOutcome::Launch(id) => {
-                self.pending_cues.push(UiCue::Confirm);
-                Action::Launch(id)
-            }
+            SkillOutcome::Launch(id) => self.choose(id),
             SkillOutcome::Back => {
                 self.pending_cues.push(UiCue::Cancel);
-                self.return_to_root();
-                Action::None
+                self.leave()
             }
             SkillOutcome::None => {
                 match intent {
@@ -739,16 +794,11 @@ impl Controller {
         match outcome {
             SystemOutcome::Back => {
                 self.pending_cues.push(UiCue::Cancel);
-                self.return_to_root();
-                Action::None
+                self.leave()
             }
             SystemOutcome::OpenConfig => {
                 self.pending_cues.push(UiCue::Confirm);
                 Action::OpenConfig(None)
-            }
-            SystemOutcome::OpenNetwork => {
-                self.pending_cues.push(UiCue::Confirm);
-                Action::OpenConfig(Some(ConfigGroup::Network))
             }
             SystemOutcome::OpenShortcuts => {
                 self.pending_cues.push(UiCue::Confirm);
@@ -813,11 +863,16 @@ impl Controller {
             Intent::Cancel => ConfigEvent::Back,
             _ => return Action::None,
         };
+        self.run_config(event, intent)
+    }
+
+    fn run_config(&mut self, event: ConfigEvent, intent: Intent) -> Action {
+        let Some(config) = self.config.as_mut() else { return Action::None };
+        let was_in_detail = config.in_detail();
         match config.apply(event) {
             ConfigOutcome::Back => {
                 self.pending_cues.push(UiCue::Cancel);
-                self.return_from_subscreen();
-                Action::None
+                self.return_from_subscreen()
             }
             ConfigOutcome::Run(cmd) => {
                 let cue = match cmd {
@@ -859,7 +914,7 @@ impl Controller {
     fn key_shortcuts(&mut self, intent: Intent) -> Action {
         if intent == Intent::Cancel {
             self.pending_cues.push(UiCue::Cancel);
-            self.return_from_subscreen();
+            return self.return_from_subscreen();
         }
         Action::None
     }
@@ -874,8 +929,7 @@ impl Controller {
         match camp.apply(ev) {
             CampOutcome::Back => {
                 self.pending_cues.push(UiCue::Cancel);
-                self.return_to_root();
-                Action::None
+                self.leave()
             }
             CampOutcome::Run(cmd) => {
                 let cue = match &cmd {
@@ -998,10 +1052,7 @@ impl Controller {
                 }
                 let clock = self.opened.map_or(0.0, |o| now.saturating_duration_since(o).as_secs_f32());
                 match sk.apply(SkillEvent::Confirm, clock) {
-                    SkillOutcome::Launch(id) => {
-                        self.pending_cues.push(UiCue::Confirm);
-                        Action::Launch(id)
-                    }
+                    SkillOutcome::Launch(id) => self.choose(id),
                     _ => Action::None,
                 }
             }
@@ -1050,7 +1101,16 @@ impl Controller {
             return;
         }
         let Some(cfg) = self.config.as_mut() else { return };
-        if !cfg.in_detail() {
+        if cfg.in_detail() {
+            if let Some(ConfigHit::Row(i) | ConfigHit::Level(i, _)) = hit {
+                if i != cfg.setting_row() && i < cfg.editable_rows() {
+                    let _ = cfg.apply(ConfigEvent::SelectRow(i));
+                    self.pending_cues.push(UiCue::Cursor);
+                    self.policy.mark_dirty();
+                    self.policy.mark_activity(now);
+                }
+            }
+        } else {
             if let Some(ConfigHit::Group(i)) = hit {
                 if let Some(&target_group) = ConfigGroup::ALL.get(i) {
                     if cfg.selected_group() != target_group {
@@ -1068,9 +1128,21 @@ impl Controller {
         if self.screen != Screen::Config {
             return Action::None;
         }
-        let ConfigHit::Group(i) = hit;
         let Some(cfg) = self.config.as_mut() else {
             return Action::None;
+        };
+        self.policy.mark_activity(now);
+        let i = match hit {
+            ConfigHit::Group(i) => i,
+            ConfigHit::Row(i) => {
+                let _ = cfg.apply(ConfigEvent::SelectRow(i));
+                self.policy.mark_dirty();
+                return self.key_config(Intent::Confirm);
+            }
+            ConfigHit::Level(i, at) => {
+                self.policy.mark_dirty();
+                return self.run_config(ConfigEvent::SetLevel(i, at), Intent::Confirm);
+            }
         };
         if i >= ConfigGroup::ALL.len() {
             return Action::None;

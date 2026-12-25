@@ -35,6 +35,8 @@ pub struct RecentFile {
 pub struct ItemSnapshot {
     pub clipboard: Vec<ClipboardEntry>,
     pub recent_files: Vec<RecentFile>,
+    /// Newest first: Downloads, Pictures, Screenshots, Documents.
+    pub folders: [Vec<RecentFile>; 4],
 }
 
 fn collapse_single_line(s: &str, max_chars: usize) -> String {
@@ -165,10 +167,48 @@ pub fn default_recent_fallback_dirs() -> Vec<PathBuf> {
     vec![h.join("Downloads"), h.join("Documents")]
 }
 
+/// Downloads, Pictures, Screenshots and Documents as `user-dirs.dirs` names them.
+pub fn item_folders(home: &Path, user_dirs: &str) -> [PathBuf; 4] {
+    let dir = |key: &str, usual: &str| {
+        user_dirs
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('=').map(|v| v.trim_matches('"')))
+            .map(|v| v.strip_prefix("$HOME/").map_or_else(|| PathBuf::from(v), |rest| home.join(rest)))
+            .filter(|p| p.is_absolute() && p != home)
+            .unwrap_or_else(|| home.join(usual))
+    };
+    let pictures = dir("XDG_PICTURES_DIR", "Pictures");
+    [dir("XDG_DOWNLOAD_DIR", "Downloads"), pictures.clone(), pictures.join("Screenshots"), dir("XDG_DOCUMENTS_DIR", "Documents")]
+}
+
+pub fn default_item_folders() -> [PathBuf; 4] {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+    item_folders(&home, &std::fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default())
+}
+
+/// The newest 40 files directly in `dirs`; hidden files are left out.
+fn newest_files(dirs: &[PathBuf]) -> Vec<RecentFile> {
+    let mut collected: Vec<(SystemTime, RecentFile)> = Vec::new();
+    for dir in dirs {
+        let folder = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(meta) = entry.metadata().ok().filter(|m| m.is_file() && !name.starts_with('.')) else {
+                continue;
+            };
+            collected.push((meta.modified().unwrap_or(UNIX_EPOCH), RecentFile { name, path: entry.path().to_string_lossy().into_owned(), folder: folder.clone() }));
+        }
+    }
+    collected.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+    collected.into_iter().take(40).map(|(_, f)| f).collect()
+}
+
 pub fn read_items(
     runner: &dyn CmdRunner,
     xbel_path: Option<&Path>,
     fallback_dirs: &[PathBuf],
+    folders: &[PathBuf; 4],
 ) -> ItemSnapshot {
     let mut clipboard = match runner.run("cliphist", &["list"]) {
         Ok(out) => parse_cliphist_list(&out.stdout),
@@ -196,46 +236,13 @@ pub fn read_items(
         }
     }
     if recent_files.is_empty() {
-        let mut collected: Vec<(SystemTime, RecentFile)> = Vec::new();
-        for dir in fallback_dirs {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                continue;
-            };
-            let folder = dir
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_string();
-            for entry in entries.filter_map(Result::ok) {
-                let path = entry.path();
-                let Ok(meta) = entry.metadata() else {
-                    continue;
-                };
-                if !meta.is_file() {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') {
-                    continue;
-                }
-                let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
-                collected.push((
-                    mtime,
-                    RecentFile {
-                        name,
-                        path: path.to_string_lossy().into_owned(),
-                        folder: folder.clone(),
-                    },
-                ));
-            }
-        }
-        collected.sort_by(|a, b| b.0.cmp(&a.0));
-        recent_files = collected.into_iter().take(40).map(|(_, f)| f).collect();
+        recent_files = newest_files(fallback_dirs);
     }
 
     ItemSnapshot {
         clipboard,
         recent_files,
+        folders: [0, 1, 2, 3].map(|i| newest_files(&folders[i..=i])),
     }
 }
 
@@ -421,6 +428,14 @@ pub fn parse_bluetooth_devices(all_out: &str, connected_out: &str) -> Vec<Blueto
         .collect()
 }
 
+fn read_bluetooth(runner: &dyn CmdRunner) -> Vec<BluetoothDevice> {
+    let Ok(all) = runner.run("bluetoothctl", &["devices"]) else {
+        return Vec::new();
+    };
+    let connected = runner.run("bluetoothctl", &["devices", "Connected"]).map(|o| o.stdout).unwrap_or_default();
+    parse_bluetooth_devices(&all.stdout, &connected)
+}
+
 pub fn read_equip(runner: &dyn CmdRunner) -> EquipSnapshot {
     let audio = read_audio(runner).map_err(|e| e.to_string());
     let sinks = runner
@@ -428,16 +443,7 @@ pub fn read_equip(runner: &dyn CmdRunner) -> EquipSnapshot {
         .map(|o| parse_wpctl_sinks(&o.stdout))
         .unwrap_or_default();
     let display = read_display(runner).map_err(|e| e.to_string());
-    let bluetooth = match runner.run("bluetoothctl", &["devices"]) {
-        Ok(all) => {
-            let conn = runner
-                .run("bluetoothctl", &["devices", "Connected"])
-                .map(|o| o.stdout)
-                .unwrap_or_default();
-            parse_bluetooth_devices(&all.stdout, &conn)
-        }
-        Err(_) => Vec::new(),
-    };
+    let bluetooth = read_bluetooth(runner);
     EquipSnapshot {
         audio,
         sinks,
@@ -473,6 +479,10 @@ pub struct NiriWindow {
     pub app_id: String,
     pub workspace_id: Option<u64>,
     pub is_focused: bool,
+    /// Column and place in it, from 1; `None` for a floating window.
+    pub place: Option<(u16, u16)>,
+    /// Width and height in logical pixels.
+    pub size: (u32, u32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -518,12 +528,20 @@ pub fn parse_niri_windows(json: &str) -> Result<Vec<NiriWindow>, ActionError> {
             .get("is_focused")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let pair = |key: &str| {
+            let v = item.get("layout")?.get(key)?;
+            Some((v.get(0)?.as_f64()?, v.get(1)?.as_f64()?))
+        };
+        let place = pair("pos_in_scrolling_layout").map(|(c, r)| (c as u16, r as u16));
+        let size = pair("tile_size").map_or((0, 0), |(w, h)| (w.max(0.0) as u32, h.max(0.0) as u32));
         windows.push(NiriWindow {
             id,
             title,
             app_id,
             workspace_id,
             is_focused,
+            place,
+            size,
         });
     }
     windows.sort_by(|a, b| b.is_focused.cmp(&a.is_focused).then_with(|| a.id.cmp(&b.id)));
@@ -575,8 +593,7 @@ pub fn parse_niri_workspaces(
 }
 
 pub fn read_persona(runner: &dyn CmdRunner) -> Result<PersonaSnapshot, ActionError> {
-    let win_out = runner.run("niri", &["msg", "--json", "windows"])?;
-    let windows = parse_niri_windows(&win_out.stdout)?;
+    let windows = read_niri_windows(runner)?;
     let ws_out = runner.run("niri", &["msg", "--json", "workspaces"])?;
     let workspaces = parse_niri_workspaces(&ws_out.stdout, &windows)?;
     Ok(PersonaSnapshot {
@@ -585,7 +602,15 @@ pub fn read_persona(runner: &dyn CmdRunner) -> Result<PersonaSnapshot, ActionErr
     })
 }
 
+pub fn read_niri_windows(runner: &dyn CmdRunner) -> Result<Vec<NiriWindow>, ActionError> {
+    parse_niri_windows(&runner.run("niri", &["msg", "--json", "windows"])?.stdout)
+}
+
+/// niri reports success even for an id it does not know, so a window that closed meanwhile is looked up first.
 pub fn focus_niri_window(id: u64, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    if !read_niri_windows(runner)?.iter().any(|w| w.id == id) {
+        return Err(ActionError::Unavailable("That window is already closed".into()));
+    }
     let id_s = id.to_string();
     runner.run("niri", &["msg", "action", "focus-window", "--id", &id_s])?;
     Ok(())
@@ -626,6 +651,32 @@ pub struct StatusSnapshot {
     pub os_name: String,
     pub power: Result<PowerState, String>,
     pub gpu_note: String,
+    pub swap_used_mib: u64,
+    pub swap_total_mib: u64,
+    /// Bytes received and sent by real network devices since the machine started.
+    pub net_bytes: Option<(u64, u64)>,
+    /// Clock of the Intel GPU now and at most, in MHz.
+    pub gpu_mhz: Option<(u32, u32)>,
+}
+
+/// Used and total swap in MiB.
+pub fn parse_swap(meminfo: &str) -> (u64, u64) {
+    let kb = |key: &str| meminfo.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0);
+    let total = kb("SwapTotal:");
+    (total.saturating_sub(kb("SwapFree:")) / 1024, total / 1024)
+}
+
+/// Only devices with hardware behind them: bridges and containers would count the same bytes again.
+fn read_net_bytes(sys_root: &Path) -> Option<(u64, u64)> {
+    let count = |dev: &Path, f: &str| std::fs::read_to_string(dev.join("statistics").join(f)).ok()?.trim().parse::<u64>().ok();
+    let devices = std::fs::read_dir(sys_root.join("class/net")).ok()?.flatten().map(|e| e.path()).filter(|d| d.join("device").exists());
+    devices.filter_map(|d| Some((count(&d, "rx_bytes")?, count(&d, "tx_bytes")?))).reduce(|a, b| (a.0 + b.0, a.1 + b.1))
+}
+
+/// These files exist for Intel cards only, so the NVIDIA card is never asked anything.
+fn read_gpu_mhz(sys_root: &Path) -> Option<(u32, u32)> {
+    let read = |card: &Path, f: &str| std::fs::read_to_string(card.join(f)).ok()?.trim().parse::<u32>().ok();
+    std::fs::read_dir(sys_root.join("class/drm")).ok()?.flatten().map(|e| e.path()).find_map(|c| Some((read(&c, "gt_act_freq_mhz")?, read(&c, "gt_max_freq_mhz")?)))
 }
 
 pub fn parse_meminfo(s: &str) -> (u64, u64, u8) {
@@ -776,6 +827,8 @@ pub fn read_status(
     let mem_txt = std::fs::read_to_string(proc_root.join("meminfo")).unwrap_or_default();
     let (mem_used_mib, mem_total_mib, mem_pct) = parse_meminfo(&mem_txt);
 
+    let (swap_used_mib, swap_total_mib) = parse_swap(&mem_txt);
+
     let cpu_txt = std::fs::read_to_string(proc_root.join("cpuinfo")).unwrap_or_default();
     let (cpu_model, cpu_cores) = parse_cpuinfo(&cpu_txt);
 
@@ -833,6 +886,10 @@ pub fn read_status(
         os_name,
         power,
         gpu_note: "Intel Iris Xe (iGPU active · dGPU isolated)".into(),
+        swap_used_mib,
+        swap_total_mib,
+        net_bytes: read_net_bytes(sys_root),
+        gpu_mhz: read_gpu_mhz(sys_root),
     }
 }
 
@@ -1090,6 +1147,7 @@ pub struct CommuSnapshot {
     pub wifi_enabled: Option<bool>,
     pub connections: Vec<SavedConnection>,
     pub wifi_aps: Vec<WifiAp>,
+    pub bluetooth: Vec<BluetoothDevice>,
 }
 
 pub fn parse_nmcli_wifi_list(stdout: &str) -> Vec<WifiAp> {
@@ -1166,6 +1224,10 @@ pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
                 continue;
             };
             let conn_type = f.get(1).cloned().unwrap_or_default();
+            // Plumbing of containers and of the machine itself, nothing to connect with.
+            if matches!(conn_type.as_str(), "bridge" | "loopback" | "veth") {
+                continue;
+            }
             let device = active_devices.get(name).cloned().unwrap_or_default();
             let active = active_devices.contains_key(name);
             connections.push(SavedConnection {
@@ -1200,6 +1262,7 @@ pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
         wifi_enabled,
         connections,
         wifi_aps,
+        bluetooth: read_bluetooth(runner),
     }
 }
 
@@ -1323,17 +1386,13 @@ pub fn moon_phase_for(date: CalendarDate) -> MoonPhaseInfo {
     let illum = ((1.0 - (2.0 * std::f64::consts::PI * age / SYNODIC).cos()) * 50.0)
         .round()
         .clamp(0.0, 100.0) as u8;
-    let to_full = if age <= half {
-        (half - age).round()
-    } else {
-        (SYNODIC - age + half).round()
-    }
-    .clamp(0.0, 29.0) as u8;
+    // Half a day on either side of the full moon is the day of it, before as well as after.
+    let to_full = ((half - age + 0.5).rem_euclid(SYNODIC) - 0.5).round().clamp(0.0, 29.0) as u8;
     let name = if age < 1.5 || age >= SYNODIC - 1.5 {
         "New Moon"
     } else if to_full == 0 {
         "FULL MOON"
-    } else if age < half - 1.5 {
+    } else if age < half {
         if age < half * 0.5 - 1.0 {
             "Waxing Crescent"
         } else if age < half * 0.5 + 1.0 {

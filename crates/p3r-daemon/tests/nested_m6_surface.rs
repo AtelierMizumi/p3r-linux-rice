@@ -87,6 +87,25 @@ fn surface_tracks_scale_physical_size_and_zero_idle_repeat_timeout() {
     wl.hide();
 }
 
+#[test]
+fn a_fractional_scale_gets_every_pixel_of_the_screen() {
+    if !enabled() || std::env::var("NIRI_SOCKET").as_deref().unwrap_or("").is_empty() {
+        return;
+    }
+    common::require_nested();
+    let _back = ScaleRestoreGuard;
+    let set = std::process::Command::new("niri").args(["msg", "output", "winit", "scale", "1.25"]).status().unwrap();
+    assert!(set.success());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let mut wl = Wl::connect().expect("nested compositor");
+    let snap = wl.snapshot().expect("snapshot");
+    let logical = wl.show().expect("show");
+    assert_eq!(wl.scale(), 1.25);
+    assert!(logical.0 < snap.width);
+    assert_eq!(wl.physical_size(), Some((snap.width, snap.height)), "the menu must have the pixels of the screen, logical {logical:?}");
+    wl.hide();
+}
+
 struct ScaleRestoreGuard;
 impl Drop for ScaleRestoreGuard {
     fn drop(&mut self) {

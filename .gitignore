@@ -17,6 +17,8 @@
 *.otf
 *.ttf
 *.wav
+# Synthesised by scripts/build-chime.py, not from the game.
+!shell/p3r-shell/chime.wav
 *.ogg
 *.mp3
 *.awb

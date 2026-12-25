@@ -725,7 +725,7 @@ pub fn root_vfx_scene(
             color: [245, 250, 255, 255],
             selected: false,
         });
-        let controls = "j/k · 1-9 · / Search · Enter · Esc";
+        let controls = "Arrows · 1-9 · Type to search · Enter · Esc";
         texts.push(TextRun {
             role: "root_controls_shadow",
             text: controls.to_string(),

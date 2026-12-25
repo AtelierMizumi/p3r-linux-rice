@@ -6,13 +6,17 @@ use p3r_data::{
     root_label_sprite, CampCameraTable, CampCharaLookAdjust, CampCharaLookAdjustEntry,
     CampParamSkill, CampParamTop, Clip, Pack, Spr, Sprite, Texture, Uim,
 };
-use p3r_render::text::TextSpec;
+use crate::icon_sheet::IconSheet;
+use crate::sheet::Sheet;
+use p3r_render::text::{Align, TextSpec};
+use p3r_render::camp_light::{bake_shards, bake_water_light, WATER_LIGHT_FRAMES};
 use p3r_render::{
     BackdropParams, BackdropPass, BackdropTextures, Blend, HeroAssets, HeroBlitParams, HeroCamera,
-    HeroPass, StencilMode, UiItem, UiVertex,
+    HeroPass, StencilMode, UiItem, UiVertex, FLAT_U,
 };
+use p3r_ui::art::SHADOW_GREY;
 use p3r_ui::{
-    camp_scene, config_scene, root_scene, root_vfx_scene, shortcuts_scene, skill_scene,
+    camp_scene, plg_shape, Art, Piece, SpriteAt, config_scene, root_scene, root_vfx_scene, shortcuts_scene, skill_scene,
     system_scene, CampScreenKind, CampState, ColourOrder, ConfigData, ConfigState,
     CrosshairParams, RootAnimClock, RootBindings, RootCursorAnim, RootData, RootEntry, RootParams,
     RootStatusText, SceneItem, SkillData, SkillState, SystemData, SystemParams, SystemState,
@@ -128,6 +132,16 @@ pub const ROOT_TEX00_ID: u64 = 100;
 pub const ROOT_TEX03_ID: u64 = 101;
 pub const ROOT_TEX04_ID: u64 = 102;
 pub const ROOT_TEX05_ID: u64 = 103;
+pub const SHARD_ABSORB_ID: u64 = 104;
+pub const SHARD_LIGHT_ID: u64 = 105;
+pub const SHEET_ID: u64 = 106;
+/// Plus the generation of the sheet of application pictures.
+pub const ICONS_ID_BASE: u64 = 1 << 58;
+
+/// Pixels of an application's picture on an output.
+pub fn icon_px(viewport: [f32; 4]) -> u32 {
+    (p3r_ui::ICON_SIDE * viewport[2] / CANVAS[0]).round().clamp(8.0, 256.0) as u32
+}
 
 fn shape_to_item_stencil(
     shape: &SceneItem,
@@ -135,17 +149,39 @@ fn shape_to_item_stencil(
     viewport: [f32; 4],
     stencil: StencilMode,
 ) -> UiItem {
+    let mut vertices: Vec<UiVertex> = shape.vertices.iter().map(|v| UiVertex { pos: to_output(v.pos, viewport), uv: v.uv, rgba: v.rgba }).collect();
+    snap_upright(&mut vertices);
     UiItem {
-        vertices: shape
-            .vertices
-            .iter()
-            .map(|v| UiVertex { pos: to_output(v.pos, viewport), uv: v.uv, rgba: v.rgba })
-            .collect(),
+        vertices,
         indices: shape.indices.clone(),
         texture: Arc::clone(white),
         texture_id: Some(1),
         blend: Blend::Alpha,
         stencil,
+    }
+}
+
+/// Puts the level top and bottom and the upright sides of a shape on whole pixels, so they are sharp and not a blurred
+/// row of half-covered ones. Slanted and round edges keep their place; a thin bar keeps at least one pixel.
+fn snap_upright(vertices: &mut [UiVertex]) {
+    for axis in [0, 1] {
+        let (lo, hi) = vertices.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v.pos[axis]), h.max(v.pos[axis])));
+        let is = |v: &UiVertex, at: f32| (v.pos[axis] - at).abs() < 0.01;
+        // An edge is two corners at the same height, some way apart.
+        let edge = |at: f32| {
+            let across = |f: fn(f32, f32) -> f32, from: f32| vertices.iter().filter(|v| is(v, at)).map(|v| v.pos[1 - axis]).fold(from, f);
+            across(f32::max, f32::MIN) - across(f32::min, f32::MAX) > 2.0
+        };
+        let (low, high) = (edge(lo), edge(hi));
+        let to_lo = lo.round();
+        let to_hi = if low { hi.round().max(to_lo + 1.0) } else { hi.round() };
+        for v in vertices.iter_mut() {
+            if high && is(v, hi) {
+                v.pos[axis] = to_hi;
+            } else if low && is(v, lo) {
+                v.pos[axis] = to_lo;
+            }
+        }
     }
 }
 
@@ -190,7 +226,7 @@ fn maybe_push_banner_bg(items: &mut Vec<UiItem>, banner: Option<&str>, white: &A
 
 pub fn root_entry_hint(entry: RootEntry) -> &'static str {
     match entry {
-        RootEntry::Skill => "SKILL  —  Application Launcher (fcitx5 search)",
+        RootEntry::Skill => "SKILL  —  Search apps, windows and pages",
         RootEntry::Item => "ITEM  —  Clipboard History & Recent Files",
         RootEntry::Equip => "EQUIP  —  Audio Sinks, Display & Bluetooth",
         RootEntry::Persona => "PERSONA  —  Live Windows & Workspaces",
@@ -198,7 +234,7 @@ pub fn root_entry_hint(entry: RootEntry) -> &'static str {
         RootEntry::Quest => "QUEST  —  Tasks, User Services & Packages",
         RootEntry::Commu => "COMMU  —  Network Profiles & Wi-Fi",
         RootEntry::Calendar => "CALENDAR  —  Monthly Calendar, Moon Phase & Agenda",
-        RootEntry::System => "SYSTEM  —  Config, Lock, Sleep, Restart & Log Out",
+        RootEntry::System => "SYSTEM  —  Settings, Lock, Sleep, Restart & Shut Down",
     }
 }
 
@@ -583,6 +619,17 @@ pub fn build_root_vfx_layers(
 
 /// Text runs of a scene as specs in output pixels: centred vertically in their box, the selected Skill row
 /// scrolling when `marquee_clock` is `Some`, all other runs cut with an ellipsis.
+/// The name of a text's role says how it stands in its box: `..._right`, `..._centre`, else at the left.
+fn align_of(role: &str) -> Align {
+    if role.ends_with("_right") {
+        Align::Right
+    } else if role.ends_with("_centre") {
+        Align::Centre
+    } else {
+        Align::Left
+    }
+}
+
 pub fn text_specs(
     runs: &[TextRun],
     viewport: [f32; 4],
@@ -602,6 +649,7 @@ pub fn text_specs(
                 px: t.px * s,
                 color: t.color,
                 marquee_t: marquee_clock.filter(|_| t.role == "row" && t.selected),
+                align: align_of(t.role),
             }
         })
         .collect();
@@ -615,88 +663,197 @@ pub fn text_specs(
             px: 30.0 * s,
             color: [255, 214, 122, 255],
             marquee_t: None,
+            align: Align::Left,
         });
     }
     v
 }
 
+/// What a sub-screen draws around Makoto: `under` behind him, `over` and `specs` in front.
+pub struct CampLayers {
+    pub under: Vec<UiItem>,
+    pub over: Vec<UiItem>,
+    pub specs: Vec<TextSpec>,
+}
+
+/// Stencil value of the planes that catch Makoto's shadow (1 belongs to the Root cursor).
+const PLATE_STENCIL: u32 = 7;
+
+fn camp_layers(
+    art: Art,
+    plg: &p3r_data::Plg,
+    sheet: &Sheet,
+    icons: &IconSheet,
+    marquee_clock: Option<f32>,
+    banner: Option<&str>,
+    white: &Arc<Texture>,
+    viewport: [f32; 4],
+) -> Result<CampLayers, AppError> {
+    let sprite = |s: &SpriteAt| {
+        let quad = sheet.quad(s).ok_or_else(|| AppError::Render(format!("sprite {} is not in the sheet", s.id)))?;
+        Ok::<_, AppError>(UiItem {
+            vertices: quad.map(|(pos, uv)| UiVertex { pos: to_output(pos, viewport), uv, rgba: s.tint }).to_vec(),
+            indices: vec![0, 1, 2, 2, 1, 3],
+            texture: Arc::clone(&sheet.texture),
+            texture_id: Some(SHEET_ID),
+            blend: Blend::Alpha,
+            stencil: StencilMode::None,
+        })
+    };
+    let mut under = Vec::with_capacity(art.under.len());
+    for p in &art.under {
+        under.push(match p {
+            Piece::Plate(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(PLATE_STENCIL)),
+            // Later planes cover the earlier ones, so they also take the shadow away.
+            Piece::Shape(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(0)),
+            Piece::Sprite(s) => sprite(s)?,
+            Piece::Plg { name, pos, scale, angle, tint } => {
+                let s = plg_shape(plg, name, *pos, *scale, *angle, *tint).map_err(|e| AppError::Render(e.to_string()))?;
+                shape_to_item(&s, white, viewport)
+            }
+        });
+    }
+    let mut over = shapes_to_items(&art.shapes, white, viewport);
+    for s in &art.sprites {
+        over.push(sprite(s)?);
+    }
+    let mut texts = art.texts;
+    if banner.is_some() {
+        texts.retain(|t| !matches!(t.role, "help" | "help_edge" | "key_centre"));
+    }
+    let mut quads = Vec::new();
+    for i in art.icons {
+        let Some([u0, v0, u1, v1]) = icons.uv(&i.key) else {
+            texts.push(i.letter);
+            continue;
+        };
+        // Whole pixels, so the picture is shown exactly as it was drawn.
+        let side = icons.px as f32;
+        let [x, y] = to_output(i.centre, viewport).map(|c| (c - side / 2.0).round());
+        let v = |x, y, u, v| UiVertex { pos: [x, y], uv: [u, v], rgba: [255; 4] };
+        quads.extend([v(x, y, u0, v0), v(x + side, y, u1, v0), v(x, y + side, u0, v1), v(x + side, y + side, u1, v1)]);
+    }
+    if let Some(tex) = icons.texture.as_ref().filter(|_| !quads.is_empty()) {
+        over.push(UiItem {
+            indices: (0..quads.len() as u32 / 4).flat_map(|k| [0, 1, 2, 2, 1, 3].map(|i| k * 4 + i)).collect(),
+            vertices: quads,
+            texture: Arc::clone(tex),
+            texture_id: Some(ICONS_ID_BASE + icons.generation),
+            blend: Blend::Alpha,
+            stencil: StencilMode::None,
+        });
+    }
+    maybe_push_banner_bg(&mut over, banner, white, viewport);
+    Ok(CampLayers { under, over, specs: text_specs(&texts, viewport, marquee_clock, banner) })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn build_skill_items(
     state: &SkillState,
     data: &SkillData,
+    plg: &p3r_data::Plg,
+    sheet: &Sheet,
+    icons: &IconSheet,
     clock: f32,
     loop_t: f32,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
-) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
-    let scene = skill_scene(state, data, clock, loop_t).map_err(|e| AppError::Render(e.to_string()))?;
-    // BackdropPass + HeroPass already provide the dark cobalt monochrome water base and character cutout;
-    // omit the legacy flat navy `skill:scrim` quad so Makoto and caustics aren't veiled by 65% flat fog.
-    let shapes: Vec<SceneItem> = scene
-        .shapes
-        .into_iter()
-        .filter(|s| s.name != "skill:scrim")
-        .collect();
-    let mut items = shapes_to_items(&shapes, white, viewport);
-    maybe_push_banner_bg(&mut items, banner, white, viewport);
-    let specs = text_specs(&scene.texts, viewport, Some(clock), banner);
-    Ok((items, specs))
+) -> Result<CampLayers, AppError> {
+    let s = skill_scene(state, data, clock, loop_t).map_err(|e| AppError::Render(e.to_string()))?;
+    let art = Art { under: s.under, shapes: s.shapes, sprites: s.sprites, icons: s.icons, texts: s.texts };
+    camp_layers(art, plg, sheet, icons, Some(clock), banner, white, viewport)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_system_items(
     state: &SystemState,
     data: &SystemData,
     params: &SystemParams,
+    sheet: &Sheet,
+    icons: &IconSheet,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
-) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
-    let scene = system_scene(state, data, params).map_err(|e| AppError::Render(e.to_string()))?;
-    let mut items = shapes_to_items(&scene.shapes, white, viewport);
-    maybe_push_banner_bg(&mut items, banner, white, viewport);
-    let specs = text_specs(&scene.texts, viewport, None, banner);
-    Ok((items, specs))
+) -> Result<CampLayers, AppError> {
+    let art = system_scene(state, data, params).map_err(|e| AppError::Render(e.to_string()))?;
+    camp_layers(art, &data.plg, sheet, icons, None, banner, white, viewport)
 }
 
 pub fn build_config_items(
     state: &ConfigState,
     data: &ConfigData,
+    sheet: &Sheet,
+    icons: &IconSheet,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
-) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
-    let scene = config_scene(state, data).map_err(|e| AppError::Render(e.to_string()))?;
-    let mut items = shapes_to_items(&scene.shapes, white, viewport);
-    maybe_push_banner_bg(&mut items, banner, white, viewport);
-    let specs = text_specs(&scene.texts, viewport, None, banner);
-    Ok((items, specs))
+) -> Result<CampLayers, AppError> {
+    let art = config_scene(state, data).map_err(|e| AppError::Render(e.to_string()))?;
+    camp_layers(art, &data.plg, sheet, icons, None, banner, white, viewport)
 }
 
 pub fn build_shortcuts_items(
     data: &ConfigData,
+    sheet: &Sheet,
+    icons: &IconSheet,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
-) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
-    let scene = shortcuts_scene(data).map_err(|e| AppError::Render(e.to_string()))?;
-    let mut items = shapes_to_items(&scene.shapes, white, viewport);
-    maybe_push_banner_bg(&mut items, banner, white, viewport);
-    let specs = text_specs(&scene.texts, viewport, None, banner);
-    Ok((items, specs))
+) -> Result<CampLayers, AppError> {
+    camp_layers(shortcuts_scene(), &data.plg, sheet, icons, None, banner, white, viewport)
 }
 
 pub fn build_camp_items(
     state: &CampState,
     plg: &p3r_data::Plg,
+    sheet: &Sheet,
+    icons: &IconSheet,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
-) -> Result<(Vec<UiItem>, Vec<TextSpec>), AppError> {
-    let scene = camp_scene(state, plg).map_err(|e| AppError::Render(e.to_string()))?;
-    let mut items = shapes_to_items(&scene.shapes, white, viewport);
-    maybe_push_banner_bg(&mut items, banner, white, viewport);
-    let specs = text_specs(&scene.texts, viewport, None, banner);
-    Ok((items, specs))
+) -> Result<CampLayers, AppError> {
+    let art = camp_scene(state, plg).map_err(|e| AppError::Render(e.to_string()))?;
+    camp_layers(art, plg, sheet, icons, None, banner, white, viewport)
+}
+
+/// The sprite sheet of the sub-screens.
+pub fn load_sheet(pack: &Pack, spr: &Spr) -> Result<Sheet, AppError> {
+    Sheet::build(spr, |name| load_tex(pack, &format!("Xrd777/UI/Camp/Root/Texture/{name}")))
+}
+
+/// How Makoto stands on a screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeroStyle {
+    /// Off on Calendar, where the game leaves him out.
+    pub visible: bool,
+    /// Canvas offset of the grey shadow he throws on the white planes.
+    pub shadow: Option<[f32; 2]>,
+    /// Canvas box (left, top, right, bottom) the shadow is kept to: his jacket and sleeves are meant to vanish, and so
+    /// must their shadow.
+    pub shadow_box: [f32; 4],
+    /// Only a dark figure behind the list.
+    pub silhouette: bool,
+}
+
+pub fn hero_style(screen: Screen) -> HeroStyle {
+    let (visible, shadow, silhouette) = match screen {
+        Screen::Skill => (true, Some([45.0, 150.0]), false),
+        // DT_CampParamItem ItemSilhouette*.
+        Screen::Camp(CampScreenKind::Item) => (true, Some([-90.0, -110.0]), true),
+        Screen::Camp(CampScreenKind::Equip) => (true, Some([60.0, 0.0]), false),
+        Screen::Camp(CampScreenKind::Status) => (true, Some([-70.0, -50.0]), false),
+        Screen::Camp(CampScreenKind::Commu) => (true, Some([90.0, 10.0]), false),
+        Screen::Camp(CampScreenKind::Calendar) | Screen::Shortcuts => (false, None, false),
+        Screen::Config => (true, Some([34.0, 42.0]), false),
+        _ => (true, None, false),
+    };
+    let [w, h] = CANVAS;
+    let shadow_box = match screen {
+        Screen::Skill => [892.0, 0.0, 1330.0, h],
+        _ => [0.0, 0.0, w, h],
+    };
+    HeroStyle { visible, shadow, shadow_box, silhouette }
 }
 
 fn load_tex(pack: &Pack, stem: &str) -> Result<Texture, AppError> {
@@ -716,13 +873,81 @@ fn load_clip(pack: &Pack, path: &str) -> Result<Clip, AppError> {
     Clip::from_glb(&bytes).map_err(|e| AppError::Pack(format!("{path}: {e}")))
 }
 
+/// The sunlight on the water and the glass shards of the Root menu.
+pub struct CampLight {
+    pub water: Texture,
+    absorb: Arc<Texture>,
+    light: Arc<Texture>,
+}
+
+impl CampLight {
+    /// Reads 34 MB of shapes and bakes them: call it off the UI thread. A pack made before 2026-12-23 lacks the files;
+    /// the menu then works without them.
+    pub fn load(pack: &Pack) -> Result<Self, AppError> {
+        let layer = |l: char| {
+            (0..WATER_LIGHT_FRAMES)
+                .map(|i| {
+                    let path = format!("Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_{l}_{i:02}.json");
+                    let bytes = pack.read(&path).map_err(|e| AppError::Pack(format!("{path}: {e}")))?;
+                    Uim::from_json(&bytes).map_err(|e| AppError::Pack(format!("{path}: {e}")))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let water = bake_water_light(&layer('a')?, &layer('b')?).map_err(|e| AppError::Render(e.to_string()))?;
+        let mask = |m: char| load_tex(pack, &format!("Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_{m}_00_Alp"));
+        let curve = load_tex(pack, "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve")?;
+        let shards = bake_shards(&[mask('A')?, mask('B')?, mask('C')?, mask('D')?], &curve, 960, 540);
+        Ok(Self { water, absorb: Arc::new(shards.absorb), light: Arc::new(shards.light) })
+    }
+
+    /// The shards over everything drawn so far. `seconds` since the menu opened: they arrive in the 16 frames of
+    /// `DT_CampParamHolog` after a wait of 3 (30 fps), then hang still.
+    pub fn shard_items(&self, seconds: f32, viewport: [f32; 4]) -> Vec<UiItem> {
+        self.shards(seconds, viewport, [0.0, 0.0, 1.0, 1.0], 1.0)
+    }
+
+    /// The same glass on a sub-screen, seen from another side, below the lists and paler. `None` for the other screens.
+    pub fn shard_items_behind(&self, screen: Screen, seconds: f32, viewport: [f32; 4]) -> Vec<UiItem> {
+        let uv = match screen {
+            Screen::Skill | Screen::Camp(CampScreenKind::Status | CampScreenKind::Commu) => [1.0, 0.0, 0.0, 1.0],
+            Screen::Camp(CampScreenKind::Item | CampScreenKind::Persona) => [0.0, 1.0, 1.0, 0.0],
+            Screen::Camp(_) | Screen::Config => [1.0, 1.0, 0.0, 0.0],
+            Screen::System | Screen::Shortcuts => [0.0, 0.0, 1.0, 1.0],
+            Screen::Root => return Vec::new(),
+        };
+        self.shards(seconds, viewport, uv, 0.75)
+    }
+
+    fn shards(&self, seconds: f32, viewport: [f32; 4], [u0, v0, u1, v1]: [f32; 4], strength: f32) -> Vec<UiItem> {
+        let t = ((seconds * 30.0 - 3.0) / 16.0).clamp(0.0, 1.0);
+        let on = ((1.0 - (1.0 - t) * (1.0 - t)) * 255.0 * strength).round() as u8;
+        if on == 0 {
+            return Vec::new();
+        }
+        let [x, y, w, h] = viewport;
+        [(&self.absorb, SHARD_ABSORB_ID, Blend::Absorb), (&self.light, SHARD_LIGHT_ID, Blend::Additive)]
+            .map(|(tex, id, blend)| {
+                let v = |px, py, u, t| UiVertex { pos: [px, py], uv: [u, t], rgba: [on, on, on, 255] };
+                UiItem {
+                    vertices: vec![v(x, y, u0, v0), v(x + w, y, u1, v0), v(x + w, y + h, u1, v1), v(x, y + h, u0, v1)],
+                    indices: vec![0, 1, 2, 0, 2, 3],
+                    texture: Arc::clone(tex),
+                    texture_id: Some(id),
+                    blend,
+                    stencil: StencilMode::None,
+                }
+            })
+            .into()
+    }
+}
+
 /// Shared Camp backdrop & Makoto 3D stage assets loaded once from the pack.
 pub struct CampStageAssets {
-    pub color_curve: Texture,
     pub wave_warp_0: Texture,
     pub wave_warp_1: Texture,
     pub caustics: Texture,
-    pub hologram_mask: Texture,
+    /// Stands in for the sunlight until [`CampLight`] is baked.
+    no_light: Texture,
     pub hero: HeroAssets,
     pub cam_table: CampCameraTable,
     pub look_table: CampCharaLookAdjust,
@@ -740,7 +965,23 @@ pub struct CampStageAssets {
     pub system_loop: Clip,
     pub config_start: Clip,
     pub config_loop: Clip,
+    /// Start and loop of Equip, Stats, Quest, Persona and Social Link. A pack made before 2026-12-23 lacks them: those screens
+    /// then borrow the pose of another one.
+    own: [Option<(Clip, Clip)>; 5],
 }
+
+/// In the game Makoto sinks past the menu for half a minute and is gone. Here he sinks for a moment, takes hold of the number
+/// (footage frame 7455) and sways there. All in seconds.
+const SYSTEM_FALL: f32 = 1.6;
+const SYSTEM_REST: f32 = 6.2;
+
+fn system_clip_time(elapsed: f32) -> f32 {
+    let left = (1.0 - elapsed / SYSTEM_FALL).clamp(0.0, 1.0);
+    SYSTEM_REST - SYSTEM_FALL * left * left + 0.06 * (1.0 - ((elapsed - SYSTEM_FALL).max(0.0) * 1.3).cos())
+}
+
+/// Metres, right and up.
+const PERSONA_STAND: [f32; 2] = [0.25, 0.0];
 
 impl CampStageAssets {
     pub fn load(pack: &Pack) -> Result<Self, AppError> {
@@ -752,8 +993,18 @@ impl CampStageAssets {
         let look_json = pack
             .read("Astrea/UI/Camp/Param/DT_CampCharaLookAdjust.json")
             .map_err(|e| AppError::Pack(e.to_string()))?;
+        let own = |start: &str, lp: &str| {
+            let r = load_clip(pack, &format!("{anm}/A_PC0051_UIA{start}.glb")).and_then(|a| Ok((a, load_clip(pack, &format!("{anm}/A_PC0051_UIA{lp}.glb"))?)));
+            r.map_err(|e| eprintln!("p3r-daemon: a pose is missing, run scripts/install-assets.sh: {e}")).ok()
+        };
         Ok(Self {
-            color_curve: load_tex(pack, "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve")?,
+            own: [
+                own("0007_BASE_Campequip", "0008_BASE_CampequipLoop"),
+                own("0009_BASE_CampSTATUSStart", "0010_BASE_CampSTATUSLoop"),
+                own("0011_BASE_CampQUEST", "0012_BASE_CampQUESTLoop"),
+                own("0015_BASE_CommuListStart", "0016_BASE_CommuListLoop"),
+                own("0013_BASE_CommuStart", "0014_BASE_CommuLoop"),
+            ],
             wave_warp_0: load_tex(
                 pack,
                 "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_00",
@@ -763,10 +1014,7 @@ impl CampStageAssets {
                 "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_01",
             )?,
             caustics: load_tex(pack, "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_Caustics_00")?,
-            hologram_mask: load_tex(
-                pack,
-                "Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_A_00_Alp",
-            )?,
+            no_light: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] },
             hero: HeroAssets::load(pack).map_err(|e| AppError::Render(e.to_string()))?,
             cam_table: CampCameraTable::from_json(&cam_json)
                 .map_err(|e| AppError::Pack(e.to_string()))?,
@@ -791,11 +1039,10 @@ impl CampStageAssets {
 
     pub fn backdrop_textures(&self) -> BackdropTextures<'_> {
         BackdropTextures {
-            color_curve: &self.color_curve,
             wave_warp_0: &self.wave_warp_0,
             wave_warp_1: &self.wave_warp_1,
             caustics: &self.caustics,
-            hologram_mask: &self.hologram_mask,
+            water_light: &self.no_light,
         }
     }
 
@@ -873,7 +1120,13 @@ impl CampStageAssets {
                 &self.mask_config,
             ),
         };
-        let (clip, t) = if elapsed_in_screen < start.duration {
+        let (start, lp) = match self.own_pose(screen) {
+            Some((a, b)) => (a, b),
+            None => (start, lp),
+        };
+        let (clip, t) = if screen == Screen::System {
+            (start, system_clip_time(elapsed_in_screen).min(start.duration))
+        } else if elapsed_in_screen < start.duration {
             (start, elapsed_in_screen)
         } else {
             let over = elapsed_in_screen - start.duration;
@@ -881,21 +1134,42 @@ impl CampStageAssets {
             (lp, lt)
         };
         let look = self.look_table.for_screen(look_key);
-        let cam = self
+        let mut cam = self
             .cam_table
             .row(cam_key)
             .or_else(|| self.cam_table.row("Top"))
-            .map(|r| HeroCamera::from_camp_row(r, look))
+            .map(|r| HeroCamera::from_camp_row(r, look_key))
             .unwrap_or_default();
+        if screen == Screen::Camp(CampScreenKind::Persona) {
+            // The game shows the Persona itself here. Makoto stands in its place, to the right of the list.
+            cam.chara_pos.x += PERSONA_STAND[0];
+            cam.chara_pos.y += PERSONA_STAND[1];
+        }
         (clip, t, cam, look, mask_id, mask_tex)
+    }
+
+    fn own_pose(&self, screen: Screen) -> Option<&(Clip, Clip)> {
+        let Screen::Camp(kind) = screen else { return None };
+        let i = match kind {
+            CampScreenKind::Equip => 0,
+            CampScreenKind::Status => 1,
+            CampScreenKind::Quest => 2,
+            CampScreenKind::Persona => 3,
+            CampScreenKind::Commu => 4,
+            _ => return None,
+        };
+        self.own[i].as_ref()
     }
 
     /// Elapsed seconds that place Makoto in his steady loop pose for `screen` (used in `MotionMode::Reduced`).
     pub fn steady_elapsed(&self, screen: Screen) -> f32 {
+        if let Some((start, _)) = self.own_pose(screen) {
+            return start.duration + 0.1;
+        }
         let start_dur = match screen {
             Screen::Root => self.top_start.duration,
             Screen::Skill => self.skill_start.duration,
-            Screen::System => self.system_top.duration,
+            Screen::System => SYSTEM_FALL,
             Screen::Config | Screen::Shortcuts => self.config_start.duration,
             Screen::Camp(CampScreenKind::Item | CampScreenKind::Equip) => self.item_start.duration,
             Screen::Camp(CampScreenKind::Persona) => self.skill_start.duration,
@@ -935,6 +1209,23 @@ pub fn project_evoker_canvas(
     ])
 }
 
+/// How bright the water surface is behind `screen`: full on Root, fainter where text is read near the top.
+pub fn water_surface(screen: Screen) -> f32 {
+    match screen {
+        Screen::Root => 1.0,
+        Screen::Camp(CampScreenKind::Item) => 0.3,
+        Screen::Camp(_) => 0.7,
+        Screen::Skill | Screen::System | Screen::Shortcuts => 0.2,
+        // Dark, as in the game: there the light comes from the player in his hand.
+        Screen::Config => -0.5,
+    }
+}
+
+/// The picture is at full strength on Root and calmer where lists are read.
+fn picture_strength(surface: f32) -> f32 {
+    if surface >= 1.0 { 1.0 } else { 0.8 }
+}
+
 /// Executes `BackdropPass` and appends its full-output compositor quad.
 #[allow(clippy::too_many_arguments)]
 pub fn push_m7_backdrop(
@@ -944,10 +1235,11 @@ pub fn push_m7_backdrop(
     white: &Arc<Texture>,
     out: (u32, u32),
     time_sec: f32,
+    surface: f32,
     items: &mut Vec<UiItem>,
 ) -> Result<(), AppError> {
     let bg_id = backdrop_pass
-        .render(snap_id, snap_tex, out, time_sec, &BackdropParams::default())
+        .render(snap_id, snap_tex, out, time_sec, &BackdropParams { surface, picture: picture_strength(surface), ..Default::default() })
         .map_err(|e| AppError::Render(e.to_string()))?;
     items.push(backdrop_item_cached(white, Some(bg_id), out));
     Ok(())
@@ -961,6 +1253,7 @@ pub fn push_m7_hero(
     stage: &CampStageAssets,
     white: &Arc<Texture>,
     out: (u32, u32),
+    style: HeroStyle,
     clip: &Clip,
     clip_t: f32,
     cam: &HeroCamera,
@@ -969,6 +1262,9 @@ pub fn push_m7_hero(
     mask_tex: &Texture,
     items: &mut Vec<UiItem>,
 ) -> Result<(), AppError> {
+    if !style.visible {
+        return Ok(());
+    }
     hero_pass
         .upload_hero_mask(mask_id, mask_tex)
         .map_err(|e| AppError::Render(e.to_string()))?;
@@ -980,10 +1276,27 @@ pub fn push_m7_hero(
             cam,
             look,
             backdrop_pass.final_view().map(|(v, _)| v),
-            &HeroBlitParams::default(),
+            &HeroBlitParams { silhouette: if style.silhouette { 1.0 } else { 0.0 }, ..Default::default() },
             out,
         )
         .map_err(|e| AppError::Render(e.to_string()))?;
+    if let Some([dx, dy]) = style.shadow {
+        let s = fit_viewport(out)[2] / CANVAS[0];
+        let mut q = backdrop_item_cached(white, Some(hero_id), out);
+        let (w, h, fit) = (out.0 as f32, out.1 as f32, fit_viewport(out));
+        // An edge at the rim of the canvas moves with the shadow, one inside it stays.
+        let place = |edge: f32, full: f32, at: f32, by: f32, origin: f32| if edge <= 0.0 || edge >= full { at + by * s } else { origin + edge * s };
+        let b = style.shadow_box;
+        for v in &mut q.vertices {
+            let x = place(if v.uv[0] < 0.5 { b[0] } else { b[2] }, CANVAS[0], v.pos[0], dx, fit[0]);
+            let y = place(if v.uv[1] < 0.5 { b[1] } else { b[3] }, CANVAS[1], v.pos[1], dy, fit[1]);
+            v.pos = [x, y];
+            v.uv = [(x - dx * s) / w + FLAT_U, (y - dy * s) / h];
+            v.rgba = SHADOW_GREY;
+        }
+        q.stencil = StencilMode::TestEqual(PLATE_STENCIL);
+        items.push(q);
+    }
     items.push(backdrop_item_cached(white, Some(hero_id), out));
     Ok(())
 }
@@ -999,6 +1312,8 @@ pub fn push_m7_backdrop_and_hero(
     white: &Arc<Texture>,
     out: (u32, u32),
     time_sec: f32,
+    surface: f32,
+    style: HeroStyle,
     clip: &Clip,
     clip_t: f32,
     cam: &HeroCamera,
@@ -1007,13 +1322,14 @@ pub fn push_m7_backdrop_and_hero(
     mask_tex: &Texture,
     items: &mut Vec<UiItem>,
 ) -> Result<(), AppError> {
-    push_m7_backdrop(backdrop_pass, snap_id, snap_tex, white, out, time_sec, items)?;
+    push_m7_backdrop(backdrop_pass, snap_id, snap_tex, white, out, time_sec, surface, items)?;
     push_m7_hero(
         backdrop_pass,
         hero_pass,
         stage,
         white,
         out,
+        style,
         clip,
         clip_t,
         cam,
@@ -1027,7 +1343,45 @@ pub fn push_m7_backdrop_and_hero(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shards_arrive_after_the_menu_and_then_hang_still() {
+        let tex = || Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
+        let l = CampLight { water: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, absorb: tex(), light: tex() };
+        let vp = [0.0, 0.0, 1920.0, 1080.0];
+        assert!(l.shard_items(0.05, vp).is_empty());
+        let on = |s: f32| l.shard_items(s, vp)[0].vertices[0].rgba[0];
+        assert!(on(0.2) > 0 && on(0.2) < on(0.4));
+        assert_eq!((on(0.7), on(60.0)), (255, 255));
+        let items = l.shard_items(1.0, vp);
+        assert_eq!((items[0].blend, items[1].blend), (Blend::Absorb, Blend::Additive));
+    }
     use p3r_data::{AnimType, CampParamSystem, Plg, SystemSlot, TriangularCursor, UiLayout};
+
+    #[test]
+    fn upright_edges_sit_on_whole_pixels_and_slanted_ones_stay() {
+        let white = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
+        for out in [(1920, 1080), (2560, 1440), (3840, 2160), (1600, 900)] {
+            let vp = fit_viewport(out);
+            let bar = shape_to_item(&p3r_ui::art::slab("bar", [100.3, 50.4, 300.0, 1.1], -20.0, [255; 4]), &white, vp);
+            let ys: Vec<f32> = bar.vertices.iter().map(|v| v.pos[1]).collect();
+            assert!(ys.iter().all(|y| y.fract() == 0.0), "{out:?} {ys:?}");
+            assert!(ys[2] - ys[0] >= 1.0, "a thin bar must not vanish: {ys:?}");
+            assert_eq!(bar.vertices[0].pos[0], to_output([100.3, 50.4], vp)[0], "a slanted side has no upright edge to move");
+        }
+    }
+
+    #[test]
+    fn roles_place_text_and_calendar_leaves_makoto_out() {
+        assert_eq!((align_of("guide_right"), align_of("key_centre"), align_of("row")), (Align::Right, Align::Centre, Align::Left));
+        assert!(!hero_style(Screen::Camp(CampScreenKind::Calendar)).visible);
+        assert!(hero_style(Screen::Camp(CampScreenKind::Item)).silhouette);
+        for k in CampScreenKind::ALL {
+            let s = hero_style(Screen::Camp(k));
+            assert!(k == CampScreenKind::Calendar || s.visible, "{k:?}");
+        }
+        assert_eq!(hero_style(Screen::Root), HeroStyle { visible: true, shadow: None, shadow_box: [0.0, 0.0, CANVAS[0], CANVAS[1]], silhouette: false });
+    }
 
     fn root_test_fixture() -> (RootData, Spr, Arc<Texture>, Arc<Texture>) {
         let poly = |name: &str| {
@@ -1164,37 +1518,35 @@ mod tests {
     }
 
     #[test]
-    fn banner_does_not_overlap_system_help_bar() {
+    fn makoto_sinks_to_the_number_and_stays_there() {
+        assert!((system_clip_time(0.0) - (SYSTEM_REST - SYSTEM_FALL)).abs() < 1e-4);
+        assert!((system_clip_time(SYSTEM_FALL) - SYSTEM_REST).abs() < 1e-4);
+        let mut last = system_clip_time(0.0);
+        for i in 1..3600 {
+            let t = system_clip_time(i as f32 / 30.0);
+            assert!((t - last).abs() < 0.08, "no jump at frame {i}");
+            assert!(i < 48 || (t - SYSTEM_REST).abs() < 0.13, "still there after {} s", i / 30);
+            last = t;
+        }
+    }
+
+    #[test]
+    fn a_banner_shares_its_line_with_no_other_text() {
         let (data, white) = system_test_fixture();
-        let state = SystemState::new();
-        let params = SystemParams::default();
-        let vp = fit_viewport((1920, 1080));
-
-        let scene = system_scene(&state, &data, &params).unwrap();
-        let help_bar = scene.shapes.iter().find(|s| s.name == "system:help_bar").unwrap();
-        let help_max_y = help_bar.vertices.iter().map(|v| v.pos[1]).fold(f32::NEG_INFINITY, f32::max);
-        assert_eq!(help_max_y, 969.0);
-
-        let (items_without, _) = build_system_items(&state, &data, &params, None, &white, vp).unwrap();
-        let (items, specs) = build_system_items(&state, &data, &params, Some("Lock failed"), &white, vp).unwrap();
-        assert_eq!(items.len(), items_without.len() + 1);
-
-        let banner_bg = items.last().unwrap();
-        let banner_y0 = banner_bg.vertices.iter().map(|v| v.pos[1]).fold(f32::INFINITY, f32::min);
-        let banner_y1 = banner_bg.vertices.iter().map(|v| v.pos[1]).fold(f32::NEG_INFINITY, f32::max);
-        assert!(
-            banner_y0 > help_max_y,
-            "banner y0 ({banner_y0}) must be strictly greater than system:help_bar max y ({help_max_y})"
-        );
-        assert!(banner_y1 <= 1080.0, "banner y1 ({banner_y1}) must stay inside 1080.0");
-
-        let banner_spec = specs.last().unwrap();
-        assert_eq!(banner_spec.text, "Lock failed");
-        assert!(banner_spec.y >= 980.0, "banner TextSpec.y ({}) must be >= 980.0", banner_spec.y);
-        assert!(
-            banner_spec.y + banner_spec.px * 1.25 <= 1080.0,
-            "banner text must stay inside 1080.0"
-        );
+        let (state, params, vp) = (SystemState::new(), SystemParams::default(), fit_viewport((1920, 1080)));
+        let build = |banner| build_system_items(&state, &data, &params, &Sheet::blank(), &IconSheet::default(), banner, &white, vp).unwrap();
+        let (without, with) = (build(None), build(Some("Lock failed")));
+        assert_eq!(with.over.len(), without.over.len() + 1);
+        let ys = |i: &UiItem| i.vertices.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.pos[1]), b.max(v.pos[1])));
+        let (y0, y1) = ys(with.over.last().unwrap());
+        assert!(y0 >= 980.0 && y1 <= 1080.0);
+        let (banner, rest) = with.specs.split_last().unwrap();
+        assert_eq!(banner.text, "Lock failed");
+        assert!(banner.y >= y0 && banner.y + banner.px * 1.25 <= y1 + 1.0);
+        for t in rest {
+            assert!(t.y + t.px * 1.25 <= y0 + 2.0 || t.y >= y1, "{:?} at {} lies on the banner", t.text, t.y);
+        }
+        assert!(without.specs.iter().any(|t| t.text == "Enter"), "the keys come back with the next frame");
     }
 
     #[test]

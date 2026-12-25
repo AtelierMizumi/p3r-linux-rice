@@ -1,6 +1,6 @@
 use p3r_actions::camp::{
     load_quest_tasks, moon_phase_for, parse_bluetooth_devices, parse_cliphist_list,
-    parse_df_bytes, parse_loadavg, parse_meminfo, parse_niri_windows, parse_niri_workspaces,
+    parse_df_bytes, parse_loadavg, parse_meminfo, parse_swap, item_folders, parse_niri_windows, parse_niri_workspaces,
     parse_nmcli_wifi_list, parse_os_release, parse_pacman_last_upgrade, parse_recently_used_xbel,
     parse_systemd_user_units, parse_uptime, parse_wpctl_sinks, read_calendar, read_commu,
     read_equip, read_items, read_persona, read_quests, read_status, save_quest_tasks,
@@ -96,7 +96,8 @@ fn parses_wpctl_sinks_and_bluetooth_devices() {
 #[test]
 fn parses_niri_windows_and_workspaces() {
     let win_json = r#"[
-      {"id": 10, "title": "Alacritty", "app_id": "kitty", "workspace_id": 2, "is_focused": true},
+      {"id": 10, "title": "Alacritty", "app_id": "kitty", "workspace_id": 2, "is_focused": true,
+       "layout": {"pos_in_scrolling_layout": [2, 1], "tile_size": [952.0, 1008.0]}},
       {"id": 11, "title": "Docs", "app_id": "firefox", "workspace_id": 1, "is_focused": false}
     ]"#;
     let ws_json = r#"[
@@ -106,6 +107,8 @@ fn parses_niri_windows_and_workspaces() {
     let wins = parse_niri_windows(win_json).unwrap();
     assert_eq!(wins.len(), 2);
     assert!(wins[0].is_focused);
+    assert_eq!((wins[0].place, wins[0].size), (Some((2, 1)), (952, 1008)));
+    assert_eq!((wins[1].place, wins[1].size), (None, (0, 0)));
     let wss = parse_niri_workspaces(ws_json, &wins).unwrap();
     assert_eq!(wss.len(), 2);
     assert_eq!(wss[0].idx, 1);
@@ -148,6 +151,20 @@ fn parses_status_vitals_and_reads_safe_sysfs_without_nvidia() {
     std::fs::write(acpi.join("platform_profile"), "balanced\n").unwrap();
     std::fs::write(acpi.join("platform_profile_choices"), "low-power balanced performance\n").unwrap();
 
+    // A cable, a container bridge without hardware, the Intel card and a card without Intel's files.
+    for (dev, real) in [("enp1s0", true), ("docker0", false)] {
+        let d = sys.join("class/net").join(dev);
+        std::fs::create_dir_all(d.join("statistics")).unwrap();
+        if real { std::fs::create_dir(d.join("device")).unwrap(); }
+        std::fs::write(d.join("statistics/rx_bytes"), "3000\n").unwrap();
+        std::fs::write(d.join("statistics/tx_bytes"), "1000\n").unwrap();
+    }
+    std::fs::create_dir_all(sys.join("class/drm/card0")).unwrap();
+    let card = sys.join("class/drm/card1");
+    std::fs::create_dir_all(&card).unwrap();
+    std::fs::write(card.join("gt_act_freq_mhz"), "650\n").unwrap();
+    std::fs::write(card.join("gt_max_freq_mhz"), "1300\n").unwrap();
+
     let os_rel = dir.path().join("os-release");
     std::fs::write(&os_rel, "PRETTY_NAME=\"Arch Linux\"\n").unwrap();
 
@@ -164,6 +181,9 @@ fn parses_status_vitals_and_reads_safe_sysfs_without_nvidia() {
     assert_eq!(snap.uptime, "1h 01m");
     assert_eq!(snap.os_name, "Arch Linux");
     assert!(snap.gpu_note.contains("Intel"));
+    assert_eq!((snap.net_bytes, snap.gpu_mhz), (Some((3000, 1000)), Some((650, 1300))));
+    assert_eq!((snap.swap_used_mib, snap.swap_total_mib), (0, 0), "no swap");
+    assert_eq!(parse_swap("SwapTotal: 4096000 kB\nSwapFree: 1024000 kB\n"), (3000, 4000));
 }
 
 #[test]
@@ -215,6 +235,9 @@ fn pure_calendar_math_and_moon_phase_and_runners() {
         CalendarDate { year: 2024, month: 3, day: 1 }
     );
     let moon = moon_phase_for(CalendarDate { year: 2026, month: 12, day: 8 });
+    // Full moon 24 December 2026.
+    let name = |day| moon_phase_for(CalendarDate { year: 2026, month: 12, day }).name;
+    assert_eq!([23, 24, 25].map(name), ["Waxing Gibbous", "FULL MOON", "Waning Gibbous"]);
     assert!(moon.age_days >= 0.0 && moon.age_days < 29.6);
     assert!(moon.illumination_pct <= 100);
     assert!(moon.days_to_full_moon <= 29);
@@ -229,8 +252,17 @@ fn pure_calendar_math_and_moon_phase_and_runners() {
 
     // Quick smoke for read_items, read_equip, read_persona, read_commu with MapRunner.
     let item_runner = MapRunner::new(&[("cliphist list", Ok("1\tcopy\n"))]);
-    let isnap = read_items(&item_runner, None, &[]);
+    let folders = item_folders(dir.path(), "XDG_DOWNLOAD_DIR=\"$HOME/Tải về\"\nXDG_DOCUMENTS_DIR=\"$HOME/\"\n");
+    assert_eq!(folders.clone().map(|f| f.strip_prefix(dir.path()).unwrap().to_str().unwrap().to_string()), ["Tải về", "Pictures", "Pictures/Screenshots", "Documents"]);
+    std::fs::create_dir_all(&folders[0]).unwrap();
+    for (name, age) in [("old.zip", 100), ("new.pdf", 0), (".hidden", 50)] {
+        let f = std::fs::File::create(folders[0].join(name)).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age)).unwrap();
+    }
+    let isnap = read_items(&item_runner, None, &[], &folders);
     assert_eq!(isnap.clipboard.len(), 1);
+    assert_eq!(isnap.folders[0].iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["new.pdf", "old.zip"]);
+    assert!(isnap.folders[1..].iter().all(Vec::is_empty), "folders that do not exist are empty");
 
     let eq_runner = MapRunner::new(&[
         ("wpctl get-volume @DEFAULT_AUDIO_SINK@", Ok("Volume: 0.50\n")),
@@ -253,12 +285,15 @@ fn pure_calendar_math_and_moon_phase_and_runners() {
     assert!(read_persona(&p_runner).is_ok());
 
     let c_runner = MapRunner::new(&[
+        ("bluetoothctl devices", Ok("Device AA:BB:CC:11:22:33 Headset\n")),
+        ("bluetoothctl devices Connected", Ok("Device AA:BB:CC:11:22:33 Headset\n")),
         ("nmcli radio wifi", Ok("enabled\n")),
         ("nmcli -t -f NAME,TYPE,DEVICE connection show --active", Ok("Home:802-11-wireless:wlan0\n")),
-        ("nmcli -t -f NAME,TYPE connection show", Ok("Home:802-11-wireless\nWork:vpn\n")),
+        ("nmcli -t -f NAME,TYPE connection show", Ok("Home:802-11-wireless\ndocker0:bridge\nlo:loopback\nWork:vpn\n")),
         ("nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no", Ok("*:Home:80:WPA2\n")),
     ]);
     let cm = read_commu(&c_runner, false);
     assert_eq!(cm.wifi_enabled, Some(true));
     assert_eq!(cm.connections.len(), 2);
+    assert!(cm.bluetooth.len() == 1 && cm.bluetooth[0].connected);
 }

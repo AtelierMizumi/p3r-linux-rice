@@ -299,114 +299,127 @@ fn power_left_right_cycles_available_profiles_and_handles_empty_choices() {
     );
 }
 
+fn shape_box(s: &p3r_ui::SceneItem) -> [f32; 4] {
+    s.vertices.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, v| {
+        [b[0].min(v.pos[0]), b[1].min(v.pos[1]), b[2].max(v.pos[0]), b[3].max(v.pos[1])]
+    })
+}
+
 #[test]
-fn config_scene_emits_config_polygons_info_line_and_5_rows() {
+fn the_list_of_groups_stands_where_the_game_has_it_and_shows_each_value() {
+    use p3r_ui::Piece;
     let data = config_data(true, true);
-    let mut state = ConfigState::new(ok_snapshot());
+    let state = ConfigState::new(ok_snapshot());
+    let sc = config_scene(&state, &data).unwrap();
+    let names: Vec<&str> = sc.under.iter().filter_map(|p| if let Piece::Plg { name, .. } = p { Some(*name) } else { None }).collect();
+    assert_eq!(names, ["BlueBoard", "CONFIG"]);
 
-    let scene = config_scene(&state, &data).unwrap();
+    let rows: Vec<_> = sc.texts.iter().filter(|t| t.role == "config_row_right").collect();
+    assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["Audio", "Display", "Network", "Power", "Input"]);
+    // Footage frame 7950: rows 78 apart, right-aligned at 570, the white bar from the left edge to 687.
+    for (i, r) in rows.iter().enumerate() {
+        assert_eq!((r.y, r.h, r.x + r.max_width), (201.0 + 78.0 * i as f32, 72.0, 570.0));
+        assert_eq!(r.selected, i == 0);
+    }
+    let focus: Vec<_> = sc.shapes.iter().filter(|s| s.name == "focus").map(shape_box).collect();
+    assert_eq!(focus.len(), 1);
+    assert_eq!((focus[0][1], focus[0][3]), (201.0, 273.0));
+    assert!(focus[0][0] <= 0.0 && (focus[0][2] - 687.0).abs() < 4.0);
+    // What each group is set to can be read without opening it.
+    let values: Vec<_> = sc.texts.iter().filter(|t| t.role == "config_value").collect();
+    assert_eq!(values.len(), 5);
+    assert!(values.iter().all(|v| !v.text.is_empty() && v.x > 690.0));
+    assert!(sc.texts.iter().any(|t| t.role == "config_info" && t.text == ConfigGroup::Audio.description()));
+    assert!(sc.texts.iter().any(|t| t.role == "guide_right"));
+}
 
-    // Polygons BlueBoard, WhiteBoard, CONFIG emitted cleanly at 1920x1080 without colliding with row 4.
-    for poly_name in ["BlueBoard", "CONFIG"] {
-        let item = scene
-            .shapes
-            .iter()
-            .find(|s| s.name.contains(poly_name))
-            .unwrap_or_else(|| panic!("missing polygon {poly_name}"));
-        assert!(!item.vertices.is_empty());
-        for v in &item.vertices {
-            assert!(
-                v.pos[0] >= 0.0 && v.pos[0] <= 1920.0 && v.pos[1] >= 0.0 && v.pos[1] <= 1080.0,
-                "polygon {poly_name} vertex {:?} out of 1920x1080 canvas",
-                v.pos
-            );
+#[test]
+fn an_open_group_shows_its_settings_as_rows_under_its_own_title() {
+    let data = config_data(true, true);
+    for (g, n) in [(ConfigGroup::Audio, 2), (ConfigGroup::Display, 2), (ConfigGroup::Network, 1), (ConfigGroup::Power, 1)] {
+        let mut st = ConfigState::open_group(ok_snapshot(), g);
+        st.apply(ConfigEvent::Confirm);
+        assert_eq!(st.editable_rows(), n, "{g:?}");
+        for i in 0..n {
+            let sc = config_scene(&st, &data).unwrap();
+            assert!(sc.under.iter().any(|p| matches!(p, p3r_ui::Piece::Shape(s) if s.name == format!("title:{}", g.label()))));
+            assert_eq!(sc.shapes.iter().filter(|s| s.name == "focus").count(), 1);
+            let rows: Vec<_> = sc.texts.iter().filter(|t| t.role == "setting").collect();
+            assert!(rows.len() >= n && rows.len() <= 8);
+            assert_eq!(rows.iter().position(|r| r.selected), Some(i), "{g:?}");
+            assert!(rows.iter().all(|r| r.y + r.h < 846.0), "above the white floor");
+            st.apply(ConfigEvent::Down);
         }
+        assert_eq!(st.setting_row(), 0, "the last row goes on to the first");
     }
-    let config_poly = scene.shapes.iter().find(|s| s.name == "plg:CONFIG").unwrap();
-    let config_min_y = config_poly.vertices.iter().map(|v| v.pos[1]).fold(f32::INFINITY, f32::min);
-    assert!(config_min_y >= 850.0, "CONFIG must sit cleanly below row 4 (min_y={config_min_y})");
+}
 
-    let white_board = scene.shapes.iter().find(|s| s.name == "plg:WhiteBoard").unwrap();
-    let (wb_x0, wb_x1, wb_y0, wb_y1) = white_board.vertices.iter().fold(
-        (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY),
-        |(x0, x1, y0, y1), v| (x0.min(v.pos[0]), x1.max(v.pos[0]), y0.min(v.pos[1]), y1.max(v.pos[1])),
-    );
-    assert!(wb_x0 <= 0.0 && wb_x1 >= 1920.0, "WhiteBoard x=[{wb_x0}, {wb_x1}] must span full width");
-    assert!(wb_y0 >= 870.0 && wb_y0 <= 890.0 && wb_y1 >= 1080.0, "WhiteBoard y=[{wb_y0}, {wb_y1}] must anchor bottom band");
+#[test]
+fn mute_has_a_row_and_a_click_on_a_track_sets_the_value() {
+    let mut st = ConfigState::open_group(ok_snapshot(), ConfigGroup::Audio);
+    st.apply(ConfigEvent::Confirm);
+    st.apply(ConfigEvent::Down);
+    assert_eq!(st.apply(ConfigEvent::Right), ConfigOutcome::Run(ConfigCommand::ToggleMute));
+    assert_eq!(st.apply(ConfigEvent::SetLevel(0, 0.5)), ConfigOutcome::Run(ConfigCommand::SetVolume(75)));
+    assert_eq!(st.setting_row(), 0);
+    assert_eq!(st.apply(ConfigEvent::SetLevel(0, 7.0)), ConfigOutcome::Run(ConfigCommand::SetVolume(150)));
+    assert_eq!(st.apply(ConfigEvent::SetLevel(1, 0.5)), ConfigOutcome::None, "a switch has no track");
+    assert_eq!(st.setting_row(), 0);
+    st.apply(ConfigEvent::SelectRow(1));
+    assert_eq!(st.apply(ConfigEvent::SelectRow(9)), ConfigOutcome::None, "no such row");
+    assert_eq!(st.setting_row(), 1);
 
-    // Top info line from INFO_POS.
-    let info = scene
-        .texts
-        .iter()
-        .find(|t| t.text == "Change the basic settings")
-        .expect("missing top info TextRun");
-    assert!(info.x >= 0.0 && info.y >= 0.0);
+    let mut st = ConfigState::open_group(ok_snapshot(), ConfigGroup::Display);
+    st.apply(ConfigEvent::Confirm);
+    assert_eq!(st.apply(ConfigEvent::SetLevel(0, 0.0)), ConfigOutcome::Run(ConfigCommand::SetBrightness(1)), "never black");
+    let mut st = ConfigState::open_group(err_snapshot(), ConfigGroup::Audio);
+    st.apply(ConfigEvent::Confirm);
+    assert_eq!(st.apply(ConfigEvent::SetLevel(0, 0.5)), ConfigOutcome::None);
+}
 
-    // 5 category rows at frame-7950 measured positions.
-    let rows: Vec<_> = scene
-        .texts
-        .iter()
-        .filter(|t| t.role == "config_row")
-        .collect();
-    assert_eq!(rows.len(), 5);
-    assert_eq!(
-        rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
-        vec!["Audio", "Display", "Network", "Power", "Input"]
-    );
-    assert!(rows[0].selected);
-    assert_eq!(rows[0].color, [15, 22, 42, 255]);
-    assert_eq!(rows[0].y, 219.0);
-    assert!(!rows[1].selected);
-    assert_eq!(rows[1].color, [101, 253, 252, 255]);
-    assert_eq!(rows[1].y, 298.5);
-    assert_eq!(rows[2].y, 375.0);
-    assert_eq!(rows[3].y, 453.0);
-    assert_eq!(rows[4].y, 531.0);
-
-    // Selected row white bar + red stripe at measured frame 7950 Y coordinates.
-    let stripe = scene
-        .shapes
-        .iter()
-        .find(|s| s.name == "config:selected_stripe")
-        .expect("missing selected_stripe");
-    assert_eq!(stripe.vertices[0].pos[1], 193.5);
-    assert_eq!(stripe.vertices[0].rgba, [250, 29, 73, 255]);
-
-    let bar = scene
-        .shapes
-        .iter()
-        .find(|s| s.name == "config:selected_bar")
-        .expect("missing selected_bar");
-    assert_eq!(bar.vertices[0].pos[1], 201.0);
-    assert_eq!(bar.vertices[0].rgba, [255, 255, 255, 255]);
-
-    // Every Err(...) branch renders inline without panicking across all 5 groups.
-    state.update_snapshot(err_snapshot());
-    for group in ConfigGroup::ALL {
-        let err_state = ConfigState::open_group(err_snapshot(), group);
-        let err_scene = config_scene(&err_state, &data).unwrap();
-        assert!(
-            err_scene.texts.iter().any(|t| t.role == "detail_error"),
-            "group {group:?} Err branch must render inline detail_error text"
-        );
+#[test]
+fn a_group_that_cannot_be_read_says_why() {
+    let data = config_data(true, true);
+    for g in ConfigGroup::ALL {
+        let mut st = ConfigState::open_group(err_snapshot(), g);
+        let closed = config_scene(&st, &data).unwrap();
+        assert_eq!(closed.texts.iter().filter(|t| t.role == "config_value" && t.text == "Not available").count(), 5);
+        st.apply(ConfigEvent::Confirm);
+        let sc = config_scene(&st, &data).unwrap();
+        assert!(sc.texts.iter().any(|t| t.role == "detail_error" && t.text.starts_with(g.label())), "{g:?}");
     }
+}
 
-    // Shortcuts overlay reuses Config polygons and lists key bindings.
-    let sc_shortcuts = shortcuts_scene(&data).unwrap();
-    assert!(sc_shortcuts.shapes.iter().any(|s| s.name.contains("CONFIG")));
-    assert!(!sc_shortcuts.texts.is_empty());
+#[test]
+fn many_outputs_and_long_names_stay_above_the_floor() {
+    let mut snap = ok_snapshot();
+    snap.display = Ok(p3r_actions::settings::DisplayState { brightness_pct: None, outputs: (0..12).map(|i| format!("HDMI-A-{i} with a very long name of the monitor (3840x2160)")).collect() });
+    let mut st = ConfigState::open_group(snap, ConfigGroup::Display);
+    st.apply(ConfigEvent::Confirm);
+    let sc = config_scene(&st, &config_data(true, true)).unwrap();
+    assert!(sc.texts.iter().filter(|t| t.role.starts_with("setting")).all(|t| t.y + t.h < 846.0 && t.x + t.max_width <= 1190.0));
+    assert!(sc.texts.iter().any(|t| t.role == "setting_value_centre" && t.text == "Not available"));
+}
 
-    // Missing polygon / missing INFO_POS return SceneError.
-    let no_poly = config_data(false, true);
-    assert_eq!(
-        config_scene(&state, &no_poly).unwrap_err(),
-        SceneError::MissingPolygon("CONFIG".into())
-    );
-    let no_info = config_data(true, false);
-    assert_eq!(
-        config_scene(&state, &no_info).unwrap_err(),
-        SceneError::MissingRow("INFO_POS".into())
-    );
+#[test]
+fn missing_game_data_is_an_error() {
+    let state = ConfigState::new(ok_snapshot());
+    assert_eq!(config_scene(&state, &config_data(false, true)).unwrap_err(), SceneError::MissingPolygon("CONFIG".into()));
+    assert_eq!(config_scene(&state, &config_data(true, false)).unwrap_err(), SceneError::MissingRow("INFO_POS".into()));
+}
+
+#[test]
+fn the_shortcuts_page_draws_every_key_as_a_cap_inside_the_board() {
+    let sc = shortcuts_scene();
+    let caps = sc.texts.iter().filter(|t| t.role == "shortcut_key_centre").count();
+    let keys: usize = p3r_ui::config::SHORTCUT_BINDINGS.iter().map(|(k, _)| k.split(" / ").flat_map(|k| k.split('+')).flat_map(|k| k.split(", ")).count()).sum();
+    assert_eq!(caps, keys);
+    for (_, what) in p3r_ui::config::SHORTCUT_BINDINGS {
+        assert!(sc.texts.iter().any(|t| t.role == "shortcut_action" && t.text == what));
+    }
+    let actions = sc.texts.iter().find(|t| t.role == "shortcut_action").unwrap().x;
+    assert!(sc.texts.iter().filter(|t| t.role == "shortcut_key_centre").all(|t| t.x >= 60.0 && t.x + t.max_width < actions));
+    assert!(sc.under.iter().any(|p| matches!(p, p3r_ui::Piece::Shape(s) if s.name == "title:SHORTCUTS")));
 }
 
 #[test]
@@ -415,7 +428,7 @@ fn display_motion_budget_cycles_without_breaking_brightness() {
     let mut state = ConfigState::open_group(ok_snapshot(), ConfigGroup::Display);
     state.apply(ConfigEvent::Confirm); // enter Display detail -> row 0 (Brightness)
     assert_eq!(state.motion_mode(), MotionMode::Balanced);
-    assert_eq!(state.apply(ConfigEvent::Down), ConfigOutcome::None); // row 1 (Motion Budget)
+    assert_eq!(state.apply(ConfigEvent::Down), ConfigOutcome::None); // row 1 (Motion)
     assert_eq!(
         state.apply(ConfigEvent::Confirm),
         ConfigOutcome::Run(ConfigCommand::SetMotionMode(MotionMode::Reduced))
@@ -426,16 +439,9 @@ fn display_motion_budget_cycles_without_breaking_brightness() {
         ConfigOutcome::Run(ConfigCommand::SetMotionMode(MotionMode::Balanced))
     );
 
-    // Highlight moves between Brightness (row 0) and Motion Budget (row 1).
     let data = config_data(true, true);
-    let scene_motion = config_scene(&state, &data).unwrap();
-    let motion_run = scene_motion.texts.iter().find(|t| t.text.starts_with("Motion Budget:")).unwrap();
-    let bright_run = scene_motion.texts.iter().find(|t| t.text.starts_with("Brightness:")).unwrap();
-    assert!(motion_run.selected && !bright_run.selected);
-
+    let chosen = |s: &ConfigState| config_scene(s, &data).unwrap().texts.iter().find(|t| t.role == "setting" && t.selected).unwrap().text.clone();
+    assert_eq!(chosen(&state), "Motion");
     assert_eq!(state.apply(ConfigEvent::Up), ConfigOutcome::None);
-    let scene_bright = config_scene(&state, &data).unwrap();
-    let motion_run2 = scene_bright.texts.iter().find(|t| t.text.starts_with("Motion Budget:")).unwrap();
-    let bright_run2 = scene_bright.texts.iter().find(|t| t.text.starts_with("Brightness:")).unwrap();
-    assert!(!motion_run2.selected && bright_run2.selected);
+    assert_eq!(chosen(&state), "Brightness");
 }

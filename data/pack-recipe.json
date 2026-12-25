@@ -866,6 +866,18 @@
       "source": "P3R/Content/Xrd777/UI/Common/Material/T_UI_Common_Dummy_00_Alp.uasset"
     },
     {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0001.uasset"
+    },
+    {
       "id": "Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskTop.png",
       "from": "textures/Xrd777/UI/Camp/Textures/HeroGaussMask/T_UI_HeroGaussMaskTop.png",
       "class": "asset",
@@ -960,6 +972,462 @@
       "from": "json/Xrd777/UI/Camp/Param/DT_CampCameraTable.json",
       "class": "asset",
       "source": "P3R/Content/Xrd777/UI/Camp/Param/DT_CampCameraTable.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_00.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_00.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_00.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_01.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_01.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_01.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_02.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_02.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_02.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_03.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_03.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_03.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_04.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_04.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_04.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_05.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_05.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_05.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_06.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_06.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_06.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_07.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_07.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_07.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_08.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_08.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_08.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_09.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_09.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_09.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_10.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_10.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_10.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_11.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_11.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_11.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_12.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_12.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_12.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_13.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_13.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_13.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_14.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_14.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_14.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_15.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_15.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_15.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_16.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_16.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_16.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_17.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_17.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_17.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_18.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_18.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_18.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_19.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_19.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_19.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_20.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_20.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_20.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_21.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_21.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_21.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_22.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_22.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_22.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_23.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_23.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_23.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_24.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_24.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_24.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_25.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_25.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_25.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_26.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_26.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_26.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_27.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_27.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_27.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_28.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_28.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_28.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_29.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_29.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_a_29.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_00.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_00.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_00.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_01.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_01.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_01.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_02.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_02.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_02.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_03.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_03.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_03.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_04.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_04.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_04.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_05.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_05.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_05.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_06.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_06.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_06.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_07.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_07.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_07.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_08.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_08.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_08.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_09.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_09.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_09.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_10.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_10.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_10.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_11.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_11.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_11.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_12.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_12.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_12.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_13.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_13.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_13.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_14.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_14.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_14.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_15.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_15.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_15.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_16.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_16.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_16.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_17.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_17.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_17.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_18.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_18.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_18.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_19.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_19.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_19.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_20.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_20.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_20.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_21.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_21.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_21.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_22.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_22.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_22.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_23.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_23.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_23.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_24.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_24.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_24.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_25.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_25.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_25.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_26.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_26.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_26.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_27.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_27.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_27.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_28.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_28.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_28.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_29.json",
+      "from": "json/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_29.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Root/Uim/UIM_UI_Camp_Top_WaterLight_b_29.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_B_00_Alp.png",
+      "from": "textures/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_B_00_Alp.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_B_00_Alp.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_B_00_Alp.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_B_00_Alp.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_B_00_Alp.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_C_00_Alp.png",
+      "from": "textures/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_C_00_Alp.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_C_00_Alp.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_C_00_Alp.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_C_00_Alp.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_C_00_Alp.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_D_00_Alp.png",
+      "from": "textures/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_D_00_Alp.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_D_00_Alp.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_D_00_Alp.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_D_00_Alp.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_D_00_Alp.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0007_BASE_Campequip.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0007_BASE_Campequip.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0007_BASE_Campequip.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0008_BASE_CampequipLoop.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0008_BASE_CampequipLoop.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0008_BASE_CampequipLoop.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0009_BASE_CampSTATUSStart.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0009_BASE_CampSTATUSStart.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0009_BASE_CampSTATUSStart.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0010_BASE_CampSTATUSLoop.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0010_BASE_CampSTATUSLoop.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0010_BASE_CampSTATUSLoop.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0011_BASE_CampQUEST.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0011_BASE_CampQUEST.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0011_BASE_CampQUEST.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0012_BASE_CampQUESTLoop.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0012_BASE_CampQUESTLoop.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0012_BASE_CampQUESTLoop.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0015_BASE_CommuListStart.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0015_BASE_CommuListStart.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0015_BASE_CommuListStart.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0016_BASE_CommuListLoop.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0016_BASE_CommuListLoop.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0016_BASE_CommuListLoop.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0013_BASE_CommuStart.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0013_BASE_CommuStart.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0013_BASE_CommuStart.uasset"
+    },
+    {
+      "id": "Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0014_BASE_CommuLoop.glb",
+      "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0014_BASE_CommuLoop.glb",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0014_BASE_CommuLoop.uasset"
     }
   ]
 }

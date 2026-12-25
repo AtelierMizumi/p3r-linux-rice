@@ -34,20 +34,18 @@ fn load_tex(pack: &Pack, stem: &str) -> Texture {
 #[test]
 fn backdrop_pass_transforms_neutral_snapshot_to_p3r_cobalt_and_animates() {
     let Some((pack, r)) = setup() else { return };
-    let color_curve = load_tex(&pack, "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve");
     let wave_warp_0 = load_tex(&pack, "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_00");
     let wave_warp_1 = load_tex(&pack, "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_01");
     let caustics = load_tex(&pack, "Xrd777/UI/Camp/Root/Texture/T_UI_Camp_Caustics_00");
-    let hologram_mask = load_tex(&pack, "Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_A_00_Alp");
+    let water_light = Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] };
 
     let mut pass = BackdropPass::new(
         &r,
         BackdropTextures {
-            color_curve: &color_curve,
             wave_warp_0: &wave_warp_0,
             wave_warp_1: &wave_warp_1,
             caustics: &caustics,
-            hologram_mask: &hologram_mask,
+            water_light: &water_light,
         },
     )
     .unwrap();
@@ -97,5 +95,10 @@ fn backdrop_pass_transforms_neutral_snapshot_to_p3r_cobalt_and_animates() {
     let n = (w * h) as f64;
     let (mr, mg, mb) = (r_sum / n, g_sum / n, b_sum / n);
     assert!(mb > mr + 0.15 && mb > mg + 0.08, "expected cobalt blue dominance, got R={mr:.3} G={mg:.3} B={mb:.3}");
+    // The sunlight brightens the top of the water and nothing below the middle.
+    pass.set_water_light(&Texture { width: 2880, height: 1500, srgb: false, rgba8: vec![255; 2880 * 1500 * 4] }).unwrap();
+    let lit = draw_at(&mut pass, 0.0);
+    let gain = |y: u32| { let i = ((y * w + w / 2) * 4 + 1) as usize; lit.rgba[i] - img0.rgba[i] };
+    assert!(gain(h / 4) > 0.1 && gain(h * 3 / 4).abs() < 0.01, "top {} bottom {}", gain(h / 4), gain(h * 3 / 4));
     assert!(diff_sum / n > 0.002, "expected animated caustics/wave change over 2.5s, got diff={}", diff_sum / n);
 }

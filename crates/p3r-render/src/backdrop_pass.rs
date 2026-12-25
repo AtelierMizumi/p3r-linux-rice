@@ -1,5 +1,6 @@
-//! Persistent Vulkan render pass converting a desktop snapshot into the P3R cobalt water-caustic
-//! backdrop (`RT_BackdropFinal`), kept strictly on the GPU and registered for `UiPass` / `HeroPass`.
+//! Persistent Vulkan render pass that puts the picture behind the menu under the water of the game
+//!  (`RT_BackdropFinal`), kept strictly on the GPU and registered for `UiPass` / `HeroPass`.
+use crate::camp_light::water_light_frame;
 use crate::vk_util::{image_barrier, shader_module, submit_one_shot, upload_texture_2d, vk_err, OwnedImage};
 use crate::{RenderError, Renderer};
 use ash::vk;
@@ -12,47 +13,31 @@ const MONO_FRAG: &[u8] = include_bytes!("../shaders/backdrop_mono.frag.spv");
 const WATER_FRAG: &[u8] = include_bytes!("../shaders/backdrop_water.frag.spv");
 
 pub struct BackdropTextures<'a> {
-    pub color_curve: &'a Texture,
     pub wave_warp_0: &'a Texture,
     pub wave_warp_1: &'a Texture,
     pub caustics: &'a Texture,
-    pub hologram_mask: &'a Texture,
+    pub water_light: &'a Texture,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BackdropParams {
-    pub input_scale: f32,
-    pub contrast: f32,
-    pub line_width: f32,
-    pub alpha: f32,
-    pub a_thresh: f32,
-    pub b_thresh: f32,
-    pub c_thresh: f32,
-    pub d_thresh: f32,
-    pub e_thresh: f32,
-    pub param: f32,
-    pub wave_opacity: f32,
+    /// How strongly the picture shows in the water, 0 to 1. Below 1 it only darkens, for screens with lists.
+    pub picture: f32,
     pub caustics_intensity: f32,
-    pub hologram_alpha: f32,
+    /// Strength of the sunlight on the water.
+    pub light: f32,
+    /// 1: the bright water surface of the Root menu; 0: deep water, for screens with text at the top;
+    /// -1: water at night.
+    pub surface: f32,
 }
 
 impl Default for BackdropParams {
     fn default() -> Self {
         Self {
-            // Extracted MI_UI_P_Monochrome + footage-measured Camp backdrop constants.
-            input_scale: 0.42,
-            contrast: 0.0,
-            line_width: 0.5,
-            alpha: 1.0,
-            a_thresh: 0.4,
-            b_thresh: 0.14,
-            c_thresh: 0.176,
-            d_thresh: 0.026,
-            e_thresh: 0.36,
-            param: 0.0,
-            wave_opacity: 0.12,
-            caustics_intensity: 0.36,
-            hologram_alpha: 0.35,
+            picture: 1.0,
+            caustics_intensity: 0.12,
+            light: 1.0,
+            surface: 1.0,
         }
     }
 }
@@ -61,16 +46,9 @@ impl Default for BackdropParams {
 #[derive(Clone, Copy)]
 struct MonoPush {
     resolution: [f32; 2],
-    input_scale: f32,
-    contrast: f32,
-    line_width: f32,
-    alpha: f32,
-    a_thresh: f32,
-    b_thresh: f32,
-    c_thresh: f32,
-    d_thresh: f32,
-    e_thresh: f32,
-    param: f32,
+    low: f32,
+    high: f32,
+    mean: f32,
 }
 
 #[repr(C)]
@@ -78,9 +56,44 @@ struct MonoPush {
 struct WaterPush {
     resolution: [f32; 2],
     time: f32,
-    wave_opacity: f32,
+    picture: f32,
     caustics_intensity: f32,
-    hologram_alpha: f32,
+    light: f32,
+    surface: f32,
+    light_shape: f32,
+}
+
+/// Luminance range of a picture and its average tone, for `backdrop_mono.frag`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToneRange {
+    pub low: f32,
+    pub high: f32,
+    pub mean: f32,
+}
+
+/// Fourth to ninety-sixth percentile, at least 0.12 wide, from every fourth pixel of every fourth row.
+pub fn tone_range(tex: &Texture) -> ToneRange {
+    let mut bins = [0u32; 256];
+    let row = tex.width as usize * 4;
+    for line in tex.rgba8.chunks_exact(row.max(4)).step_by(4) {
+        for p in line.chunks_exact(4).step_by(4) {
+            bins[(0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32).round() as usize] += 1;
+        }
+    }
+    let total = bins.iter().sum::<u32>().max(1) as f32;
+    let at = |share: f32| {
+        let mut seen = 0.0;
+        bins.iter().position(|n| { seen += *n as f32; seen >= share * total }).unwrap_or(0) as f32 / 255.0
+    };
+    let (mut low, mut high) = (at(0.04), at(0.96));
+    if high - low < 0.12 {
+        // One colour: keep it in the middle of a band, where grain cannot reach the next one.
+        let mid = (low + high) / 2.0;
+        (low, high) = (mid - 0.06, mid + 0.06);
+    }
+    let tone = |l: f32| [0.20, 0.40, 0.62, 0.82].iter().filter(|c| (l - low) / (high - low) > **c).count() as f32 * 0.25;
+    let mean = bins.iter().enumerate().map(|(i, n)| tone(i as f32 / 255.0) * *n as f32).sum::<f32>() / total;
+    ToneRange { low, high, mean }
 }
 
 fn bytes_of<T: Copy>(v: &T) -> &[u8] {
@@ -100,12 +113,12 @@ pub struct BackdropPass<'r> {
     water_layout: vk::PipelineLayout,
     water_pipe: vk::Pipeline,
     water_set: vk::DescriptorSet,
-    color_curve: OwnedImage,
     wave_warp_0: OwnedImage,
     wave_warp_1: OwnedImage,
     caustics: OwnedImage,
-    hologram_mask: OwnedImage,
+    water_light: OwnedImage,
     snapshot_gpu: Option<(Option<u64>, OwnedImage)>,
+    tones: ToneRange,
     rt_mono: Option<OwnedImage>,
     rt_final: Option<OwnedImage>,
 }
@@ -113,11 +126,10 @@ pub struct BackdropPass<'r> {
 impl<'r> BackdropPass<'r> {
     pub fn new(r: &'r Renderer, texs: BackdropTextures<'_>) -> Result<Self, RenderError> {
         let d = &r.device;
-        let color_curve = upload_texture_2d(r, texs.color_curve, false)?;
         let wave_warp_0 = upload_texture_2d(r, texs.wave_warp_0, false)?;
         let wave_warp_1 = upload_texture_2d(r, texs.wave_warp_1, false)?;
         let caustics = upload_texture_2d(r, texs.caustics, false)?;
-        let hologram_mask = upload_texture_2d(r, texs.hologram_mask, false)?;
+        let water_light = upload_texture_2d(r, texs.water_light, false)?;
 
         let clamp_sampler = unsafe {
             d.create_sampler(
@@ -146,7 +158,7 @@ impl<'r> BackdropPass<'r> {
         }
         .map_err(vk_err)?;
 
-        let mono_binds = [0u32, 1]
+        let mono_binds = [0u32]
             .map(|b| {
                 vk::DescriptorSetLayoutBinding::default()
                     .binding(b)
@@ -211,7 +223,7 @@ impl<'r> BackdropPass<'r> {
         let fsm_mono = shader_module(d, MONO_FRAG)?;
         let fsm_water = shader_module(d, WATER_FRAG)?;
 
-        let mk_pipe = |fsm, layout| -> Result<vk::Pipeline, RenderError> {
+        let mk_pipe = |fsm, layout, format| -> Result<vk::Pipeline, RenderError> {
             let stages = [
                 vk::PipelineShaderStageCreateInfo::default()
                     .stage(vk::ShaderStageFlags::VERTEX)
@@ -239,7 +251,7 @@ impl<'r> BackdropPass<'r> {
             let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&att);
             let dyn_s = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
             let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_s);
-            let fmts = [vk::Format::R8G8B8A8_UNORM];
+            let fmts = [format];
             let mut rendering = vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&fmts);
             let pci = vk::GraphicsPipelineCreateInfo::default()
                 .stages(&stages)
@@ -257,8 +269,8 @@ impl<'r> BackdropPass<'r> {
             Ok(p)
         };
 
-        let mono_pipe = mk_pipe(fsm_mono, mono_layout)?;
-        let water_pipe = mk_pipe(fsm_water, water_layout)?;
+        let mono_pipe = mk_pipe(fsm_mono, mono_layout, vk::Format::R8_UNORM)?;
+        let water_pipe = mk_pipe(fsm_water, water_layout, vk::Format::R8G8B8A8_UNORM)?;
         unsafe {
             d.destroy_shader_module(fsm_water, None);
             d.destroy_shader_module(fsm_mono, None);
@@ -300,15 +312,24 @@ impl<'r> BackdropPass<'r> {
             water_layout,
             water_pipe,
             water_set: sets[1],
-            color_curve,
             wave_warp_0,
             wave_warp_1,
             caustics,
-            hologram_mask,
+            water_light,
             snapshot_gpu: None,
+            tones: ToneRange { low: 0.0, high: 1.0, mean: 0.5 },
             rt_mono: None,
             rt_final: None,
         })
+    }
+
+    /// Gives the pass its sunlight once it is baked (see [`crate::camp_light::bake_water_light`]).
+    pub fn set_water_light(&mut self, tex: &Texture) -> Result<(), RenderError> {
+        let new = upload_texture_2d(self.r, tex, false)?;
+        unsafe { self.r.device.device_wait_idle() }.map_err(vk_err)?;
+        let mut old = std::mem::replace(&mut self.water_light, new);
+        old.destroy(&self.r.device);
+        Ok(())
     }
 
     pub fn final_view(&self) -> Option<(vk::ImageView, (u32, u32))> {
@@ -335,6 +356,7 @@ impl<'r> BackdropPass<'r> {
             }
             let uploaded = upload_texture_2d(self.r, snapshot, false)?;
             self.snapshot_gpu = Some((snapshot_id, uploaded));
+            self.tones = tone_range(snapshot);
         }
 
         let need_rts = self.rt_mono.as_ref().is_none_or(|rt| rt.extent != extent)
@@ -352,7 +374,7 @@ impl<'r> BackdropPass<'r> {
                 | vk::ImageUsageFlags::TRANSFER_SRC;
             self.rt_mono = Some(OwnedImage::create(
                 self.r,
-                vk::Format::R8G8B8A8_UNORM,
+                vk::Format::R8_UNORM,
                 extent,
                 vk::SampleCountFlags::TYPE_1,
                 usage,
@@ -380,23 +402,17 @@ impl<'r> BackdropPass<'r> {
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)]
         };
         let m0 = img_info(snap_view, self.clamp_sampler);
-        let m1 = img_info(self.color_curve.view, self.clamp_sampler);
         let w0 = img_info(mono_rt.view, self.clamp_sampler);
         let w1 = img_info(self.wave_warp_0.view, self.repeat_sampler);
         let w2 = img_info(self.wave_warp_1.view, self.repeat_sampler);
         let w3 = img_info(self.caustics.view, self.repeat_sampler);
-        let w4 = img_info(self.hologram_mask.view, self.repeat_sampler);
+        let w4 = img_info(self.water_light.view, self.clamp_sampler);
         let writes = [
             vk::WriteDescriptorSet::default()
                 .dst_set(self.mono_set)
                 .dst_binding(0)
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .image_info(&m0),
-            vk::WriteDescriptorSet::default()
-                .dst_set(self.mono_set)
-                .dst_binding(1)
-                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .image_info(&m1),
             vk::WriteDescriptorSet::default()
                 .dst_set(self.water_set)
                 .dst_binding(0)
@@ -425,25 +441,16 @@ impl<'r> BackdropPass<'r> {
         ];
         unsafe { d.update_descriptor_sets(&writes, &[]) };
 
-        let mono_pc = MonoPush {
-            resolution: [extent.0 as f32, extent.1 as f32],
-            input_scale: params.input_scale,
-            contrast: params.contrast,
-            line_width: params.line_width,
-            alpha: params.alpha,
-            a_thresh: params.a_thresh,
-            b_thresh: params.b_thresh,
-            c_thresh: params.c_thresh,
-            d_thresh: params.d_thresh,
-            e_thresh: params.e_thresh,
-            param: params.param,
-        };
+        let ToneRange { low, high, mean } = self.tones;
+        let mono_pc = MonoPush { resolution: [extent.0 as f32, extent.1 as f32], low, high, mean };
         let water_pc = WaterPush {
             resolution: [extent.0 as f32, extent.1 as f32],
             time: time_sec,
-            wave_opacity: params.wave_opacity,
+            picture: params.picture,
             caustics_intensity: params.caustics_intensity,
-            hologram_alpha: params.hologram_alpha,
+            light: params.light,
+            surface: params.surface,
+            light_shape: water_light_frame(time_sec) as f32,
         };
 
         submit_one_shot(self.r, |cb| {
@@ -464,7 +471,8 @@ impl<'r> BackdropPass<'r> {
                 },
             }];
 
-            // Pass 1A: monochrome + curve LUT -> rt_mono
+            // Pass 1A: tones and ink of the picture -> rt_mono, only when the picture or the size is new.
+            if need_upload || need_rts {
             image_barrier(
                 d,
                 cb,
@@ -508,8 +516,9 @@ impl<'r> BackdropPass<'r> {
                 vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
                 vk::PipelineStageFlags::FRAGMENT_SHADER,
             );
+            }
 
-            // Pass 1B: water wave + caustics + hologram -> rt_final
+            // Pass 1B: water wave + caustics + sunlight -> rt_final
             image_barrier(
                 d,
                 cb,
@@ -577,11 +586,10 @@ impl Drop for BackdropPass<'_> {
             if let Some(mut rt) = self.rt_final.take() {
                 rt.destroy(d);
             }
-            self.color_curve.destroy(d);
             self.wave_warp_0.destroy(d);
             self.wave_warp_1.destroy(d);
             self.caustics.destroy(d);
-            self.hologram_mask.destroy(d);
+            self.water_light.destroy(d);
             d.destroy_descriptor_pool(self.pool, None);
             d.destroy_pipeline(self.water_pipe, None);
             d.destroy_pipeline(self.mono_pipe, None);

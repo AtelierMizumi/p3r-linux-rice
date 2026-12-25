@@ -11,6 +11,18 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
 const MAX_CONCURRENT_CUES: usize = 8;
+/// The cursor sound is long and a held arrow repeats it fast: past this many the oldest tick is cut, so every step
+/// still sounds and the other cues keep their slots.
+const MAX_CURSOR_CUES: usize = 5;
+const CUE_VOLUME: &str = "0.6";
+
+/// The cue volume handed to `pw-play`: `P3R_SFX_VOLUME` when it names a level from 0 to 1, else the default.
+fn cue_volume(wanted: Option<&str>) -> String {
+    wanted
+        .filter(|v| v.parse::<f32>().is_ok_and(|x| (0.0..=1.0).contains(&x)))
+        .unwrap_or(CUE_VOLUME)
+        .to_string()
+}
 
 /// Plays high-level UI audio cues without blocking the Wayland/Vulkan loop.
 pub trait CuePlayer {
@@ -51,10 +63,11 @@ impl CuePlayer for FakePlayer {
 pub struct PwPlayPlayer {
     program: String,
     files: [PathBuf; 8],
+    volume: String,
     disabled: AtomicBool,
     missing_logged: AtomicBool,
     active: Arc<AtomicUsize>,
-    reaper_tx: mpsc::Sender<Child>,
+    reaper_tx: mpsc::Sender<(Child, bool)>,
 }
 
 enum AudioInitError {
@@ -119,11 +132,11 @@ impl PwPlayPlayer {
 
         let active = Arc::new(AtomicUsize::new(0));
         let active_reaper = Arc::clone(&active);
-        let (reaper_tx, reaper_rx) = mpsc::channel::<Child>();
+        let (reaper_tx, reaper_rx) = mpsc::channel::<(Child, bool)>();
         std::thread::Builder::new()
             .name("p3r-audio-reaper".into())
             .spawn(move || {
-                let mut children: Vec<Child> = Vec::new();
+                let mut children: Vec<(Child, bool)> = Vec::new();
                 loop {
                     if children.is_empty() {
                         match reaper_rx.recv() {
@@ -140,7 +153,12 @@ impl PwPlayPlayer {
                     while let Ok(c) = reaper_rx.try_recv() {
                         children.push(c);
                     }
-                    children.retain_mut(|c| match c.try_wait() {
+                    let extra = children.iter().filter(|(_, cursor)| *cursor).count().saturating_sub(MAX_CURSOR_CUES);
+                    for (c, _) in children.iter_mut().filter(|(_, cursor)| *cursor).take(extra) {
+                        // Reaped below, or on a later turn of the loop.
+                        let _ = c.kill();
+                    }
+                    children.retain_mut(|(c, _)| match c.try_wait() {
                         Ok(Some(_)) | Err(_) => {
                             active_reaper.fetch_sub(1, Ordering::Relaxed);
                             false
@@ -148,7 +166,7 @@ impl PwPlayPlayer {
                         Ok(None) => true,
                     });
                 }
-                for mut c in children {
+                for (mut c, _) in children {
                     let _ = c.wait();
                     active_reaper.fetch_sub(1, Ordering::Relaxed);
                 }
@@ -158,6 +176,7 @@ impl PwPlayPlayer {
         Ok(Self {
             program: "pw-play".to_string(),
             files,
+            volume: cue_volume(std::env::var("P3R_SFX_VOLUME").ok().as_deref()),
             disabled: AtomicBool::new(false),
             missing_logged: AtomicBool::new(false),
             active,
@@ -181,12 +200,15 @@ impl CuePlayer for PwPlayPlayer {
         if self.disabled.load(Ordering::Relaxed) {
             return;
         }
-        if self.active.load(Ordering::Relaxed) >= MAX_CONCURRENT_CUES {
+        let is_cursor = cue == UiCue::Cursor;
+        // The reaper keeps the cursor ticks within their share, so one is never refused.
+        if !is_cursor && self.active.load(Ordering::Relaxed) >= MAX_CONCURRENT_CUES {
             return;
         }
 
         let mut cmd = Command::new(&self.program);
         cmd.arg(self.cue_path(cue))
+            .args(["--volume", &self.volume])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -195,7 +217,7 @@ impl CuePlayer for PwPlayPlayer {
         match cmd.spawn() {
             Ok(child) => {
                 self.active.fetch_add(1, Ordering::Relaxed);
-                if let Err(mpsc::SendError(mut orphaned)) = self.reaper_tx.send(child) {
+                if let Err(mpsc::SendError((mut orphaned, _))) = self.reaper_tx.send((child, is_cursor)) {
                     self.active.fetch_sub(1, Ordering::Relaxed);
                     let _ = orphaned.try_wait();
                 }
@@ -551,6 +573,48 @@ mod tests {
             .with_program("/nonexistent/p3r-missing-pw-play");
         missing.play(UiCue::Error);
         missing.play(UiCue::Confirm);
+    }
+
+    #[test]
+    fn cues_play_at_one_volume_below_full_and_the_owner_can_change_it() {
+        assert_eq!(cue_volume(None), "0.6");
+        assert_eq!(cue_volume(Some("0.3")), "0.3");
+        for bad in ["", "loud", "-1", "2", "NaN"] {
+            assert_eq!(cue_volume(Some(bad)), "0.6", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_held_arrow_key_ticks_every_step_by_cutting_the_oldest_tick() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack_dir = dir.path().join("pack");
+        std::fs::create_dir_all(&pack_dir).unwrap();
+        let pack = build_cue_pack_with(&pack_dir, false);
+        let log = dir.path().join("started.txt");
+        let stub = dir.path().join("slow-pw-play");
+        std::fs::write(&stub, format!("#!/usr/bin/env bash\necho \"$1 $$\" >> \"{}\"\nexec sleep 2\n", log.display())).unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let player = PwPlayPlayer::from_pack(&pack, dir.path())
+            .expect("from_pack")
+            .with_program(stub.to_string_lossy().into_owned());
+
+        // niri repeats a held key 30 times a second; each sound here lasts 2 s.
+        for _ in 0..20 {
+            player.play(UiCue::Cursor);
+            std::thread::sleep(Duration::from_millis(33));
+        }
+        player.play(UiCue::Confirm);
+        std::thread::sleep(Duration::from_millis(300));
+
+        let started = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(started.matches("Cursor").count(), 20, "a step went silent: {started}");
+        assert!(started.contains("0001_ok_1"), "Confirm was dropped: {started}");
+        let ticking = started
+            .lines()
+            .filter(|l| l.contains("Cursor"))
+            .filter(|l| Path::new(&format!("/proc/{}", l.rsplit(' ').next().unwrap())).exists())
+            .count();
+        assert_eq!(ticking, MAX_CURSOR_CUES, "ticks left playing");
     }
 
     #[test]

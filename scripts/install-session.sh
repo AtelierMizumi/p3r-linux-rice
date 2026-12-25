@@ -142,15 +142,16 @@ if [[ -z "$desktop_wallpaper" ]]; then
   fi
 fi
 
-run_or_print install -d -m 0755 "$bin_dir" "$share_dir" "$share_dir/p3r-shell" "$ws_dir"
+run_or_print install -d -m 0755 "$bin_dir" "$share_dir" "$share_dir/p3r-shell/shaders" "$ws_dir"
 run_or_print install -m 0755 "$daemon_bin" "$bin_dir/p3r-daemon"
 run_or_print install -m 0755 "$ROOT/scripts/p3r-niri-session.sh" "$bin_dir/p3r-niri-session"
 run_or_print install -m 0644 "$ROOT/session/p3r-niri.kdl" "$share_dir/p3r-niri.kdl"
 run_or_print install -m 0644 "$ROOT/session/p3r-mako.conf" "$share_dir/p3r-mako.conf"
 run_or_print install -m 0644 "$ROOT/session/p3r-kitty.conf" "$share_dir/p3r-kitty.conf"
-for qml in "$ROOT/shell/p3r-shell/"*.qml; do
-  [[ -f "$qml" ]] || continue
-  run_or_print install -m 0644 "$qml" "$share_dir/p3r-shell/$(basename "$qml")"
+# Everything the shell loads at run time; the shader's source stays in the repository.
+for f in "$ROOT/shell/p3r-shell/"*.{qml,js,wav} "$ROOT/shell/p3r-shell/shaders/"*.qsb; do
+  [[ -f "$f" ]] || continue
+  run_or_print install -m 0644 "$f" "$share_dir/p3r-shell/${f#"$ROOT/shell/p3r-shell/"}"
 done
 if [[ -n "$desktop_wallpaper" ]]; then
   run_or_print install -m 0644 "$desktop_wallpaper" "$share_dir/wallpaper.png"

@@ -18,7 +18,7 @@ fn fonts() -> Option<FontSet> {
 }
 
 fn spec(text: &str, max: f32, marquee: Option<f32>) -> TextSpec {
-    TextSpec { text: text.into(), x: 100.0, y: 50.0, max_width: max, px: 30.0, color: [255; 4], marquee_t: marquee }
+    TextSpec { text: text.into(), x: 100.0, y: 50.0, max_width: max, px: 30.0, color: [255; 4], marquee_t: marquee, align: Default::default() }
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn a_full_atlas_is_cleared_and_the_frame_still_draws() {
     let mut last = start;
     for step in 0..80 {
         let px = 24.0 + step as f32 * 0.75;
-        let (item, _) = f.build(&[TextSpec { text: long.into(), x: 0.0, y: 0.0, max_width: 5000.0, px, color: [255; 4], marquee_t: None }]).unwrap_or_else(|e| panic!("step {step} px {px}: {e}"));
+        let (item, _) = f.build(&[TextSpec { text: long.into(), x: 0.0, y: 0.0, max_width: 5000.0, px, color: [255; 4], marquee_t: None, align: Default::default() }]).unwrap_or_else(|e| panic!("step {step} px {px}: {e}"));
         assert!(item.is_some(), "step {step}: nothing drawn");
         let id = f.atlas_texture_id();
         resets_seen |= id < last; // a reset restarts the glyph count, so the version can go back
@@ -155,4 +155,18 @@ fn real_font_truncation_matches_linear_prefix_widths_across_scripts_and_edges() 
             }
         }
     }
+}
+
+#[test]
+fn a_short_label_stands_where_its_alignment_says() {
+    use p3r_render::text::Align;
+    let Some(mut f) = fonts() else { return };
+    let mut span = |align| {
+        let (item, _) = f.build(&[TextSpec { align, ..spec("Back", 400.0, None) }]).unwrap();
+        let xs: Vec<f32> = item.unwrap().vertices.iter().map(|v| v.pos[0]).collect();
+        (xs.iter().copied().fold(f32::MAX, f32::min), xs.iter().copied().fold(f32::MIN, f32::max))
+    };
+    let (l, c, r) = (span(Align::Left), span(Align::Centre), span(Align::Right));
+    assert!(l.0 < 106.0 && r.1 > 494.0 && r.1 <= 500.0, "{l:?} {r:?}");
+    assert!(((c.0 + c.1) / 2.0 - 300.0).abs() < 4.0, "{c:?}");
 }

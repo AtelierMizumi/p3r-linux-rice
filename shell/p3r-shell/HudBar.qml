@@ -1,9 +1,13 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import "Hud.js" as Hud
+import "Notes.js" as Notes
 
+// The strip on top of every screen: floors, notifications, vitals, date and moon. It is drawn in a space 64 units high
+// and scaled to `stripHeight`. Nothing in it moves unless something happened.
 Variants {
-    id: hudVariants
+    id: hud
     model: Quickshell.screens
 
     required property var theme
@@ -12,459 +16,329 @@ Variants {
     required property string focusedOutput
     required property int volumePct
     required property bool muted
-    required property int brightnessPct
+    required property int cpuPct
+    required property int memPct
     required property int batteryPct
     required property string batteryStatus
     required property string imeLabel
     required property var nowDate
     required property string sessionBin
+    required property var notes
+    property bool darkHour: true
+    readonly property int stripHeight: 56
+
+    function open(screen) {
+        Quickshell.execDetached([sessionBin, "--toggle", screen]);
+    }
 
     PanelWindow {
         id: bar
         required property var modelData
         screen: modelData
 
-        anchors {
-            top: true
-            left: true
-            right: true
-        }
-        implicitHeight: 44
-        exclusiveZone: 44
+        anchors { top: true; left: true; right: true }
+        // Taller than the strip so ripples and hard shadows can fall over the windows; clicks there go through.
+        implicitHeight: 128
+        exclusiveZone: hud.stripHeight
         exclusionMode: ExclusionMode.Normal
-        WlrLayershell.layer: WlrLayer.Top
+        // An urgent message is seen over a fullscreen window too; everything else stays under it.
+        WlrLayershell.layer: speaks && hud.notes.current && hud.notes.current.urgent ? WlrLayer.Overlay : WlrLayer.Top
         WlrLayershell.namespace: "p3r-hud"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
         color: "transparent"
+        mask: Region { width: bar.width; height: hud.stripHeight }
 
-        readonly property string outputName: (modelData && modelData.name) ? modelData.name : ""
-
-        function screenWorkspaces() {
-            var list = [];
-            for (var i = 0; i < workspaces.length; i++) {
-                var ws = workspaces[i];
-                if (!ws.output || outputName === "" || ws.output === outputName) {
-                    list.push(ws);
-                }
-            }
-            if (list.length === 0) {
-                list = workspaces.slice(0);
-            }
-            list.sort(function(a, b) { return a.idx - b.idx; });
-            return list;
+        readonly property string outputName: modelData && modelData.name ? modelData.name : ""
+        readonly property bool speaks: hud.focusedOutput === "" || hud.focusedOutput === outputName
+        readonly property var floors: {
+            const mine = hud.workspaces.filter(w => !w.output || outputName === "" || w.output === outputName);
+            return mine.filter(w => w.is_active || w.is_urgent || w.name || w.active_window_id !== null)
+                .sort((a, b) => a.idx - b.idx);
         }
 
-        function activeTitle() {
-            var activeWsId = -1;
-            var activeWinId = -1;
-            for (var i = 0; i < workspaces.length; i++) {
-                var ws = workspaces[i];
-                if ((outputName === "" || ws.output === outputName) && ws.is_active) {
-                    activeWsId = ws.id;
-                    activeWinId = ws.active_window_id !== null && ws.active_window_id !== undefined ? ws.active_window_id : -1;
-                    break;
-                }
-            }
-            for (var j = 0; j < windows.length; j++) {
-                var win = windows[j];
-                if (activeWinId !== -1 && win.id === activeWinId) {
-                    return win.title || win.app_id || "";
-                }
-            }
-            for (var k = 0; k < windows.length; k++) {
-                var w2 = windows[k];
-                if (activeWsId !== -1 && w2.workspace_id === activeWsId && w2.is_focused) {
-                    return w2.title || w2.app_id || "";
-                }
-            }
-            return "";
+        // What a floor holds: its own name, or the program in front on it.
+        function floorName(ws) {
+            if (ws.name)
+                return ws.name;
+            const w = hud.windows.find(w => w.id === ws.active_window_id) || hud.windows.find(w => w.workspace_id === ws.id);
+            if (!w)
+                return "";
+            const last = (w.app_id || "").split(".").pop().replace(/[-_]/g, " ");
+            return last.charAt(0).toUpperCase() + last.slice(1);
         }
 
-        Rectangle {
-            anchors.fill: parent
-            color: theme.navyPanel
+        Item {
+            id: strip
+            readonly property real k: hud.stripHeight / 64
+            width: bar.width / k
+            height: 64
+            scale: k
+            transformOrigin: Item.TopLeft
 
-            // Subtle slanted top-left dark navy wing
-            Rectangle {
-                anchors.left: parent.left
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                width: Math.min(parent.width * 0.42, 620)
-                color: "#220E2464"
-            }
+            Rectangle { y: 64; width: parent.width; height: 7; color: hud.theme.shadow; opacity: 0.6 }
+            Rectangle { width: parent.width; height: 64; color: hud.theme.strip }
+            Rectangle { y: 62; width: parent.width; height: 2; color: hud.theme.main; opacity: 0.45 }
 
-            // Bottom cyan hairline
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 2
-                color: "#556AF8FD"
-            }
-
-            // Left Cluster: CAMP button + Workspaces + Active Window Title
             Row {
-                id: leftCluster
-                anchors.left: parent.left
-                anchors.leftMargin: 10
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
-
-                // CAMP Menu Launcher Button
-                Item {
-                    width: 96
-                    height: 30
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    Rectangle {
-                        anchors.fill: parent
-                        color: campMouse.containsMouse ? theme.cyan : theme.white
-                        transform: Matrix4x4 {
-                            matrix: Qt.matrix4x4(
-                                1, -0.18, 0, 0,
-                                0, 1, 0, 0,
-                                0, 0, 1, 0,
-                                0, 0, 0, 1
-                            )
-                        }
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            width: 5
-                            color: theme.crimson
-                        }
-                    }
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "CAMP"
-                        font.family: theme.mainFont
-                        font.pixelSize: 13
-                        font.weight: Font.Black
-                        font.letterSpacing: 1.4
-                        color: theme.ink
-                    }
-
-                    MouseArea {
-                        id: campMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Quickshell.execDetached([sessionBin, "--toggle"])
-                    }
-                }
-
-                // Dynamic Niri Workspaces
-                Row {
-                    id: wsRow
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 4
-
-                    Repeater {
-                        model: bar.screenWorkspaces()
-                        delegate: Item {
-                            required property var modelData
-                            readonly property var ws: modelData
-                            width: ws.name ? Math.min(92, Math.max(34, wsLabel.implicitWidth + 18)) : 32
-                            height: 28
-                            anchors.verticalCenter: parent.verticalCenter
-
-                            Rectangle {
-                                anchors.fill: parent
-                                color: ws.is_active ? theme.white : (ws.is_urgent ? theme.crimson : "#BB11255C")
-                                border.width: ws.is_active ? 0 : 1
-                                border.color: ws.is_focused ? theme.cyan : "#446AF8FD"
-                                transform: Matrix4x4 {
-                                    matrix: Qt.matrix4x4(
-                                        1, -0.16, 0, 0,
-                                        0, 1, 0, 0,
-                                        0, 0, 1, 0,
-                                        0, 0, 0, 1
-                                    )
-                                }
-                                Rectangle {
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    height: ws.is_active ? 3 : 0
-                                    color: theme.crimson
-                                }
-                            }
-
-                            Text {
-                                id: wsLabel
-                                anchors.centerIn: parent
-                                text: ws.name ? (ws.idx + " " + ws.name.toUpperCase()) : ("" + ws.idx)
-                                elide: Text.ElideRight
-                                maximumLineCount: 1
-                                width: parent.width - 8
-                                horizontalAlignment: Text.AlignHCenter
-                                font.family: theme.monoFont
-                                font.pixelSize: 11
-                                font.weight: ws.is_active ? Font.Black : Font.Bold
-                                color: ws.is_active ? theme.red : (ws.active_window_id !== null ? theme.cyan : "#88E8F6FF")
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: Quickshell.execDetached(["niri", "msg", "action", "focus-workspace", "" + ws.idx])
-                            }
-                        }
-                    }
-                }
-
-                // Active Window Title (single-line elided, responsive so left/right clusters never collide)
-                readonly property int availTitleW: Math.max(0, Math.floor(rightCluster.x - leftCluster.x - 104 - wsRow.width - 28))
-                Rectangle {
-                    visible: bar.activeTitle() !== "" && leftCluster.availTitleW >= 90
-                    height: 26
-                    width: Math.min(340, leftCluster.availTitleW, Math.max(80, winTitleText.implicitWidth + 18))
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: "#660E2464"
-                    border.width: 1
-                    border.color: "#336AF8FD"
-                    radius: 2
-
-                    Text {
-                        id: winTitleText
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: 9
-                        anchors.rightMargin: 9
-                        text: bar.activeTitle()
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                        font.family: theme.mainFont
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                        color: theme.textLight
-                    }
-                }
-            }
-
-            // Right Cluster: Status Pills + Signature P3R Date / Clock / Moon HUD
-            Row {
-                id: rightCluster
-                anchors.right: parent.right
-                anchors.rightMargin: 10
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 6
-
-                // Audio Pill
-                Rectangle {
-                    height: 26
-                    width: volText.implicitWidth + 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: volMouse.containsMouse ? "#446AF8FD" : "#AA102256"
-                    border.width: 1
-                    border.color: muted ? theme.crimson : "#556AF8FD"
-                    radius: 2
-
-                    Text {
-                        id: volText
-                        anchors.centerIn: parent
-                        text: muted ? "VOL MUTE" : ("VOL " + volumePct + "%")
-                        font.family: theme.monoFont
-                        font.pixelSize: 11
-                        font.weight: Font.Bold
-                        color: muted ? theme.crimson : theme.cyan
-                    }
-
-                    MouseArea {
-                        id: volMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Quickshell.execDetached([sessionBin, "--vol", "mute"])
-                        onWheel: function(wheel) {
-                            if (wheel.angleDelta.y > 0) {
-                                Quickshell.execDetached([sessionBin, "--vol", "+5%"]);
-                            } else if (wheel.angleDelta.y < 0) {
-                                Quickshell.execDetached([sessionBin, "--vol", "-5%"]);
-                            }
-                        }
-                    }
-                }
-
-                // Brightness Pill
-                Rectangle {
-                    visible: brightnessPct >= 0
-                    height: 26
-                    width: brtText.implicitWidth + 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: brtMouse.containsMouse ? "#446AF8FD" : "#AA102256"
-                    border.width: 1
-                    border.color: "#556AF8FD"
-                    radius: 2
-
-                    Text {
-                        id: brtText
-                        anchors.centerIn: parent
-                        text: "BRT " + brightnessPct + "%"
-                        font.family: theme.monoFont
-                        font.pixelSize: 11
-                        font.weight: Font.Bold
-                        color: theme.textLight
-                    }
-
-                    MouseArea {
-                        id: brtMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onWheel: function(wheel) {
-                            if (wheel.angleDelta.y > 0) {
-                                Quickshell.execDetached([sessionBin, "--bright", "+5%"]);
-                            } else if (wheel.angleDelta.y < 0) {
-                                Quickshell.execDetached([sessionBin, "--bright", "-5%"]);
-                            }
-                        }
-                    }
-                }
-
-                // Battery Pill
-                Rectangle {
-                    visible: batteryPct >= 0
-                    height: 26
-                    width: batText.implicitWidth + 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: "#AA102256"
-                    border.width: 1
-                    border.color: (batteryPct <= 20 && batteryStatus !== "Charging") ? theme.crimson : "#556AF8FD"
-                    radius: 2
-
-                    Text {
-                        id: batText
-                        anchors.centerIn: parent
-                        text: "BAT " + batteryPct + "%" + (batteryStatus === "Charging" ? "+" : "")
-                        font.family: theme.monoFont
-                        font.pixelSize: 11
-                        font.weight: Font.Bold
-                        color: (batteryPct <= 20 && batteryStatus !== "Charging") ? theme.crimson : theme.textLight
-                    }
-                }
-
-                // IME Pill
-                Rectangle {
-                    height: 26
-                    width: imeText.implicitWidth + 14
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: imeMouse.containsMouse ? "#446AF8FD" : "#AA102256"
-                    border.width: 1
-                    border.color: imeLabel === "IME" ? theme.cyan : "#556AF8FD"
-                    radius: 2
-
-                    Text {
-                        id: imeText
-                        anchors.centerIn: parent
-                        text: imeLabel
-                        font.family: theme.monoFont
-                        font.pixelSize: 11
-                        font.weight: Font.Bold
-                        color: imeLabel === "IME" ? theme.cyan : theme.textLight
-                    }
-
-                    MouseArea {
-                        id: imeMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Quickshell.execDetached(["fcitx5-remote", "-t"])
-                    }
-                }
-
-                // Keys Quick Reference Pill
-                Rectangle {
-                    height: 26
-                    width: keysText.implicitWidth + 14
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: keysMouse.containsMouse ? "#446AF8FD" : "#AA102256"
-                    border.width: 1
-                    border.color: "#556AF8FD"
-                    radius: 2
-
-                    Text {
-                        id: keysText
-                        anchors.centerIn: parent
-                        text: "KEYS"
-                        font.family: theme.monoFont
-                        font.pixelSize: 11
-                        font.weight: Font.Bold
-                        color: theme.textLight
-                    }
-
-                    MouseArea {
-                        id: keysMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Quickshell.execDetached(["niri", "msg", "action", "show-hotkey-overlay"])
-                    }
-                }
-
-                // Signature P3R Date + Time + Moon Phase HUD Block
-                Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-
-                    // Slanted White Date Badge
+                id: floorRow
+                height: 64
+                Repeater {
+                    model: ScriptModel { values: bar.floors; objectProp: "id" }
                     Item {
-                        width: dateBadgeText.implicitWidth + 18
-                        height: 28
-                        anchors.verticalCenter: parent.verticalCenter
+                        id: floor
+                        required property var modelData
+                        required property int index
+                        readonly property bool here: modelData.is_active
+                        readonly property string name: bar.floorName(modelData)
+                        readonly property bool first: index === 0
+                        width: here ? num.implicitWidth + title.width + 62 : small.implicitWidth + 30
+                        height: 64
 
-                        Rectangle {
-                            anchors.fill: parent
-                            color: theme.white
-                            transform: Matrix4x4 {
-                                matrix: Qt.matrix4x4(
-                                    1, -0.18, 0, 0,
-                                    0, 1, 0, 0,
-                                    0, 0, 1, 0,
-                                    0, 0, 0, 1
-                                )
-                            }
-                            Rectangle {
-                                anchors.top: parent.top
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                height: 3
-                                color: theme.crimson
-                            }
+                        Slab { visible: floor.here; x: floor.first ? -30 : 6; y: 5; width: parent.width + (floor.first ? 38 : 2); height: 59; slant: 24; color: hud.theme.main }
+                        Slab { visible: floor.here; x: floor.first ? -30 : 0; width: parent.width + (floor.first ? 24 : -6); height: 58; slant: 24; color: "white" }
+                        Rectangle { visible: floor.here; x: floor.first ? 0 : 23; width: parent.width - (floor.first ? 6 : 29); height: 4; color: hud.theme.red }
+                        Stamp {
+                            id: num
+                            visible: floor.here
+                            theme: hud.theme
+                            x: floor.first ? 16 : 28
+                            anchors.baseline: parent.top
+                            anchors.baselineOffset: 43
+                            size: 36
+                            text: floor.modelData.idx + "F"
+                            color: "black"
                         }
-
                         Text {
-                            id: dateBadgeText
-                            anchors.centerIn: parent
-                            text: theme.dateLabel(nowDate)
-                            font.family: theme.monoFont
-                            font.pixelSize: 12
-                            font.weight: Font.Black
-                            color: theme.ink
+                            id: title
+                            visible: floor.here
+                            anchors.left: num.right
+                            anchors.leftMargin: 9
+                            anchors.baseline: num.baseline
+                            width: Math.min(implicitWidth, 150)
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            text: floor.name
+                            font.family: hud.theme.mainFont
+                            font.pixelSize: 20
+                            font.weight: Font.DemiBold
+                            color: "black"
+                        }
+                        Slab { visible: !floor.here && floor.modelData.is_urgent; x: 4; y: 12; width: parent.width - 4; height: 38; slant: 10; color: hud.theme.red }
+                        Text {
+                            id: small
+                            visible: !floor.here
+                            x: 18
+                            anchors.baseline: num.baseline
+                            textFormat: Text.PlainText
+                            text: floor.modelData.idx + "F" + (floor.name ? " " + (floor.name.length > 14 ? floor.name.slice(0, 13) + "…" : floor.name) : "")
+                            font.family: hud.theme.mainFont
+                            font.pixelSize: 18
+                            font.weight: Font.Medium
+                            color: floor.modelData.is_urgent ? "white" : over.containsMouse ? hud.theme.hi : hud.theme.dim
+                        }
+                        MouseArea {
+                            id: over
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (floor.here)
+                                    hud.open("root");
+                                else {
+                                    // Floors are counted per screen, so the screen has to be chosen first.
+                                    Quickshell.execDetached(["sh", "-c", "niri msg action focus-monitor \"$1\"; niri msg action focus-workspace \"$2\"", "sh", floor.modelData.output || bar.outputName, "" + floor.modelData.idx]);
+                                }
+                            }
                         }
                     }
+                }
+            }
 
+            // Unread messages wait here; the call-out folds into this very spot.
+            Item {
+                id: count
+                anchors.left: floorRow.right
+                anchors.leftMargin: 14
+                width: hud.notes.unread > 0 || hud.notes.quiet ? 48 : 0
+                height: 64
+                readonly property bool on: hud.notes.unread > 0 && !(bar.speaks && hud.notes.current)
+                Slab { x: 5; y: 18; width: 44; height: 36; slant: 8; color: hud.theme.shadow; visible: count.on }
+                Slab { x: 0; y: 14; width: 44; height: 36; slant: 8; color: hud.notes.quiet ? hud.theme.mid : hud.theme.red; visible: count.on }
+                Stamp {
+                    theme: hud.theme
+                    visible: count.on
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.baseline: parent.top
+                    anchors.baselineOffset: 42
+                    size: hud.notes.unread > 99 ? 18 : hud.notes.unread > 9 ? 23 : 27
+                    text: Notes.countLabel(hud.notes.unread)
+                }
+                Text {
+                    visible: hud.notes.quiet && hud.notes.unread === 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Quiet"
+                    font.family: hud.theme.mainFont
+                    font.pixelSize: 15
+                    font.weight: Font.Medium
+                    color: hud.theme.dim
+                }
+                Ripple { id: landed; x: 22; y: 32; reach: 46; duration: 600; color: hud.theme.hi }
+                onOnChanged: if (on && bar.speaks) landed.start()
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: hud.notes.toggleLog()
+                }
+            }
+
+            CallOut {
+                theme: hud.theme
+                anchors.left: floorRow.right
+                anchors.leftMargin: 10
+                room: right.x - x - 24
+                note: bar.speaks ? hud.notes.current : null
+                beat: hud.notes.beat
+                onFinished: hud.notes.fold()
+                onChosen: id => hud.notes.choose(id)
+                onClosed: id => hud.notes.close(id)
+            }
+
+            Row {
+                id: right
+                anchors.right: date.left
+                anchors.rightMargin: 2
+                height: 64
+                spacing: 12
+
+                // Sound and input language: two quiet lines, wheel and click as before.
+                Column {
+                    y: 11
+                    width: 70
                     Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: theme.timeLabel(nowDate)
-                        font.family: theme.monoFont
-                        font.pixelSize: 16
-                        font.weight: Font.Black
-                        color: theme.white
+                        width: parent.width
+                        horizontalAlignment: Text.AlignRight
+                        text: hud.muted ? "Muted" : "Vol " + hud.volumePct
+                        font.family: hud.theme.mainFont
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                        color: hud.muted ? "#ff8fa6" : hud.theme.dim
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: hud.open("equip")
+                            onWheel: wheel => Quickshell.execDetached([hud.sessionBin, "--vol", wheel.angleDelta.y > 0 ? "+5%" : "-5%"])
+                        }
                     }
-
                     Text {
-                        visible: bar.width >= 1280
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: theme.periodLabel(nowDate) + " · " + theme.moonPhaseName(nowDate)
-                        font.family: theme.monoFont
-                        font.pixelSize: 11
+                        width: parent.width
+                        horizontalAlignment: Text.AlignRight
+                        text: hud.imeLabel === "IME" ? "VI" : "EN"
+                        font.family: hud.theme.mainFont
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                        color: hud.imeLabel === "IME" ? hud.theme.hi : hud.theme.dim
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Quickshell.execDetached(["fcitx5-remote", "-t"])
+                        }
+                    }
+                }
+                Vital { visible: hud.cpuPct >= 0 && strip.width >= 1500; theme: hud.theme; kind: "cpu"; label: "CPU"; value: Math.max(0, hud.cpuPct); onClicked: hud.open("status") }
+                Vital { visible: hud.memPct >= 0 && strip.width >= 1500; theme: hud.theme; kind: "memory"; label: "RAM"; value: Math.max(0, hud.memPct); onClicked: hud.open("status") }
+                Vital { visible: hud.batteryPct >= 0; theme: hud.theme; kind: "battery"; label: "BAT"; value: Math.max(0, hud.batteryPct); charging: hud.batteryStatus === "Charging" || hud.batteryStatus === "Full"; onClicked: hud.open("status") }
+            }
+
+            Item {
+                id: date
+                anchors.right: parent.right
+                width: 396
+                height: 64
+                clip: true
+                Slab { width: parent.width + 40; height: 64; slant: 24; color: hud.theme.mid }
+                Repeater {
+                    model: 7
+                    Slab { required property int index; x: 18 + index * 60; width: 46; height: 64; slant: 24; color: hud.theme.main; opacity: 0.18 }
+                }
+                WaterWord {
+                    x: 26
+                    y: 5
+                    width: 360
+                    height: 56
+                    family: hud.theme.titleFont
+                    text: Hud.dayWord(hud.nowDate, hud.darkHour)
+                    above: Qt.alpha(hud.theme.main, 0.55)
+                    below: Qt.lighter(hud.theme.main, 1.3)
+                }
+                Stamp {
+                    id: dayText
+                    theme: hud.theme
+                    anchors.right: week.left
+                    anchors.rightMargin: 4
+                    anchors.baseline: parent.top
+                    anchors.baselineOffset: 37
+                    size: 44
+                    drop: 2.5
+                    upright: true
+                    text: (hud.nowDate.getMonth() + 1) + "/" + hud.nowDate.getDate()
+                    shade: hud.theme.shadow
+                }
+                // The weekday hangs in a downward triangle: Saturday blue, Sunday red, other days dark.
+                Canvas {
+                    id: week
+                    anchors.right: parent.right
+                    anchors.rightMargin: 68
+                    y: 5
+                    width: 46
+                    height: 34
+                    property color plate: hud.nowDate.getDay() === 0 ? hud.theme.red : hud.nowDate.getDay() === 6 ? "#1b86d8" : hud.theme.shadow
+                    onPlateChanged: requestPaint()
+                    onPaint: {
+                        const g = getContext("2d");
+                        g.reset();
+                        g.fillStyle = plate;
+                        g.beginPath();
+                        g.moveTo(0, 0);
+                        g.lineTo(width, 0);
+                        g.lineTo(width / 2, height);
+                        g.closePath();
+                        g.fill();
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: -1
+                        text: hud.theme.dayName(hud.nowDate)
+                        font.family: hud.theme.titleFont
+                        font.pixelSize: 20
                         font.weight: Font.Bold
-                        color: theme.cyan
-                        maximumLineCount: 1
+                        color: "white"
                     }
+                }
+                Text {
+                    anchors.right: week.right
+                    anchors.rightMargin: 2
+                    anchors.baseline: parent.top
+                    anchors.baselineOffset: 57
+                    text: hud.theme.timeLabel(hud.nowDate) + "  " + Hud.period(hud.nowDate, hud.darkHour).label
+                    font.family: hud.theme.mainFont
+                    font.pixelSize: 16
+                    font.weight: Font.Bold
+                    color: hud.theme.hi
+                    style: Text.Outline
+                    styleColor: hud.theme.body
+                }
+                Rectangle { x: parent.width - 57; y: 11; width: 48; height: 48; radius: 24; color: hud.theme.shadow }
+                Rectangle { x: parent.width - 60; y: 8; width: 48; height: 48; radius: 24; color: "#e9c52c" }
+                Moon {
+                    x: parent.width - 58; y: 10; width: 44; height: 44
+                    phase: Hud.moonFraction(hud.nowDate)
+                    lit: "#ffd23a"
+                    dark: "#141428"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: hud.open("calendar")
                 }
             }
         }

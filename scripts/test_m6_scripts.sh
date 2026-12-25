@@ -240,6 +240,14 @@ X
     bad "install-session installs session + shell + wallpaper + sddm theme cleanly without safe mode by default"
   fi
 
+  # Everything the shell loads at run time is installed: a missing script or shader is a blank desktop.
+  if diff -r "$ROOT/shell/p3r-shell" "$W/inst-share/p3r-shell" -x '*.frag' -x '*.sh' >"$W/shell.diff" 2>&1; then
+    pass "install-session installs every file of the shell"
+  else
+    cat "$W/shell.diff"
+    bad "install-session installs every file of the shell"
+  fi
+
   if "$INSTALL_SCRIPT" --with-safe-mode --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
     && [[ -f "$W/inst-ws/p3r-niri-safe.desktop" ]]; then
     pass "install-session --with-safe-mode installs p3r-niri-safe.desktop"
@@ -313,6 +321,47 @@ else
   bad "install-session.sh / uninstall-session.sh / session bundle files missing"
 fi
 
+# Notifications: the shell shows them, mako only where there is no shell
+mkdir -p "$W/mako-bin"
+printf '#!/usr/bin/env bash\necho ran > "${MAKO_LOG:?}"\n' > "$W/mako-bin/mako"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$W/mako-bin/quickshell-dies"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$W/mako-bin/niri"
+chmod +x "$W/mako-bin/"*
+startup() { PATH="$W/mako-bin:$W/session-stub-bin:$PATH" P3R_SKIP_FCITX5=1 P3R_SKIP_POLKIT=1 P3R_SKIP_CLIPHIST=1 P3R_STARTUP_HOOK=/nonexistent \
+  XDG_STATE_HOME="$W/state-mako" DBUS_SESSION_BUS_ADDRESS="" DBUS_SYNC_LOG="$W/dbus2.log" "$@" >/dev/null 2>&1; sleep 0.2; }
+MAKO_LOG="$W/mako1" P3R_QUICKSHELL_BIN=/bin/true P3R_SHELL_DIR="$ROOT/shell/p3r-shell" startup "$SESSION_SCRIPT" --startup-init
+MAKO_LOG="$W/mako2" P3R_QUICKSHELL_BIN=/nonexistent startup "$SESSION_SCRIPT" --startup-init
+MAKO_LOG="$W/mako3" P3R_QUICKSHELL_BIN="$W/mako-bin/quickshell-dies" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" P3R_BACKOFF_SCALE=0.01 \
+  XDG_RUNTIME_DIR="$W/no-rt" startup "$SESSION_SCRIPT" --shell
+if [[ ! -e "$W/mako1" && -e "$W/mako2" && -e "$W/mako3" ]]; then
+  pass "mako speaks only without a shell or after the shell gave up"
+else
+  bad "mako speaks only without a shell or after the shell gave up"
+fi
+
+# A shell that keeps crashing is tried again while the compositor lives, and mako steps aside for it
+printf '#!/usr/bin/env bash\nn=$(( $(cat "$COUNT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$COUNT"; [[ $n -ge 5 ]]\n' > "$W/mako-bin/quickshell-recovers"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$W/mako-bin/niri"
+chmod +x "$W/mako-bin/quickshell-recovers" "$W/mako-bin/niri"
+COUNT="$W/qs-count" MAKO_LOG="$W/mako4" P3R_QUICKSHELL_BIN="$W/mako-bin/quickshell-recovers" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" \
+  P3R_BACKOFF_SCALE=0.001 XDG_RUNTIME_DIR="$W/no-rt" startup "$SESSION_SCRIPT" --shell
+if [[ "$(cat "$W/qs-count")" == 5 ]]; then
+  pass "a crashed shell is tried again while niri runs"
+else
+  bad "a crashed shell is tried again while niri runs ($(cat "$W/qs-count") starts)"
+fi
+# Stubs only: the real loginctl would lock the session these tests run in.
+mkdir -p "$W/lock-bin"
+printf '#!/usr/bin/env bash\necho "$(basename "$0") $*" >> "${LOCK_CALLS:?}"\n' | tee "$W/lock-bin/loginctl" > "$W/lock-bin/notify-send"
+chmod +x "$W/lock-bin/"*
+if LOCK_CALLS="$W/lock-calls" PATH="$W/lock-bin:$PATH" XDG_RUNTIME_DIR="$W/no-rt" "$SESSION_SCRIPT" --lock >/dev/null 2>"$W/lock.err"; then
+  bad "locking without a shell is reported"
+elif grep -q "may not be locked" "$W/lock.err" && grep -q "^loginctl lock-session" "$W/lock-calls" && grep -q "^notify-send -u critical" "$W/lock-calls"; then
+  pass "locking without a shell is reported"
+else
+  bad "locking without a shell is reported"
+fi
+
 # 6. New p3r-niri-session subcommands (--toggle, --terminal, --vol, --bright, --lock, --shell) & wallpaper smoke
 mkdir -p "$W/helper-bin"
 cat > "$W/helper-bin/wpctl" <<'X'
@@ -351,6 +400,47 @@ else
   bad "p3r-niri-session --toggle notifies with daemon.log reason on failure"
 fi
 
+# --toggle [screen] opens one daily screen directly; an unknown name never reaches the daemon
+cat > "$W/daemon-log" <<'X'
+#!/usr/bin/env bash
+echo "$*" > "${DAEMON_LOG:?}"
+X
+chmod +x "$W/daemon-log"
+DAEMON_LOG="$W/toggle-item.log" P3R_DAEMON_BIN="$W/daemon-log" "$SESSION_SCRIPT" --toggle item >/dev/null 2>&1
+DAEMON_LOG="$W/toggle-bare.log" P3R_DAEMON_BIN="$W/daemon-log" "$SESSION_SCRIPT" --toggle >/dev/null 2>&1
+if [[ "$(cat "$W/toggle-item.log" 2>/dev/null)" == "toggle item" && "$(cat "$W/toggle-bare.log" 2>/dev/null)" == "toggle" ]]; then
+  pass "p3r-niri-session --toggle passes the screen name"
+else
+  bad "p3r-niri-session --toggle passes the screen name"
+fi
+DAEMON_LOG="$W/toggle-bad.log" P3R_DAEMON_BIN="$W/daemon-log" "$SESSION_SCRIPT" --toggle nosuch >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 64 && ! -e "$W/toggle-bad.log" ]]; then
+  pass "p3r-niri-session --toggle refuses an unknown screen"
+else
+  bad "p3r-niri-session --toggle refuses an unknown screen (rc=$rc)"
+fi
+
+# Daily keys, same as the owner's Mizu session wherever it has one
+while IFS='|' read -r key want; do
+  line="$(grep -E "^[[:space:]]*${key//+/\\+}([[:space:]]+[a-z-]+=(\"[^\"]*\"|true|false))*[[:space:]]+\{" "$KDL_FILE")"
+  if [[ "$(grep -c . <<< "$line")" == 1 && "$line" == *"$want"* ]]; then
+    pass "key $key runs $want"
+  else
+    bad "key $key runs $want (got: $line)"
+  fi
+done <<'X'
+Mod+Space|"--toggle" "root"
+XF86MenuKB|"--toggle" "root"
+Mod+D|"--toggle" "skill"
+Mod+S|"--toggle" "equip"
+Mod+Shift+V|"--toggle" "item"
+Mod+Alt+S|"--toggle" "config"
+Mod+Escape|"--lock"
+Mod+Alt+V|switch-focus-between-floating-and-tiling
+Mod+Shift+H|move-column-left
+Mod+Shift+L|move-column-right
+X
+
 # --terminal passes isolated p3r-kitty.conf
 if PATH="$W/helper-bin:$PATH" P3R_SHARE_DIR="$ROOT/session" KITTY_LOG="$W/kitty.log" \
   "$SESSION_SCRIPT" --terminal yazi >/dev/null 2>&1 \
@@ -385,6 +475,86 @@ if P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-
   pass "p3r-niri-session --shell isolates Quickshell GPU vendor and passes wallpaper"
 else
   bad "p3r-niri-session --shell isolates Quickshell GPU vendor and passes wallpaper"
+fi
+
+# The owner's own wallpaper (the path Mizu remembers) stands on the desktop, ahead of the generated picture.
+mkdir -p "$W/cache/mizu/state" "$W/share-wp"
+: > "$W/mine.jpg"; : > "$W/share-wp/wallpaper.png"
+printf '%s' "$W/mine.jpg" > "$W/cache/mizu/state/wallpaper"
+own_shell() {
+  rm -f "$W/qs.env"
+  env -u P3R_WALLPAPER -u P3R_WALLPAPER_STYLE P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" \
+    P3R_SHARE_DIR="$W/share-wp" XDG_CACHE_HOME="$W/cache" XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" \
+    QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" "$SESSION_SCRIPT" --shell >/dev/null 2>&1
+}
+if own_shell && grep -qx "P3R_WALLPAPER=$W/mine.jpg" "$W/qs.env" && grep -qx "P3R_WALLPAPER_STYLE=picture" "$W/qs.env"; then
+  pass "p3r-niri-session --shell shows the owner's current wallpaper"
+else
+  bad "p3r-niri-session --shell shows the owner's current wallpaper"
+fi
+
+printf '%s' "$W/gone.jpg" > "$W/cache/mizu/state/wallpaper"
+if own_shell && grep -qx "P3R_WALLPAPER=$W/share-wp/wallpaper.png" "$W/qs.env" && ! grep -q "^P3R_WALLPAPER_STYLE=" "$W/qs.env"; then
+  pass "p3r-niri-session --shell falls back when the remembered wallpaper is gone"
+else
+  bad "p3r-niri-session --shell falls back when the remembered wallpaper is gone"
+fi
+
+# With the game's cues at hand, the notification sound lands beside the pack, outside the repository.
+mkdir -p "$W/cues" "$W/inst"
+for c in $(jq -r '.entries[] | select(.id | startswith("audio/cues/")) | .from' "$ROOT/data/pack-recipe.json"); do : > "$W/cues/$(basename "$c")"; done
+printf 'mail' > "$W/cues/0506_Sys_Mail_Open.wav"
+XDG_STATE_HOME="$W/state" P3R_AES_KEY="DUMMYKEY" P3R_EXTRACT_BIN="$W/ok-extract" P3R_PACK_BIN="$W/ok-pack" \
+  "$SPACE_ROOT/scripts/install-assets.sh" --paks "$W" --pack "$W/inst/pack" --audio-cues "$W/cues" >/dev/null 2>&1
+if [[ "$(cat "$W/inst/sounds/notify.wav" 2>/dev/null)" == mail ]]; then
+  pass "install-assets puts the game's notification sound beside the pack"
+else
+  bad "install-assets puts the game's notification sound beside the pack"
+fi
+
+# The interactive preview is for trying the desktop by hand, so it plays the menu's sounds; a capture run does not.
+PV="$W/pv"
+mkdir -p "$PV/scripts" "$PV/session" "$PV/target/release" "$PV/out" "$PV/bin"
+cp "$ROOT/scripts/preview-desktop.sh" "$PV/scripts/"
+cp "$ROOT/session/p3r-niri.kdl" "$PV/session/"
+: > "$PV/out/desktop-wallpaper-1080p.png"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$PV/target/release/p3r-daemon"
+cat > "$PV/bin/niri" <<'X'
+#!/usr/bin/env bash
+[[ "$1" == validate ]] && exit 0
+cp "$(dirname "$2")/session-wrapper.sh" "${PV_WRAPPER:?}"
+X
+chmod +x "$PV/target/release/p3r-daemon" "$PV/bin/niri"
+preview_audio() {
+  rm -f "$PV/wrapper.sh"
+  env -u P3R_NO_AUDIO "$@" PATH="$PV/bin:$PATH" PV_WRAPPER="$PV/wrapper.sh" \
+    "$PV/scripts/preview-desktop.sh" --interactive >/dev/null 2>&1 || return 1
+  grep '^export P3R_NO_AUDIO=' "$PV/wrapper.sh"
+}
+if [[ "$(preview_audio)" == 'export P3R_NO_AUDIO="${P3R_NO_AUDIO:-0}"' ]]; then
+  pass "preview-desktop --interactive plays sounds unless P3R_NO_AUDIO says otherwise"
+else
+  bad "preview-desktop --interactive plays sounds unless P3R_NO_AUDIO says otherwise"
+fi
+
+# The shell's notification sound is the owner's own file when there is one; without it the bundled chime stays.
+mkdir -p "$W/data/p3r-desktop/sounds"
+notify_shell() {
+  rm -f "$W/qs.env"
+  env -u P3R_NOTIFY_SOUND P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" \
+    XDG_DATA_HOME="$W/data" XDG_CACHE_HOME="$W/cache" XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" \
+    QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" "$SESSION_SCRIPT" --shell >/dev/null 2>&1
+}
+if notify_shell && ! grep -q '^P3R_NOTIFY_SOUND=' "$W/qs.env"; then
+  pass "p3r-niri-session --shell keeps the bundled chime without an own sound"
+else
+  bad "p3r-niri-session --shell keeps the bundled chime without an own sound"
+fi
+: > "$W/data/p3r-desktop/sounds/notify.wav"
+if notify_shell && grep -qx "P3R_NOTIFY_SOUND=$W/data/p3r-desktop/sounds/notify.wav" "$W/qs.env"; then
+  pass "p3r-niri-session --shell hands the shell the owner's notification sound"
+else
+  bad "p3r-niri-session --shell hands the shell the owner's notification sound"
 fi
 
 # Desktop wallpaper generator produces valid 1920x1080 PNG

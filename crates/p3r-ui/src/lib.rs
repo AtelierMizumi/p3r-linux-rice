@@ -7,6 +7,10 @@ pub use root::{
     ROOT_CRISP_SPRITES, ROOT_LINE_FG_SPRITE, ROOT_SUITEKI_FRAMES, ROOT_SUITEKI_START,
 };
 
+pub mod art;
+mod letters;
+pub use art::{plg_shape, Art, IconAt, Piece, SpriteAt, Word, ICON_SIDE};
+mod camp_art;
 pub mod skill;
 pub use skill::{
     categories_from, delete_last_word, fuzzy_score, skill_scene, AppRef, Category, Crosshair,
@@ -14,10 +18,10 @@ pub use skill::{
 };
 
 pub mod system;
-pub use system::{system_scene, ConfirmChoice, PendingConfirm, SystemData, SystemEntry, SystemEntryKind, SystemEvent, SystemOutcome, SystemParams, SystemScene, SystemState, SYSTEM_ENTRIES};
+pub use system::{system_scene, ConfirmChoice, PendingConfirm, SystemData, SystemEntry, SystemEntryKind, SystemEvent, SystemOutcome, SystemParams, SystemState, SYSTEM_ENTRIES};
 
 pub mod config;
-pub use config::{config_scene, shortcuts_scene, ConfigCommand, ConfigData, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigScene, ConfigState};
+pub use config::{config_scene, shortcuts_scene, ConfigCommand, ConfigData, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState};
 pub mod camp;
 pub use camp::{camp_scene, CampCommand, CampEvent, CampOutcome, CampScene, CampScreenKind, CampSnapshot, CampState};
 pub use p3r_actions::settings::MotionMode;

@@ -6,6 +6,7 @@
 use crate::root::{SceneError, SceneItem, SceneVertex};
 use p3r_actions::desktop::App;
 use p3r_data::{AnimType, CampParamSkill, Uim};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppRef {
@@ -19,19 +20,31 @@ pub struct Category {
     pub apps: Vec<AppRef>,
 }
 
-/// Recent (the ids in `recents` that are still installed, in order), All apps, Games, Tools. A category with no
-/// apps is kept: it shows the empty state.
+/// The lists after Recent and All apps, with the freedesktop main categories that belong to them.
+const LISTS: [(&str, &[&str]); 7] = [
+    ("Games", &["Game"]),
+    ("Internet", &["Network"]),
+    ("Media", &["AudioVideo", "Audio", "Video", "Graphics"]),
+    ("Office", &["Office", "Education", "Science"]),
+    ("Development", &["Development"]),
+    ("System", &["System", "Settings"]),
+    ("Tools", &["Utility"]),
+];
+
+/// Recent (the ids in `recents` that are still installed, in order), All apps, then `LISTS` without the empty ones. An
+/// application is in every list it belongs to. The first two are always there and show the empty state.
 pub fn categories_from(apps: &[App], recents: &[String]) -> Vec<Category> {
     let r = |a: &App| AppRef { id: a.id.clone(), name: a.name.clone() };
     let mut seen = std::collections::HashSet::new();
     let recent: Vec<AppRef> = recents.iter().filter(|id| seen.insert((*id).clone())).filter_map(|id| apps.iter().find(|a| &a.id == id)).map(r).collect();
-    let has = |a: &App, keys: &[&str]| a.categories.iter().any(|c| keys.contains(&c.as_str()));
-    vec![
-        Category { name: "Recent".into(), apps: recent },
-        Category { name: "All apps".into(), apps: apps.iter().map(r).collect() },
-        Category { name: "Games".into(), apps: apps.iter().filter(|a| has(a, &["Game"])).map(r).collect() },
-        Category { name: "Tools".into(), apps: apps.iter().filter(|a| has(a, &["Utility", "System", "Development"])).map(r).collect() },
-    ]
+    let mut out = vec![Category { name: "Recent".into(), apps: recent }, Category { name: "All apps".into(), apps: apps.iter().map(r).collect() }];
+    for (name, keys) in LISTS {
+        let apps: Vec<AppRef> = apps.iter().filter(|a| a.categories.iter().any(|c| keys.contains(&c.as_str()))).map(r).collect();
+        if !apps.is_empty() {
+            out.push(Category { name: name.into(), apps });
+        }
+    }
+    out
 }
 
 /// The crosshair's turning: 90 degrees per selection change, continuous when changes overlap.
@@ -215,6 +228,9 @@ pub enum SkillOutcome {
 #[derive(Debug, Clone)]
 pub struct SkillState {
     cats: Vec<Category>,
+    /// Rows that are not applications (windows, desktop pages); only searched, never listed.
+    extras: Vec<AppRef>,
+    notes: std::collections::HashMap<String, String>,
     cat: usize,
     sel: usize,
     scroll: usize,
@@ -227,7 +243,26 @@ pub struct SkillState {
 impl SkillState {
     /// `rows` is how many list rows fit on screen. The state starts on the first category.
     pub fn new(cats: Vec<Category>, rows: usize) -> SkillState {
-        SkillState { cats, cat: 0, sel: 0, scroll: 0, rows: rows.max(1), filter: String::new(), preedit: None, crosshair: Crosshair::new(5.0 / 60.0) }
+        SkillState { cats, extras: Vec::new(), notes: Default::default(), cat: 0, sel: 0, scroll: 0, rows: rows.max(1), filter: String::new(), preedit: None, crosshair: Crosshair::new(5.0 / 60.0) }
+    }
+
+    /// Opens on the first list that has something in it: Recent is empty until an application was started.
+    pub fn start_on_filled_list(&mut self) {
+        self.cat = self.cats.iter().position(|c| !c.apps.is_empty()).unwrap_or(0);
+    }
+
+    /// One line about each application, by id, shown while it is selected.
+    pub fn set_notes(&mut self, notes: std::collections::HashMap<String, String>) {
+        self.notes = notes;
+    }
+
+    pub fn note(&self, id: &str) -> Option<&str> {
+        self.notes.get(id).map(String::as_str)
+    }
+
+    /// Rows found only while a filter is set on the first tab.
+    pub fn set_extras(&mut self, extras: Vec<AppRef>) {
+        self.extras = extras;
     }
 
     pub fn set_rotation_seconds(&mut self, seconds: f32) {
@@ -262,7 +297,22 @@ impl SkillState {
         &self.crosshair
     }
 
-    /// Apps of the current category that match the filter, ranked by fuzzy score.
+    /// What a filter looks through: the first tab searches every tab (each id once) plus the extras, so an app is
+    /// found whether or not it was ever started; the other tabs search only themselves.
+    fn candidates(&self) -> Vec<&AppRef> {
+        if self.cat != 0 {
+            return self.cats.get(self.cat).map_or_else(Vec::new, |c| c.apps.iter().collect());
+        }
+        let mut seen = HashSet::new();
+        self.cats
+            .iter()
+            .flat_map(|c| &c.apps)
+            .chain(&self.extras)
+            .filter(|a| seen.insert(a.id.as_str()))
+            .collect()
+    }
+
+    /// Rows of the current category, or with a filter the matching `candidates`, ranked by fuzzy score.
     pub fn visible(&self) -> Vec<&AppRef> {
         let Some(cat) = self.cats.get(self.cat) else {
             return Vec::new();
@@ -270,9 +320,9 @@ impl SkillState {
         if self.filter.is_empty() {
             return cat.apps.iter().collect();
         }
-        let mut scored: Vec<(i32, usize, &AppRef)> = cat
-            .apps
-            .iter()
+        let mut scored: Vec<(i32, usize, &AppRef)> = self
+            .candidates()
+            .into_iter()
             .enumerate()
             .filter_map(|(i, a)| fuzzy_score(&a.name, &self.filter).map(|s| (s, i, a)))
             .collect();
@@ -423,30 +473,26 @@ pub struct TextRun {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkillScene {
+    /// Behind Makoto.
+    pub under: Vec<crate::art::Piece>,
     pub shapes: Vec<SceneItem>,
+    pub sprites: Vec<crate::art::SpriteAt>,
+    pub icons: Vec<crate::art::IconAt>,
     pub texts: Vec<TextRun>,
 }
 
-/// Placeholder geometry on the 1920x1080 canvas, the owner-approved mockup scaled from 1280x720 (`skill.list_shapes`).
+/// Where things that can be clicked are, measured on footage frame 440.
 pub mod layout {
-    pub const LIST_X: f32 = 1110.0;
-    pub const LIST_W: f32 = 720.0;
-    pub const LIST_Y: f32 = 129.0;
-    pub const ROW_H: f32 = 60.0;
-    pub const ROW_STEP: f32 = 69.0;
+    pub const LIST_X: f32 = 1077.0;
+    pub const LIST_W: f32 = 800.0;
+    pub const LIST_Y: f32 = 145.0;
+    pub const ROW_H: f32 = 56.0;
+    pub const ROW_STEP: f32 = 56.0;
     pub const CAT_X: f32 = 0.0;
-    pub const CAT_W: f32 = 780.0;
-    pub const CAT_Y: f32 = 105.0;
-    pub const CAT_H: f32 = 78.0;
-    pub const CAT_STEP: f32 = 91.5;
-    pub const TEXT_PAD: f32 = 84.0;
-    pub const ROW_PX: f32 = 30.0;
-    pub const CAT_PX: f32 = 33.0;
-}
-
-pub(crate) fn rect(name: String, x: f32, y: f32, w: f32, h: f32, rgba: [u8; 4]) -> SceneItem {
-    let v = |px, py| SceneVertex { pos: [px, py], uv: [0.0, 0.0], rgba };
-    SceneItem { name, vertices: vec![v(x, y), v(x + w, y), v(x, y + h), v(x + w, y + h)], indices: vec![0, 1, 2, 2, 1, 3] }
+    pub const CAT_W: f32 = 830.0;
+    pub const CAT_Y: f32 = crate::art::LEFT_Y;
+    pub const CAT_H: f32 = crate::art::LEFT_H;
+    pub const CAT_STEP: f32 = crate::art::LEFT_STEP;
 }
 
 pub const SKILL_FPS: f32 = 60.0;
@@ -457,68 +503,67 @@ pub fn skill_scene(state: &SkillState, data: &SkillData, t: f32, loop_t: f32) ->
     if let AnimType::Other(name) = &data.param.gun_rot_anim {
         return Err(SceneError::UnknownAnim(name.clone()));
     }
+    use crate::art::{poly, Art, Piece, BLACK, CYAN, TITLE_GREY, WEDGES, WHITE};
     use layout::*;
-    let mut shapes = Vec::new();
-    let mut texts = Vec::new();
-    let (dark_bar, selected_bar) = ([5, 20, 90, 153], [255, 255, 255, 255]);
-    let cyan_text = [106, 248, 253, 255];
-    let dark_text = [0, 0, 0, 255];
-    let crimson = [250, 29, 73, 255];
-
-    shapes.push(rect("skill:scrim".into(), 0.0, 0.0, 1920.0, 1080.0, [9, 18, 48, 165]));
+    let mut a = Art::default();
+    a.under.push(Piece::Plate(poly("wedge_left", &[[0.0, 0.0], [105.0, 0.0], [307.0, 200.0], [0.0, 200.0]], WHITE)));
+    a.under.push(Piece::Plate(poly("wedge_bottom", &[[0.0, 1080.0], [0.0, 200.0], [307.0, 200.0], [672.0, 560.0], [1185.0, 900.0], [1410.0, 1080.0]], WHITE)));
+    a.under.push(Piece::Plate(poly("wedge_right", &[[1920.0, 491.0], [1920.0, 1080.0], [1446.0, 1080.0]], WHITE)));
+    a.under.push(Piece::Plg { name: "Skill", pos: [130.0, 480.0], scale: 1.0, angle: 98.0, tint: TITLE_GREY });
 
     for (i, c) in state.categories().iter().enumerate() {
         let sel = i == state.category_index();
         let y = CAT_Y + CAT_STEP * i as f32;
-        shapes.push(rect(format!("category-{i}"), CAT_X, y, CAT_W, CAT_H, if sel { selected_bar } else { dark_bar }));
-        if sel {
-            shapes.push(rect("category-accent".into(), CAT_X, y, 8.0, CAT_H, crimson));
-        }
-        texts.push(TextRun {
-            role: "category",
-            text: c.name.clone(),
-            x: CAT_X + TEXT_PAD,
-            y,
-            max_width: CAT_W - TEXT_PAD - 30.0,
-            h: CAT_H,
-            px: CAT_PX,
-            color: if sel { dark_text } else { [255, 255, 255, 255] },
-            selected: sel,
-        });
+        a.left_row(format!("category-{i}"), y, WEDGES[i % WEDGES.len()], &c.name, sel, "category");
+        crate::camp_art::left_count(&mut a, c.apps.len(), y, sel, "APPS");
     }
 
     if !state.filter().is_empty() || state.preedit().is_some() {
-        // Placeholder position (`render.chosen_constants.m4`): a line above the list showing what was typed.
         let line = match state.preedit() {
             Some(pre) => format!("Filter: {}[{pre}]", state.filter()),
             None => format!("Filter: {}", state.filter()),
         };
-        texts.push(TextRun { role: "filter", text: line, x: LIST_X, y: LIST_Y - 54.0, max_width: LIST_W, h: 45.0, px: 27.0, color: cyan_text, selected: false });
+        a.text("filter", line, [1200.0, 78.0, 660.0, 45.0], 31.0, WHITE);
     }
     let visible = state.visible();
     if visible.is_empty() {
-        texts.push(TextRun { role: "empty", text: "No applications in this list".into(), x: LIST_X, y: LIST_Y, max_width: LIST_W, h: ROW_H, px: ROW_PX, color: [207, 234, 255, 255], selected: false });
+        a.text("empty", "No applications in this list", [1305.0, LIST_Y, 531.0, ROW_H], 33.0, CYAN);
     }
     let selected = state.selected();
-    for (slot, idx) in (state.scroll()..visible.len().min(state.scroll() + state.rows())).enumerate() {
+    let shown = visible.len().saturating_sub(state.scroll()).min(state.rows());
+    for slot in 0..shown {
+        let idx = state.scroll() + slot;
         let sel = selected == Some(idx);
         let y = LIST_Y + ROW_STEP * slot as f32;
-        shapes.push(rect(format!("row-{slot}"), LIST_X, y, LIST_W, ROW_H, if sel { selected_bar } else { dark_bar }));
         if sel {
-            shapes.push(rect("row-accent".into(), LIST_X, y, 8.0, ROW_H, crimson));
+            a.focus([LIST_X, y - 5.0, 1960.0 - LIST_X, ROW_H + 11.0], 0.0);
         }
-        texts.push(TextRun {
-            role: "row",
-            text: visible[idx].name.clone(),
-            x: LIST_X + TEXT_PAD,
-            y,
-            max_width: LIST_W - TEXT_PAD - 24.0,
-            h: ROW_H,
-            px: ROW_PX,
-            color: if sel { dark_text } else { cyan_text },
-            selected: sel,
-        });
+        let x = 1172.0 - 9.0 * slot as f32;
+        a.shapes.push(poly("icon", &[[x + 24.0, y + 10.0], [x + 112.0, y + 10.0], [x + 88.0, y + 46.0], [x, y + 46.0]], [8, 14, 58, 255]));
+        a.app_icon(&visible[idx].id, &visible[idx].name, [x + 56.0, y + ROW_H / 2.0], CYAN);
+        a.text("row", visible[idx].name.clone(), [x + 133.0, y, 1836.0 - x - 133.0, ROW_H], 34.0, if sel { BLACK } else { CYAN });
+        a.texts.last_mut().expect("just added").selected = sel;
     }
+    a.scrollbar([1888.0, 170.0, 14.0, 380.0], -40.0, state.scroll(), shown, visible.len());
+    if let Some(note) = selected.and_then(|i| state.note(&visible[i].id)) {
+        a.info(note, [1215.0, 640.0], 420.0, 3, CYAN);
+    }
+    a.guide("Which app do you want to start?", &[("Tab", "List"), ("Enter", "Start"), ("Esc", "Back")]);
+    // The sights of the Evoker: long hairs that turn about the hand (footage frame 440, rest angle 52 degrees).
+    let c = [data.crosshair.anchor[0] + 76.0, data.crosshair.anchor[1] + 21.0];
+    let turn = 52.0 + state.crosshair().angle_deg(t) - state.crosshair().target_deg();
+    for (quarter, from, len) in [(0.0f32, 70.0, 560.0), (90.0, 90.0, 1500.0), (180.0, 60.0, 420.0), (270.0, 60.0, 620.0)] {
+        let (s, k) = (turn + quarter).to_radians().sin_cos();
+        let at = |r: f32, w: f32| [c[0] + r * k - w * s, c[1] + r * s + w * k];
+        let hair = poly("hair", &[at(from, -0.6), at(from + len * 0.55, -2.2), at(from + len, 0.0), at(from + len * 0.55, 2.2), at(from, 0.6)], [236, 244, 255, 225]);
+        // Three of them cross his sleeve, the long one runs behind him. All stay below the list.
+        if quarter == 90.0 {
+            a.under.push(Piece::Shape(hair));
+        } else {
+            a.shapes.insert(0, hair);
+        }
+    }
+    let Art { under, mut shapes, sprites, icons, texts } = a;
 
     // Crosshair: the Gun loop's tick at this frame (rest + animated offset), four copies a quarter turn apart.
     let frame = ((loop_t.max(0.0) * SKILL_FPS).floor() as u32) % data.gun_loop.frame_count;
@@ -539,18 +584,5 @@ pub fn skill_scene(state: &SkillState, data: &SkillData, t: f32, loop_t: f32) ->
             .collect();
         shapes.push(SceneItem { name: format!("crosshair-{k}"), vertices, indices: data.gun_loop.indices.clone() });
     }
-    shapes.push(rect("skill:help_bar".into(), 44.0, 924.0, 1832.0, 44.0, [12, 22, 56, 232]));
-    shapes.push(rect("skill:help_stripe".into(), 44.0, 924.0, 1832.0, 2.0, cyan_text));
-    texts.push(TextRun {
-        role: "help",
-        text: "Up/Down/Ctrl+J/K: Select   Tab: Category   Ctrl+W/U: Edit   Enter: Launch   Esc: Back".into(),
-        x: 68.0,
-        y: 926.0,
-        max_width: 1784.0,
-        h: 40.0,
-        px: 23.0,
-        color: [232, 246, 255, 255],
-        selected: false,
-    });
-    Ok(SkillScene { shapes, texts })
+    Ok(SkillScene { under, shapes, sprites, icons, texts })
 }

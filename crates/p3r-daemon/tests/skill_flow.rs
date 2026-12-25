@@ -319,3 +319,31 @@ fn cancel_from_skill_stops_60fps_crosshair_loop_after_present() {
     assert!(!c.policy.wants_frame(t1), "Root must be idle after returning from Skill");
     assert_eq!(c.policy.next_wake(t1), None, "Root must stop the 60 fps crosshair loop");
 }
+
+#[test]
+fn letters_typed_on_root_all_reach_the_search_box() {
+    let mut c = on_skill_entry();
+    let t = Instant::now();
+    assert_eq!(c.key_at(Some(Intent::Text("f".into())), t), Action::OpenSkill);
+    assert_eq!(c.key_at(Some(Intent::Text("i".into())), t), Action::None, "opening is already asked for");
+    c.open_skill(skill(), t);
+    assert_eq!(c.skill.as_ref().unwrap().filter(), "fi");
+    c.key_at(Some(Intent::Text("r".into())), t);
+    assert_eq!(c.skill.as_ref().unwrap().filter(), "fir");
+}
+
+#[test]
+fn other_keys_do_nothing_while_search_is_opening_and_typed_letters_are_not_kept() {
+    let mut c = on_skill_entry();
+    let t = Instant::now();
+    assert_eq!(c.key_at(Some(Intent::Text("f".into())), t), Action::OpenSkill);
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None, "Enter must not open a second screen");
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    c.open_skill(skill(), t);
+    c.key_at(Some(Intent::Cancel), t); // clears the filter
+    c.key_at(Some(Intent::Cancel), t); // back to Root
+    assert_eq!(c.screen, Screen::Root);
+    assert_eq!(c.key_at(Some(Intent::QuickSearch), t), Action::OpenSkill);
+    c.open_skill(skill(), t);
+    assert_eq!(c.skill.as_ref().unwrap().filter(), "", "an earlier search is not remembered");
+}

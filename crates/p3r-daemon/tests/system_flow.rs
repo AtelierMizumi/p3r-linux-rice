@@ -106,8 +106,8 @@ fn power_action_requires_confirm_and_failure_keeps_menu_open_with_banner() {
     assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::OpenSystem);
     c.open_system(t);
 
-    // Move down 3 slots from SHORTCUTS -> CONFIG -> NETWORK -> LOCK.
-    for _ in 0..3 {
+    // Move down 2 slots from SHORTCUTS -> CONFIG -> LOCK.
+    for _ in 0..2 {
         assert_eq!(c.key_at(Some(Intent::Down), t), Action::None);
     }
     assert_eq!(c.system.as_ref().unwrap().selected_entry().label, "LOCK");
@@ -197,11 +197,7 @@ fn escape_walks_config_detail_to_list_to_system_to_root_to_hide() {
     c.shown();
     c.open_system(t);
     c.key_at(Some(Intent::Down), t); // CONFIG
-    c.key_at(Some(Intent::Down), t); // NETWORK
-    assert_eq!(
-        c.key_at(Some(Intent::Confirm), t),
-        Action::OpenConfig(Some(ConfigGroup::Network))
-    );
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::OpenConfig(None));
     c.open_config(Some(ConfigGroup::Network), ok_snapshot(), t);
     assert_eq!(c.config.as_ref().unwrap().selected_group(), ConfigGroup::Network);
     assert!(!c.config.as_ref().unwrap().in_detail());
@@ -295,4 +291,23 @@ fn config_shortcuts_and_m10_camp_opened_from_root_return_to_root_on_escape() {
     assert!(c.system.is_none());
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
     assert_eq!(c.screen, Screen::Root);
+}
+
+#[test]
+fn the_mouse_opens_a_group_and_sets_its_values() {
+    use p3r_daemon::pointer::ConfigHit;
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_config(None, ok_snapshot(), t);
+    c.policy.after_present(t);
+    c.hover_config(Some(ConfigHit::Row(1)), t);
+    assert!(!c.config.as_ref().unwrap().in_detail(), "rows belong to an open group");
+    assert_eq!(c.click_config(ConfigHit::Group(0), t), Action::None);
+    assert!(c.config.as_ref().unwrap().in_detail());
+    c.policy.after_present(t);
+    c.hover_config(Some(ConfigHit::Row(1)), t);
+    assert_eq!(c.config.as_ref().unwrap().setting_row(), 1);
+    assert_eq!(c.click_config(ConfigHit::Row(1), t), Action::RunConfig(ConfigCommand::ToggleMute));
+    assert_eq!(c.click_config(ConfigHit::Level(0, 0.4), t), Action::RunConfig(ConfigCommand::SetVolume(60)));
 }

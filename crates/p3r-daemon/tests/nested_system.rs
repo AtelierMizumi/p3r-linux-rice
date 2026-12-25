@@ -122,8 +122,8 @@ fn root_to_system_and_confirm_lock_invokes_stub_only_after_explicit_confirm() {
     let d = open_system(&f, &mut kb);
     d.wait_stat("system_selected", json!("SHORTCUTS"));
 
-    // Move down 3 slots: CONFIG -> NETWORK -> LOCK.
-    for _ in 0..3 {
+    // Move down 2 slots: CONFIG -> LOCK.
+    for _ in 0..2 {
         kb.tap(key::DOWN);
     }
     d.wait_stat("system_selected", json!("LOCK"));

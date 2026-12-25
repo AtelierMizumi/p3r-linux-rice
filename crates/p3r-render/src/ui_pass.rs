@@ -28,7 +28,12 @@ pub enum Blend {
     Premultiplied,
     /// `src * a + dst`
     Additive,
+    /// `dst * (1 - src)`: takes the colour of the source away, whatever its alpha.
+    Absorb,
 }
+
+/// Added to `u`, it makes a quad a flat silhouette: the vertex colour in the shape of the texture's alpha.
+pub const FLAT_U: f32 = 2.0;
 
 /// Stencil test/write mode for `UiItem` (used for dual-color label cutouts inside cursor wedges).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -153,6 +158,7 @@ impl UiPipelineCache {
             Blend::Alpha => (vk::BlendFactor::SRC_ALPHA, vk::BlendFactor::ONE_MINUS_SRC_ALPHA),
             Blend::Premultiplied => (vk::BlendFactor::ONE, vk::BlendFactor::ONE_MINUS_SRC_ALPHA),
             Blend::Additive => (vk::BlendFactor::SRC_ALPHA, vk::BlendFactor::ONE),
+            Blend::Absorb => (vk::BlendFactor::ZERO, vk::BlendFactor::ONE_MINUS_SRC_COLOR),
         };
         let stages = [
             vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(self.vsm).name(c"main"),
@@ -214,7 +220,13 @@ impl UiPipelineCache {
             .stencil_test_enable(stencil_enable)
             .front(stencil_op)
             .back(stencil_op);
-        let att = [vk::PipelineColorBlendAttachmentState::default().blend_enable(true).src_color_blend_factor(src).dst_color_blend_factor(dst).color_blend_op(vk::BlendOp::ADD).src_alpha_blend_factor(src).dst_alpha_blend_factor(dst).alpha_blend_op(vk::BlendOp::ADD).color_write_mask(vk::ColorComponentFlags::RGBA)];
+        // Coverage adds up the same way for every mode except light and shade, which cover nothing.
+        let (src_a, dst_a) = if matches!(blend, Blend::Additive | Blend::Absorb) {
+            (vk::BlendFactor::ZERO, vk::BlendFactor::ONE)
+        } else {
+            (vk::BlendFactor::ONE, vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+        };
+        let att = [vk::PipelineColorBlendAttachmentState::default().blend_enable(true).src_color_blend_factor(src).dst_color_blend_factor(dst).color_blend_op(vk::BlendOp::ADD).src_alpha_blend_factor(src_a).dst_alpha_blend_factor(dst_a).alpha_blend_op(vk::BlendOp::ADD).color_write_mask(vk::ColorComponentFlags::RGBA)];
         let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&att);
         let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
         let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);

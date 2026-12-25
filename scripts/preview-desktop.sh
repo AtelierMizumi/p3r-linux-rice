@@ -4,6 +4,7 @@
 #
 # Usage:
 #   scripts/preview-desktop.sh --interactive
+#   dbus-run-session -- scripts/preview-desktop.sh --interactive   (so notify-send inside it reaches its own strip)
 #   scripts/preview-desktop.sh --capture-dir out
 set -euo pipefail
 
@@ -71,7 +72,6 @@ set -euo pipefail
 export P3R_DAEMON_BIN="$daemon_bin"
 export P3R_SHARE_DIR="$ROOT/session"
 export P3R_SHELL_DIR="$ROOT/shell/p3r-shell"
-export P3R_WALLPAPER="$wallpaper"
 export P3R_MAKO_CONFIG="$ROOT/session/p3r-mako.conf"
 export P3R_KITTY_CONFIG="$ROOT/session/p3r-kitty.conf"
 export P3R_SESSION_SELF="$tmp/session-wrapper.sh"
@@ -79,7 +79,7 @@ export XDG_STATE_HOME="$tmp/state"
 export P3R_SKIP_FCITX5="\${P3R_SKIP_FCITX5:-0}"
 export P3R_SKIP_POLKIT=1
 export P3R_SKIP_CLIPHIST=1
-export P3R_NO_AUDIO="\${P3R_NO_AUDIO:-1}"
+export P3R_NO_AUDIO="\${P3R_NO_AUDIO:-0}"
 exec "$ROOT/scripts/p3r-niri-session.sh" "\$@"
 EOS
 chmod +x "$tmp/session-wrapper.sh"
@@ -98,7 +98,10 @@ if [[ "$mode" == "interactive" ]]; then
   cat <<'EOF'
 === P3R Desktop Nested Interactive Preview ===
 Nested niri Mod key = Alt (real SDDM session Mod key = Super):
-  Alt+Space / Alt+D   Toggle P3R Camp Menu
+  Alt+Space           Camp menu (type to search)
+  Alt+D               Search apps, windows and pages
+  Alt+S               Sound, Bluetooth, brightness
+  Alt+N / Alt+Shift+N Messages / Quiet
   Alt+Return / Alt+T  Open P3R-themed Kitty terminal
   Alt+O / Alt+Tab     Toggle Workspace Overview
   Alt+Shift+/         Show Hotkey Overlay
@@ -129,7 +132,6 @@ set -euo pipefail
 export P3R_DAEMON_BIN="$tmp/daemon-with-stats.sh"
 export P3R_SHARE_DIR="$ROOT/session"
 export P3R_SHELL_DIR="$ROOT/shell/p3r-shell"
-export P3R_WALLPAPER="$wallpaper"
 export P3R_MAKO_CONFIG="$ROOT/session/p3r-mako.conf"
 export P3R_KITTY_CONFIG="$ROOT/session/p3r-kitty.conf"
 export P3R_SESSION_SELF="$tmp/session-wrapper-iso.sh"
@@ -245,7 +247,7 @@ sleep 0.3
 
 # 4. Skill app launcher
 prev_frames="$(python3 -c "import json; print(json.load(open('$tmp/stats.json')).get('frames_presented', 0))")"
-"$keys_bin" enter right
+"$keys_bin" enter
 wait_stat "d.get('screen') == 'skill' and d.get('skill_category') == 'All apps' and d.get('frames_presented', 0) > $prev_frames"
 sleep 0.3
 "$daemon_bin" capture "$capture_dir/desktop-camp-skill.png"

@@ -54,7 +54,7 @@ fn open_skill(f: &Fixture, kb: &mut VirtualKeyboard) -> Daemon {
     d.wait_stat("focus", json!(true));
     kb.tap(key::ENTER);
     d.wait_stat("screen", json!("skill"));
-    kb.tap(key::RIGHT);
+    // Nothing was started yet, so the empty Recent list is passed over.
     d.wait_stat("skill_category", json!("All apps"));
     d
 }

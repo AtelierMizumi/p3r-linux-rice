@@ -81,7 +81,7 @@
   },
   {
     "id": "shader.outline_not_rendered",
-    "question": "MI_PC0051_OlOpCamp (outline) has 68 vertex, 80 pixel and several geometry modules and no unique skinned permutation; no outline is drawn. Which permutation Camp selects, and how the outline pass is ordered against the body, is unknown."
+    "question": "MI_PC0051_OlOpCamp (outline) has 68 vertex, 80 pixel and several geometry modules and no unique skinned permutation, so the game's outline shader is not run. Since M7 (ADR 0003) a hand-written backface-extrusion outline (crates/p3r-render/shaders/chara_outline.*) is drawn instead. Which permutation Camp selects, and how the game orders the outline pass against the body, is unknown."
   },
   {
     "id": "material.extra_textures",
@@ -312,5 +312,17 @@
     "question": "Chosen (not measured) in M6: fallback keyboard RepeatRate before/without compositor wl_keyboard::Event::RepeatInfo uses 400 ms delay and 25 Hz rate (rate_hz <= 0 disables repeat; upstream niri defaults to 600 ms / 25 Hz and overrides this at runtime via RepeatInfo); MAX_CATCHUP_REPEATS = 4 bounds stalled repeat bursts; focused output selection queries `niri msg --json focused-output` (`name`) with a 250 ms timeout when `NIRI_SOCKET` is non-empty and falls back to the first live output (index 0); HiDPI surfaces call wl_surface.set_buffer_scale(scale) before layer.commit() and size PresentTarget/viewport/text in physical pixels (logical * scale.max(1)).",
     "blocks": "M6 session polish constants",
     "recommendation": "Compositor RepeatInfo overrides the default delay/rate at runtime; owner can verify HiDPI 2x scaling on a physical HiDPI monitor."
+  },
+  {
+    "id": "outline.distance_curve",
+    "question": "chara_outline.vert blends LineWidthNear to LineWidthFar with clamp(view_depth * 0.07, 0, 1); the constant is chosen so the Root line looks as thin as in footage frame 543, not read from any asset or shader. How the game maps camera distance to outline width is unknown."
+  },
+  {
+    "id": "outline.section_rule",
+    "question": "Which passes draw MI_PC0051_OlOpCamp is not in the extracted assets. The meshes answer the practical question: the outline is its own geometry, an inverted hull present in C002 and F000 and absent in H000. Since 2026-12-23 HeroPass draws only those sections as lines; it used to extrude every section, which drew wires round the hair and jacket that the game does not have."
+  },
+  {
+    "id": "outline.composite",
+    "question": "How the outline is composited in Camp is unknown. The Root line colour is measured on the footage, sRGB (110,151,186) on the white neck; it is darker than Edit_Root_FillColor of DT_CampParamCommon, so the game multiplies it by something not identified. Other screens use their table colour unchanged and are not compared with footage."
   }
 ]

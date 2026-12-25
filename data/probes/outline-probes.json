@@ -1,0 +1,170 @@
+{
+  "method": "Probe segments drawn by hand perpendicular across single contour lines, placed by viewing 4x crops of each image; each probe crosses exactly one line. Footage frame 543 (Root, 1280x720) is scaled x1.5 to 1080p reference pixels. Render probes run on the offscreen Root capture written by preview_offscreen (out/m7-root.png, 1920x1080). Footage and render poses differ, so the probes compare line classes (silhouette outline, interior crease), not the same mesh edge.",
+  "images": [
+    {
+      "id": "footage.root.543",
+      "path": "000543.png",
+      "scaleTo1080": 1.5,
+      "probes": [
+        {
+          "name": "collar_bottom_silhouette_a",
+          "class": "silhouette",
+          "segment": [
+            220,
+            358,
+            220,
+            374
+          ]
+        },
+        {
+          "name": "collar_bottom_silhouette_b",
+          "class": "silhouette",
+          "segment": [
+            200,
+            357,
+            200,
+            373
+          ]
+        },
+        {
+          "name": "collar_diagonal_silhouette",
+          "class": "silhouette",
+          "segment": [
+            277.1,
+            344.2,
+            286.3,
+            357.2
+          ]
+        },
+        {
+          "name": "collar_crease_upper",
+          "class": "crease",
+          "segment": [
+            337.1,
+            342.8,
+            349.9,
+            333.2
+          ]
+        },
+        {
+          "name": "collar_crease_lower",
+          "class": "crease",
+          "segment": [
+            350.6,
+            360.8,
+            363.4,
+            351.2
+          ]
+        },
+        {
+          "name": "jacket_edge_on_white_strip",
+          "class": "blue_edge",
+          "segment": [
+            412,
+            313,
+            440,
+            313
+          ]
+        },
+        {
+          "name": "hair_mass_edge_on_skin",
+          "class": "blue_edge",
+          "segment": [
+            283,
+            582.5,
+            305,
+            582.5
+          ]
+        },
+        {
+          "name": "skill_wedge_top_edge_a",
+          "class": "control",
+          "segment": [
+            700.9,
+            186.1,
+            709.1,
+            199.9
+          ]
+        },
+        {
+          "name": "skill_wedge_top_edge_b",
+          "class": "control",
+          "segment": [
+            685.9,
+            196.9,
+            694.1,
+            210.6
+          ]
+        },
+        {
+          "name": "skill_wedge_bottom_edge_a",
+          "class": "control",
+          "segment": [
+            690,
+            257.4,
+            695,
+            272.6
+          ]
+        },
+        {
+          "name": "skill_wedge_bottom_edge_b",
+          "class": "control",
+          "segment": [
+            665,
+            264.9,
+            670,
+            280.1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "render.root.m7",
+      "path": "out/m7-root.png",
+      "base": "repo",
+      "scaleTo1080": 1.0,
+      "probes": [
+        {
+          "name": "collar_crease",
+          "class": "crease",
+          "segment": [
+            550.1,
+            550.4,
+            561.9,
+            539.6
+          ]
+        },
+        {
+          "name": "collar_top_silhouette_on_backdrop",
+          "class": "silhouette",
+          "segment": [
+            427.5,
+            532.5,
+            450,
+            566
+          ]
+        },
+        {
+          "name": "cord_outline_on_skin",
+          "class": "silhouette",
+          "segment": [
+            490,
+            680,
+            512.5,
+            680
+          ]
+        },
+        {
+          "name": "cord_outline_on_collar",
+          "class": "silhouette",
+          "segment": [
+            560,
+            585,
+            560,
+            616
+          ]
+        }
+      ]
+    }
+  ]
+}

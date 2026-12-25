@@ -30,6 +30,14 @@ pub enum AnimError {
     NoAnimation,
 }
 
+/// Keeps a single key of a channel that never changes, which samples the same at every time.
+fn hold_once<T: Copy + PartialEq>(keys: &mut Vec<(f32, T)>) {
+    if keys.len() > 1 && keys.iter().all(|k| k.1 == keys[0].1) {
+        keys.truncate(1);
+    }
+    keys.shrink_to_fit();
+}
+
 impl Clip {
     pub fn from_glb(bytes: &[u8]) -> Result<Clip, AnimError> {
         use gltf::animation::util::ReadOutputs;
@@ -67,6 +75,12 @@ impl Clip {
                 duration = duration.max(last);
             }
             max_keys = max_keys.max(t.translation.len()).max(t.rotation.len()).max(t.scale.len());
+        }
+        // Most channels of the game's clips hold one value in every frame. One key says the same.
+        for t in tracks.values_mut() {
+            hold_once(&mut t.translation);
+            hold_once(&mut t.rotation);
+            hold_once(&mut t.scale);
         }
         let fps = if duration > 0.0 && max_keys > 1 { (max_keys - 1) as f32 / duration } else { 0.0 };
         Ok(Clip { duration, fps, tracks })
@@ -158,6 +172,15 @@ mod tests {
         assert!(close(c.sample("Root", 7.0).unwrap().translation, Vec3::new(3.0, 4.0, 5.0)));
         let t = c.sample("Root", 0.2).unwrap();
         assert_eq!((t.rotation, t.scale), (Quat::IDENTITY, Vec3::ONE));
+    }
+    #[test]
+    fn a_channel_that_never_changes_keeps_one_key_and_the_clip_its_length() {
+        let c = clip(vec![tr(0, &[0.0, 1.0, 2.0], &[[3.0, 4.0, 5.0]; 3]), tr(1, &[0.0, 1.0, 2.0], &[[0.0; 3], [1.0, 0.0, 0.0], [0.0; 3]])]);
+        assert_eq!((c.tracks["Root"].translation.len(), c.tracks["Arm"].translation.len()), (1, 3));
+        assert_eq!((c.duration, c.fps), (2.0, 1.0));
+        for t in [0.0, 0.7, 2.0] {
+            assert_eq!(c.sample("Root", t).unwrap().translation, Vec3::new(3.0, 4.0, 5.0));
+        }
     }
     #[test]
     fn hostile_animation_indices_are_errors_not_panics() {

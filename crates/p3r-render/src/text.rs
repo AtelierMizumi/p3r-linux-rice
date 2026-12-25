@@ -98,6 +98,15 @@ pub enum TextError {
     AtlasFull(u32),
 }
 
+/// Where a label stands in its box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    #[default]
+    Left,
+    Centre,
+    Right,
+}
+
 /// One label to draw. Positions are in output pixels, `y` is the top of the line box.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextSpec {
@@ -110,6 +119,8 @@ pub struct TextSpec {
     /// `Some(t)`: a label wider than its box scrolls (marquee) at time `t` seconds. `None`: it is cut with an
     /// ellipsis.
     pub marquee_t: Option<f32>,
+    /// Used when the label is narrower than `max_width`.
+    pub align: Align,
 }
 
 /// What building the text did that the caller may want to report.
@@ -402,6 +413,13 @@ impl FontSet {
                 0.0
             };
             let sh = self.shaped(&fitted.text, spec.px);
+            let slack = (spec.max_width - sh.width).max(0.0);
+            let shift = shift
+                + match spec.align {
+                    Align::Left => 0.0,
+                    Align::Centre => (slack / 2.0).round(),
+                    Align::Right => slack.round(),
+                };
             for c in &sh.fallback {
                 if !report.fallback_chars.contains(c) {
                     report.fallback_chars.push(*c);

@@ -20,7 +20,7 @@ pub struct Renderer {
     pub(crate) resources: std::cell::RefCell<crate::skinned::ResourceCache>,
     pub(crate) mem: vk::PhysicalDeviceMemoryProperties,
     info: DeviceInfo,
-    max_dim: u32,
+    pub(crate) max_dim: u32,
     pub(crate) msaa_samples: vk::SampleCountFlags,
     pub(crate) depth_stencil_format: vk::Format,
     pub(crate) mipmap_blit_supported: bool,

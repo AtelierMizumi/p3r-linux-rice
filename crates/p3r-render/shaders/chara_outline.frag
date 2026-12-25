@@ -8,6 +8,7 @@ layout(push_constant) uniform OutlinePush {
 layout(location = 0) out vec4 out_color;
 
 void main() {
-    vec3 col = mix(p.line_color_and_near.rgb * 0.08, vec3(0.004, 0.010, 0.036), 0.5);
-    out_color = vec4(max(col, vec3(0.0)), 1.0);
+    // MI_PC0051_OlOpCamp FillColor as extracted. How the game's Camp composition tints it
+    // further is unknown (camp.compose_pass); no factor is invented here.
+    out_color = vec4(max(p.line_color_and_near.rgb, vec3(0.0)), 1.0);
 }

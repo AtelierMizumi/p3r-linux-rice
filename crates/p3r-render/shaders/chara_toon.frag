@@ -4,7 +4,8 @@ layout(set = 0, binding = 0) uniform FrameUbo {
     mat4 view_proj;
     mat4 view;
     mat4 chara_world;
-    vec4 light_dir;       // xyz = normalized light direction in world space
+    vec4 light_offset_view; // xyz, added to the direction towards the camera
+    vec4 camera_pos;        // xyz, world
     vec4 viewport_and_px; // xy = viewport size, zw = backdrop offset px
 } u_frame;
 
@@ -16,7 +17,8 @@ layout(set = 1, binding = 2) uniform MaterialUbo {
     vec4 light_color;   // rgb = LightColor, w = PaintIntensity_TS
     vec4 shadow_color;  // rgb = ShadowColor, w = ShadowColorDesaturation
     vec4 fill_color;    // rgb = FillColor, w = FillColor.a
-    vec4 env_fill;      // rgb = Edit_*_FillColor, w = ToonThreshold_TS
+    vec4 shadow2_color; // rgb = Shadow2Color, w = BaseSoftness_TS
+    vec4 toon;          // x = ToonThreshold_TS, y = ToonSoftness_TS, z = Toon2Softness_TS, w = ToonDarkness_TS
     vec4 rim_and_bg;    // rgb = RimLightColor, w = has_backdrop (>0.5)
     vec4 grad_a;        // rgb = GradationColorA, w = grad_off (>0.5)
     vec4 grad_b;        // rgb = GradationColorB, w = mode (0=CaBaOp, 1=CaRtOp, 2=CaFiOp, 3=CaEyOp)
@@ -27,7 +29,8 @@ layout(set = 1, binding = 2) uniform MaterialUbo {
 
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) in vec3 v_world_norm;
-layout(location = 2) in vec3 v_view_norm;
+layout(location = 2) in vec3 v_world_pos;
+layout(location = 3) in vec3 v_local_pos;
 
 layout(location = 0) out vec4 out_color;
 
@@ -51,12 +54,6 @@ vec3 eval_backdrop_cutout(vec3 bg_lin, vec2 top_down_uv) {
 void main() {
     vec4 tex_sample = u_mat.extra.x > 0.5 ? texture(u_color_tex, v_uv) : vec4(1.0);
 
-    vec3 n = normalize(v_world_norm);
-    vec3 l = normalize(u_frame.light_dir.xyz);
-    float ndotl = dot(n, l);
-    float edge = max(u_mat.extra.z, 0.002);
-    float crisp_band = smoothstep(u_mat.env_fill.w - edge, u_mat.env_fill.w + edge, ndotl);
-
     vec2 screen_uv = clamp(
         (gl_FragCoord.xy + u_frame.viewport_and_px.zw) / max(u_frame.viewport_and_px.xy, vec2(1.0)),
         vec2(0.0),
@@ -68,6 +65,18 @@ void main() {
         : fallback_bg;
 
     float mode = u_mat.grad_b.w;
+
+    // 4: Status only. The game paints the protagonist's other face into the broken glass under his hand at run time.
+    // The picture is laid on the polygon itself, so it follows the hand. The two rows were fitted to where the game's
+    // frame has it (1:1 at 1080p, turned 3.7 degrees). The picture sits in the shadow slot.
+    if (mode > 3.5) {
+        vec3 p = vec3(v_local_pos.x, v_local_pos.z, 1.0);
+        vec2 q = vec2(dot(p, vec3(-4.097, 5.889, 0.387)), dot(p, vec3(10.647, 8.195, 0.513)));
+        // The game shows this picture darker than it is stored: its skin (209,217,243) reads (159,175,224) on screen
+        // and its grey hair black, which is the stored colour taken to linear light once more.
+        out_color = vec4(srgb_to_linear(texture(u_shadow_tex, clamp(q, 0.0, 1.0)).rgb), 1.0);
+        return;
+    }
 
     // 1: CaRtOp backdrop cutout (hair/jacket silhouette)
     if (mode > 0.5 && mode < 1.5) {
@@ -88,15 +97,26 @@ void main() {
         return;
     }
 
-    // 0: CaBaOp crisp 2-tone cel + desaturated shadow + optional FillColor mix (e.g. cyan bangs)
-    float sh_luma = dot(u_mat.shadow_color.rgb, vec3(0.299, 0.587, 0.114));
-    vec3 desat_shadow = mix(u_mat.shadow_color.rgb, vec3(sh_luma), clamp(u_mat.shadow_color.w, 0.0, 1.0));
+    // 0: MB_CH_CaBaOp. The light sits at the camera, moved per screen. The alpha of ColorTex is a shade map painted by
+    // hand: 0 is always shadow (nose, lips, eye sockets), 1 always light, between them the light decides.
+    vec3 to_camera = normalize(u_frame.camera_pos.xyz - v_world_pos);
+    vec3 light = normalize(to_camera + transpose(mat3(u_frame.view)) * u_frame.light_offset_view.xyz);
+    float half_lambert = (dot(normalize(v_world_norm), light) + 1.0) * 0.5;
+    float painted = clamp(tex_sample.a * 2.0, 0.0, 1.0);
+    float shade = clamp(1.0 - clamp((1.01 - tex_sample.a) * 2.0, 0.0, 1.0) + half_lambert * painted, 0.0, 1.0);
 
-    vec3 lit_sample = tex_sample.rgb * u_mat.light_color.rgb;
-    vec3 shadow_sample = u_mat.extra.y > 0.5
-        ? texture(u_shadow_tex, v_uv).rgb * desat_shadow
-        : tex_sample.rgb * desat_shadow;
-    vec3 base_col = mix(shadow_sample, lit_sample, crisp_band);
-    vec3 tinted = mix(base_col, base_col * u_mat.env_fill.rgb, u_mat.light_color.w * 0.18);
-    out_color = vec4(clamp(tinted, 0.0, 1.0), 1.0);
+    float offset = u_mat.toon.x + shade;
+    float ramp = clamp((offset - u_mat.toon.w) / max(u_mat.toon.y, 0.0001), 0.0, 1.0);
+    float banded = max(max(ramp, offset), u_mat.toon.w - u_mat.shadow2_color.w);
+    float paint = u_mat.light_color.w * (painted - 1.0) + 1.0;
+    float lit = clamp(paint * min(banded, paint), 0.0, 1.0);
+    float past_shadow2 = clamp((offset + u_mat.toon.z) / max(u_mat.toon.z, 0.0001), 0.0, 1.0);
+
+    float sh_luma = dot(u_mat.shadow_color.rgb, vec3(0.299, 0.587, 0.114));
+    vec3 shadow = mix(u_mat.shadow_color.rgb, vec3(sh_luma), clamp(u_mat.shadow_color.w, 0.0, 1.0));
+    vec3 shadow_tex = u_mat.extra.y > 0.5 ? texture(u_shadow_tex, v_uv).rgb : tex_sample.rgb;
+    vec3 col = mix(shadow_tex * u_mat.shadow2_color.rgb,
+                   mix(shadow_tex * shadow, tex_sample.rgb * u_mat.light_color.rgb, lit),
+                   past_shadow2);
+    out_color = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

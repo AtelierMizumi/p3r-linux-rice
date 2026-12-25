@@ -2,7 +2,7 @@
 //! Everything Wayland-specific lives here so another compositor needs only another `Surface`.
 use crate::ime::{ImeOutput, ImeState};
 use crate::input::{KeyMods, KeyPress};
-use crate::pointer::PointerInput;
+use crate::pointer::{PointerInput, RestingPointer};
 use crate::repeat::KeyRepeat;
 use crate::snapshot::{convert, to_logical, SnapshotError, SnapshotImage};
 use p3r_actions::runner::strip_daemon_env;
@@ -11,6 +11,11 @@ use smithay_client_toolkit::{
     delegate_dispatch2, delegate_registry,
     dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
+    reexports::protocols::wp::fractional_scale::v1::client::{
+        wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+    },
+    reexports::protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
     reexports::protocols::wp::text_input::zv3::client::{
         zwp_text_input_manager_v3::ZwpTextInputManagerV3,
         zwp_text_input_v3::{self, ContentHint, ContentPurpose, ZwpTextInputV3},
@@ -190,6 +195,12 @@ fn arm_repeat_if_active(
     true
 }
 
+/// Pixels of a screen of `logical` size at a scale given in 120ths, rounded as `wp_fractional_scale_v1` says.
+pub fn buffer_size(logical: (u32, u32), scale_120: u32) -> (u32, u32) {
+    let px = |v: u32| ((v as u64 * scale_120.max(1) as u64 + 60) / 120).max(1) as u32;
+    (px(logical.0), px(logical.1))
+}
+
 fn apply_scale_factor_update(
     scale_factor: &mut i32,
     scale_changed: &mut bool,
@@ -272,10 +283,13 @@ struct State {
     pointer: Option<wl_pointer::WlPointer>,
     pointer_events: Vec<PointerInput>,
     scroll_accum: f64,
+    resting: RestingPointer,
     /// The overlay has the keyboard (the compositor sent `enter`): keys sent earlier were not delivered to it.
     focused: bool,
     overlay_surface_id: Option<ObjectId>,
     scale_factor: i32,
+    /// Set when the compositor speaks `wp_fractional_scale_v1`; the whole-number factor then plays no part.
+    scale_120: Option<u32>,
     scale_changed: bool,
     configured: Option<(u32, u32)>,
     resized: bool,
@@ -290,6 +304,37 @@ struct State {
 }
 
 struct ManagerData;
+impl Dispatch2<WpFractionalScaleManagerV1, State> for ManagerData {
+    fn event(&self, _: &mut State, _: &WpFractionalScaleManagerV1, _: <WpFractionalScaleManagerV1 as Proxy>::Event, _: &Connection, _: &QueueHandle<State>) {}
+}
+impl Dispatch2<WpViewporter, State> for ManagerData {
+    fn event(&self, _: &mut State, _: &WpViewporter, _: <WpViewporter as Proxy>::Event, _: &Connection, _: &QueueHandle<State>) {}
+}
+impl Dispatch2<WpViewport, State> for ManagerData {
+    fn event(&self, _: &mut State, _: &WpViewport, _: <WpViewport as Proxy>::Event, _: &Connection, _: &QueueHandle<State>) {}
+}
+impl Dispatch2<WpFractionalScaleV1, State> for ManagerData {
+    fn event(&self, st: &mut State, _: &WpFractionalScaleV1, ev: wp_fractional_scale_v1::Event, _: &Connection, _: &QueueHandle<State>) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = ev {
+            if st.scale_120.is_some_and(|s| s != scale) {
+                st.scale_120 = Some(scale);
+                st.scale_changed = true;
+            }
+        }
+    }
+}
+
+/// The overlay's exact-pixel objects. They go before its surface does.
+struct Exact {
+    viewport: WpViewport,
+    scale: WpFractionalScaleV1,
+}
+impl Drop for Exact {
+    fn drop(&mut self) {
+        self.scale.destroy();
+        self.viewport.destroy();
+    }
+}
 impl Dispatch2<ZwlrScreencopyManagerV1, State> for ManagerData {
     fn event(&self, _: &mut State, _: &ZwlrScreencopyManagerV1, _: <ZwlrScreencopyManagerV1 as Proxy>::Event, _: &Connection, _: &QueueHandle<State>) {}
 }
@@ -404,7 +449,7 @@ impl State {
 
 impl CompositorHandler for State {
     fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, new_factor: i32) {
-        let is_overlay = self.overlay_surface_id.as_ref() == Some(&surface.id());
+        let is_overlay = self.scale_120.is_none() && self.overlay_surface_id.as_ref() == Some(&surface.id());
         // Never call `surface.commit()` here: Vulkan swapchain resize/present commits the new buffer size atomically.
         apply_scale_factor_update(
             &mut self.scale_factor,
@@ -560,7 +605,9 @@ impl PointerHandler for State {
             }
             let (x, y) = (ev.position.0 as f32, ev.position.1 as f32);
             match ev.kind {
-                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                PointerEventKind::Enter { .. } => self.resting.enter(x, y),
+                PointerEventKind::Motion { .. } if !self.resting.moved(x, y) => {}
+                PointerEventKind::Motion { .. } => {
                     if let Some(PointerInput::Move { x: prev_x, y: prev_y }) = self.pointer_events.last_mut() {
                         *prev_x = x;
                         *prev_y = y;
@@ -630,6 +677,8 @@ pub struct Wl {
     layer_shell: LayerShell,
     compositor: CompositorState,
     screencopy: ZwlrScreencopyManagerV1,
+    exact_scale: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
+    exact: Option<Exact>,
     layer: Option<LayerSurface>,
     active_output: Option<wl_output::WlOutput>,
     ime_active: bool,
@@ -648,6 +697,7 @@ impl Wl {
         let shm = Shm::bind(&globals, &qh).map_err(|_| SurfaceError::MissingGlobal("wl_shm"))?;
         let screencopy = bind_screencopy(&globals, &qh)?;
         let text_input_manager: Option<ZwpTextInputManagerV3> = globals.bind(&qh, 1..=1, ManagerData).ok();
+        let exact_scale = globals.bind(&qh, 1..=1, ManagerData).ok().zip(globals.bind(&qh, 1..=1, ManagerData).ok());
         let mut state = State {
             registry_state: RegistryState::new(&globals),
             seat_state: SeatState::new(&globals, &qh),
@@ -660,9 +710,11 @@ impl Wl {
             pointer: None,
             pointer_events: vec![],
             scroll_accum: 0.0,
+            resting: RestingPointer::default(),
             focused: false,
             overlay_surface_id: None,
             scale_factor: 1,
+            scale_120: None,
             scale_changed: false,
             configured: None,
             resized: false,
@@ -692,6 +744,8 @@ impl Wl {
             layer_shell,
             compositor,
             screencopy,
+            exact_scale,
+            exact: None,
             layer: None,
             active_output: None,
             ime_active: false,
@@ -708,6 +762,17 @@ impl Wl {
             .cloned()
             .or_else(|| self.choose_live_output().ok())?;
         self.state.output_state.info(&o).and_then(|i| i.logical_size)
+    }
+
+    /// Name and pixel size of the output the overlay will open on.
+    pub fn next_output(&mut self) -> Option<(String, (u32, u32))> {
+        let o = self.ensure_active_output().ok()?;
+        let info = self.state.output_state.info(&o)?;
+        let (pw, ph) = info.modes.iter().find(|m| m.current)?.dimensions;
+        let (lw, lh) = info.logical_size?;
+        // A turned screen has its mode the other way round.
+        let (w, h) = if (pw > ph) == (lw > lh) { (pw, ph) } else { (ph, pw) };
+        Some((info.name?, (w.max(1) as u32, h.max(1) as u32)))
     }
 
     /// Selects the focused live output via `niri msg --json focused-output`, falling back to the first live output.
@@ -814,14 +879,29 @@ impl Wl {
         self.state.configured
     }
 
-    /// Active surface buffer scale factor (>= 1).
+    /// The scale as a whole number, rounded up (>= 1).
     pub fn scale_factor(&self) -> i32 {
-        self.state.scale_factor
+        self.scale().ceil().max(1.0) as i32
     }
 
-    /// Physical swapchain extent for the configured overlay (`logical * scale_factor`).
+    /// Pixels of the screen per logical unit, fractions included.
+    pub fn scale(&self) -> f32 {
+        self.state.scale_120.map_or(self.state.scale_factor as f32, |s| s as f32 / 120.0)
+    }
+
+    /// Tells the compositor which logical size the buffer fills, so it shows pixel for pixel.
+    fn fit_viewport(&self) {
+        if let (Some(x), Some((w, h))) = (&self.exact, self.state.configured) {
+            x.viewport.set_destination(w as i32, h as i32);
+        }
+    }
+
+    /// Physical swapchain extent for the configured overlay (`logical * scale`).
     pub fn physical_size(&self) -> Option<(u32, u32)> {
-        self.size().map(|logical| physical_size(logical, self.state.scale_factor))
+        self.size().map(|logical| match self.state.scale_120 {
+            Some(s) => buffer_size(logical, s),
+            None => physical_size(logical, self.state.scale_factor),
+        })
     }
 
     /// True once after the compositor changed the overlay surface's scale factor while shown.
@@ -831,7 +911,11 @@ impl Wl {
 
     /// True once after the compositor changed the overlay's size.
     pub fn take_resized(&mut self) -> bool {
-        std::mem::take(&mut self.state.resized)
+        let resized = std::mem::take(&mut self.state.resized);
+        if resized {
+            self.fit_viewport();
+        }
+        resized
     }
 
     /// True once after the compositor closed the overlay (for example the output went away).
@@ -997,6 +1081,12 @@ impl Surface for Wl {
             .info(&output)
             .map(|i| i.scale_factor.max(1))
             .unwrap_or(1);
+        // A first guess from the size of the output; the compositor corrects it if needed.
+        let guess = self.state.output_state.info(&output).and_then(|i| {
+            let (lw, lh) = i.logical_size?;
+            let (pw, ph) = i.modes.iter().find(|m| m.current)?.dimensions;
+            (lw > 0 && lh > 0).then(|| ((pw.max(ph) as f32 / lw.max(lh) as f32) * 120.0).round() as u32)
+        });
         let qh = self.queue.handle();
         self.state.closed = false;
         self.state.configured = None;
@@ -1005,7 +1095,18 @@ impl Surface for Wl {
         self.state.scale_changed = false;
         let surface = self.compositor.create_surface(&qh);
         self.state.overlay_surface_id = Some(surface.id());
-        surface.set_buffer_scale(scale);
+        self.exact = None;
+        self.state.scale_120 = None;
+        match &self.exact_scale {
+            Some((viewporter, manager)) => {
+                self.state.scale_120 = Some(guess.unwrap_or(scale as u32 * 120));
+                self.exact = Some(Exact {
+                    viewport: viewporter.get_viewport(&surface, &qh, ManagerData),
+                    scale: manager.get_fractional_scale(&surface, &qh, ManagerData),
+                });
+            }
+            None => surface.set_buffer_scale(scale),
+        }
         let layer = self.layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("p3r-desktop"), Some(&output));
         layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
         layer.set_exclusive_zone(-1);
@@ -1015,6 +1116,7 @@ impl Surface for Wl {
         self.layer = Some(layer);
         let waited = self.pump_until("the layer surface configure", |s| s.configured.is_some() || s.closed);
         if let Err(e) = waited {
+            self.exact = None;
             self.layer = None;
             self.active_output = None;
             self.state.reset_overlay_state();
@@ -1022,6 +1124,7 @@ impl Surface for Wl {
         }
         if self.state.closed {
             self.state.closed = false;
+            self.exact = None;
             self.layer = None;
             self.active_output = None;
             self.state.reset_overlay_state();
@@ -1029,6 +1132,7 @@ impl Surface for Wl {
         }
         self.state.scale_changed = false;
         self.state.resized = false;
+        self.fit_viewport();
         Ok(self.state.configured.expect("pump exits when configured"))
     }
 
@@ -1036,6 +1140,7 @@ impl Surface for Wl {
         self.sync_ime(false, None);
         self.ime_active = false;
         self.ime_cursor_rect = None;
+        self.exact = None;
         self.layer = None;
         self.active_output = None;
         self.state.reset_overlay_state();
@@ -1084,6 +1189,14 @@ mod tests {
         assert_eq!(parse_niri_focused_output_name(br#"{"name":123}"#), None);
         assert_eq!(parse_niri_focused_output_name(br#"{"name":""}"#), None);
         assert_eq!(parse_niri_focused_output_name(br#"{}"#), None);
+    }
+
+    #[test]
+    fn fractional_scales_give_the_exact_pixels_of_the_screen() {
+        assert_eq!(buffer_size((1536, 864), 150), (1920, 1080));
+        assert_eq!(buffer_size((1920, 1080), 120), (1920, 1080));
+        assert_eq!(buffer_size((1280, 720), 180), (1920, 1080));
+        assert_eq!(buffer_size((1097, 617), 210), (1920, 1080));
     }
 
     #[test]
