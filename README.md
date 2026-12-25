@@ -1,76 +1,33 @@
-<div align="center">
+# P3R Linux rice
 
-![P3R Linux Desktop Banner](docs/screenshots/hero-strip.png)
+A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from the boot screen to the app launcher. Written in Rust and Vulkan for [niri](https://github.com/YaLTeR/niri).
 
-# p3r-linux-rice (`p3r-desktop-fresh`)
+![The Camp Menu over a live desktop wallpaper](docs/screenshots/2026-12-menu.jpg)
 
-**Persona 3 Reload–inspired Arch Linux desktop stack — from Limine 12 boot menu and Qt6 SDDM greeter to a Rust + Vulkan (`niri` Wayland) Camp overlay rebuilt from game data.**
-
-`Rust + ash Vulkan (Intel iGPU)` · `niri Layer-Shell` · `SDDM Qt6 (p3r-reload)` · `Limine 12` · `fcitx5 IME` · `MIT License`
-
-</div>
+[Install](#install) · [Keybindings](docs/keybindings.md) · [Tiếng Việt](README.vi.md) · Just want to see the menu? [Play the web version](https://p3r-menu.minhthuan.dev/)
 
 > [!NOTE]
-> **Unofficial fan project.** Not affiliated with, endorsed by, or sponsored by ATLUS, SEGA, or Microsoft. *Persona 3 Reload* and all related game assets remain the property of their respective owners.  
-> This repository ships **zero copyrighted game assets** (no models, textures, fonts, audio, shaders, or decryption keys). See [Bring your own assets](#bring-your-own-assets).
+> Unofficial fan project, not affiliated with ATLUS, SEGA or Microsoft. The repository contains **no game assets**: you extract them from your own copy of the game.
 
----
-
-## Highlights
-
-- **Cohesive P3R Visual Language (Boot → Login → Desktop):** Styled uniformly using footage-measured P3R colours ([`data/measured/reference-frames.json`](data/measured/reference-frames.json)): deep navy `#091230`–`#0E2464`, crisp white `#FFFFFF` active bars/wedges, crimson `#FA1D49` outer rims, red `#FE0000` selected labels, and cyan `#6AF8FD`.
-- **Data-Driven Rendering Core:** Reads extracted UI layouts (`DT_UILayout_*`), cursor triangles (`DT_UITriangularCursor_*`), polygon meshes (`PLG_UI_Camp`), UIM animations, fonts, and `DefaultInput.ini` bindings rather than guessing UI geometry by eye. Open gaps live explicitly in [`data/unknown.json`](data/unknown.json).
-- **Zero-Wasted-Power Architecture:** On-demand damage scheduling + Intel iGPU-only Vulkan selection guarantees **`0` frames, `0` CPU ticks, `0` GPU render ns, and `0` `/dev/nvidia*` fds** over 30s idle windows — keeping hybrid laptops cool.
-- **Full Wayland Desktop Shell (`P3R Desktop (Niri)` + `p3r-shell`):** Complete isolated session featuring moving water wallpaper with the real moon phase, `Quickshell` HUD strip (workspace floor, messages, CPU/RAM/battery plates, date and period of the day), Volume/Brightness OSD, `WlSessionLock` PAM lock screen, `mako` as fallback only (`p3r-mako.conf`) & `kitty` (`p3r-kitty.conf`), full `p3r-niri.kdl` keybinds, all 9 Root Camp actions wired, `wl_shm` screencopy fallback backdrop, and `scripts/preview-desktop.sh --interactive`.
-- **Full Desktop Utility:** App launcher (`Skill`) with `fcitx5` Vietnamese/Japanese `zwp_text_input_v3` IME preedit, live `Audio`/`Display`/`Network`/`Power`/`Input` controls (`Config`), confirmation-gated `SYSTEM` power menu, `PipeWire` UI audio cues, crash-loop supervisor + persistent logs + `TTY/whiptail` fallback, and a `Safe Mode` login option.
-- **Safe Coexistence:** Never modifies `KDE Plasma`, `Niri — Mizu`, default `niri`, `/etc/sddm.conf.d/10-theme.conf`, or `~/.config/niri`. Every system/boot install is explicit, owner-run, `--dry-run` previewable, and cleanly reversible.
-
----
-
-## Showcase
-
-> Full visual walkthrough and reproduction commands: **[`docs/SHOWCASE.md`](docs/SHOWCASE.md)**
-
-| 01 · Limine 12 Boot Menu | 02 · SDDM Qt6 Greeter (`p3r-reload`) |
+| ![Desktop with the date, moving water and the moon](docs/screenshots/2026-12-desktop.jpg) | ![The same desktop in green during the Dark Hour](docs/screenshots/2026-12-dark-hour.jpg) |
 |---|---|
-| ![Limine 12 Boot Menu](docs/screenshots/limine-boot.png) | ![SDDM Qt6 Greeter](docs/screenshots/sddm-greeter.png) |
-| **03 · Live Desktop (Wallpaper + Top HUD)** | **04 · Active Terminal (`kitty` + `fastfetch`)** |
-| ![Live Desktop Clean](docs/screenshots/desktop-clean.png) | ![Live Desktop Busy](docs/screenshots/desktop-busy.png) |
-| **05 · Root Camp Menu** | **06 · Skill Launcher + `fcitx5` IME** |
-| ![Root Camp Menu](docs/screenshots/root-camp.png) | ![Skill Launcher with IME](docs/screenshots/skill-launcher-ime.png) |
-| **07 · `SYSTEM` Menu & Power Modal** | **08 · `CONFIG` Hardware Controls** |
-| ![SYSTEM Menu](docs/screenshots/system-menu.png) | ![CONFIG Settings](docs/screenshots/config-settings.png) |
+| **Desktop.** Moving water, the date and the real moon phase | **Dark Hour.** From midnight to one, the desktop turns green |
+| ![System menu with lock, sleep, log out, restart and shut down](docs/screenshots/2026-12-system.jpg) | ![Config screen with audio, display, network, power and input](docs/screenshots/2026-12-config.jpg) |
+| **System.** Power actions ask before they run | **Config.** Audio, display, network, power and input |
 
----
+## What you get
 
-## Rule of the Project
+- **The whole path is themed:** Limine boot menu, SDDM login, wallpaper, top bar, notifications, lock screen and menu.
+- **The menu does real work.** `Skill` starts apps, with Vietnamese and Japanese typing through fcitx5. `Config` changes sound, brightness and network. `System` locks, sleeps and shuts down.
+- **Built from the game's data.** Layouts, polygons, fonts and animation are read from extracted files. What the files don't say is measured from footage and recorded in [`data/measured/`](data/measured/reference-frames.json).
+- **Quiet when idle.** Frames are drawn only when something changes, and only on the Intel GPU, so a hybrid laptop's NVIDIA card can sleep.
+- **Lives beside your current desktop.** It is a separate login session. Installers have `--dry-run` and a matching uninstall script, and leave Plasma and `~/.config/niri` alone.
 
-**Nothing is built by eye.** Every measurable value comes from extracted game tables/polygons or deterministic footage scripts under `scripts/` and [`data/measured/`](data/measured/reference-frames.json). Anything not recoverable from the extract (e.g., native C++ Camp camera composition for the 3D Makoto overlay in the live daemon) stays documented cleanly in [`data/unknown.json`](data/unknown.json).
+## Status
 
----
+The menu, launcher, settings and session work in a nested niri, where the tests run. SDDM, Limine and the full session are installed by you with `sudo`. It has been developed on one laptop with Intel Iris Xe graphics; other GPUs are untested. Known gaps are listed in [`data/unknown.json`](data/unknown.json).
 
-## Status & Verified Metrics
-
-| Layer / Component | Status | Verification Proof |
-|---|---|---|
-| **M0–M1** Vulkan & Makoto Core | Complete | Offscreen skinned Makoto pose + SPIR-V toon shaders + footage comparison tools (`p3r-render`, `p3r-golden`) |
-| **M2–M3** Root Camp & Layer-Shell Daemon | Complete | `zwlr_screencopy` backdrop, private `0o700`/`0o600` Unix IPC, Intel-only Vulkan policy (`0` `/dev/nvidia*` fds) |
-| **M4** `Skill` App Launcher | Complete | Freedesktop `.desktop` launcher, recents, game fonts + fallback reporting, `O(log N)` truncation & marquee |
-| **M5** `SYSTEM` & `CONFIG` | Complete | Mandatory modal confirmation for `Lock`/`Sleep`/`Restart`/`Log Out`; live `wpctl`/`brightnessctl`/`nmcli`/`fcitx5` |
-| **M6 + Perf** Session, IME & Polish | Complete | `zwp_text_input_v3` IME, `DefaultInput.ini` + JSON keymap, HiDPI 2x, `ui_pass` pipeline & atlas/backdrop caching (`-41.1%` mean / `-60.0%` p95 frame time in `bench_ui`) |
-| **SDDM + Startup + Limine 12** | Ready (Install via Owner `sudo`) | `p3r-reload` Qt6 greeter (`0` QML errors in nested `niri`), `P3R Desktop (Niri)` + `Safe Mode`, Limine 12 P3R header rice |
-
-**Latest verified test runs:**
-- **Rust workspace (`--release`):** **`488` passed**, `0` failed across all workspace test targets (`P3R_NO_AUDIO=1 P3R_REQUIRE_GPU=1 P3R_REQUIRE_ASSETS=1 cargo test --release --workspace`)
-- **Nested `niri` Wayland integration (`p3r-daemon`):** **`100` passed**, `0` failed inside isolated nested `niri` (`scripts/in-nested-niri.sh`)
-- **Shell & visual suites:** `24/24` SDDM/desktop/session checks ([`scripts/test_m6_scripts.sh`](scripts/test_m6_scripts.sh)), `9/9` asset pack checks ([`scripts/tests/install-assets.test.sh`](scripts/tests/install-assets.test.sh)), `5/5` Limine boot safety checks ([`scripts/test_limine_theme.sh`](scripts/test_limine_theme.sh)), plus `scripts/preview-desktop.sh --capture-dir out` (`0` `/dev/nvidia*` fds, `0` QML errors)
-- **Idle proof (30s):** `0` frames presented, `0` CPU ticks, `0` DRM render ns, `0` `/dev/nvidia*` fds
-
-*(Real hardware DRM exclusive-keyboard focus, live `fcitx5` composition, SDDM login, and NVIDIA suspend/resume remain for the owner to verify in a live session.)*
-
----
-
-## Bring Your Own Assets
+## Bring your own assets
 
 1. Extract assets from your legal copy of *Persona 3 Reload* in your own shell (`P3R_AES_KEY` is read strictly from environment memory and never stored):
    - See **[`docs/install-assets.md`](docs/install-assets.md)** and **[`ASSET-GUIDE.md`](ASSET-GUIDE.md)**.
@@ -79,9 +36,7 @@
    cargo build --release -p p3r-daemon
    ```
 
----
-
-## Installation Guides (Safe & Coexistent)
+## Install
 
 All system installers support `--dry-run`, refuse to overwrite foreign unmanaged files, and include matching uninstall scripts:
 
@@ -98,9 +53,7 @@ All system installers support `--dry-run`, refuse to overwrite foreign unmanaged
   ```
 - **Keybindings & Custom Overrides (`~/.config/p3r-desktop/keybindings.json`):** see **[`docs/keybindings.md`](docs/keybindings.md)**
 
----
-
-## Repository Layout
+## Repository layout
 
 ```text
 crates/
@@ -121,9 +74,7 @@ scripts/         Installers/uninstallers, nested-niri test harness, wallpaper & 
 tools/           Local extraction helper (requires owner P3R_AES_KEY in env)
 ```
 
----
-
-## Build and Test
+## Build and test
 
 Requires Rust, an Intel GPU with Vulkan, `niri`, Python 3 (`Pillow`, `numpy`), and Qt6 (`sddm-greeter-qt6` for SDDM preview):
 
@@ -144,8 +95,6 @@ bash scripts/test_m6_scripts.sh
 bash scripts/test_limine_theme.sh
 bash scripts/tests/install-assets.test.sh
 ```
-
----
 
 ## License
 
