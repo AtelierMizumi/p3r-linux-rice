@@ -22,17 +22,21 @@ public static class Grabber
     {
         var files = paks.Files;
         var seen = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-        var queue = new Queue<string>(selection.Resolve(files.Keys));
-        while (queue.TryDequeue(out var path))
+        var forced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<(string Path, bool Forced)>(selection.Resolve(files.Keys).Select(p => (p, selection.Forces(p))));
+        while (queue.TryDequeue(out var item))
         {
-            if (!files.ContainsKey(path) || !seen.Add(path)) continue;
+            var (path, isForced) = item;
+            if (!files.ContainsKey(path)) continue;
+            // Visited again only when a "+" file turns out to need it too: more imports are allowed then.
+            if (!(seen.Add(path) | (isForced && forced.Add(path)))) continue;
             if (!IsPackage(path)) continue;
-            foreach (var ext in Payloads) queue.Enqueue(Path.ChangeExtension(path, ext));
+            foreach (var ext in Payloads) queue.Enqueue((Path.ChangeExtension(path, ext), isForced));
             foreach (var import in paks.Imports(path))
             {
                 var wanted = Selection.BaseLanguage(import);
                 if (!files.ContainsKey(wanted)) wanted = import;
-                if (!selection.Excludes(wanted)) queue.Enqueue(wanted);
+                if (!selection.Excludes(wanted, isForced)) queue.Enqueue((wanted, isForced));
             }
         }
         return new GrabPlan(seen.ToList(), seen.Sum(p => files[p]));

@@ -53,6 +53,36 @@ public sealed class GrabberTests : IDisposable
     }
 
     [Fact]
+    public void a_plus_line_takes_a_file_that_a_shared_exclusion_skips()
+    {
+        Add("P3R/Content/Maps/Title/L.umap", 1, "P3R/Content/Maps/Town.umap");
+        Add("P3R/Content/Maps/Town.umap", 999);
+        Assert.Equal(new[] { "P3R/Content/Maps/Title/L.umap" }, Plan("!**.umap", "+P3R/Content/Maps/Title/**").Files);
+    }
+
+    [Fact]
+    public void a_tilde_line_lets_only_plus_files_follow_excluded_imports()
+    {
+        Add("P3R/Content/Title.umap", 1, "P3R/Content/F1/Wall.uasset");
+        Add("P3R/Content/F1/Wall.uasset", 1, "P3R/Content/F1/WallT.uasset");
+        Add("P3R/Content/F1/WallT.uasset", 1);
+        Add("P3R/Content/Other.uasset", 1, "P3R/Content/F1/Shop.uasset");
+        Add("P3R/Content/F1/Shop.uasset", 999);
+        var plan = Plan("!P3R/Content/F1/**", "!**.umap", "P3R/Content/Other.uasset", "+P3R/Content/Title.umap", "~P3R/Content/F1/**");
+        Assert.Equal(new[] { "P3R/Content/F1/Wall.uasset", "P3R/Content/F1/WallT.uasset", "P3R/Content/Other.uasset", "P3R/Content/Title.umap" }, plan.Files.Order());
+    }
+
+    [Fact]
+    public void a_file_met_first_from_a_plain_package_still_lifts_for_a_plus_one()
+    {
+        Add("P3R/Content/A.uasset", 1, "P3R/Content/Mat.uasset");
+        Add("P3R/Content/Title.umap", 1, "P3R/Content/Mat.uasset");
+        Add("P3R/Content/Mat.uasset", 1, "P3R/Content/F1/T.uasset");
+        Add("P3R/Content/F1/T.uasset", 1);
+        Assert.Contains("P3R/Content/F1/T.uasset", Plan("P3R/Content/A.uasset", "!P3R/Content/F1/**", "+P3R/Content/Title.umap", "~P3R/Content/F1/**").Files);
+    }
+
+    [Fact]
     public void an_import_in_another_language_takes_the_base_file()
     {
         Add("P3R/Content/S.uasset", 1, "P3R/Content/L10N/it/T.uasset");
