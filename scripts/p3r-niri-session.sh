@@ -289,6 +289,10 @@ run_shell() {
   if [[ -z "${P3R_NOTIFY_SOUND:-}" && -f "$notify" ]]; then
     env_args+=("P3R_NOTIFY_SOUND=$notify")
   fi
+  local midnight="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/midnight"
+  if [[ -z "${P3R_MIDNIGHT_DIR:-}" && -f "$midnight/clock.json" ]]; then
+    env_args+=("P3R_MIDNIGHT_DIR=$midnight")
+  fi
   if [[ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" ]]; then
     env_args+=("__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json")
   fi
@@ -565,6 +569,9 @@ case "${1:-}" in
     "$(find_daemon_bin)" hide >/dev/null 2>&1 || true
     send_shell_ipc "notes"
     ;;
+  --midnight)
+    send_shell_ipc "midnight"
+    ;;
   --quiet)
     send_shell_ipc "quiet"
     ;;
@@ -590,7 +597,7 @@ case "${1:-}" in
     launch_niri "$cfg"
     ;;
   *)
-    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5%]" >&2
+    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --midnight | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5%]" >&2
     exit 2
     ;;
 esac

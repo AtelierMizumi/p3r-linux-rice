@@ -557,6 +557,30 @@ else
   bad "p3r-niri-session --shell hands the shell the owner's notification sound"
 fi
 
+# The midnight clocks are the owner's too: handed over only when built.
+if ! grep -q '^P3R_MIDNIGHT_DIR=' "$W/qs.env"; then
+  pass "p3r-niri-session --shell runs without the midnight clocks"
+else
+  bad "p3r-niri-session --shell runs without the midnight clocks"
+fi
+mkdir -p "$W/data/p3r-desktop/midnight"
+: > "$W/data/p3r-desktop/midnight/clock.json"
+if notify_shell && grep -qx "P3R_MIDNIGHT_DIR=$W/data/p3r-desktop/midnight" "$W/qs.env"; then
+  pass "p3r-niri-session --shell hands the shell the midnight clocks"
+else
+  bad "p3r-niri-session --shell hands the shell the midnight clocks"
+fi
+listed="$("$ROOT/scripts/install-session.sh" --dry-run --no-sddm-theme --daemon-bin "$W/ok-pack" 2>/dev/null || true)"
+missing=""
+for f in Midnight.js Midnight.qml MidnightScene.qml shaders/clock.vert shaders/clock.frag shaders/veil.frag.qsb shaders/night.frag.qsb; do
+  [[ "$listed" == *"/p3r-shell/$f"* ]] || missing+=" $f"
+done
+if [[ -z "$missing" ]]; then
+  pass "install-session installs every file of the midnight scene"
+else
+  bad "install-session installs every file of the midnight scene (missing:$missing)"
+fi
+
 # Desktop wallpaper generator produces valid 1920x1080 PNG
 if python3 "$ROOT/scripts/render-desktop-wallpaper.py" --out "$W/wp-test.png" >/dev/null 2>&1 \
   && python3 -c "from PIL import Image; im=Image.open('$W/wp-test.png'); assert im.size==(1920,1080); ext=im.getextrema(); assert any(hi>lo+50 for lo,hi in ext)"; then

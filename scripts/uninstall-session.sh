@@ -70,7 +70,7 @@ if [[ -d "$share_dir/p3r-shell" ]]; then
   if [[ "$dry_run" -eq 1 ]]; then
     printf '[dry-run] remove the shell files in %s\n' "$share_dir/p3r-shell"
   else
-    find "$share_dir/p3r-shell" -maxdepth 2 -type f \( -name '*.qml' -o -name '*.js' -o -name '*.wav' -o -name '*.qsb' \) -delete
+    find "$share_dir/p3r-shell" -maxdepth 2 -type f \( -name '*.qml' -o -name '*.js' -o -name '*.wav' -o -name '*.qsb' -o -name 'clock.vert' -o -name 'clock.frag' \) -delete
     rmdir --ignore-fail-on-non-empty "$share_dir/p3r-shell/shaders" 2>/dev/null || true
     rmdir --ignore-fail-on-non-empty "$share_dir/p3r-shell" 2>/dev/null || true
   fi

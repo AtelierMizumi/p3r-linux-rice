@@ -16,7 +16,7 @@ ShellRoot {
     readonly property bool darkHour: Quickshell.env("P3R_DARK_HOUR") !== "0"
     // The game's own message sound when the owner has it (install-assets.sh), else the bundled chime.
     readonly property string ownSound: Quickshell.env("P3R_NOTIFY_SOUND") || ""
-    readonly property string chime: Quickshell.env("P3R_NO_AUDIO") === "1" ? "" : ownSound || Qt.resolvedUrl("chime.wav").toString().replace("file://", "")
+    readonly property string chime: Quickshell.env("P3R_NO_AUDIO") === "1" ? "" : ownSound || Quickshell.shellPath("chime.wav")
     readonly property string sessionBin: Quickshell.env("P3R_SESSION_BIN") || "/usr/local/bin/p3r-niri-session"
     readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
 
@@ -39,9 +39,43 @@ ShellRoot {
     property string lastStat: ""
 
     // Previews and tests set a fixed moment, for example P3R_FAKE_TIME=2026-12-24T00:10.
+    // With P3R_FAKE_RUN=1 that clock goes on from there.
     readonly property string fakeTime: Quickshell.env("P3R_FAKE_TIME") || ""
+    readonly property bool fakeRun: Quickshell.env("P3R_FAKE_RUN") === "1"
+    property real clockShift: fakeTime !== "" && fakeRun ? new Date(fakeTime).getTime() - Date.now() : 0
     function now() {
-        return fakeTime !== "" ? new Date(fakeTime) : new Date();
+        return fakeTime !== "" && !fakeRun ? new Date(fakeTime) : new Date(Date.now() + clockShift);
+    }
+    function minuteTick() {
+        const t = now();
+        if (Math.floor(t.getTime() / 60000) !== Math.floor(nowDate.getTime() / 60000))
+            nowDate = t;
+        if (fakeTime === "" || fakeRun)
+            midnight.tick(t);
+    }
+
+    Midnight {
+        id: midnight
+        darkHour: root.darkHour
+        locked: lockScreen.locked
+        workspaces: root.workspaces
+        windows: root.windows
+        dir: Quickshell.env("P3R_MIDNIGHT_DIR") || ""
+        clock: root.now
+        onStruck: root.minuteTick()
+        onRehearsed: {
+            root.clockShift = 0;
+            root.minuteTick();
+        }
+    }
+    // Plays the scene now: the shell's clock jumps to shortly before midnight and comes back afterwards.
+    function rehearseMidnight() {
+        if (midnight.rehearsing || midnight.playing || fakeTime !== "" || midnight.dir === "")
+            return;
+        midnight.rehearse();
+        const t = new Date();
+        clockShift = new Date(t.getFullYear(), t.getMonth(), t.getDate(), 23, 59, 47).getTime() - t.getTime();
+        minuteTick();
     }
 
     Theme {
@@ -58,6 +92,8 @@ ShellRoot {
         mayMove: root.batteryStatus !== "Discharging" && !lockScreen.locked
         picturePath: root.picturePath
         beat: root.beat
+        ringTime: midnight.ringTime
+        sudden: midnight.playing
     }
 
     // Music lights the water. The sound is only listened to while something plays and some water is in view.
@@ -148,10 +184,9 @@ ShellRoot {
         interval: 15000
         running: true
         repeat: true
+        triggeredOnStart: true
         onTriggered: {
-            const t = root.now();
-            if (Math.floor(t.getTime() / 60000) !== Math.floor(root.nowDate.getTime() / 60000))
-                root.nowDate = t;
+            root.minuteTick();
             if (!statusPoll.running) {
                 statusPoll.running = true;
             }
@@ -354,6 +389,8 @@ ShellRoot {
                         clientSock.flush();
                     } else if (cmd === "lock") {
                         lockScreen.lockNow();
+                    } else if (cmd === "midnight") {
+                        root.rehearseMidnight();
                     } else if (cmd === "notes") {
                         notes.toggleLog();
                     } else if (cmd === "notes-close") {

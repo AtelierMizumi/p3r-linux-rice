@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import "Hud.js" as Hud
+import "Midnight.js" as Midnight
 
 // The desktop itself: the day's number on a white slab over the sea, tonight's moon beside it. The water moves only
 // where nothing covers it (`awake`); otherwise the last picture stays and no frame is drawn.
@@ -17,6 +18,8 @@ Variants {
     required property bool mayMove
     property string picturePath: ""
     property real beat: 0
+    property real ringTime: -1 // the rings that open the desktop at midnight, in seconds
+    property bool sudden: false // the scene covers the screens: no need to fade
 
     PanelWindow {
         id: win
@@ -71,6 +74,22 @@ Variants {
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             mipmap: true
+
+            // The Dark Hour falls on the owner's picture too. Outside it the picture is drawn as it is.
+            property real night: wallpaper.theme.periodKey === "dark" ? 1 : 0
+            Behavior on night {
+                enabled: !wallpaper.sudden
+                NumberAnimation { duration: 900; easing.type: Easing.OutQuart }
+            }
+            layer.enabled: win.pictured && night > 0
+            layer.effect: ShaderEffect {
+                property real night: picture.night
+                property real bend: Midnight.bend(wallpaper.ringTime)
+                property real aspect: width / Math.max(1, height)
+                property point rings: { const r = Midnight.rings(wallpaper.ringTime); return Qt.point(r[0], r[1]); }
+                property point centre: Qt.point(Midnight.CENTRE_X, Midnight.CENTRE_Y)
+                fragmentShader: Qt.resolvedUrl("shaders/night.frag.qsb")
+            }
         }
 
         Item {

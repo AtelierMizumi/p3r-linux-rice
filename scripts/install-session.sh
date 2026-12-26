@@ -148,8 +148,8 @@ run_or_print install -m 0755 "$ROOT/scripts/p3r-niri-session.sh" "$bin_dir/p3r-n
 run_or_print install -m 0644 "$ROOT/session/p3r-niri.kdl" "$share_dir/p3r-niri.kdl"
 run_or_print install -m 0644 "$ROOT/session/p3r-mako.conf" "$share_dir/p3r-mako.conf"
 run_or_print install -m 0644 "$ROOT/session/p3r-kitty.conf" "$share_dir/p3r-kitty.conf"
-# Everything the shell loads at run time; the shader's source stays in the repository.
-for f in "$ROOT/shell/p3r-shell/"*.{qml,js,wav} "$ROOT/shell/p3r-shell/shaders/"*.qsb; do
+# Everything the shell loads at run time. Qt compiles clock.vert and clock.frag itself; other shader sources stay here.
+for f in "$ROOT/shell/p3r-shell/"*.{qml,js,wav} "$ROOT/shell/p3r-shell/shaders/"{*.qsb,clock.vert,clock.frag}; do
   [[ -f "$f" ]] || continue
   run_or_print install -m 0644 "$f" "$share_dir/p3r-shell/${f#"$ROOT/shell/p3r-shell/"}"
 done
