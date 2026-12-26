@@ -1,0 +1,29 @@
+# Extracting game assets for research
+
+`scripts/install-assets.sh` builds the pack the desktop runs on. This page is about the other job: looking things up
+in the owner's copy of the game while designing. The key is needed once; everything after that works without it.
+
+| Step | Command | Key |
+|---|---|---|
+| Search the file list | `p3r-extract find '**/UI/**Moon**' --index <index.json>` | no |
+| Copy raw files into the store | `scripts/grab-assets.sh [--dry-run] [SET...]` | yes |
+| Raw files to PNG, GLB, JSON | `p3r-extract convert --store <dir> [--match GLOB] [--kinds texture,mesh,anim,json] [--force]` | no |
+
+`p3r-extract` stands for `dotnet tools/p3r-extract/bin/Release/net10.0/p3r-extract.dll`. Sets are the files of
+`data/asset-sets`: one glob per line, `*` stays in a directory, `**` crosses them, `!` excludes. `common.txt` always applies.
+
+- A grab follows imports (skeletons, codecs, parent materials, textures) and adds the payload files. English text wins
+  over other languages. Finished files are kept, so a stopped run can be repeated; failures are listed in
+  `<store>/grab-failures.json`.
+- `convert` keeps files it already made. After a new grab use `--force`: references that were missing are filled in.
+- Models are LOD 0 without materials; HDR textures are cut at 1. Sound banks stay raw.
+- The store holds game files: never commit it. Default: `$XDG_STATE_HOME/agent-artifacts/p3r-desktop-fresh/extract`.
+
+Why no key: the packages keep their IoStore layout, and the container that names the engine classes, `global.utoc`, is
+not encrypted. The grab copies it into the store, so the game disk can stay unmounted.
+
+## The midnight clocks
+
+`scripts/build-midnight.py` turns the converted Dark Hour clock into `~/.local/share/p3r-desktop/midnight`. No key is
+needed. Run it once after converting, and again after a change to the script. Try the scene in the session with
+`p3r-niri-session --midnight`.

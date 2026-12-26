@@ -1,0 +1,2 @@
+# Tartarus scenery, for the workspace floors.
+P3R/Content/Xrd777/Field/Resource/F2**

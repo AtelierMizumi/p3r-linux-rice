@@ -1,0 +1,5 @@
+# Raw CRI sound banks: interface, daily life, Dark Hour ambience. Decoding them needs vgmstream.
+P3R/Content/Xrd777/CriData/CueSheet/Field/**
+P3R/Content/Xrd777/CriData/Stream/system.awb
+P3R/Content/Xrd777/CriData/Stream/daily_se.awb
+P3R/Content/Xrd777/CriData/Stream/dungeon_se.awb

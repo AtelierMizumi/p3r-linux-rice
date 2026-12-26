@@ -1,0 +1,10 @@
+# HUD, menus, messages, battle interface, cut-ins, portraits: the whole game interface, English text.
+P3R/Content/Xrd777/UI/**
+P3R/Content/Xrd777/Battle/UI/**
+P3R/Content/Astrea/UI/**
+P3R/Content/Astrea/Battle/UI/**
+P3R/Content/L10N/en/Xrd777/UI/**
+P3R/Content/L10N/en/Xrd777/Battle/UI/**
+P3R/Content/L10N/en/Astrea/UI/**
+P3R/Content/Xrd777/Community/**
+P3R/Content/Xrd777/Help/**

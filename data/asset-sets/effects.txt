@@ -1,0 +1,4 @@
+# Water, light, shards and flames used around the interface.
+P3R/Content/Xrd777/Effects/Textures/**
+P3R/Content/Xrd777/Effects/Meshes/**
+P3R/Content/Xrd777/Effects/Materials/**
