@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -33,6 +34,16 @@ class TestGcalSync(unittest.TestCase):
     def days(self, *lines, extra=()):
         ics = "\r\n".join(["BEGIN:VEVENT", "UID:a", "SUMMARY:X", *lines, "END:VEVENT", *extra])
         return [(e["date"], e["time"]) for e in self.mod.parse_ics(ics, window_start=self.win_start, window_end=self.win_end, local_tz=self.tz)]
+
+    def test_a_redirect_never_leaves_https(self):
+        opener = self.mod._opener()
+        handlers = [h for h in opener.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+        self.assertEqual(len(handlers), 1)
+        req = urllib.request.Request("https://calendar.example/a.ics")
+        go = lambda url: handlers[0].redirect_request(req, None, 302, "Found", {}, url)
+        self.assertEqual(go("https://other.example/a.ics").full_url, "https://other.example/a.ics")
+        with self.assertRaises(ValueError):
+            go("http://calendar.example/a.ics")
 
     def test_a_moved_day_of_a_series_shows_once(self):
         moved = ["BEGIN:VEVENT", "UID:a", "SUMMARY:X", "RECURRENCE-ID;TZID=Asia/Ho_Chi_Minh:20261209T090000", "DTSTART;TZID=Asia/Ho_Chi_Minh:20261210T140000", "END:VEVENT"]

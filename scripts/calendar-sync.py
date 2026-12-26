@@ -404,11 +404,24 @@ def parse_ics(
     return events[:MAX_EVENTS]
 
 
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    """The link is a secret: a redirect must not carry it over plain http."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise ValueError("Calendar redirect must use https://")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_HttpsOnly)
+
+
 def _fetch_ics(url: str) -> str:
     if not url.startswith("https://"):
         raise ValueError("Calendar URL must use https://")
     req = urllib.request.Request(url, headers={"User-Agent": "calendar-sync/1.0"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
+    with _opener().open(req, timeout=TIMEOUT_SECONDS) as resp:
         raw = resp.read()
     return raw.decode("utf-8", errors="replace")
 
