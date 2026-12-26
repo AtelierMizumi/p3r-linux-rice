@@ -11,6 +11,7 @@ layout(std140, binding = 0) uniform buf {
     float wordWidth;
     vec4 drift;
     vec2 stir;
+    vec2 place; // upper edge and size of the word
     vec4 base;
     vec4 font;
     vec4 back;
@@ -22,7 +23,7 @@ layout(binding = 4) uniform sampler2D warp;
 layout(binding = 5) uniform sampler2D word;
 
 float letters(vec2 p) {
-    vec2 q = p - vec2(600.0 - wordWidth, -2.0);
+    vec2 q = (p - vec2(600.0 - wordWidth * place.y, place.x)) / place.y;
     vec2 inside = step(vec2(0.0), q) * step(q, vec2(wordWidth, 140.0));
     return texture(word, q / vec2(wordWidth, 256.0)).a * inside.x * inside.y;
 }

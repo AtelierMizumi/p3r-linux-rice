@@ -14,6 +14,19 @@ test("the moon follows the sky", () => {
   assert.equal(H.daysToFullMoon(new Date("2026-12-24T01:00Z")), 0);
 });
 
+test("the typing language is named, Japanese is not called Vietnamese", () => {
+  assert.deepEqual(["keyboard-us", "lotus", "unikey", "anthy", "mozc", "pinyin", ""].map(n => H.imeLabel(n)),
+    ["EN", "VI", "VI", "JA", "JA", "PIN", "EN"]);
+});
+
+test("the word behind the date stands whole inside the strip", () => {
+  const tall = 103, k = 1 - H.DATE_SHRINK, strip = 56; // the tallest word picture, from its first row
+  const [y, size] = H.wordPlace(1);
+  const top = (y - H.DATE_LIFT) * k, bottom = (y + tall * size - H.DATE_LIFT) * k;
+  assert.ok(top >= 2 && bottom <= strip - 2, `${top} to ${bottom}`);
+  assert.deepEqual(Array.from(H.wordPlace(0)), [-2, 1], "the game's own place on the bare desktop");
+});
+
 test("periods of the day", () => {
   const p = h => H.period(at(2026, 12, 22, h)).key;
   assert.deepEqual([0, 1, 5, 6, 16, 17, 21, 22, 23].map(p),

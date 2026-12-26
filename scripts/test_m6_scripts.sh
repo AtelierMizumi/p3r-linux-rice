@@ -439,7 +439,99 @@ Mod+Escape|"--lock"
 Mod+Alt+V|switch-focus-between-floating-and-tiling
 Mod+Shift+H|move-column-left
 Mod+Shift+L|move-column-right
+Mod+Shift+WheelScrollDown|focus-column-right
+Mod+Shift+WheelScrollUp|focus-column-left
+Mod+BackSpace|"--ime" "next"
+Mod+Alt+Space|"--ime" "vi"
+Mod+Shift+Space|"--ime" "ja"
+Mod+P|"--display" "menu"
+Mod+Slash|"--toggle" "shortcuts"
 X
+
+# --ime goes through the languages of the owner's own fcitx5 profile, in its order
+mkdir -p "$W/ime/fcitx5"
+printf '%s\n' '[Groups/0]' 'Name=Default' '[Groups/0/Items/0]' 'Name=keyboard-us' '[Groups/0/Items/1]' 'Name=lotus' \
+  '[Groups/0/Items/2]' 'Name=anthy' '[GroupOrder]' '0=Default' > "$W/ime/fcitx5/profile"
+cat > "$W/helper-bin/fcitx5-remote" <<'X'
+#!/usr/bin/env bash
+case "$1" in
+  -n) cat "${IME_NOW:?}" ;;
+  -s) printf '%s\n' "$2" > "${IME_NOW:?}" ;;
+esac
+X
+chmod +x "$W/helper-bin/fcitx5-remote"
+ime() {
+  PATH="$W/helper-bin:$PATH" XDG_CONFIG_HOME="$W/ime" XDG_RUNTIME_DIR="$W/no-sock" IME_NOW="$W/ime/now" "$SESSION_SCRIPT" --ime "$1" >/dev/null 2>&1
+}
+echo keyboard-us > "$W/ime/now"
+got=""
+for step in next next next ja vi en; do ime "$step"; got+="$(cat "$W/ime/now") "; done
+if [[ "$got" == "lotus anthy keyboard-us anthy lotus keyboard-us " ]]; then
+  pass "p3r-niri-session --ime switches English, Vietnamese and Japanese"
+else
+  bad "p3r-niri-session --ime switches English, Vietnamese and Japanese (got: $got)"
+fi
+ime klingon; rc=$?
+if [[ $rc -eq 2 ]]; then pass "p3r-niri-session --ime refuses an unknown language"; else bad "p3r-niri-session --ime refuses an unknown language (rc=$rc)"; fi
+
+# --display: the laptop stays at 0,0 and every other screen stands to its right, tops level
+cat > "$W/helper-bin/niri" <<'X'
+#!/usr/bin/env bash
+if [[ "$*" == "msg --json outputs" ]]; then cat "${OUTPUTS:?}"; else echo "$*" >> "${NIRI_LOG:?}"; fi
+X
+cat > "$W/helper-bin/wl-mirror" <<'X'
+#!/usr/bin/env bash
+echo "wl-mirror $*" >> "${NIRI_LOG:?}"
+X
+chmod +x "$W/helper-bin/niri" "$W/helper-bin/wl-mirror"
+echo '{"DP-2":{"logical":{"width":2560}},"HDMI-A-1":{"logical":{"width":1920}},"eDP-1":{"logical":{"width":1600}}}' > "$W/three.json"
+echo '{"eDP-1":{"logical":{"width":1600}}}' > "$W/one.json"
+display() {
+  : > "$W/niri.log"
+  mkdir -p "$W/rt-display"
+  PATH="$W/helper-bin:$PATH" OUTPUTS="$1" NIRI_LOG="$W/niri.log" NOTIFY_LOG="$W/notify-display.log" P3R_DISPLAY_WATCH=0 \
+    XDG_RUNTIME_DIR="$W/rt-display" "$SESSION_SCRIPT" --display "$2" >/dev/null 2>&1
+}
+has() { local l; for l in "$@"; do grep -qxF -- "$l" "$W/niri.log" || return 1; done; }
+if display "$W/three.json" extend && has "msg output eDP-1 on" "msg output eDP-1 position set 0 0" \
+  "msg output DP-2 on" "msg output DP-2 position set 1600 0" "msg output HDMI-A-1 position set 4160 0"; then
+  pass "p3r-niri-session --display extend puts screens to the right"
+else
+  bad "p3r-niri-session --display extend puts screens to the right"
+fi
+if display "$W/three.json" pc && has "msg output eDP-1 on" "msg output DP-2 off" "msg output HDMI-A-1 off"; then
+  pass "p3r-niri-session --display pc leaves only the laptop on"
+else
+  bad "p3r-niri-session --display pc leaves only the laptop on"
+fi
+if display "$W/three.json" second && has "msg output DP-2 on" "msg output DP-2 position set 0 0" "msg output eDP-1 off" \
+  && [[ "$(tail -n1 "$W/niri.log")" == "msg output eDP-1 off" ]]; then
+  pass "p3r-niri-session --display second turns the laptop off last"
+else
+  bad "p3r-niri-session --display second turns the laptop off last"
+fi
+display "$W/three.json" mirror; sleep 0.3
+if has "msg output DP-2 on" "wl-mirror --fullscreen-output DP-2 eDP-1"; then
+  pass "p3r-niri-session --display mirror shows the laptop on the other screen"
+else
+  bad "p3r-niri-session --display mirror shows the laptop on the other screen"
+fi
+if ! display "$W/one.json" second && ! has "msg output eDP-1 off" && grep -q "No other screen" "$W/notify-display.log"; then
+  pass "p3r-niri-session --display second never leaves a lone laptop dark"
+else
+  bad "p3r-niri-session --display second never leaves a lone laptop dark"
+fi
+rm -f "$W/helper-bin/niri" "$W/helper-bin/fcitx5-remote" "$W/helper-bin/wl-mirror"
+if grep -Pzoq 'output "eDP-1" \{\n\s*position x=0 y=0\n\}' "$KDL_FILE"; then
+  pass "the laptop is pinned at 0,0, so niri places a new screen to its right"
+else
+  bad "the laptop is pinned at 0,0, so niri places a new screen to its right"
+fi
+if grep -q '^include optional=true "~/.config/p3r-desktop/niri.kdl"$' "$KDL_FILE"; then
+  pass "the owner's own workspaces and window places are included"
+else
+  bad "the owner's own workspaces and window places are included"
+fi
 
 # --terminal passes isolated p3r-kitty.conf
 if PATH="$W/helper-bin:$PATH" P3R_SHARE_DIR="$ROOT/session" KITTY_LOG="$W/kitty.log" \

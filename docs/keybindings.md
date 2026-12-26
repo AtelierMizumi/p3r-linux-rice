@@ -11,6 +11,10 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 | `Super+S` | `EQUIP`: sound, Bluetooth, brightness |
 | `Super+Shift+V` | `ITEM`: clipboard and recent files |
 | `Super+Alt+S` | `CONFIG` |
+| `Super+/` (`F1` or `?` in the menu) | `SHORTCUTS`: every key on one page; `Escape` goes back to where it was pressed |
+| `Super+BackSpace` | Next typing language of the fcitx5 profile: EN, VI, JA (`p3r-niri-session --ime next`) |
+| `Super+Alt+Space` / `Super+Shift+Space` | Typing: straight to Vietnamese / Japanese |
+| `Super+P` / `XF86Display` | Screens: extend, mirror, laptop only, other screen only (`--display MODE`); again goes to the next row |
 | `Super+N` | Messages: arrows to choose, `Enter` opens, `Del` closes, `Shift+Del` closes all, `M` quiet (`--notes`) |
 | `Super+Shift+N` | Quiet: messages are only counted (`--quiet`) |
 | `Super+Return` / `Super+T` | Open P3R-themed Kitty terminal (`p3r-kitty.conf`) |
@@ -18,6 +22,7 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 | `Super+Q` / `Super+F` / `Super+V` | Close window / Maximize column / Toggle floating |
 | `Super+Arrows` / `Super+Shift+Arrows` | Focus / Move window column |
 | `Super+Shift+H` / `Super+Shift+L` | Move column left / right |
+| `Super+Shift+Scroll` | Go through the columns sideways |
 | `Super+Alt+V` | Switch focus between floating and tiling |
 | `Super+1..9` / `Super+Shift+1..9` | Switch workspace / Move window to workspace |
 | `Super+Escape` | Lock screen (`p3r-niri-session --lock` → Quickshell PAM `WlSessionLock`) |
@@ -57,6 +62,7 @@ Inside the Root Camp Menu, all 9 entries map directly (`1–9` instant jump on R
 | Non-text menus (letters not on `Root`) | `g` / `G` (`Home` / `End`), `PageUp` / `PageDown` | Jump to first / last (or Today on `Calendar`) or page / month step |
 | Non-text menus | `1`–`9` | Instant select (`Root`: open entry `1..9`; M10 lists / `System` / `Config`: slot jump) |
 | Non-text menus (letters not on `Root`) | `r` / `F5` | Refresh live snapshot in-place (`Item`..`Calendar`, including Wi-Fi scan on `Commu`) |
+| `EQUIP`, Audio page | Left / Right, `Space` or `M`, `Enter` | Volume of the selected output, mute, choose it (and unmute). Arrows never leave the page: that is `Tab` |
 | Non-text menus | `/` | Jump straight to `SKILL` application search |
 | Non-text menus | `Escape` (`q` except on `Root`) | Back to previous screen, or to work after a direct open |
 | `SKILL` launcher | Printable keys | Append directly to fuzzy search filter (or `fcitx5` IME preedit) |
@@ -101,3 +107,16 @@ Create `${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/keybindings.json` (or pass
 ```
 
 Supported `"profile"` values: `"desktop_ergonomic"` (default) and `"p3r_game"`. Supported override keys: `"up"`, `"down"`, `"left"`, `"right"`, `"confirm"`, `"cancel"`, `"backspace"`. Supported key names include XKB/UE names (`Return`, `Escape`, `BackSpace`, `SpaceBar`, `Tab`, `Home`, `End`, `PageUp`, `PageDown`, `Up`, `Down`, `Left`, `Right`, `F1`..`F12`, and single printable ASCII keys). Malformed JSON fails startup visibly with a `KeyMap` error instead of silently falling back.
+
+## 6. Owner Files of the Session
+
+- `~/.config/p3r-desktop/niri.kdl`: workspaces, window rules and keys, included at the end of `p3r-niri.kdl`.
+- `~/.config/p3r-desktop/startup.sh` (executable): programs to start at every login.
+
+New screens stand to the right of the laptop, tops level: only `eDP-1` has a fixed place, niri lines the others up.
+
+## Calendar, tasks and menu sounds
+
+- **Calendar:** Enter goes into the chosen day, Up and Down choose an entry, Enter ticks a task off, Escape goes back to the month. F5 asks Google Calendar again; the menu does so by itself when its copy is older than 15 minutes.
+- **Google Calendar** is read-only, through the private `.ics` links in `~/.config/mizu/gcal.json` (`{"calendars": [{"name": "Main", "url": "https://calendar.google.com/calendar/ical/…/basic.ics"}]}`, `chmod 600`). Events and the task list are shared with the Mizu rice in `~/.cache/mizu/state/`. Google Tasks are not part of these links.
+- **Menu sounds:** the last row of Equip > Audio, 0 to 100 percent. It also sets the sound of messages.

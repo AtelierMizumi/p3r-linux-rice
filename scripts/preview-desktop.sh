@@ -73,6 +73,7 @@ export P3R_SESSION_SELF="$tmp/session-wrapper.sh"
 export XDG_STATE_HOME="$tmp/state"
 export P3R_SKIP_FCITX5="\${P3R_SKIP_FCITX5:-0}"
 export P3R_SKIP_POLKIT=1
+export P3R_STARTUP_HOOK=/dev/null # never the owner's real autostart
 export P3R_SKIP_CLIPHIST=1
 export P3R_NO_AUDIO="\${P3R_NO_AUDIO:-0}"
 exec "$ROOT/scripts/p3r-niri-session.sh" "\$@"
@@ -136,6 +137,7 @@ export P3R_RECENTS="$tmp/recents"
 export P3R_SKIP_FCITX5=1
 export P3R_SKIP_MAKO=1
 export P3R_SKIP_POLKIT=1
+export P3R_STARTUP_HOOK=/dev/null # never the owner's real autostart
 export P3R_SKIP_CLIPHIST=1
 export P3R_NO_AUDIO=1
 export P3R_WALLPAPER_STYLE=living # the title scene, not the owner's wallpaper

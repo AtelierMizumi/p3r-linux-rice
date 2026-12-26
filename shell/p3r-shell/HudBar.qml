@@ -293,15 +293,15 @@ Variants {
                     Text {
                         width: parent.width
                         horizontalAlignment: Text.AlignRight
-                        text: hud.imeLabel === "IME" ? "VI" : "EN"
+                        text: hud.imeLabel
                         font.family: hud.theme.mainFont
                         font.pixelSize: 15
                         font.weight: Font.DemiBold
-                        color: hud.imeLabel === "IME" ? hud.theme.hi : hud.theme.dim
+                        color: hud.imeLabel !== "EN" ? hud.theme.hi : hud.theme.dim
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: Quickshell.execDetached(["fcitx5-remote", "-t"])
+                            onClicked: Quickshell.execDetached([hud.sessionBin, "--ime", "next"])
                         }
                     }
                 }

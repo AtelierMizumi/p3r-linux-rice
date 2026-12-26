@@ -135,3 +135,23 @@ function vitalState(kind, value, charging) {
         return value <= 20 && !charging ? "danger" : "ok";
     return value >= 90 ? "danger" : "ok";
 }
+
+/** Two letters for the fcitx5 input method in use. */
+function imeLabel(name) {
+    if (!name || name.startsWith("keyboard-"))
+        return "EN";
+    if (/^(lotus|unikey|bamboo)/.test(name))
+        return "VI";
+    if (/^(anthy|mozc|kkc|skk)/.test(name))
+        return "JA";
+    return name.slice(0, 3).toUpperCase();
+}
+
+// Inside the strip the date is this much smaller, and moved up this many units of the game's frame.
+var DATE_SHRINK = 0.42;
+var DATE_LIFT = 36;
+
+/** Upper edge and size of the word behind the date: the game's own at 0, whole inside the strip at 1. */
+function wordPlace(tuck) {
+    return [-2 + 45 * tuck, 1 - 0.2 * tuck];
+}

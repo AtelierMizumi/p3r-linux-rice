@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
 import "Hud.js" as Hud
+import "Sound.js" as Sound
 
 ShellRoot {
     id: root
@@ -32,6 +33,7 @@ ShellRoot {
     property date nowDate: now()
     property bool pendingVolOsd: false
     property bool pendingBrightOsd: false
+    property bool pendingImeOsd: false
 
     property int cpuPct: -1
     property int memPct: -1
@@ -103,10 +105,18 @@ ShellRoot {
         // Milliseconds between the sound's two notes: the game's message 270, the chime 140.
         beat: root.ownSound !== "" ? 270 : 140
         onChimed: {
-            if (root.chime !== "")
-                // The game's sound is about 7 dB hotter than the chime.
-                    Quickshell.execDetached(["pw-play", "--volume", root.ownSound !== "" ? "0.2" : "0.45", root.chime]);
+            menuSettings.reload();
+            const volume = Sound.chimeVolume(menuSettings.text(), root.ownSound !== "");
+            if (root.chime !== "" && volume > 0)
+                Quickshell.execDetached(["pw-play", "--volume", volume.toFixed(4), root.chime]);
         }
+    }
+
+    FileView {
+        id: menuSettings
+        path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/p3r-desktop/settings.json"
+        blockLoading: true
+        printErrors: false
     }
 
     NoteLog {
@@ -133,6 +143,13 @@ ShellRoot {
         imeLabel: root.imeLabel
         nowDate: root.nowDate
         sessionBin: root.sessionBin
+    }
+
+    DisplayMenu {
+        id: displayMenu
+        theme: theme
+        output: root.focusedOutput
+        onChosen: mode => Quickshell.execDetached([root.sessionBin, "--display", mode])
     }
 
     OsdOverlay {
@@ -297,7 +314,7 @@ ShellRoot {
             "p=$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -n1); " + // BAT0 or BAT1, by machine
             "bat=$(cat \"$p/capacity\" 2>/dev/null || echo -1); " +
             "bs=$(cat \"$p/status\" 2>/dev/null || echo ''); " +
-            "ime=$(fcitx5-remote 2>/dev/null || echo 1); " +
+            "ime=$(fcitx5-remote -n 2>/dev/null); " +
             "printf '%s|%s|%s|%s|%s|%s\\n' \"$v\" \"$b\" \"$bm\" \"$bat\" \"$bs\" \"$ime\""
         ]
         running: true
@@ -325,8 +342,11 @@ ShellRoot {
                 root.batteryPct = (!isNaN(batVal) && batVal >= 0) ? batVal : -1;
                 root.batteryStatus = parts[4].trim();
 
-                var imeVal = parts[5].trim();
-                root.imeLabel = imeVal === "2" ? "IME" : "EN";
+                root.imeLabel = Hud.imeLabel(parts[5].trim());
+                if (root.pendingImeOsd) {
+                    root.pendingImeOsd = false;
+                    osd.trigger("TYPING", ({ EN: "English", VI: "Tiếng Việt", JA: "日本語" })[root.imeLabel] || root.imeLabel, 1, false);
+                }
 
                 if (root.pendingVolOsd) {
                     root.pendingVolOsd = false;
@@ -408,6 +428,13 @@ ShellRoot {
                         notes.logOpen = false;
                     } else if (cmd === "quiet") {
                         notes.quietByHand = !notes.quietByHand;
+                    } else if (cmd.startsWith("display")) {
+                        notes.logOpen = false;
+                        displayMenu.press(cmd.split(" ")[1] || "extend");
+                    } else if (cmd === "osd-ime") {
+                        root.pendingImeOsd = true;
+                        statusPoll.running = false;
+                        statusPoll.running = true;
                     } else if (cmd === "osd-vol") {
                         root.pendingVolOsd = true;
                         statusPoll.running = false;

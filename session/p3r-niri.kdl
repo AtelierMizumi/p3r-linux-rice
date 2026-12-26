@@ -17,6 +17,11 @@ input {
     }
 }
 
+// The laptop is the only fixed place. niri puts every other screen to the right of it, tops level.
+output "eDP-1" {
+    position x=0 y=0
+}
+
 cursor {
     xcursor-theme "breeze_cursors"
     xcursor-size 24
@@ -35,12 +40,12 @@ layout {
 
     default-column-width { proportion 0.5; }
 
+    // The message box of the game: a thin blue line, and a bright blue plane behind it, moved up and to the right.
     focus-ring {
         width 2
         active-gradient from="#6AF8FD" to="#2048F0" angle=90
         inactive-color "#2B35A0"
     }
-    // The message box of the game: a thin blue line, and a bright blue plane behind it, moved up and to the right.
 
     border {
         off
@@ -62,11 +67,6 @@ layout {
     background-color "#091230"
 }
 
-overview {
-    backdrop-color "#070E24"
-}
-
-prefer-no-csd
 animations {
     // A window comes in behind a slanted blue edge, as the planes of the menu do.
     window-open {
@@ -101,6 +101,11 @@ animations {
     }
 }
 
+overview {
+    backdrop-color "#070E24"
+}
+
+prefer-no-csd
 screenshot-path "~/Pictures/Screenshots/P3R-%Y-%m-%d_%H-%M-%S.png"
 
 hotkey-overlay {
@@ -130,6 +135,18 @@ binds {
     // Messages
     Mod+N hotkey-overlay-title="Messages" { spawn "/usr/local/bin/p3r-niri-session" "--notes"; }
     Mod+Shift+N hotkey-overlay-title="Quiet: messages are only counted" { spawn "/usr/local/bin/p3r-niri-session" "--quiet"; }
+
+    // Every key on one page
+    Mod+Slash hotkey-overlay-title="All keys" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "shortcuts"; }
+
+    // Typing language, through the owner's fcitx5 list. The same keys as in the Mizu session.
+    Mod+BackSpace hotkey-overlay-title="Typing: next language" { spawn "/usr/local/bin/p3r-niri-session" "--ime" "next"; }
+    Mod+Alt+Space hotkey-overlay-title="Typing: Vietnamese" { spawn "/usr/local/bin/p3r-niri-session" "--ime" "vi"; }
+    Mod+Shift+Space hotkey-overlay-title="Typing: Japanese" { spawn "/usr/local/bin/p3r-niri-session" "--ime" "ja"; }
+
+    // Screens: extend, mirror, only the laptop, only the other one
+    Mod+P hotkey-overlay-title="Screens" { spawn "/usr/local/bin/p3r-niri-session" "--display" "menu"; }
+    XF86Display { spawn "/usr/local/bin/p3r-niri-session" "--display" "menu"; }
 
     // Terminals & File Manager
     Mod+Return { spawn "/usr/local/bin/p3r-niri-session" "--terminal"; }
@@ -202,6 +219,9 @@ binds {
     Mod+Page_Up   { focus-workspace-up; }
     Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
     Mod+WheelScrollUp   cooldown-ms=150 { focus-workspace-up; }
+    // Shift turns the wheel sideways, through the columns.
+    Mod+Shift+WheelScrollDown { focus-column-right; }
+    Mod+Shift+WheelScrollUp   { focus-column-left; }
 
     // Screenshots
     Print       { screenshot; }
@@ -225,3 +245,6 @@ binds {
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--startup-init"
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--shell"
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--supervise"
+
+// The owner's own workspaces, window places and keys. Programs to start at login go into ~/.config/p3r-desktop/startup.sh.
+include optional=true "~/.config/p3r-desktop/niri.kdl"

@@ -14,7 +14,7 @@ Item {
     property bool moving: true
     readonly property string part: Hud.partOfDay(now, darkHour)
     readonly property bool dark: part === "DarkHour"
-    readonly property real k: 1 - 0.42 * tuck
+    readonly property real k: 1 - Hud.DATE_SHRINK * tuck
     signal clicked()
 
     width: 920
@@ -40,7 +40,7 @@ Item {
     Item {
         id: frame // (0, 0) is the game's (1320, 0)
         x: date.width - 600 * date.k
-        y: -36 * date.k * date.tuck
+        y: -Hud.DATE_LIFT * date.k * date.tuck
         width: 600
         height: 170
         scale: date.k
@@ -72,6 +72,8 @@ Item {
             readonly property var run: Hud.waveDrift(date.seconds)
             property vector4d drift: Qt.vector4d(run[0], run[1], run[2], run[3])
             property vector2d stir: Qt.vector2d(date.seconds * 0.5 % 1, date.seconds * 0.05 % 1)
+            readonly property var at: Hud.wordPlace(date.tuck)
+            property vector2d place: Qt.vector2d(at[0], at[1])
             property color base: date.dark ? Qt.rgba(0.02, 0.49, 0.03, 1) : Qt.rgba(0.035, 0.13, 0.87, 1)
             property color font: date.dark ? Qt.rgba(0.27, 0.88, 0.08, 1) : Qt.rgba(0.05, 0.48, 0.86, 1)
             property color back: date.dark ? Qt.rgba(0.065, 0.40, 0.09, 1) : Qt.rgba(0.098, 0.106, 0.38, 1)

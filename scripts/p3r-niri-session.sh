@@ -562,10 +562,151 @@ adjust_brightness() {
   send_shell_ipc "osd-bright" || true
 }
 
+# Input methods of the current fcitx5 group, in the order of the owner's profile. Only read: Plasma shares the file.
+ime_items() {
+  awk '
+    /^\[Groups\/[0-9]+\]$/ { part = "group"; g = $0; gsub(/[^0-9]/, "", g); next }
+    /^\[Groups\/[0-9]+\/Items\/[0-9]+\]$/ { part = "item"; g = $0; sub(/^\[Groups\//, "", g); sub(/\/.*/, "", g); next }
+    /^\[/ { part = ""; next }
+    part == "group" && /^Name=/ { if (substr($0, 6) == want || first == "") pick = g; first = "seen" }
+    part == "item" && /^Name=/ { items[g] = items[g] substr($0, 6) "\n" }
+    END { printf "%s", items[pick] }
+  ' want="$1" "${XDG_CONFIG_HOME:-$HOME/.config}/fcitx5/profile" 2>/dev/null || true
+}
+
+switch_ime() {
+  local to="${1:-next}" now group pattern="" pick="" i
+  case "$to" in
+    next) ;;
+    en) pattern='^keyboard-' ;;
+    vi) pattern='^(lotus|unikey|bamboo)' ;;
+    ja) pattern='^(anthy|mozc|kkc|skk)' ;;
+    *)
+      echo "usage: p3r-niri-session --ime [next|en|vi|ja]" >&2
+      return 2
+      ;;
+  esac
+  now="$(fcitx5-remote -n 2>/dev/null || true)"
+  group="$(fcitx5-remote -q 2>/dev/null || true)"
+  local -a items=()
+  mapfile -t items < <(ime_items "$group")
+  if [[ "$to" == next ]]; then
+    for i in "${!items[@]}"; do
+      [[ "${items[$i]}" == "$now" ]] && pick="${items[$(( (i + 1) % ${#items[@]} ))]}"
+    done
+    [[ -n "$pick" ]] || pick="${items[0]:-}"
+  else
+    for i in "${items[@]}"; do
+      if [[ "$i" =~ $pattern ]]; then pick="$i"; break; fi
+    done
+  fi
+  if [[ -z "$now" || -z "$pick" ]] || ! fcitx5-remote -s "$pick"; then
+    tell_owner "The typing language did not change" "fcitx5 is not running, or this language is not in its list."
+    return 1
+  fi
+  send_shell_ipc "osd-ime" || true
+}
+
+tell_owner() {
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "P3R Desktop" "$1" "$2" || true
+  fi
+  echo "p3r-niri-session: $1. $2" >&2
+}
+
+# Fills `laptop` (empty on a desktop PC) and `others`, the connected screens beside it, switched off or not.
+read_screens() {
+  local name
+  laptop=""
+  others=()
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    if [[ "$name" =~ ^(eDP|LVDS|DSI) ]]; then laptop="$name"; else others+=("$name"); fi
+  done < <(niri msg --json outputs | jq -r 'keys[]')
+}
+
+# Places the given screens side by side from x = $1 on, their tops level.
+line_up() {
+  local x="$1" name
+  shift
+  for name in "$@"; do
+    niri msg output "$name" on
+    niri msg output "$name" position set "$x" 0
+    x=$(( x + $(niri msg --json outputs | jq -r --arg n "$name" '.[$n].logical.width // 1920') ))
+  done
+}
+
+# Super+P. niri forgets these changes at logout, so every session starts extended.
+display_mode() {
+  local mode="${1:-menu}" laptop="" first name state="${XDG_RUNTIME_DIR:-/tmp}/p3r-display-mode"
+  local -a others=()
+  case "$mode" in
+    menu)
+      send_shell_ipc "display $(cat "$state" 2>/dev/null || echo extend)"
+      return
+      ;;
+    extend | mirror | pc | second) ;;
+    *)
+      echo "usage: p3r-niri-session --display [menu|extend|mirror|pc|second]" >&2
+      return 2
+      ;;
+  esac
+  read_screens
+  first="${others[0]:-}"
+  if [[ -z "$first" && ( "$mode" == mirror || "$mode" == second ) ]]; then
+    tell_owner "No other screen is connected" "Plug one in, then press Super+P again."
+    return 1
+  fi
+  pkill -x wl-mirror 2>/dev/null || true
+  case "$mode" in
+    extend | mirror) line_up 0 ${laptop:+"$laptop"} "${others[@]}" ;;
+    pc)
+      [[ -n "$laptop" ]] || return 1
+      line_up 0 "$laptop"
+      for name in "${others[@]}"; do niri msg output "$name" off; done
+      ;;
+    second)
+      line_up 0 "${others[@]}"
+      [[ -z "$laptop" ]] || niri msg output "$laptop" off
+      ;;
+  esac
+  # niri cannot show one picture twice; wl-mirror draws the laptop's on the other screen.
+  if [[ "$mode" == mirror && -n "$laptop" ]]; then
+    setsid -f wl-mirror --fullscreen-output "$first" "$laptop" >/dev/null 2>&1
+  fi
+  echo "$mode" > "$state"
+  if [[ "$mode" != extend && "${P3R_DISPLAY_WATCH:-1}" == 1 ]]; then
+    setsid -f "$0" --display-watch "$mode" "${others[@]}" >/dev/null 2>&1
+  fi
+}
+
+# Pulling the cable ends every mode but the usual one: the laptop must light up again, and the screen, once it is
+# back, must not stay switched off.
+watch_display() {
+  local mode="$1" laptop="" name state="${XDG_RUNTIME_DIR:-/tmp}/p3r-display-mode"
+  local -a others=()
+  shift
+  while sleep 2 && [[ "$(cat "$state" 2>/dev/null)" == "$mode" ]]; do
+    niri msg version >/dev/null 2>&1 || return 0
+    read_screens
+    (( ${#others[@]} == 0 )) || continue
+    for name in "$@" $laptop; do niri msg output "$name" on || true; done
+    pkill -x wl-mirror 2>/dev/null || true
+    echo extend > "$state"
+    return 0
+  done
+}
+
 launch_niri() {
   local cfg="$1"
   local niri_bin="${P3R_NIRI_BIN:-niri}"
   if [[ -z "${WAYLAND_DISPLAY:-}" && "${P3R_NO_SESSION_FLAG:-0}" != "1" && -z "${P3R_NIRI_BIN:-}" ]]; then
+    # Go through niri-session so niri.service starts graphical-session.target (portals need it). niri.service runs
+    # plain `niri --session`, which reads its config from NIRI_CONFIG; niri-session imports this environment.
+    if command -v niri-session >/dev/null 2>&1; then
+      export NIRI_CONFIG="$cfg"
+      exec niri-session
+    fi
     exec "$niri_bin" --session -c "$cfg"
   else
     exec "$niri_bin" -c "$cfg"
@@ -574,6 +715,8 @@ launch_niri() {
 
 case "${1:-}" in
   --startup-init)
+    # Screens are extended at every login.
+    rm -f "${XDG_RUNTIME_DIR:-/tmp}/p3r-display-mode"
     startup_init
     ;;
   --shell)
@@ -608,6 +751,17 @@ case "${1:-}" in
   --vol)
     adjust_volume "${2:-}"
     ;;
+  --ime)
+    switch_ime "${2:-next}"
+    ;;
+  --display)
+    [[ "${2:-menu}" != menu ]] || "$(find_daemon_bin)" hide >/dev/null 2>&1 || true
+    display_mode "${2:-menu}"
+    ;;
+  --display-watch)
+    shift
+    watch_display "$@"
+    ;;
   --bright)
     adjust_brightness "${2:-}"
     ;;
@@ -624,7 +778,7 @@ case "${1:-}" in
     launch_niri "$cfg"
     ;;
   *)
-    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5%]" >&2
+    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
     exit 2
     ;;
 esac
