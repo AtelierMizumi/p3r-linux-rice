@@ -23,7 +23,7 @@ Sources: game footage `4d6x1CIgLSc` (Camp, Calendar) and a public walkthrough (d
 - **Notification.** 0 ms avatar card drops in; 50 and 100 ms the rim and body planes follow; 100 and 240 ms two ripples with two chime notes; text appears by 670 ms; after 3 s it folds into a red count. It lives inside the HUD strip and covers no window. Critical ones stay until read.
 - **CPU, RAM, battery.** HP and SP plates: number first, bar second. On a sudden fall a white trail follows the bar, as after a hit. Above 90 % the plate turns red and trembles once, for 150 ms. Battery is yellow, red under 20 %.
 - **Calendar.** Opens as a circle from the date that was clicked. Month number cropped by the top edge; moon behind each day; pink triangle on the chosen day; full moon in gold.
-- **Day change.** The diagonal ladder of dates, 2.5 s. Only at the first unlock of a new day, never over work or a full-screen program.
+- **Day change.** The game's own ladder of dates, 4.7 s, see `2026-12-26-title-lock-and-login-design.md`. Only at the first unlock of a new day, never over work or a full-screen program.
 - **Sound.** Own synthesised water notes; silent in Do Not Disturb and Dark Hour.
 
 ## Windows
