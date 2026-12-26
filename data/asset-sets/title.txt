@@ -3,6 +3,8 @@ P3R/Content/Xrd777/Field/Resource/TitleBG/**
 P3R/Content/Xrd777/Field/Resource/Common/Objects/Title/**
 P3R/Content/Xrd777/Characters/Player/PC0001/Models/*Title*
 P3R/Content/Xrd777/Characters/Player/PC0001/AnmUI/*Title*
+# The pose moves this skeleton, which no name above matches.
+P3R/Content/Xrd777/Characters/Player/PC0001/Models/SK_PC0001_BaseSkelton.uasset
 +P3R/Content/Xrd777/Maps/Title/**
 +P3R/Content/Xrd777/Blueprints/Title/**
 +P3R/Content/Xrd777/Blueprints/Characters/Player/BP_Title*
