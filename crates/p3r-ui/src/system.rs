@@ -368,7 +368,7 @@ pub fn system_scene(state: &SystemState, data: &SystemData, params: &SystemParam
 
     match state.pending_confirm() {
         Some(p) => confirm(&mut a, p),
-        None => a.guide(state.selected_entry().help, &[("Enter", "Select"), ("Esc", "Back")]),
+        None => a.guide_named("Command", state.selected_entry().help, &[("Enter", "Select"), ("Esc", "Back")]),
     }
     Ok(a)
 }

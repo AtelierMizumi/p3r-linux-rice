@@ -326,8 +326,8 @@ fn the_help_and_the_question_are_straight_text_inside_the_screen() {
     let mut s = SystemState::new();
     s.apply(SystemEvent::SelectIndex(5));
     let sc = system_scene(&s, &data, &params()).unwrap();
-    let help = sc.texts.iter().find(|t| t.text == SYSTEM_ENTRIES[5].help && t.role == "guide_right").unwrap();
-    assert!(help.x >= 0.0 && help.x + help.max_width <= 1920.0 && help.y > 900.0);
+    let help = bounds(sc.shapes.iter().find(|s| s.name == format!("guide:{}", SYSTEM_ENTRIES[5].help)).unwrap());
+    assert!(help[0] >= 0.0 && help[2] <= 1920.0 && help[1] > 900.0);
 
     s.apply(SystemEvent::Confirm);
     for (press, cancel) in [(None, true), (Some(SystemEvent::Right), false)] {

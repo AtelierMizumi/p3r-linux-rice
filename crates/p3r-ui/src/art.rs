@@ -2,7 +2,7 @@
 //! Everything is on the 1920x1080 canvas. Positions and colours are measured on the 1280x720 footage
 //! (`p3r-reload-menu/data/measurements/*-layout.json`) unless a comment says otherwise.
 
-use crate::letters::{Letter, LETTERS};
+use crate::letters::{Letter, GUIDE_HALO, GUIDE_LETTERS, LETTERS};
 use crate::root::{mul, unpack, ColourOrder, SceneError, SceneItem, SceneVertex};
 use crate::skill::TextRun;
 use p3r_data::Plg;
@@ -20,7 +20,10 @@ pub const CARD_NAVY: Rgba = [12, 12, 85, 255];
 pub const CARD_CYAN: Rgba = [105, 255, 255, 255];
 /// Makoto's shadow where it falls on a white plane.
 pub const SHADOW_GREY: Rgba = [154, 163, 182, 255];
-const GUIDE_DARK: Rgba = [0, 8, 48, 235];
+const GUIDE_DARK: Rgba = [16, 18, 28, 235];
+/// Edge and face of the key prompts (`T_UI_Keyhelp_Camp_00`, footage frame 400).
+const KEY_EDGE: Rgba = [74, 88, 112, 255];
+const KEY_NAVY: Rgba = [6, 8, 84, 255];
 
 /// Something drawn behind Makoto.
 #[derive(Debug, Clone, PartialEq)]
@@ -311,6 +314,80 @@ fn letters_of(text: &str) -> impl Iterator<Item = &'static Letter> + '_ {
     text.chars().filter_map(|c| LETTERS.iter().find(|l| l.0 == c.to_ascii_uppercase()))
 }
 
+/// One line in the slanted letters of the guide, standing on `base` from `left`. The game sets the question at the lower
+/// right and the names of the keys in such letters; its lists and names are in Amrys.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GuideLine<'a> {
+    pub text: &'a str,
+    pub left: f32,
+    pub base: f32,
+    /// Height of a capital.
+    pub cap: f32,
+    /// Without the lean, as on the keys and in the small "Guide".
+    pub upright: bool,
+}
+
+/// Tangent of the lean of `GUIDE_LETTERS`.
+const GUIDE_LEAN: f32 = 0.1655;
+const UPRIGHT_GAP: f32 = 0.6;
+
+impl GuideLine<'_> {
+    pub fn width(text: &str, cap: f32) -> f32 {
+        guide_letters(text).map(|l| l.1 as f32).sum::<f32>() / CAP * cap
+    }
+
+    /// Small upright words are set wider apart.
+    fn upright_width(text: &str, cap: f32) -> f32 {
+        Self::width(text, cap) + UPRIGHT_GAP * text.chars().count() as f32
+    }
+
+    /// Small upright words are bolder in the game: drawn twice, a little apart.
+    fn strokes(&self) -> &'static [[f32; 2]] {
+        if self.upright { &[[-0.4, 0.0], [0.4, 0.0]] } else { &[[0.0, 0.0]] }
+    }
+
+    /// The bare line in one colour.
+    pub fn plain(&self, name: &str, rgba: Rgba) -> SceneItem {
+        self.shape(&GUIDE_LETTERS, name.into(), &[[0.0, 0.0]], rgba)
+    }
+
+    /// The line drawn once for each of `offsets`, as one shape.
+    fn shape(&self, table: &'static [Letter], name: String, offsets: &[[f32; 2]], rgba: Rgba) -> SceneItem {
+        let k = self.cap / CAP;
+        let lean = if self.upright { GUIDE_LEAN } else { 0.0 };
+        let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+        for [dx, dy] in offsets {
+            let mut pen = self.left + dx;
+            for (_, advance, pts, idx) in letters_in(table, self.text) {
+                let first = vertices.len() as u32;
+                vertices.extend(pts.iter().map(|[x, y]| {
+                    let (x, y) = (*x as f32, *y as f32);
+                    SceneVertex { pos: [pen + (x - y * lean) * k, self.base + dy - y * k], uv: [0.0, 0.0], rgba }
+                }));
+                indices.extend(idx.iter().map(|i| first + *i as u32));
+                pen += *advance as f32 * k + if self.upright { UPRIGHT_GAP } else { 0.0 };
+            }
+        }
+        SceneItem { name, vertices, indices }
+    }
+}
+
+fn guide_letters(text: &str) -> impl Iterator<Item = &'static Letter> + '_ {
+    letters_in(&GUIDE_LETTERS, text)
+}
+
+fn letters_in<'a>(table: &'static [Letter], text: &'a str) -> impl Iterator<Item = &'static Letter> + 'a {
+    text.chars().filter_map(move |c| table.iter().find(|l| l.0 == c))
+}
+
+/// Six steps around a letter, `r` away.
+fn around(r: f32) -> [[f32; 2]; 6] {
+    std::array::from_fn(|i| {
+        let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_3).sin_cos();
+        [c * r, s * r]
+    })
+}
+
 fn mesh<'a>(name: impl Into<String>, polys: impl Iterator<Item = &'a [[f32; 2]]>, rgba: Rgba) -> SceneItem {
     let (mut vertices, mut indices) = (Vec::new(), Vec::new());
     for p in polys.filter(|p| p.len() > 2) {
@@ -350,12 +427,16 @@ impl Art {
         self.texts.push(TextRun { role, text: text.into(), x, y, max_width: w, h, px, color, selected: false });
     }
 
-    /// White text with a dark edge, readable on water and on the white planes alike.
-    pub fn text_edged(&mut self, role: &'static str, edge_role: &'static str, text: &str, at: [f32; 4], px: f32) {
-        for [dx, dy] in [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0], [-1.5, 1.5], [1.5, 1.5], [1.5, -1.5], [-1.5, -1.5], [3.0, 3.0]] {
-            self.text(edge_role, text, [at[0] + dx, at[1] + dy, at[2] - 3.0, at[3]], px, GUIDE_DARK);
+    /// White letters with an edge, readable on water and on the white planes alike. `glow` lets the edge fade out, as
+    /// around the question; the names of the keys have a plain one.
+    pub fn guide_line(&mut self, role: &str, line: GuideLine, edge: Rgba, width: f32, glow: bool) {
+        if glow {
+            self.shapes.push(line.shape(&GUIDE_HALO, format!("{role}_glow"), &around(width * 2.2), [edge[0], edge[1], edge[2], 42]));
         }
-        self.text(role, text, [at[0], at[1], at[2] - 3.0, at[3]], px, WHITE);
+        // The six copies lie on each other, so a faint colour is dense at the letter and thin outside.
+        let edge = if glow { [edge[0], edge[1], edge[2], 100] } else { edge };
+        self.shapes.push(line.shape(&GUIDE_HALO, format!("{role}_edge"), &around(width), edge));
+        self.shapes.push(line.shape(&GUIDE_LETTERS, format!("{role}:{}", line.text), line.strokes(), WHITE));
     }
 
     pub fn sprite(&mut self, id: usize, centre: [f32; 2], scale: f32, tint: Rgba) {
@@ -432,23 +513,32 @@ impl Art {
 
     /// The question at the lower right, its line, and the keys that answer it.
     pub fn guide(&mut self, question: &str, keys: &[(&str, &str)]) {
+        self.guide_named("Guide", question, keys);
+    }
+
+    /// As [`Art::guide`]; the two main menus say "Command" where the others say "Guide". Places are from footage frames
+    /// 400 and 560: both rows end at 1866, capitals are 30 and 25 high, the small word 12.
+    pub fn guide_named(&mut self, label: &str, question: &str, keys: &[(&str, &str)]) {
         const RIGHT: f32 = 1866.0;
-        self.text_edged("guide_right", "guide_edge_right", question, [RIGHT - 800.0, 930.0, 800.0, 50.0], 34.0);
-        let x = RIGHT - text_width(question, 34.0) - 10.0;
-        self.shapes.push(slab("guide_line", [x, 984.0, 1920.0 - x, 4.0], 0.0, GUIDE_DARK));
-        self.shapes.push(slab("guide_line", [x, 984.0, 1920.0 - x, 2.0], 0.0, WHITE));
+        let left = RIGHT - GuideLine::width(question, 30.0);
+        self.guide_line("guide", GuideLine { text: question, left, base: 973.0, cap: 30.0, upright: false }, GUIDE_DARK, 1.8, true);
+        let line = left + GuideLine::upright_width(label, 12.0) + 3.0;
+        self.shapes.push(slab("guide_line", [line, 984.0, 1920.0 - line, 6.0], 0.0, [GUIDE_DARK[0], GUIDE_DARK[1], GUIDE_DARK[2], 120]));
+        self.shapes.push(slab("guide_line", [line, 986.0, 1920.0 - line, 2.0], 0.0, WHITE));
+        self.guide_line("guide_label", GuideLine { text: label, left, base: 991.0, cap: 12.0, upright: true }, GUIDE_DARK, 1.5, false);
         let mut x = RIGHT;
-        for (key, label) in keys.iter().rev() {
-            let lw = text_width(label, 27.0) + 6.0;
-            x -= lw;
-            self.text_edged("help", "help_edge", label, [x, 1010.0, lw + 24.0, 44.0], 27.0);
-            let kw = (text_width(key, 20.0) + 26.0).max(38.0);
-            x -= kw + 10.0;
-            self.shapes.push(pill("key_edge", [x - 3.0, 1012.0, kw + 6.0, 40.0], 20.0, [10, 24, 104, 255]));
-            self.shapes.push(pill("key_ring", [x, 1015.0, kw, 34.0], 17.0, WHITE));
-            self.shapes.push(pill("key", [x + 2.5, 1017.5, kw - 5.0, 29.0], 14.5, [10, 24, 104, 255]));
-            self.text("key_centre", *key, [x, 1014.0, kw, 35.0], 20.0, WHITE);
-            x -= 26.0;
+        for (key, name) in keys.iter().rev() {
+            x -= GuideLine::width(name, 24.0);
+            self.guide_line("help", GuideLine { text: name, left: x, base: 1045.0, cap: 24.0, upright: false }, KEY_EDGE, 2.4, false);
+            let tw = GuideLine::upright_width(key, 15.0);
+            let kw = (tw + 22.0).max(34.0);
+            x -= kw + 8.0;
+            self.shapes.push(pill("key_edge", [x - 2.5, 1013.5, kw + 5.0, 39.0], 19.5, KEY_EDGE));
+            self.shapes.push(pill("key_ring", [x, 1016.0, kw, 34.0], 17.0, WHITE));
+            self.shapes.push(pill("key", [x + 2.5, 1018.5, kw - 5.0, 29.0], 14.5, KEY_NAVY));
+            let k = GuideLine { text: key, left: x + (kw - tw) / 2.0, base: 1040.5, cap: 15.0, upright: true };
+            self.shapes.push(k.shape(&GUIDE_LETTERS, format!("key_name:{key}"), k.strokes(), WHITE));
+            x -= 20.0;
         }
     }
 
@@ -476,6 +566,37 @@ pub const WEDGES: [Rgba; 5] = [[41, 158, 235, 255], [191, 36, 178, 255], [45, 70
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bounds(s: &SceneItem) -> [f32; 4] {
+        s.vertices.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, v| [b[0].min(v.pos[0]), b[1].min(v.pos[1]), b[2].max(v.pos[0]), b[3].max(v.pos[1])])
+    }
+
+    #[test]
+    fn the_question_is_as_wide_as_in_the_game() {
+        // Footage frame 400: 490 px for capitals of 30.
+        let w = GuideLine::width("Which skill do you want to use?", 30.0);
+        assert!((w - 490.0).abs() < 8.0, "{w}");
+    }
+
+    #[test]
+    fn every_character_of_the_guide_has_a_shape() {
+        for c in "\u{2190} \u{2192} Which app? 100% (AC) \u{b7} 'x' \\ -/+".chars().filter(|c| *c != ' ') {
+            assert_eq!(guide_letters(&c.to_string()).count(), 1, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn the_question_stands_on_its_line_over_the_keys_and_all_end_together() {
+        let mut a = Art::default();
+        a.guide_named("Command", "Use a Skill", &[("Enter", "Open"), ("Esc", "Close")]);
+        let at = |n: &str| bounds(a.shapes.iter().find(|s| s.name == n).unwrap_or_else(|| panic!("no {n}")));
+        let (q, label, line, close, open) = (at("guide:Use a Skill"), at("guide_label:Command"), at("guide_line"), at("help:Close"), at("help:Open"));
+        assert!(q[3] < label[1] && label[3] < close[1], "question, small word, keys from top to bottom");
+        assert!((q[0] - label[0]).abs() < 4.0 && line[0] > label[2] && line[2] >= 1920.0);
+        assert!((q[2] - 1866.0).abs() < 8.0 && (close[2] - 1866.0).abs() < 8.0);
+        assert!(at("key_name:Enter")[2] < open[0] && open[2] < at("key_name:Esc")[0]);
+        assert!(a.texts.is_empty(), "nothing of it is in the font of the lists");
+    }
 
     fn area(s: &SceneItem) -> f32 {
         s.indices

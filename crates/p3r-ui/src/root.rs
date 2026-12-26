@@ -3,6 +3,7 @@
 //! Positions, rotations and scales come only from the data tables. What the tables do not state is passed in
 //! as parameters (`RootParams`) and recorded in `data/unknown.json`: the anchor, the polygon unit scale, the
 //! byte order of packed colours, the label and wedge colours, and which polygon draws which label.
+use crate::art::{Art, GuideLine};
 use crate::skill::TextRun;
 use p3r_data::{CampParamTop, Plg, TriangularCursor, UiLayout, Uim};
 
@@ -93,10 +94,6 @@ pub const ROOT_CRISP_SPRITES: [(RootEntry, usize); 9] = [
     (RootEntry::System, 23),
 ];
 
-/// `COMMAND` header sprite index on `T_UI_Camp_00_texture`.
-pub const ROOT_CMD_FG_SPRITE: usize = 28;
-/// Thin horizontal divider line sprite index on `T_UI_Camp_00_texture`.
-pub const ROOT_LINE_FG_SPRITE: usize = 26;
 /// Water droplet entry splash (`suiteki`) sprite range (`140..=149`) across `T_UI_Camp_03/04/05_texture`.
 pub const ROOT_SUITEKI_START: usize = 140;
 pub const ROOT_SUITEKI_FRAMES: usize = 10;
@@ -379,6 +376,8 @@ pub struct RootVfxSpec {
     pub white_cursor: Option<SceneItem>,
     pub selected_red_label: RootSpritePlacement,
     pub badge_shapes: Vec<SceneItem>,
+    /// What the selected entry does, over the keys, at the lower right.
+    pub guide: Vec<SceneItem>,
     pub suiteki_sprite_index: Option<usize>,
     pub texts: Vec<TextRun>,
 }
@@ -646,8 +645,8 @@ pub fn root_vfx_scene(
     let badge_y = (91.0 + money_y).max(24.0);
     let badge_w = 328.0;
     let badge_h = 94.0;
-    let border = 3.0;
-    let badge_shapes = vec![
+    let border = 2.0;
+    let mut badge_shapes = vec![
         rect_item("root:badge_border", badge_x, badge_y, badge_x + badge_w, badge_y + badge_h, ROOT_BLACK),
         rect_item(
             "root:badge_fill",
@@ -656,14 +655,6 @@ pub fn root_vfx_scene(
             badge_x + badge_w - border,
             badge_y + badge_h - border,
             ROOT_WHITE,
-        ),
-        rect_item(
-            "root:badge_accent",
-            badge_x + border,
-            badge_y + border,
-            badge_x + border + 8.0,
-            badge_y + badge_h - border,
-            [24, 152, 240, 255],
         ),
     ];
 
@@ -677,77 +668,24 @@ pub fn root_vfx_scene(
         None
     };
 
-    let mut texts = vec![
-        TextRun {
-            role: "root_badge_primary",
-            text: status.primary.clone(),
-            x: badge_x + 22.0,
-            y: badge_y + 12.0,
-            max_width: badge_w - 34.0,
-            h: 36.0,
-            px: 26.0,
-            color: [12, 16, 26, 255],
-            selected: false,
-        },
-        TextRun {
-            role: "root_badge_secondary",
-            text: status.secondary.clone(),
-            x: badge_x + 22.0,
-            y: badge_y + 48.0,
-            max_width: badge_w - 34.0,
-            h: 30.0,
-            px: 18.0,
-            color: [44, 58, 82, 255],
-            selected: false,
-        },
-    ];
+    // As the wallet of the game stands there (footage frame 560): the figure in Amrys, a small slanted word under it.
+    let texts = vec![TextRun {
+        role: "root_badge_primary",
+        text: status.primary.clone(),
+        x: badge_x + 17.0,
+        y: badge_y + 8.0,
+        max_width: badge_w - 30.0,
+        h: 50.0,
+        px: 40.0,
+        color: ROOT_BLACK,
+        selected: false,
+    }];
+    let note = GuideLine { text: &status.secondary, left: badge_x + 18.0, base: badge_y + 79.0, cap: 13.0, upright: false };
+    badge_shapes.push(note.plain("root:badge_note", ROOT_BLACK));
 
+    let mut lower = Art::default();
     if let Some(hint) = desktop_hint {
-        texts.push(TextRun {
-            role: "root_hint_shadow",
-            text: hint.to_string(),
-            x: 1302.0,
-            y: 932.0,
-            max_width: 576.0,
-            h: 40.0,
-            px: 21.0,
-            color: [8, 16, 40, 220],
-            selected: false,
-        });
-        texts.push(TextRun {
-            role: "root_hint",
-            text: hint.to_string(),
-            x: 1300.0,
-            y: 930.0,
-            max_width: 576.0,
-            h: 40.0,
-            px: 21.0,
-            color: [245, 250, 255, 255],
-            selected: false,
-        });
-        let controls = "Arrows · 1-9 · Type to search · Enter · Esc";
-        texts.push(TextRun {
-            role: "root_controls_shadow",
-            text: controls.to_string(),
-            x: 1301.0,
-            y: 1019.0,
-            max_width: 576.0,
-            h: 34.0,
-            px: 19.0,
-            color: [8, 16, 40, 220],
-            selected: false,
-        });
-        texts.push(TextRun {
-            role: "root_controls",
-            text: controls.to_string(),
-            x: 1300.0,
-            y: 1018.0,
-            max_width: 576.0,
-            h: 34.0,
-            px: 19.0,
-            color: [215, 240, 255, 255],
-            selected: false,
-        });
+        lower.guide_named("Command", hint, &[("Type", "Search"), ("Enter", "Open"), ("Esc", "Close")]);
     }
 
     Ok(RootVfxSpec {
@@ -757,6 +695,7 @@ pub fn root_vfx_scene(
         white_cursor,
         selected_red_label,
         badge_shapes,
+        guide: lower.shapes,
         suiteki_sprite_index,
         texts,
     })

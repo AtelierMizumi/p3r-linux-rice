@@ -260,18 +260,23 @@ fn root_vfx_scene_initial_enter_staggers_items_slides_wedge_and_emits_suiteki() 
     )
     .unwrap();
     // When desktop_hint is None (e.g. error banner active), neither hint nor bottom controls should be emitted.
-    assert!(
-        !steady
-            .texts
-            .iter()
-            .any(|t| matches!(t.role, "root_hint" | "root_controls" | "root_controls_shadow")),
-        "unexpected bottom HUD texts when desktop_hint is None: {:?}",
-        steady.texts.iter().map(|t| t.role).collect::<Vec<_>>()
-    );
+    assert!(steady.guide.is_empty(), "the banner takes the place of the guide");
     let dx0 = spec.base_labels[0].center[0] - steady.base_labels[0].center[0];
     let dx8 = spec.base_labels[8].center[0] - steady.base_labels[8].center[0];
     assert!(dx0 > dx8, "expected dx0 ({dx0}) > dx8 ({dx8})");
     // At frame 3, red cursor (wait=28) and white cursor (wait=20) are still hidden.
     assert!(spec.red_cursor.is_none());
     assert!(spec.white_cursor.is_none());
+}
+
+#[test]
+fn the_main_menu_says_what_an_entry_does_as_the_game_does() {
+    let (data, param_top, cursor_anim) = vfx_fixture();
+    let status = RootStatusText { primary: "THU 12/03  05:20".into(), secondary: "BAT 100% (AC) \u{b7} VOL 50%".into() };
+    let spec = root_vfx_scene(&data, &param_top, &cursor_anim, RootEntry::Skill, &RootAnimClock::steady(), &status, Some("Search apps")).unwrap();
+    for name in ["guide:Search apps", "guide_label:Command", "help:Open", "help:Close"] {
+        assert!(spec.guide.iter().any(|s| s.name == name), "no {name}");
+    }
+    assert!(spec.badge_shapes.iter().any(|s| s.name == "root:badge_note" && !s.vertices.is_empty()));
+    assert_eq!(spec.texts.len(), 1, "only the date is set in the font of the lists");
 }

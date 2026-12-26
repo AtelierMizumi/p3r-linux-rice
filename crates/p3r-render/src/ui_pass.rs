@@ -1,6 +1,7 @@
 //! Flat 2D pass: textured, vertex-coloured triangles on a canvas measured in pixels (origin top left, y down).
 //! The shaders are ours (`shaders/ui.*`, rebuilt by `scripts/build-ui-shaders.sh`); the game's native UI draw
 //! state is not in the assets, so the blend mode is a parameter (`ui.sprite_draw_state` in `data/unknown.json`).
+use crate::hero_pass::slice_bytes;
 use crate::skinned::{f16_to_f32, CachedTexture, RenderedImage, Scope};
 use crate::{RenderError, Renderer};
 use ash::vk;
@@ -10,9 +11,12 @@ use std::sync::Arc;
 
 /// Cache keys of UI textures carry this bit so they never meet the skinned pass's ids (which count up from 1).
 const UI_NAMESPACE: u64 = 1 << 63;
+const _: () = assert!(std::mem::size_of::<UiVertex>() == 20);
 const VERT: &[u8] = include_bytes!("../shaders/ui.vert.spv");
 const FRAG: &[u8] = include_bytes!("../shaders/ui.frag.spv");
 
+/// Copied to the vertex buffer as it is: 20 bytes, no padding.
+#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiVertex {
     pub pos: [f32; 2],
@@ -499,16 +503,8 @@ impl Renderer {
         let mut prepared: Vec<Prepared> = Vec::new();
         let mut pending: Vec<((u64, bool), CachedTexture)> = Vec::new();
         for it in items.iter().filter(|i| !i.indices.is_empty()) {
-            let mut vbytes = Vec::with_capacity(it.vertices.len() * 20);
-            for v in &it.vertices {
-                for f in v.pos.iter().chain(v.uv.iter()) {
-                    vbytes.extend_from_slice(&f.to_le_bytes());
-                }
-                vbytes.extend_from_slice(&v.rgba);
-            }
-            let vbuf = self.host_buffer(sc, vk::BufferUsageFlags::VERTEX_BUFFER, &vbytes)?;
-            let ibytes: Vec<u8> = it.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
-            let ibuf = self.host_buffer(sc, vk::BufferUsageFlags::INDEX_BUFFER, &ibytes)?;
+            let vbuf = self.host_buffer(sc, vk::BufferUsageFlags::VERTEX_BUFFER, slice_bytes(&it.vertices))?;
+            let ibuf = self.host_buffer(sc, vk::BufferUsageFlags::INDEX_BUFFER, slice_bytes(&it.indices))?;
             let t = &it.texture;
             let key = it.texture_id.map(|id| (UI_NAMESPACE | id, false));
             let ext_view = it

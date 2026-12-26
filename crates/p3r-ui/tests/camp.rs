@@ -460,7 +460,7 @@ fn every_page_stays_on_the_screen_and_off_the_guide_with_nothing_one_and_twenty(
                         st.apply(CampEvent::Last);
                     }
                     let sc = camp_scene(&st, &test_plg()).unwrap();
-                    for t in sc.texts.iter().filter(|t| !t.role.starts_with("guide") && !t.role.starts_with("key")) {
+                    for t in sc.texts.iter() {
                         let (r, b) = (t.x + t.max_width, t.y + t.h);
                         assert!(t.x >= 0.0 && t.y >= 0.0 && r <= 1920.0 && b <= 1070.0, "{:?} {n}: {} at {} {} to {r} {b}", st.kind(), t.role, t.x, t.y);
                     }

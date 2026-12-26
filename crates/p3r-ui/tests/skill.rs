@@ -294,7 +294,7 @@ fn skill_scene_uses_measured_footage_colours() {
     assert_eq!(rows[0].color, [0, 0, 0, 255]);
     assert_eq!(rows[1].color, [0, 252, 255, 255]);
     assert!(rows[1].x < rows[0].x, "each row starts 9 px further left");
-    assert!(sc.texts.iter().any(|t| t.role == "help"));
+    assert!(sc.shapes.iter().any(|s| s.name == "help:Back"));
     assert!(sc.under.len() >= 4, "three white planes and the title stand behind Makoto");
 }
 
