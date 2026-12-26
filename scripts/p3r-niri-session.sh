@@ -311,6 +311,10 @@ run_shell() {
   if [[ -z "${P3R_TITLE_DIR:-}" && -f "$title/title.json" ]]; then
     env_args+=("P3R_TITLE_DIR=$title")
   fi
+  local day="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/day-change"
+  if [[ -z "${P3R_DAY_DIR:-}" && -f "$day/day.json" ]]; then
+    env_args+=("P3R_DAY_DIR=$day")
+  fi
   if [[ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" ]]; then
     env_args+=("__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json")
   fi
@@ -591,6 +595,9 @@ case "${1:-}" in
   --midnight)
     send_shell_ipc "midnight"
     ;;
+  --day-change)
+    send_shell_ipc "day-change"
+    ;;
   --quiet)
     send_shell_ipc "quiet"
     ;;
@@ -616,7 +623,7 @@ case "${1:-}" in
     launch_niri "$cfg"
     ;;
   *)
-    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --midnight | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5%]" >&2
+    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5%]" >&2
     exit 2
     ;;
 esac

@@ -33,3 +33,26 @@ test("the key is the local day", () => {
   assert.strictEqual(D.key(new Date(2026, 0, 5, 0, 1)), "2026-01-05");
   assert.strictEqual(D.key(new Date(2026, 11, 31, 23, 59)), "2026-12-31");
 });
+
+test("curves: ends hold, straight keys run straight, cubic keys follow the tangents", () => {
+  const line = [[0, 1, false, 0, 0], [2, 3, false, 0, 0]], ease = [[0, 0, true, 0, 0], [1, 1, false, 0, 0]];
+  assert.strictEqual(D.curve(line, -1), 1);
+  assert.strictEqual(D.curve(line, 9), 3);
+  assert.strictEqual(D.curve(line, 1), 2);
+  assert.ok(Math.abs(D.curve(ease, 0.25) - 0.15625) < 1e-9);
+});
+
+const flat = v => [[[0, v, false, 0, 0]], [[0, v, false, 0, 0]], [[0, v, false, 0, 0]]];
+const C = { "1DaySpeed": [[[0, 0, false, 0, 0], [0.6667, 1, false, 0, 0]]], Day_In: flat(1), DaysGroup_In: flat(1) };
+test("the ladder steps from yesterday to today and leaves", () => {
+  const chosen = t => [...Array(12).keys()].map(i => i - 5).map(k => [k, D.row(k, t, C)]).filter(([, r]) => r && r.sel > 0.99).map(([k]) => k);
+  assert.deepEqual(chosen(D.T.move - 0.05), [0]);
+  assert.deepEqual(chosen(D.T.move + 0.6), [1]);
+  assert.deepEqual([...Array(12).keys()].map(i => D.row(i - 5, D.T.wipe + 0.1, C)).filter(r => r && r.alpha > 0.01 && r.y < 1080), []);
+});
+test("it is over before the shell's hard limit", () => assert.ok(D.T.end < 5 && D.LIMIT_MS === 8000 && D.WAIT_MS === 300));
+test("a day is read from its key as a local noon", () => {
+  assert.strictEqual(D.key(D.fromKey("2026-12-27")), "2026-12-27");
+  assert.strictEqual(D.fromKey("nonsense"), null);
+  assert.strictEqual(D.key(D.addDays(D.fromKey("2026-12-31"), 1)), "2027-01-01");
+});

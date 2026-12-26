@@ -41,3 +41,9 @@ it the bar keeps its drawn date.
 five minutes on the processor. The camera is `data/title-fit.json`, the places of the words `shell/p3r-shell/TitleLayout.js`.
 Without the folder, or with a broken picture, the lock shows the same words on plain blue. Check the lock without touching a
 real password: `scripts/off-screen.sh -- scripts/test-lock.sh out/lock`.
+
+## The day change
+
+`scripts/build-day-change.py` turns the game's day change into `~/.local/share/p3r-desktop/day-change` in a second or two; no
+key is needed. It plays at the first unlock of a new day over an empty desktop. Try it with `p3r-niri-session --day-change`.
+The date last shown is in `~/.local/state/p3r-desktop/day-shown`.

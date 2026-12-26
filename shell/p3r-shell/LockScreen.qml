@@ -16,6 +16,10 @@ Item {
     /// Tells the time; previews hand in a fixed one.
     property var clock: () => new Date()
     property var face: Lock.start()
+    /// Called with the function that takes the lock away, once the password was right.
+    property var beforeOpen: letGo => letGo()
+    property real sceneClock: 0
+    signal fieldOpened
     property string pendingPassword: ""
     property string pamWords: ""
     property date nowDate: new Date()
@@ -49,6 +53,8 @@ Item {
         face = Lock.step(face, event);
         if (face.phase === "entry") idle.restart(); else idle.stop();
         if (event.type !== "idle") stir.restart();
+        if (before.phase === "title" && face.phase === "entry")
+            fieldOpened();
         if (before.phase !== "checking" && face.phase === "checking")
             check(typed);
     }
@@ -95,8 +101,11 @@ Item {
         onCompleted: function(result) {
             lockRoot.pendingPassword = "";
             if (result === PamResult.Success) {
-                lockRoot.tell({ type: "ok" });
-                lockRoot.locked = false;
+                // The face stays as it is until the lock is gone.
+                lockRoot.beforeOpen(() => {
+                    lockRoot.locked = false;
+                    lockRoot.tell({ type: "ok" });
+                });
             } else {
                 lockRoot.tell({ type: "fail", pam: lockRoot.pamWords });
             }
@@ -123,6 +132,7 @@ Item {
                 face: lockRoot.face
                 now: lockRoot.nowDate
                 mayMove: lockRoot.mayMove && stir.running
+                onClockChanged: lockRoot.sceneClock = clock
                 onPrompted: lockRoot.tell({ type: "open" })
             }
 

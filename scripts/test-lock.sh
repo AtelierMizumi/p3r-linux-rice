@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Locks and unlocks a copy of the shell in a nested niri, with PAM stacks that always agree or always refuse. The owner's
-# account and password are never involved. Usage: scripts/off-screen.sh -- scripts/test-lock.sh OUT [permit|deny|bare|broken|crash|rest|day]...
+# account and password are never involved. Usage: scripts/off-screen.sh -- scripts/test-lock.sh OUT [permit|deny|bare|broken|crash|rest|day|new-day|exits|hangs|busy|key|rehearse]...
 # P3R_LOCK_SHELL names another shell folder to test. Pictures go to OUT.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,9 +10,10 @@ if [[ "${1:-}" != --inside ]]; then
   exec "$ROOT/scripts/in-nested-niri.sh" -- "$0" --inside "$out" "$@"
 fi
 shift; out="$1"; shift
-[[ $# -gt 0 ]] || set -- permit deny bare broken crash rest day
+[[ $# -gt 0 ]] || set -- permit deny bare broken crash rest day new-day exits hangs busy key rehearse
 keys="$ROOT/target/release/examples/keys"; daemon="$ROOT/target/release/p3r-daemon"
 title="${P3R_TITLE_DIR:-$HOME/.local/share/p3r-desktop/title}"
+day="${P3R_DAY_DIR:-$HOME/.local/share/p3r-desktop/day-change}"
 tmp="$(mktemp -d)"; qs_pid=""; fails=0
 stop() { [[ -z "$qs_pid" ]] || { kill -9 "$qs_pid" 2>/dev/null; wait "$qs_pid" 2>/dev/null; } || true; qs_pid=""; }
 trap 'stop; cp "$tmp/log" "$out/last.log" 2>/dev/null || true; rm -rf "$tmp"' EXIT
@@ -32,12 +33,18 @@ sed -i -e 's|\["dbus-monitor".*|["sleep", "infinity"|' -e "/type='signal',interf
 pam() { printf 'auth required pam_%s.so\naccount required pam_permit.so\n' "$1" > "$tmp/pam/p3r-test"; }
 start() { # DIR TIME
   : > "$tmp/log"; rm -f "$tmp/run/p3r-shell.sock"
-  env QT_QPA_PLATFORM=wayland P3R_NO_AUDIO=1 P3R_TITLE_DIR="$1" P3R_FAKE_TIME="$2" QSG_INFO=0 \
+  env QT_QPA_PLATFORM=wayland P3R_NO_AUDIO=1 XDG_STATE_HOME="$tmp/state" P3R_DAY_DIR="$day" P3R_TITLE_DIR="$1" P3R_FAKE_TIME="$2" QSG_INFO=0 \
     qs -p "$tmp/shell" --log-rules 'qt.scenegraph.time.renderloop.debug=true' >"$tmp/log" 2>&1 & qs_pid=$!
   for _ in $(seq 80); do [[ -S "$tmp/run/p3r-shell.sock" ]] && break; sleep .1; done
   sleep .8
 }
-lock() { python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(b"lock\n")' "$tmp/run/p3r-shell.sock"; }
+# The last day shown was yesterday, seen from the times below.
+yesterday() { mkdir -p "$tmp/state/p3r-desktop"; echo "$1" > "$tmp/state/p3r-desktop/day-shown"; }
+shown() { cat "$tmp/state/p3r-desktop/day-shown" 2>/dev/null; }
+scene() { pgrep -f "$tmp/shell/DayChangeScene.qml" >/dev/null; }
+gone() { for _ in $(seq "$1"); do scene || return 0; sleep .1; done; return 1; }
+say() { python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(sys.argv[2].encode()+b"\n")' "$tmp/run/p3r-shell.sock" "$1"; }
+lock() { say lock; }
 said() { grep -c "TEST secure $1" "$tmp/log" || true; }
 await() { for _ in $(seq "$2"); do [[ "$(said "$1")" -gt 0 ]] && return 0; sleep .05; done; return 1; }
 ok() { if "${@:2}"; then echo "PASS $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
@@ -45,7 +52,7 @@ not() { ! "$@"; }
 marked() { [[ -n "$(ls "$tmp/run/" | grep '^p3r-locked-')" ]]; }
 shot() { "$daemon" capture "$out/$1.png" >/dev/null 2>&1 || echo "note: no picture $1"; }
 frames() { grep 'polishAndSync: start' "$tmp/log" | grep -oE 'window 0x[0-9a-f]+' | sort | uniq -c | sort -rn | awk 'NR == 1 { print $1 }'; }
-clean() { ! grep -E 'ReferenceError|TypeError|Unable to assign|is not a type|Error loading|Binding loop' "$tmp/log"; }
+clean() { ! grep -v 'scene ended with code\|not ready in time' "$tmp/log" | grep -E 'ReferenceError|TypeError|Unable to assign|is not a type|Error loading|Binding loop'; }
 night=2026-12-26T23:47
 for t in "$@"; do
   rm -f "$tmp/run/"p3r-locked-*
@@ -69,11 +76,26 @@ for t in "$@"; do
     # The lock is the window that drew most; the bar and the wallpaper behind it are paced by niri, once a second.
     a=$(frames); sleep 7; b=$(frames)
     echo "lock frames: $a after 12 s, $((b - a)) in the next 7 s"; ok "the scene moved" test "$a" -gt 60; ok "at rest nothing is drawn" test $((b - a)) -le 1 ;;
+  new-day) pam permit; yesterday 2026-12-26; start "$title" 2026-12-27T07:12; lock; await true 20 || true; "$keys" a b; sleep 1.5
+    ok "the scene waits behind the lock" scene; "$keys" enter; ok "unlocks" await false 20; sleep .3; shot new-day-0; sleep .7; shot new-day-1; sleep 1; shot new-day-2
+    ok "the scene plays" scene; ok "and ends" gone 45; ok "the day is stored" test "$(shown)" = 2026-12-27
+    lock; sleep .6; "$keys" a; sleep 1; ok "no second time" not scene; "$keys" enter; sleep .5; ok "unlocks again" test "$(said false)" = 2 ;;
+  exits|hangs) pam permit; yesterday 2026-12-26; cp "$tmp/shell/DayChangeScene.qml" "$tmp/scene.qml"
+    if [[ $t == exits ]]; then body='Timer { running: true; interval: 1; onTriggered: Qt.exit(1) }'; else body='Component.onCompleted: { while (true) {} }'; fi
+    printf 'import Quickshell\nimport QtQuick\nShellRoot { %s }\n' "$body" > "$tmp/shell/DayChangeScene.qml"
+    start "$title" 2026-12-27T07:12; lock; await true 20 || true; "$keys" a b; sleep 1; "$keys" enter; ok "a scene that $t never keeps the lock" await false 20
+    ok "nothing is left of it" gone 10; cp "$tmp/scene.qml" "$tmp/shell/DayChangeScene.qml" ;;
+  busy) pam permit; yesterday 2026-12-26; start "$title" 2026-12-27T07:12; kitty --config NONE sh -c 'sleep 30' >/dev/null 2>&1 & k=$!; sleep 2.5
+    lock; await true 20 || true; "$keys" a; sleep 1; ok "no scene over work" not scene; "$keys" enter; ok "unlocks over work" await false 20; sleep .3
+    ok "the day is stored all the same" test "$(shown)" = 2026-12-27; kill $k; wait $k 2>/dev/null || true ;;
+  key) pam permit; yesterday 2026-12-26; start "$title" 2026-12-27T07:12; lock; await true 20 || true; "$keys" a; sleep 1.5; "$keys" enter; await false 20 || true
+    sleep .8; ok "the scene runs" scene; "$keys" b; ok "a key ends it" gone 6 ;;
+  rehearse) yesterday 2026-12-20; start "$title" 2026-12-27T07:12; say day-change; sleep 2; ok "plays on demand" scene; shot rehearse; ok "ends by itself" gone 50; ok "stores nothing" test "$(shown)" = 2026-12-20 ;;
   *) echo "unknown check: $t" >&2; exit 64 ;;
   esac
   cp "$tmp/log" "$out/$t.log"; ok "$t: no QML errors" clean
   if [[ "$t" == permit ]]; then ok "no NVIDIA device open" not sh -c "ls -l /proc/$qs_pid/fd | grep -qi nvidia"; fi
   # A shell killed while locked would leave the nested niri locked: the next check locks anyway.
-  stop; sleep .3
+  stop; pkill -9 -f "$tmp/shell/DayChangeScene.qml" || true; sleep .3
 done
 [[ $fails == 0 ]] || exit 1

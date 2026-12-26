@@ -595,9 +595,36 @@ if notify_shell && grep -qx "P3R_TITLE_DIR=$W/data/p3r-desktop/title" "$W/qs.env
 else
   bad "p3r-niri-session --shell hands the lock the title pictures"
 fi
+if ! grep -q '^P3R_DAY_DIR=' "$W/qs.env"; then
+  pass "p3r-niri-session --shell runs without the day change"
+else
+  bad "p3r-niri-session --shell runs without the day change"
+fi
+mkdir -p "$W/data/p3r-desktop/day-change"
+: > "$W/data/p3r-desktop/day-change/day.json"
+if notify_shell && grep -qx "P3R_DAY_DIR=$W/data/p3r-desktop/day-change" "$W/qs.env"; then
+  pass "p3r-niri-session --shell hands the shell the day change"
+else
+  bad "p3r-niri-session --shell hands the shell the day change"
+fi
+rm -rf "$W/day-rt"; mkdir -m 700 "$W/day-rt"
+python3 - "$W/day-rt/p3r-shell.sock" > "$W/day-said" <<'PY' &
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(1); s.settimeout(5)
+print(s.accept()[0].recv(99).decode().strip())
+PY
+day_pid=$!
+for _ in $(seq 40); do [[ -S "$W/day-rt/p3r-shell.sock" ]] && break; sleep 0.05; done
+XDG_RUNTIME_DIR="$W/day-rt" "$ROOT/scripts/p3r-niri-session.sh" --day-change >/dev/null 2>&1 || true
+wait "$day_pid" 2>/dev/null || true
+if grep -qx day-change "$W/day-said"; then
+  pass "p3r-niri-session --day-change asks the shell for the scene"
+else
+  bad "p3r-niri-session --day-change asks the shell for the scene"
+fi
 listed="$("$ROOT/scripts/install-session.sh" --dry-run --no-sddm-theme --daemon-bin "$W/ok-pack" 2>/dev/null || true)"
 missing=""
-for f in Midnight.js Midnight.qml MidnightScene.qml shaders/clock.vert shaders/clock.frag shaders/veil.frag.qsb shaders/night.frag.qsb GameDate.qml shaders/tide.frag.qsb Lock.js TitleLayout.js TitleScene.qml shaders/prompt.frag.qsb shaders/whip.frag.qsb; do
+for f in Midnight.js Midnight.qml MidnightScene.qml shaders/clock.vert shaders/clock.frag shaders/veil.frag.qsb shaders/night.frag.qsb GameDate.qml shaders/tide.frag.qsb Lock.js TitleLayout.js TitleScene.qml shaders/prompt.frag.qsb shaders/whip.frag.qsb DayChange.js DayChange.qml DayChangeScene.qml shaders/tint.frag.qsb shaders/wipe.frag.qsb; do
   [[ "$listed" == *"/p3r-shell/$f"* ]] || missing+=" $f"
 done
 if [[ -z "$missing" ]]; then

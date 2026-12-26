@@ -157,6 +157,20 @@ ShellRoot {
         dir: Quickshell.env("P3R_TITLE_DIR") || ""
         clock: root.now
         mayMove: root.batteryStatus !== "Discharging"
+        beforeOpen: letGo => dayChange.unlock(letGo)
+        onFieldOpened: dayChange.prepare()
+    }
+
+    DayChange {
+        id: dayChange
+        dir: Quickshell.env("P3R_DAY_DIR") || ""
+        titleDir: lockScreen.dir
+        titleClock: lockScreen.sceneClock
+        locked: lockScreen.locked
+        darkHour: Hud.period(root.now(), root.darkHour).key === "dark"
+        workspaces: root.workspaces
+        windows: root.windows
+        clock: root.now
     }
 
     // Load of the machine, read from /proc without starting a program. Nothing is redrawn while the numbers stay.
@@ -395,6 +409,10 @@ ShellRoot {
                         lockScreen.lockNow();
                     } else if (cmd === "midnight") {
                         root.rehearseMidnight();
+                    } else if (cmd === "day-change") {
+                        dayChange.rehearse();
+                    } else if (cmd === "day-ready") {
+                        dayChange.ready(clientSock);
                     } else if (cmd === "notes") {
                         notes.toggleLog();
                     } else if (cmd === "notes-close") {

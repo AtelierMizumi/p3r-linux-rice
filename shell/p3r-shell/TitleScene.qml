@@ -34,7 +34,7 @@ Item {
     }
 
     // One clock for the letters and the clouds. The letters stop only while they are full.
-    property real clock: 0
+    property real clock: 0 // seconds of movement so far; the day change goes on from the lock's
     readonly property var p: lay.prompt
     readonly property real beat: clock * 1000 % p.pulseMs
     readonly property real hold: p.pulseMs - p.outMs - p.restMs - p.inMs
