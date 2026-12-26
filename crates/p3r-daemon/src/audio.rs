@@ -7,26 +7,42 @@ use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
 const MAX_CONCURRENT_CUES: usize = 8;
 /// The cursor sound is long and a held arrow repeats it fast: past this many the oldest tick is cut, so every step
 /// still sounds and the other cues keep their slots.
 const MAX_CURSOR_CUES: usize = 5;
-const CUE_VOLUME: &str = "0.6";
 
-/// The cue volume handed to `pw-play`: `P3R_SFX_VOLUME` when it names a level from 0 to 1, else the default.
-fn cue_volume(wanted: Option<&str>) -> String {
-    wanted
-        .filter(|v| v.parse::<f32>().is_ok_and(|x| (0.0..=1.0).contains(&x)))
-        .unwrap_or(CUE_VOLUME)
-        .to_string()
+/// Brings the files of the game, up to 6 dB apart, to one loudness (-17.2 LUFS over their loudest 0.4 s).
+fn evened(cue: UiCue) -> f32 {
+    match cue {
+        UiCue::Cursor => 1.48,
+        UiCue::Confirm => 1.22,
+        UiCue::Cancel => 0.89,
+        UiCue::CampOpen => 0.73,
+        UiCue::CampClose => 0.97,
+        UiCue::Page => 0.90,
+        UiCue::Error => 0.72,
+        UiCue::ConfigSwitch => 1.30,
+    }
+}
+
+/// The volume of `cue` for `pw-play`, evened. `P3R_SFX_VOLUME` counts when it names a level from 0 to 1, else the setting
+/// "Menu sounds": its square, because the ear hears loudness that way. 50 percent is a level of 0.1.
+fn cue_volume(cue: UiCue, wanted: Option<&str>, percent: u8) -> f32 {
+    let own = 0.4 * (percent.min(100) as f32 / 100.0).powi(2);
+    let level = wanted.and_then(|v| v.parse::<f32>().ok()).filter(|x| (0.0..=1.0).contains(x)).unwrap_or(own);
+    (level * evened(cue)).min(1.0)
 }
 
 /// Plays high-level UI audio cues without blocking the Wayland/Vulkan loop.
 pub trait CuePlayer {
     fn play(&self, cue: UiCue);
+
+    /// The setting "Menu sounds", in percent. 0 is silence.
+    fn set_percent(&self, _percent: u8) {}
 }
 
 /// Silent no-op player used when `P3R_NO_AUDIO=1` or audio is disabled.
@@ -63,7 +79,8 @@ impl CuePlayer for FakePlayer {
 pub struct PwPlayPlayer {
     program: String,
     files: [PathBuf; 8],
-    volume: String,
+    wanted: Option<String>,
+    percent: AtomicU8,
     disabled: AtomicBool,
     missing_logged: AtomicBool,
     active: Arc<AtomicUsize>,
@@ -176,7 +193,8 @@ impl PwPlayPlayer {
         Ok(Self {
             program: "pw-play".to_string(),
             files,
-            volume: cue_volume(std::env::var("P3R_SFX_VOLUME").ok().as_deref()),
+            wanted: std::env::var("P3R_SFX_VOLUME").ok(),
+            percent: AtomicU8::new(p3r_actions::settings::MENU_SOUND_DEFAULT),
             disabled: AtomicBool::new(false),
             missing_logged: AtomicBool::new(false),
             active,
@@ -196,8 +214,16 @@ impl PwPlayPlayer {
 }
 
 impl CuePlayer for PwPlayPlayer {
+    fn set_percent(&self, percent: u8) {
+        self.percent.store(percent, Ordering::Relaxed);
+    }
+
     fn play(&self, cue: UiCue) {
         if self.disabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let volume = cue_volume(cue, self.wanted.as_deref(), self.percent.load(Ordering::Relaxed));
+        if volume <= 0.0 {
             return;
         }
         let is_cursor = cue == UiCue::Cursor;
@@ -208,7 +234,7 @@ impl CuePlayer for PwPlayPlayer {
 
         let mut cmd = Command::new(&self.program);
         cmd.arg(self.cue_path(cue))
-            .args(["--volume", &self.volume])
+            .args(["--volume", &format!("{volume:.4}")])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -575,12 +601,35 @@ mod tests {
         missing.play(UiCue::Confirm);
     }
 
+    /// Loudest 0.4 s of each file of the game in LUFS (`ffmpeg -af ebur128`), in the order of `UiCue::ALL`.
+    const LOUDNESS: [f32; 8] = [-20.6, -18.9, -16.2, -14.5, -16.9, -16.3, -14.4, -19.5];
+
     #[test]
-    fn cues_play_at_one_volume_below_full_and_the_owner_can_change_it() {
-        assert_eq!(cue_volume(None), "0.6");
-        assert_eq!(cue_volume(Some("0.3")), "0.3");
-        for bad in ["", "loud", "-1", "2", "NaN"] {
-            assert_eq!(cue_volume(Some(bad)), "0.6", "{bad:?}");
+    fn every_cue_sounds_equally_loud_and_quiet() {
+        let played: Vec<f32> = UiCue::ALL.iter().zip(LOUDNESS).map(|(c, l)| l + 20.0 * cue_volume(*c, None, 50).log10()).collect();
+        let (low, high) = played.iter().fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
+        assert!(high - low < 0.5, "{played:?}");
+        // -23 and then -28 LUFS were too loud for the owner.
+        let now = played.iter().sum::<f32>() / 8.0;
+        assert!((now + 37.2).abs() < 0.3, "{now}");
+    }
+
+    #[test]
+    fn the_setting_runs_from_silence_up() {
+        let at = |p| cue_volume(UiCue::Confirm, None, p);
+        assert_eq!(at(0), 0.0);
+        assert!(at(10) < at(40) && at(40) < at(50) && at(50) < at(100) && at(100) <= 1.0);
+        assert_eq!(at(100), at(200));
+    }
+
+    #[test]
+    fn the_owner_can_change_the_level_of_all_cues() {
+        for cue in UiCue::ALL {
+            assert!((cue_volume(cue, Some("0.05"), 50) * 2.0 - cue_volume(cue, None, 50)).abs() < 1e-4);
+            assert!(cue_volume(cue, Some("1"), 50) <= 1.0, "never over full");
+            for bad in ["", "loud", "-1", "2", "NaN"] {
+                assert_eq!(cue_volume(cue, Some(bad), 50), cue_volume(cue, None, 50), "{bad:?}");
+            }
         }
     }
 

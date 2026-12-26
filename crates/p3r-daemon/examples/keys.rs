@@ -13,6 +13,9 @@ fn code(name: &str) -> Option<u32> {
         "left" => key::LEFT,
         "right" => key::RIGHT,
         "backspace" => key::BACKSPACE,
+        "tab" => 15,   // KEY_TAB
+        "space" => 57, // KEY_SPACE
+        "f1" => 59,    // KEY_F1
         s if s.len() == 1 && s.as_bytes()[0].is_ascii_lowercase() => {
             // evdev codes of a..z on a US keyboard.
             const ROW: [u32; 26] = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];

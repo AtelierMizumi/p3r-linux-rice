@@ -33,6 +33,14 @@ Sources: game footage `4d6x1CIgLSc` (Camp, Calendar) and a public walkthrough (d
 - The terminal's ground is the message box: violet blue to navy (`scripts/build-terminal-panel.py`). Selection and the active tab are black on white.
 - The diagonal corner tint and inner highlight in the sketch are **not possible** in niri for foreign windows; only our own surfaces and the terminal background can have them.
 
+## Wipes of the menu
+Read off the footage frame by frame, built in `crates/p3r-daemon/src/wipe.rs`; look at them with `cargo run --release --example preview_wipe`.
+- **Into a page** (330 ms): blue runs over the old page from the left, one uneven drop opens the new one beside the words.
+- **Back** (270 ms): two drops, on Makoto's face and at the top right. He already hangs in place.
+- **Opening** (420 ms): foam and falling water over the live desktop. **Closing** (260 ms): drops open the desktop; keyboard and pointer are free from its first frame.
+- **Makoto comes in from the top** (from frame 16): the white and the MAIN title come down with him, never from the side (`TopInDist` is one screen height). The lower edge of the white keeps behind his hair and opens the bottom left corner last, like a fan. The date box stands still. Look at it with `P3R_PREVIEW_ONLY=m8-open cargo run --release --example preview_offscreen -p p3r-daemon -- OUT_DIR`.
+- Tabs and rows do not wipe. Reduced motion has no wipes. Power actions and the overview close the menu at once.
+
 ## Colour
 One set of roles (`deep`, `strip`, `main`, `mid`, `hi`, `rim`, `shadow`, `danger`), each period of the day a set of values:
 | Period | Main | Feel |

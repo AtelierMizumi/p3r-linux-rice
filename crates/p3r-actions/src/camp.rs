@@ -326,6 +326,9 @@ pub struct BluetoothDevice {
     pub mac: String,
     pub name: String,
     pub connected: bool,
+    /// Only paired devices are the owner's; the others are just near.
+    pub paired: bool,
+    pub battery: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -404,7 +407,56 @@ pub fn parse_wpctl_sinks(stdout: &str) -> Vec<AudioSink> {
     sinks
 }
 
-pub fn parse_bluetooth_devices(all_out: &str, connected_out: &str) -> Vec<BluetoothDevice> {
+/// Every output PulseAudio clients can use. `wpctl status` lists equalizers under "Filters", without a volume.
+pub fn parse_pactl_sinks(json: &str, default: &str) -> Vec<AudioSink> {
+    let all: Vec<Value> = serde_json::from_str(json).unwrap_or_default();
+    all.iter()
+        .filter_map(|s| {
+            let id = s["properties"]["object.id"].as_str()?.parse().ok()?;
+            let name = s["description"].as_str().or_else(|| s["name"].as_str())?;
+            let loudest = s["volume"].as_object().into_iter().flat_map(|v| v.values());
+            Some(AudioSink {
+                id,
+                name: friendly_sink_name(name),
+                volume_pct: loudest.filter_map(|c| c["value_percent"].as_str()?.trim_end_matches('%').parse::<u32>().ok()).max().map(|v| v.min(200) as u8),
+                muted: s["mute"].as_bool().unwrap_or(false),
+                is_default: s["name"].as_str() == Some(default),
+            })
+        })
+        .collect()
+}
+
+/// Built-in outputs carry the name of their chip; say what they are instead.
+fn friendly_sink_name(name: &str) -> String {
+    if let Some((_, rest)) = name.split_once("(HDMI") {
+        let screen = rest.split_once('[').and_then(|(_, s)| s.split_once(']')).map(|(s, _)| format!(" ({s})"));
+        return format!("HDMI{}", screen.unwrap_or_default());
+    }
+    if name.contains("HD Audio") || name.contains("High Definition Audio") {
+        if name.ends_with("Speaker") {
+            return "Laptop speakers".into();
+        }
+        if name.ends_with("Headphones") {
+            return "Headphone jack".into();
+        }
+    }
+    name.to_string()
+}
+
+fn read_sinks(runner: &dyn CmdRunner) -> Vec<AudioSink> {
+    // In a locale with decimal commas pactl writes numbers that are not JSON.
+    let pactl = |args: &[&str]| runner.run("env", &[&["LC_ALL=C", "pactl"], args].concat()).map(|o| o.stdout);
+    let default = pactl(&["get-default-sink"]).unwrap_or_default();
+    let sinks = pactl(&["--format=json", "list", "sinks"]).map(|j| parse_pactl_sinks(&j, default.trim())).unwrap_or_default();
+    if !sinks.is_empty() {
+        return sinks;
+    }
+    runner.run("wpctl", &["status"]).map(|o| parse_wpctl_sinks(&o.stdout)).unwrap_or_default()
+}
+
+/// The connected devices, then the owner's other ones, then those that only happen to be near. BlueZ lists all of them
+/// together, a neighbour's computer too. Devices without a name are left out.
+pub fn parse_bluetooth_devices(all_out: &str, paired_out: &str, connected_out: &str) -> Vec<BluetoothDevice> {
     let parse_lines = |s: &str| -> Vec<(String, String)> {
         s.lines()
             .filter_map(|line| {
@@ -414,34 +466,51 @@ pub fn parse_bluetooth_devices(all_out: &str, connected_out: &str) -> Vec<Blueto
             })
             .collect()
     };
-    let connected_macs: HashSet<String> = parse_lines(connected_out)
-        .into_iter()
-        .map(|(m, _)| m)
-        .collect();
-    parse_lines(all_out)
+    let macs = |s: &str| -> HashSet<String> { parse_lines(s).into_iter().map(|(m, _)| m).collect() };
+    let (paired, connected) = (macs(paired_out), macs(connected_out));
+    let mut out: Vec<BluetoothDevice> = parse_lines(all_out)
         .into_iter()
         .map(|(mac, name)| BluetoothDevice {
-            connected: connected_macs.contains(&mac),
+            connected: connected.contains(&mac),
+            paired: paired.contains(&mac),
+            battery: None,
             mac,
             name,
         })
-        .collect()
+        .filter(|d| d.paired || d.connected || d.name.replace('-', ":") != d.mac)
+        .collect();
+    out.sort_by_key(|d| (!d.connected, !d.paired));
+    out
 }
 
-fn read_bluetooth(runner: &dyn CmdRunner) -> Vec<BluetoothDevice> {
-    let Ok(all) = runner.run("bluetoothctl", &["devices"]) else {
+/// Seconds a question to BlueZ may take: without its service `bluetoothctl` waits forever.
+const BT_ASK: u32 = 2;
+
+pub fn read_bluetooth(runner: &dyn CmdRunner) -> Vec<BluetoothDevice> {
+    let ask = |args: &[&str]| runner.run_within(BT_ASK, "bluetoothctl", args).map(|o| o.stdout);
+    let Ok(all) = ask(&["devices"]) else {
         return Vec::new();
     };
-    let connected = runner.run("bluetoothctl", &["devices", "Connected"]).map(|o| o.stdout).unwrap_or_default();
-    parse_bluetooth_devices(&all.stdout, &connected)
+    let paired = ask(&["devices", "Paired"]).unwrap_or_default();
+    let connected = ask(&["devices", "Connected"]).unwrap_or_default();
+    let mut out = parse_bluetooth_devices(&all, &paired, &connected);
+    for d in out.iter_mut().filter(|d| d.connected) {
+        d.battery = ask(&["info", &d.mac]).ok().and_then(|i| parse_battery(&i));
+    }
+    out
+}
+
+fn parse_battery(info: &str) -> Option<u8> {
+    let line = info.lines().find_map(|l| l.trim().strip_prefix("Battery Percentage:"))?;
+    line.split(['(', ')']).nth(1)?.parse().ok()
 }
 
 pub fn read_equip(runner: &dyn CmdRunner) -> EquipSnapshot {
-    let audio = read_audio(runner).map_err(|e| e.to_string());
-    let sinks = runner
-        .run("wpctl", &["status"])
-        .map(|o| parse_wpctl_sinks(&o.stdout))
-        .unwrap_or_default();
+    let mut audio = read_audio(runner).map_err(|e| e.to_string());
+    let sinks = read_sinks(runner);
+    if let (Ok(a), Some(k)) = (audio.as_mut(), sinks.iter().find(|k| k.is_default)) {
+        a.sink_name = k.name.clone();
+    }
     let display = read_display(runner).map_err(|e| e.to_string());
     let bluetooth = read_bluetooth(runner);
     EquipSnapshot {
@@ -452,10 +521,44 @@ pub fn read_equip(runner: &dyn CmdRunner) -> EquipSnapshot {
     }
 }
 
+/// Sends the sound to this output. Who chooses one wants to hear it, so it is unmuted too.
 pub fn set_default_sink(id: u32, runner: &dyn CmdRunner) -> Result<(), ActionError> {
     let id_s = id.to_string();
     runner.run("wpctl", &["set-default", &id_s])?;
+    runner.run("wpctl", &["set-mute", &id_s, "0"])?;
     Ok(())
+}
+
+pub fn set_sink_volume(id: u32, pct: u8, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner.run("wpctl", &["set-volume", &id.to_string(), &format!("{}%", pct.min(150))])?;
+    Ok(())
+}
+
+pub fn toggle_sink_mute(id: u32, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner.run("wpctl", &["set-mute", &id.to_string(), "toggle"])?;
+    Ok(())
+}
+
+/// BlueZ's error names in words for the owner.
+fn bluetooth_error(e: ActionError) -> ActionError {
+    let text = e.to_string();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    ActionError::Unavailable(
+        if has(&["page-timeout", "no answer", "le-connection-abort", "ConnectionAttemptFailed", "Host is down"]) {
+            "No answer. Is the device on and near?"
+        } else if has(&["profile-unavailable", "NotAvailable"]) {
+            "The device is there but offers nothing to connect to."
+        } else if has(&["NotReady"]) {
+            "Bluetooth is switched off."
+        } else if has(&["Authentication", "AuthenticationRejected"]) {
+            "The device refused. Put it in pairing mode and try again."
+        } else if has(&["not available"]) {
+            "The device is gone. Look for new devices again."
+        } else {
+            return e;
+        }
+        .to_string(),
+    )
 }
 
 pub fn set_bluetooth_connected(
@@ -464,8 +567,21 @@ pub fn set_bluetooth_connected(
     runner: &dyn CmdRunner,
 ) -> Result<(), ActionError> {
     let verb = if connect { "connect" } else { "disconnect" };
-    runner.run("bluetoothctl", &[verb, mac])?;
+    runner.run_within(25, "bluetoothctl", &[verb, mac]).map_err(bluetooth_error)?;
     Ok(())
+}
+
+/// Listens for devices in pairing mode; the next `read_bluetooth` lists them.
+pub fn search_bluetooth(runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner.run_within(12, "bluetoothctl", &["--timeout", "8", "scan", "on"]).map_err(bluetooth_error)?;
+    Ok(())
+}
+
+/// Pairs, remembers and connects a new device. One that wants a code typed cannot be paired here and says so.
+pub fn pair_bluetooth(mac: &str, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner.run_within(30, "bluetoothctl", &["--agent", "NoInputNoOutput", "pair", mac]).map_err(bluetooth_error)?;
+    runner.run_within(5, "bluetoothctl", &["trust", mac]).map_err(bluetooth_error)?;
+    set_bluetooth_connected(mac, true, runner)
 }
 
 // ============================================================================
@@ -1007,6 +1123,14 @@ pub fn load_quest_tasks(path: &Path) -> Vec<QuestTask> {
     }
 }
 
+/// Puts the shared task list first. The examples are only for a desktop that has neither list.
+pub fn add_shared_tasks(quests: &mut QuestSnapshot, own_list: bool, shared: Vec<QuestTask>) {
+    if !shared.is_empty() && !own_list {
+        quests.tasks.clear();
+    }
+    quests.tasks.splice(0..0, shared);
+}
+
 pub fn save_quest_tasks(path: &Path, tasks: &[QuestTask]) -> Result<(), ActionError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -1262,7 +1386,7 @@ pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
         wifi_enabled,
         connections,
         wifi_aps,
-        bluetooth: read_bluetooth(runner),
+        bluetooth: read_bluetooth(runner).into_iter().filter(|d| d.paired || d.connected).collect(),
     }
 }
 
@@ -1306,17 +1430,37 @@ pub struct MoonPhaseInfo {
     pub days_to_full_moon: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CalendarNote {
+    /// `YYYY-MM-DD`; empty for a task without a day.
     pub date: String,
     pub title: String,
     pub category: String,
+    /// `HH:MM`, or empty when it lasts all day.
+    pub time: String,
+    /// Place and description.
+    pub detail: String,
+    /// Can be ticked off; the name to do it by.
+    pub task: Option<String>,
+    pub done: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarSnapshot {
     pub today: CalendarDate,
     pub notes: Vec<CalendarNote>,
+    /// `MM/DD HH:MM` of the last answer from Google Calendar.
+    pub synced: Option<String>,
+}
+
+impl CalendarSnapshot {
+    /// What stands on `day`, by time. Today also has the tasks without a day and those that are overdue.
+    pub fn on(&self, day: CalendarDate) -> Vec<&CalendarNote> {
+        let (key, today) = (day.ymd_string(), self.today.ymd_string());
+        let mut v: Vec<_> = self.notes.iter().filter(|n| n.date == key || (key == today && n.task.is_some() && !n.done && n.date < today) || (key == today && n.date.is_empty())).collect();
+        v.sort_by_key(|n| (n.task.is_some() && n.time.is_empty(), n.time.clone()));
+        v
+    }
 }
 
 pub fn is_leap_year(year: i32) -> bool {
@@ -1469,15 +1613,98 @@ pub fn read_calendar(notes_path: &Path, runner: &dyn CmdRunner) -> CalendarSnaps
                         .and_then(Value::as_str)
                         .unwrap_or("Note")
                         .to_string();
-                    Some(CalendarNote {
-                        date,
-                        title,
-                        category,
-                    })
+                    Some(CalendarNote { date, title, category, ..Default::default() })
                 })
                 .collect()
         })
         .unwrap_or_default();
 
-    CalendarSnapshot { today, notes }
+    CalendarSnapshot { today, notes, synced: None }
+}
+
+/// The events and tasks of the Mizu rice: the cache of Google Calendar, its own calendar card and its task list. Shared,
+/// so that both rices show the same days and a tick in one counts in the other.
+pub struct SharedDays {
+    pub dir: PathBuf,
+}
+
+impl SharedDays {
+    pub fn from_env() -> Self {
+        let set = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty()).map(PathBuf::from);
+        let base = set("XDG_CACHE_HOME").or_else(|| set("HOME").map(|h| h.join(".cache"))).unwrap_or_else(|| PathBuf::from("."));
+        Self { dir: base.join("mizu/state") }
+    }
+
+    fn json(&self, name: &str) -> Option<Value> {
+        serde_json::from_slice(&std::fs::read(self.dir.join(name)).ok()?).ok()
+    }
+
+    /// Adds everything to `cal`.
+    pub fn fill(&self, cal: &mut CalendarSnapshot) {
+        let google = self.json("gcal-events.json");
+        cal.synced = google.as_ref().and_then(|g| g["updatedAt"].as_str()).and_then(|t| Some(format!("{}/{} {}", t.get(5..7)?, t.get(8..10)?, t.get(11..16)?)));
+        for (from, source) in [(google, "Google Calendar"), (self.json("calendarcard.json"), "Calendar")] {
+            let events = from.as_ref().and_then(|v| v["events"].as_array()).into_iter().flatten();
+            cal.notes.extend(events.filter_map(|e| {
+                let text = |k: &str| e[k].as_str().unwrap_or("").trim().to_string();
+                let own_task = source == "Calendar" && e["kind"] == "deadline";
+                parse_ymd(&text("date"))?;
+                (!text("title").is_empty()).then(|| CalendarNote {
+                    date: text("date"),
+                    title: text("title"),
+                    category: source.into(),
+                    time: text("time"),
+                    detail: text("note"),
+                    task: own_task.then(|| format!("card:{}", text("id"))),
+                    done: e["done"] == true,
+                })
+            }));
+        }
+        cal.notes.extend(self.tasks().into_iter().map(|t| CalendarNote { title: t.title, category: "Task".into(), task: Some(t.id), done: t.done, ..Default::default() }));
+    }
+
+    /// The task list, which has no days.
+    pub fn tasks(&self) -> Vec<QuestTask> {
+        let todo = self.json("todo.json");
+        let items = todo.as_ref().and_then(|v| v["items"].as_array()).into_iter().flatten().enumerate();
+        items.filter_map(|(i, t)| {
+            let title = t["title"].as_str()?.to_string();
+            Some(QuestTask { id: format!("todo:{i}:{title}"), title, detail: "From your task list".into(), done: t["done"] == true })
+        }).collect()
+    }
+
+    /// Whether `id` is one of the tasks here.
+    pub fn owns(id: &str) -> bool {
+        id.starts_with("todo:") || id.starts_with("card:")
+    }
+
+    /// Ticks a task off, or back on. Everything else in the file stays.
+    pub fn toggle(&self, id: &str) -> Result<(), ActionError> {
+        let gone = || ActionError::Parse("this task is no longer there".into());
+        let (name, list) = if id.starts_with("todo:") { ("todo.json", "items") } else { ("calendarcard.json", "events") };
+        let mut v = self.json(name).ok_or_else(gone)?;
+        let items = v[list].as_array_mut().ok_or_else(gone)?;
+        let hit = items.iter_mut().enumerate().find(|(i, t)| match id.strip_prefix("card:") {
+            Some(card) => t["id"] == card,
+            None => id == format!("todo:{i}:{}", t["title"].as_str().unwrap_or("")),
+        });
+        let (_, task) = hit.ok_or_else(gone)?;
+        task["done"] = Value::Bool(task["done"] != true);
+        let (path, tmp) = (self.dir.join(name), self.dir.join(format!("{name}.p3r.{}", std::process::id())));
+        std::fs::write(&tmp, v.to_string() + "\n").and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            ActionError::Io(format!("{}: {e}", path.display()))
+        })
+    }
+
+    /// Google has not answered for a quarter of an hour.
+    pub fn is_old(&self) -> bool {
+        let age = std::fs::metadata(self.dir.join("gcal-events.json")).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        age.is_none_or(|a| a > std::time::Duration::from_secs(900))
+    }
+}
+
+/// Fetches Google Calendar; slow. Without links in `~/.config/mizu/gcal.json` it does nothing.
+pub fn sync_calendar(script: &Path, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner.run_within(60, "python3", &["-I", &script.to_string_lossy()]).map(|_| ())
 }

@@ -1,5 +1,5 @@
 use p3r_actions::desktop::App;
-use p3r_data::{AnimType, CampParamSkill, Uim};
+use p3r_data::{AnimType, CampParamSkill};
 use p3r_ui::{
     categories_from, delete_last_word, fuzzy_score, skill_scene, AppRef, Category, Crosshair,
     CrosshairParams, SkillData, SkillEvent, SkillOutcome, SkillState,
@@ -163,55 +163,38 @@ fn rotation_advances_90_degrees_per_change_and_never_double_rotates() {
     assert_eq!(d.angle_deg(100.0), 180.0);
 }
 
-fn gun() -> Uim {
-    let j = br#"{"exports":[{"Type":"UimAsset","Properties":{"UimData":{"frameNum":2,"vertexNum":4,"polygonNum":2,"indexNum":6,"geomFormat":1,"animFormat":1,
-      "p2DGeomVertex":[{"x":1.0,"y":-25.0},{"x":2.0,"y":-25.0},{"x":1.0,"y":-26.0},{"x":2.0,"y":-26.0}],
-      "p2DAnimVertex":[{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":0.0,"y":0.0},{"x":0.5,"y":-1.0},{"x":0.5,"y":-1.0},{"x":0.5,"y":-1.0},{"x":0.5,"y":-1.0}],
-      "Indices":[0,1,2,2,1,3]}}}]}"#;
-    Uim::from_json(j).unwrap()
-}
-
 fn param(anim: &str) -> CampParamSkill {
     let row = format!(r#"{{"SkillInDist":-100.0,"SkillListAnimType":"EOneAnimType::CurveUp1","SkillListFrame":10,"SkillListWait":0,"GunRefRotAnimType":"EOneAnimType::{anim}","GunRefInFrame":8,"GunRefInWait":8,"GunRefNextFrame":5,"GunRefPos":{{"X":120.0,"Y":15.0}},"GunRefOffset":150.0}}"#);
     CampParamSkill::from_json(format!(r#"{{"exports":[{{"Type":"DataTable","Rows":{{"NewRow":{row}}}}}]}}"#).as_bytes()).unwrap()
 }
 
 fn data(anim: &str) -> SkillData {
-    SkillData { param: param(anim), gun_loop: gun(), crosshair: CrosshairParams { anchor: [1000.0, 300.0], scale: 2.0 } }
+    SkillData { param: param(anim), crosshair: CrosshairParams { anchor: [1000.0, 300.0], scale: 2.0 } }
 }
 
 #[test]
-fn crosshair_vertices_are_rest_plus_uim_frame_scaled_and_placed_with_no_rotation() {
-    let s = state(3);
-    let sc = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
-    let ticks: Vec<_> = sc.shapes.iter().filter(|i| i.name.starts_with("crosshair")).collect();
-    assert_eq!(ticks.len(), 4, "four streaks");
-    // First streak at frame 0: rest vertex (1, -25) -> anchor + scale * (1, -25).
-    let v = ticks[0].vertices[0].pos;
-    assert!((v[0] - (1000.0 + 2.0 * 1.0)).abs() < 1e-3 && (v[1] - (300.0 + 2.0 * -25.0)).abs() < 1e-3, "{v:?}");
-    // Frame 1 (t = 1/60 s): offset (0.5, -1.0) is added.
-    let sc1 = skill_scene(&s, &data("EaseInOut"), 1.0 / 60.0, 1.0 / 60.0).unwrap();
-    let t1: Vec<_> = sc1.shapes.iter().filter(|i| i.name.starts_with("crosshair")).collect();
-    assert!((t1[0].vertices[0].pos[0] - (1000.0 + 2.0 * 1.5)).abs() < 1e-3 && (t1[0].vertices[0].pos[1] - (300.0 + 2.0 * -26.0)).abs() < 1e-3);
-    // The second streak is the first turned 90 degrees about the anchor: (x, y) -> (-y, x).
-    let w = ticks[1].vertices[0].pos;
-    let (dx, dy) = (v[0] - 1000.0, v[1] - 300.0);
-    assert!((w[0] - (1000.0 - dy)).abs() < 1e-3 && (w[1] - (300.0 + dx)).abs() < 1e-3, "{w:?}");
-    assert_eq!(ticks[0].indices, vec![0, 1, 2, 2, 1, 3]);
-}
-
-#[test]
-fn the_loop_wraps_past_its_last_frame() {
-    let s = state(3);
-    let a = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
-    let b = skill_scene(&s, &data("EaseInOut"), 2.0 / 60.0, 2.0 / 60.0).unwrap(); // frame 2 of 2 -> frame 0 again
-    assert_eq!(a.shapes, b.shapes);
+fn the_three_light_streaks_of_the_game_and_no_marks_of_our_own() {
+    use p3r_ui::art::Piece;
+    let mut s = state(3);
+    s.apply(SkillEvent::NextCategory, 0.0);
+    let turns = |s: &SkillState, t: f32| {
+        let sc = skill_scene(s, &data("EaseInOut"), t).unwrap();
+        assert!(!sc.shapes.iter().any(|i| i.name.starts_with("crosshair") || i.name == "hair"));
+        let long = sc.under.iter().find_map(|p| if let Piece::Sprite(a) = p { Some(*a) } else { None }).unwrap();
+        assert_eq!((long.id, sc.front.iter().map(|a| a.id).collect::<Vec<_>>()), (173, vec![171, 172]), "the long one behind him");
+        assert!(sc.front.iter().all(|a| a.pos == long.pos), "one centre");
+        sc.front[0].angle
+    };
+    // They sweep in from 150 degrees back and rest at 52.
+    assert_eq!((turns(&s, 0.0), turns(&s, 1.0)), (52.0 - 150.0, 52.0));
+    s.apply(SkillEvent::Down, 2.0);
+    assert_eq!((turns(&s, 2.0), turns(&s, 2.5)), (52.0 - 90.0, 52.0));
 }
 
 #[test]
 fn unknown_anim_type_is_reported_not_guessed() {
     let s = state(3);
-    let e = skill_scene(&s, &data("Mystery"), 0.0, 0.0).unwrap_err().to_string();
+    let e = skill_scene(&s, &data("Mystery"), 0.0).unwrap_err().to_string();
     assert!(e.contains("Mystery"), "{e}");
     assert_eq!(param("EaseInOut").gun_rot_anim, AnimType::EaseInOut);
 }
@@ -223,7 +206,7 @@ fn rows_become_text_runs_with_the_selected_one_marked_and_only_the_visible_windo
     for _ in 0..20 {
         s.apply(SkillEvent::Down, 0.0);
     }
-    let sc = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+    let sc = skill_scene(&s, &data("EaseInOut"), 0.0).unwrap();
     let rows: Vec<_> = sc.texts.iter().filter(|t| t.role == "row").collect();
     assert_eq!(rows.len(), 8);
     assert_eq!(rows.iter().filter(|t| t.selected).count(), 1);
@@ -234,7 +217,7 @@ fn rows_become_text_runs_with_the_selected_one_marked_and_only_the_visible_windo
 #[test]
 fn empty_list_draws_an_empty_state_line() {
     let s = state(3); // Recent is empty
-    let sc = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+    let sc = skill_scene(&s, &data("EaseInOut"), 0.0).unwrap();
     assert!(sc.texts.iter().any(|t| t.role == "empty"), "{:?}", sc.texts);
 }
 
@@ -242,10 +225,10 @@ fn empty_list_draws_an_empty_state_line() {
 fn the_typed_filter_is_drawn_above_the_list_and_only_when_there_is_one() {
     let mut s = state(5);
     s.apply(SkillEvent::NextCategory, 0.0);
-    let none = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+    let none = skill_scene(&s, &data("EaseInOut"), 0.0).unwrap();
     assert!(none.texts.iter().all(|t| t.role != "filter"));
     s.apply(SkillEvent::Filter("0001".into()), 0.0);
-    let sc = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+    let sc = skill_scene(&s, &data("EaseInOut"), 0.0).unwrap();
     let f: Vec<_> = sc.texts.iter().filter(|t| t.role == "filter").collect();
     assert_eq!(f.len(), 1);
     assert!(f[0].text.contains("0001"));
@@ -258,19 +241,19 @@ fn skill_scene_renders_live_ime_preedit_even_when_committed_filter_is_empty() {
     let mut s = state(5);
     s.apply(SkillEvent::NextCategory, 0.0);
     s.set_preedit(Some("あい".into()));
-    let sc = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+    let sc = skill_scene(&s, &data("EaseInOut"), 0.0).unwrap();
     let f: Vec<_> = sc.texts.iter().filter(|t| t.role == "filter").collect();
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].text, "Filter: [あい]");
 
     s.apply(SkillEvent::Filter("app".into()), 0.0);
     s.set_preedit(Some("あい".into()));
-    let sc2 = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+    let sc2 = skill_scene(&s, &data("EaseInOut"), 0.0).unwrap();
     let f2: Vec<_> = sc2.texts.iter().filter(|t| t.role == "filter").collect();
     assert_eq!(f2[0].text, "Filter: app[あい]");
 
     s.set_preedit(None);
-    let sc3 = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+    let sc3 = skill_scene(&s, &data("EaseInOut"), 0.0).unwrap();
     let f3: Vec<_> = sc3.texts.iter().filter(|t| t.role == "filter").collect();
     assert_eq!(f3[0].text, "Filter: app");
 }
@@ -280,7 +263,7 @@ fn skill_scene_uses_measured_footage_colours() {
     let mut s = state(5);
     s.apply(SkillEvent::NextCategory, 0.0); // "All apps" selected, row 0 selected
     s.apply(SkillEvent::Filter("a".into()), 0.0);
-    let sc = skill_scene(&s, &data("EaseInOut"), 0.0, 0.0).unwrap();
+    let sc = skill_scene(&s, &data("EaseInOut"), 0.0).unwrap();
     let shape = |n: &str| sc.shapes.iter().find(|i| i.name == n).unwrap_or_else(|| panic!("no {n}"));
     // Lists are black slanted bars with one white one, as the party rows are (footage frame 440).
     assert_eq!(shape("category-0").vertices[0].rgba, [0, 0, 0, 255]);

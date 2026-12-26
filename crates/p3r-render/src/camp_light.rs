@@ -1,6 +1,6 @@
-//! Two still ingredients of the Camp menu, baked once on the CPU so that drawing them costs a texture read:
+//! Two ingredients of the Camp menu, prepared once on the CPU so that drawing them costs a texture read:
 //! the sunlight on the water (`UIM_UI_Camp_Top_WaterLight_a/b_00..29`, a flipbook of flat shapes) and the glass shards
-//! that hang over the whole picture (`MB_UI_P_Hologram`).
+//! that float behind Makoto (`MB_UI_P_Hologram`).
 use crate::RenderError;
 use p3r_data::{Texture, Uim};
 
@@ -81,78 +81,165 @@ pub fn bake_water_light(a: &[Uim], b: &[Uim]) -> Result<Texture, RenderError> {
     Ok(Texture { width: w as u32, height: h as u32, srgb: false, rgba8 })
 }
 
-/// The shards as two pictures: the finished frame loses `absorb` (`Blend::Absorb`) and gains `light` (`Blend::Additive`).
-/// Together that is the hard light of the game's material.
-pub struct Shards {
-    pub absorb: Texture,
-    pub light: Texture,
+/// `MB_UI_P_Hologram`, the glass on every Camp screen: up to four masks, each flying to a place of its own. Hard light of
+/// a colour that runs across the screen, given as two items: the frame loses `absorb` and gains `light`.
+pub struct ShardLayer {
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub turn: [f32; 2],
+    pub scale: f32,
 }
 
-struct ShardLayer {
-    end: [f32; 2],
-    turn: f32,
-    scale: f32,
+pub struct ShardRow {
+    /// `ScaleGradient_Holo`.
+    pub gradient: f32,
+    /// Phase of the colour, measured on the footage where it shows the screen.
+    pub color: f32,
+    /// MaskTexA..D; a scale of 0 leaves one out.
+    pub layers: [ShardLayer; 4],
 }
 
-/// `DT_CampHologramTable.Top`, at the end of the move, where the shards stay.
-const SHARD_LAYERS: [ShardLayer; 4] = [
-    ShardLayer { end: [0.480181, -0.066665], turn: 1.366063, scale: 0.638096 },
-    ShardLayer { end: [0.790477, -0.142856], turn: 0.685719, scale: 0.791542 },
-    ShardLayer { end: [0.361901, 0.180954], turn: 2.010696, scale: -0.400304 },
-    ShardLayer { end: [0.27619, 0.421227], turn: -0.057142, scale: 0.791596 },
-];
-const SHARD_GRADIENT_SCALE: f32 = 1.32;
-/// Phase of the colour, measured on the footage.
-const SHARD_COLOR_OFFSET: f32 = 0.12;
+const fn l(su: f32, sv: f32, eu: f32, ev: f32, r0: f32, r1: f32, scale: f32) -> ShardLayer {
+    ShardLayer { start: [su, sv], end: [eu, ev], turn: [r0, r1], scale }
+}
+
+/// `DT_CampHologramTable`.
+#[rustfmt::skip]
+pub mod shard_rows {
+    use super::{l, ShardRow};
+    pub const TOP: ShardRow = ShardRow { gradient: 1.32, color: 0.12, layers: [
+        l(0.43, 0.046, 0.480181, -0.066665, 1.366063, 1.366063, 0.638096),
+        l(0.73, -0.07, 0.790477, -0.142856, 0.685719, 0.685719, 0.791542),
+        l(0.284286, 0.26, 0.361901, 0.180954, 2.010696, 2.010696, -0.400304),
+        l(0.22, 0.58, 0.27619, 0.421227, -0.057142, -0.057142, 0.791596),
+    ] };
+    pub const SKILL: ShardRow = ShardRow { gradient: 0.98, color: 0.5, layers: [
+        l(0.48, 0.37, 0.5, 0.35, 0.0, 0.0, 0.4),
+        l(0.09, 0.64, 0.1, 0.6, 0.0, 0.0, 0.5),
+        l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        l(-0.342857, -0.333334, -0.27619, -0.428571, -1.484353, -1.484353, 0.8),
+    ] };
+    pub const ITEM: ShardRow = ShardRow { gradient: 1.0, color: 0.12, layers: [
+        l(0.95, 0.25, 0.883865, 0.194516, -1.781991, -1.781991, 0.699181),
+        l(-0.766037, -0.422657, -0.766037, -0.422657, -1.623981, -1.623981, 0.42024),
+        l(-0.23, -0.23, -0.304218, -0.276188, -0.657143, -0.657143, 0.557145),
+        l(0.0, 0.39, -0.028573, 0.361905, -0.47619, -0.47619, 0.542857),
+    ] };
+    pub const EQUIP: ShardRow = ShardRow { gradient: 2.0, color: 0.12, layers: [
+        l(-0.5, -0.3, -0.523806, -0.409526, 0.066667, 0.066667, 1.04446),
+        l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        l(-0.580862, -0.1, -0.580862, -0.142853, 1.989011, 1.989011, 0.514285),
+        l(-0.047619, -0.53, -0.047619, -0.561907, -0.730364, -0.730364, 0.752381),
+    ] };
+    pub const PERSONA: ShardRow = ShardRow { gradient: 4.0, color: 0.12, layers: [
+        l(-0.88306, 0.42, -0.88306, 0.380955, 0.304762, 0.304762, 0.494628),
+        l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        l(-0.656328, 0.36, -0.656328, 0.29524, 0.104761, 0.104761, 0.6),
+        l(0.072033, -0.24, 0.072033, -0.257144, 1.099426, 1.099426, 0.627577),
+    ] };
+    pub const STATUS: ShardRow = ShardRow { gradient: 1.6, color: 0.24, layers: [
+        l(-0.01, -0.45, 0.047619, -0.504763, 0.64762, 0.64762, 0.518165),
+        l(-1.0, 0.0, -0.838096, -0.009525, 0.533334, 0.533334, 0.490474),
+        l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        l(-0.6, -0.28, -0.552382, -0.333334, -1.001243, -1.001243, 0.666666),
+    ] };
+    pub const QUEST: ShardRow = ShardRow { gradient: 1.8, color: 0.22, layers: [
+        l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        l(-0.742857, 0.12, -0.742857, 0.047618, -1.418432, -1.418432, 0.4),
+        l(-0.38, -0.342857, -0.399194, -0.395, -0.961274, -0.961274, 0.7),
+    ] };
+    pub const COMMU: ShardRow = ShardRow { gradient: 2.0, color: 0.12, layers: [
+        l(0.24, -0.142857, 0.2, -0.142857, 3.812147, 3.812147, 0.414286),
+        l(0.88, 0.452407, 0.798914, 0.452407, 0.87619, 0.87619, 0.523809),
+        l(-0.12, -0.485714, -0.171428, -0.485714, -0.171429, -0.171429, 0.609525),
+        l(-0.65, -0.333334, -0.685715, -0.333334, -1.898682, -1.898682, 0.6),
+    ] };
+    pub const CALENDAR: ShardRow = ShardRow { gradient: 0.05, color: 0.12, layers: [
+        l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        l(-0.5, -0.1, -0.676191, -0.17143, -0.009524, -0.009524, 0.459029),
+        l(0.02, -0.4, -0.038095, -0.457142, -0.095238, -0.095238, 0.576193),
+        l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+    ] };
+    pub const SYSTEM: ShardRow = ShardRow { gradient: 2.232485, color: 0.051, layers: [
+        l(0.02, -0.17, -0.016996, -0.209523, 0.50476, 0.50476, 0.471428),
+        l(0.62, -0.1, 0.5619, -0.152379, 0.838098, 0.838098, 0.371428),
+        l(0.36, -0.5, 0.333333, -0.523811, -0.019048, -0.019048, 0.77619),
+        l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+    ] };
+    pub const CONFIG: ShardRow = ShardRow { gradient: 1.0, color: 0.12, layers: [
+        l(-0.809523, 0.438095, -0.780952, 0.380952, 0.228571, 0.228571, 0.490476),
+        l(0.72381, -0.190476, 0.771429, -0.247619, 0.751472, 0.751472, 0.461905),
+        l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        l(-0.552381, 0.219047, -0.514286, 0.123809, 0.257143, 0.26, 1.0),
+    ] };
+    pub const TUTORIAL: ShardRow = ShardRow { gradient: 0.4, color: 0.5, layers: [
+        l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        l(0.644219, 0.333333, 0.691838, 0.247619, 0.485715, 0.485715, 0.6),
+        l(-0.75353, -0.628572, -0.715435, -0.657143, 1.633209, 1.633209, 0.6),
+        l(-0.44762, -0.209523, -0.419049, -0.27619, 0.009525, 0.009525, 0.7),
+    ] };
+}
+
 /// `CRV_UI_CampHologram_00` in the colour atlas.
 const SHARD_CURVE_ROW: f32 = 10.0;
+/// Strips the screen is cut into, so that the colour can run across.
+const SHARD_STRIPS: usize = 48;
 
-fn sample(t: &Texture, u: f32, v: f32, wrap: bool) -> [f32; 4] {
-    let (w, h) = (t.width as i32, t.height as i32);
-    let (x, y) = (u * w as f32 - 0.5, v * h as f32 - 0.5);
-    let (x0, y0) = (x.floor(), y.floor());
-    let (fx, fy) = (x - x0, y - y0);
-    let at = |x: i32, y: i32| {
-        let x = if wrap { x.rem_euclid(w) } else { x.clamp(0, w - 1) };
-        let i = ((y.clamp(0, h - 1) * w + x) * 4) as usize;
-        [0, 1, 2, 3].map(|c| t.rgba8[i + c] as f32 / 255.0)
-    };
-    let (x0, y0) = (x0 as i32, y0 as i32);
-    let (a, b, c, d) = (at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1));
-    [0, 1, 2, 3].map(|i| (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy)
+/// One corner of a strip: place (0 to 1), mask coordinate, what the frame loses and gains (0 to 1).
+pub struct ShardVertex {
+    pub at: [f32; 2],
+    pub uv: [f32; 2],
+    pub absorb: [f32; 3],
+    pub light: [f32; 3],
 }
 
-/// `Pixel_3784b7e0ddd9` of `MB_UI_P_Hologram`, for the Root menu. `masks` are MaskTexA..D, `curve` the colour atlas.
-pub fn bake_shards(masks: &[Texture; 4], curve: &Texture, width: u32, height: u32) -> Shards {
-    let n = (width * height * 4) as usize;
-    let (mut absorb, mut light) = (vec![0u8; n], vec![0u8; n]);
-    let turns = SHARD_LAYERS.each_ref().map(|l| (l.turn * std::f32::consts::TAU).sin_cos());
-    for y in 0..height {
-        for x in 0..width {
-            let (u, v) = ((x as f32 + 0.5) / width as f32, (y as f32 + 0.5) / height as f32);
-            let mut mask = 0.0f32;
-            for ((l, (s, c)), tex) in SHARD_LAYERS.iter().zip(turns).zip(masks) {
-                let (px, py) = (u * 16.0 / 9.0 - 8.0 / 9.0 + l.end[0], v - 0.5 + l.end[1]);
-                let place = |r: f32| (r + 0.5) / l.scale + 0.5 - 0.5 / l.scale;
-                mask = mask.max(sample(tex, place(px * c - py * s), place(px * s + py * c), false)[0]);
-            }
-            let i = ((y * width + x) * 4) as usize;
-            absorb[i + 3] = 255;
-            light[i + 3] = 255;
-            let m2 = mask * mask;
-            if m2 <= 0.0 {
-                continue;
-            }
-            let g = m2 * 0.1 + (u - 1.0 + SHARD_COLOR_OFFSET * 2.0) * SHARD_GRADIENT_SCALE;
-            let grad = sample(curve, g, (SHARD_CURVE_ROW + 0.5) / curve.height as f32, true);
-            for ch in 0..3 {
-                // Hard light with blend b: frame * (1 - |2b - 1|) + max(2b - 1, 0).
-                let d = grad[3] * m2 * (grad[ch] - 0.5) * 2.0;
-                absorb[i + ch] = (d.abs() * 255.0).round().min(255.0) as u8;
-                light[i + ch] = (d.max(0.0) * 255.0).round().min(255.0) as u8;
-            }
+fn sample(t: &Texture, u: f32, v: f32) -> [f32; 4] {
+    let (w, h) = (t.width as i32, t.height as i32);
+    let (x, y) = (u * w as f32 - 0.5, v * h as f32 - 0.5);
+    let at = |x: i32| {
+        let i = (((y.round() as i32).clamp(0, h - 1) * w + x.rem_euclid(w)) * 4) as usize;
+        [0, 1, 2, 3].map(|c| t.rgba8[i + c] as f32 / 255.0)
+    };
+    let (a, b, f) = (at(x.floor() as i32), at(x.floor() as i32 + 1), x - x.floor());
+    [0, 1, 2, 3].map(|i| a[i] * (1.0 - f) + b[i] * f)
+}
+
+/// The strips of mask `layer` for `row`, top and bottom corner in turn, or `None` where the row leaves it out.
+/// `rate` runs from 0 to 1 while the glass flies in. After that `drift` seconds let every piece float a little by itself.
+pub fn shard_strip(row: &ShardRow, layer: usize, curve: &Texture, rate: f32, drift: f32) -> Option<Vec<ShardVertex>> {
+    let l = &row.layers[layer];
+    if l.scale == 0.0 {
+        return None;
+    }
+    let mix = |a: [f32; 2]| a[0] + (a[1] - a[0]) * rate;
+    let wave = |period: f32, phase: f32| (drift * std::f32::consts::TAU / period + phase).sin() - phase.sin();
+    let k = layer as f32;
+    let shift = [mix([l.start[0], l.end[0]]) + 0.009 * wave(11.0 + 2.3 * k, k * 1.7), mix([l.start[1], l.end[1]]) + 0.014 * wave(8.0 + 1.9 * k, k * 2.6)];
+    let (s, c) = ((mix(l.turn) + 0.004 * wave(14.0 + 3.1 * k, k)) * std::f32::consts::TAU).sin_cos();
+    let mut out = Vec::with_capacity((SHARD_STRIPS + 1) * 2);
+    for i in 0..=SHARD_STRIPS {
+        let u = i as f32 / SHARD_STRIPS as f32;
+        let grad = sample(curve, (u - 1.0 + row.color * 2.0) * row.gradient, (SHARD_CURVE_ROW + 0.5) / curve.height as f32);
+        // Hard light with blend b: frame * (1 - |2b - 1|) + max(2b - 1, 0).
+        let d = [0, 1, 2].map(|ch| grad[3] * (grad[ch] - 0.5) * 2.0);
+        for v in [0.0, 1.0] {
+            let (px, py) = (u * 16.0 / 9.0 - 8.0 / 9.0 + shift[0], v - 0.5 + shift[1]);
+            let place = |r: f32| (r + 0.5) / l.scale + 0.5 - 0.5 / l.scale;
+            out.push(ShardVertex { at: [u, v], uv: [place(px * c - py * s), place(px * s + py * c)], absorb: d.map(f32::abs), light: d.map(|x| x.max(0.0)) });
         }
     }
-    let tex = |rgba8| Texture { width, height, srgb: false, rgba8 };
-    Shards { absorb: tex(absorb), light: tex(light) }
+    Some(out)
+}
+
+/// The mask as the blend needs it: its square, in every channel. The outermost pixels are emptied, because the sampler
+/// repeats them without end and a piece that touches the edge would become a beam across the screen.
+pub fn shard_mask(mask: &Texture) -> Texture {
+    let (w, h) = (mask.width as usize, mask.height as usize);
+    let rgba8 = mask.rgba8.chunks_exact(4).enumerate().flat_map(|(i, p)| {
+        let edge = i % w == 0 || i % w == w - 1 || i / w == 0 || i / w == h - 1;
+        let m = if edge { 0 } else { (p[0] as u32 * p[0] as u32 / 255) as u8 };
+        [m, m, m, 255]
+    }).collect();
+    Texture { width: mask.width, height: mask.height, srgb: false, rgba8 }
 }

@@ -231,6 +231,8 @@ pub struct Controller {
     needs_ime_reset: bool,
     /// The menu was opened straight onto a screen: leaving that screen goes back to work, not to Root.
     direct: bool,
+    /// The screen under a Shortcuts page opened with F1; Escape goes back to it.
+    help_from: Option<Screen>,
     /// Letters typed on Root while Skill is being opened; `open_skill` moves them into the search box.
     pending_search: String,
 }
@@ -251,6 +253,7 @@ impl Default for Controller {
             pending_cues: Vec::new(),
             needs_ime_reset: false,
             direct: false,
+            help_from: None,
             pending_search: String::new(),
         }
     }
@@ -461,6 +464,9 @@ impl Controller {
         self.banner = None;
         self.screen = Screen::System;
         self.policy.clear_animation();
+        if self.policy.motion_mode() != MotionMode::Reduced {
+            self.policy.animate_until(now + Duration::from_secs_f32(crate::screens::SYSTEM_FALL));
+        }
         self.policy.mark_dirty();
         self.policy.mark_activity(now);
     }
@@ -480,6 +486,7 @@ impl Controller {
     }
 
     pub fn open_shortcuts(&mut self) {
+        self.help_from = None;
         self.banner = None;
         self.screen = Screen::Shortcuts;
         self.policy.clear_animation();
@@ -567,6 +574,13 @@ impl Controller {
         }
         let Some(intent) = intent else { return Action::None };
         self.policy.mark_activity(now);
+        if intent == Intent::Help && self.screen != Screen::Shortcuts {
+            self.pending_cues.push(UiCue::Confirm);
+            let from = self.screen;
+            self.open_shortcuts();
+            self.help_from = Some(from);
+            return Action::None;
+        }
         match self.screen {
             Screen::Root => self.key_root(intent),
             Screen::Skill => self.key_skill(intent, now),
@@ -712,7 +726,7 @@ impl Controller {
                 SkillEvent::Filter(f)
             }
             Intent::Text(ref t) => SkillEvent::Filter(format!("{}{}", skill.filter(), t)),
-            Intent::QuickSearch | Intent::JumpSlot(_) | Intent::Refresh => return Action::None,
+            Intent::QuickSearch | Intent::JumpSlot(_) | Intent::Refresh | Intent::Mute | Intent::Help => return Action::None,
         };
         let clock = self.opened.map_or(0.0, |o| now.saturating_duration_since(o).as_secs_f32());
         let outcome = skill.apply(event, clock);
@@ -787,6 +801,8 @@ impl Controller {
             | Intent::PageUp
             | Intent::PageDown
             | Intent::Refresh
+            | Intent::Mute
+            | Intent::Help
             | Intent::JumpSlot(_) => return Action::None,
         };
         let outcome = system.apply(event);
@@ -912,8 +928,13 @@ impl Controller {
     }
 
     fn key_shortcuts(&mut self, intent: Intent) -> Action {
-        if intent == Intent::Cancel {
+        if intent == Intent::Cancel || intent == Intent::Help {
             self.pending_cues.push(UiCue::Cancel);
+            if let Some(from) = self.help_from.take() {
+                self.screen = from;
+                self.policy.mark_dirty();
+                return Action::None;
+            }
             return self.return_from_subscreen();
         }
         Action::None
@@ -926,6 +947,7 @@ impl Controller {
         let old_tab = camp.tab();
         let old_sel = camp.selected();
         let old_day = (camp.cal_view_year(), camp.cal_view_month(), camp.cal_selected_day());
+        let old_line = camp.cal_line();
         match camp.apply(ev) {
             CampOutcome::Back => {
                 self.pending_cues.push(UiCue::Cancel);
@@ -935,9 +957,13 @@ impl Controller {
                 let cue = match &cmd {
                     CampCommand::SetVolume(_)
                     | CampCommand::ToggleMute
+                    | CampCommand::SetSinkVolume { .. }
+                    | CampCommand::ToggleSinkMute(_)
+                    | CampCommand::SetMenuSound(_)
                     | CampCommand::SetBrightness(_)
                     | CampCommand::SetMotionMode(_)
                     | CampCommand::SetBluetooth { .. }
+                    | CampCommand::PairBluetooth(_)
                     | CampCommand::SetPowerProfile(_)
                     | CampCommand::SetWifi(_)
                     | CampCommand::SetConnectionActive { .. } => UiCue::ConfigSwitch,
@@ -948,6 +974,7 @@ impl Controller {
             }
             CampOutcome::None => {
                 let changed = camp.tab() != old_tab
+                    || camp.cal_line() != old_line
                     || camp.selected() != old_sel
                     || (camp.cal_view_year(), camp.cal_view_month(), camp.cal_selected_day()) != old_day;
                 if changed {
@@ -978,12 +1005,14 @@ impl Controller {
             Intent::Last => CampEvent::Last,
             Intent::JumpSlot(slot) => CampEvent::JumpSlot(slot),
             Intent::Confirm => CampEvent::Confirm,
+            Intent::Mute => CampEvent::Mute,
             Intent::Cancel => CampEvent::Back,
             Intent::Refresh => CampEvent::Refresh,
             Intent::Backspace
             | Intent::Text(_)
             | Intent::QuickSearch
             | Intent::ClearFilter
+            | Intent::Help
             | Intent::DeleteWord => return Action::None,
         };
         self.apply_camp_event(ev)

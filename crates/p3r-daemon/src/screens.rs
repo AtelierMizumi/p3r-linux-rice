@@ -9,7 +9,7 @@ use p3r_data::{
 use crate::icon_sheet::IconSheet;
 use crate::sheet::Sheet;
 use p3r_render::text::{Align, TextSpec};
-use p3r_render::camp_light::{bake_shards, bake_water_light, WATER_LIGHT_FRAMES};
+use p3r_render::camp_light::{bake_water_light, shard_mask, shard_rows, shard_strip, ShardRow, WATER_LIGHT_FRAMES};
 use p3r_render::{
     BackdropParams, BackdropPass, BackdropTextures, Blend, HeroAssets, HeroBlitParams, HeroCamera,
     HeroPass, StencilMode, UiItem, UiVertex, FLAT_U,
@@ -131,8 +131,8 @@ pub const ROOT_TEX00_ID: u64 = 100;
 pub const ROOT_TEX03_ID: u64 = 101;
 pub const ROOT_TEX04_ID: u64 = 102;
 pub const ROOT_TEX05_ID: u64 = 103;
-pub const SHARD_ABSORB_ID: u64 = 104;
-pub const SHARD_LIGHT_ID: u64 = 105;
+/// The four masks of the glass follow each other from here.
+pub const SHARD_MASK_ID: u64 = 104;
 pub const SHEET_ID: u64 = 106;
 /// Plus the generation of the sheet of application pictures.
 pub const ICONS_ID_BASE: u64 = 1 << 58;
@@ -668,7 +668,7 @@ pub struct CampLayers {
 }
 
 /// Stencil value of the planes that catch Makoto's shadow (1 belongs to the Root cursor).
-const PLATE_STENCIL: u32 = 7;
+pub const PLATE_STENCIL: u32 = 7;
 
 fn camp_layers(
     art: Art,
@@ -706,7 +706,8 @@ fn camp_layers(
     }
     // The banner lies where the keys are.
     let covered = |s: &SceneItem| banner.is_some() && ["help", "key", "guide_l"].iter().any(|n| s.name.starts_with(n));
-    let mut over = joined(art.shapes.iter().filter(|s| !covered(s)).map(|s| shape_to_item(s, white, viewport)));
+    let mut over: Vec<UiItem> = art.front.iter().map(sprite).collect::<Result<_, _>>()?;
+    over.extend(joined(art.shapes.iter().filter(|s| !covered(s)).map(|s| shape_to_item(s, white, viewport))));
     for s in &art.sprites {
         over.push(sprite(s)?);
     }
@@ -745,13 +746,12 @@ pub fn build_skill_items(
     sheet: &Sheet,
     icons: &IconSheet,
     clock: f32,
-    loop_t: f32,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
-    let s = skill_scene(state, data, clock, loop_t).map_err(|e| AppError::Render(e.to_string()))?;
-    let art = Art { under: s.under, shapes: s.shapes, sprites: s.sprites, icons: s.icons, texts: s.texts };
+    let s = skill_scene(state, data, clock).map_err(|e| AppError::Render(e.to_string()))?;
+    let art = Art { under: s.under, front: s.front, shapes: s.shapes, sprites: s.sprites, icons: s.icons, texts: s.texts };
     camp_layers(art, plg, sheet, icons, Some(clock), banner, white, viewport)
 }
 
@@ -866,8 +866,8 @@ fn load_clip(pack: &Pack, path: &str) -> Result<Clip, AppError> {
 /// The sunlight on the water and the glass shards of the Root menu.
 pub struct CampLight {
     pub water: Texture,
-    absorb: Arc<Texture>,
-    light: Arc<Texture>,
+    masks: [Arc<Texture>; 4],
+    curve: Texture,
 }
 
 impl CampLight {
@@ -886,48 +886,60 @@ impl CampLight {
         let water = bake_water_light(&layer('a')?, &layer('b')?).map_err(|e| AppError::Render(e.to_string()))?;
         let mask = |m: char| load_tex(pack, &format!("Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_{m}_00_Alp"));
         let curve = load_tex(pack, "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve")?;
-        let shards = bake_shards(&[mask('A')?, mask('B')?, mask('C')?, mask('D')?], &curve, 960, 540);
-        Ok(Self { water, absorb: Arc::new(shards.absorb), light: Arc::new(shards.light) })
+        let masks = [mask('A')?, mask('B')?, mask('C')?, mask('D')?].map(|m| Arc::new(shard_mask(&m)));
+        Ok(Self { water, masks, curve })
     }
 
-    /// The shards over everything drawn so far. `seconds` since the menu opened: they arrive in the 16 frames of
-    /// `DT_CampParamHolog` after a wait of 3 (30 fps), then hang still.
-    pub fn shard_items(&self, seconds: f32, viewport: [f32; 4]) -> Vec<UiItem> {
-        self.shards(seconds, viewport, [0.0, 0.0, 1.0, 1.0], 1.0)
-    }
-
-    /// The same glass on a sub-screen, seen from another side, below the lists and paler. `None` for the other screens.
-    pub fn shard_items_behind(&self, screen: Screen, seconds: f32, viewport: [f32; 4]) -> Vec<UiItem> {
-        let uv = match screen {
-            Screen::Skill | Screen::Camp(CampScreenKind::Status | CampScreenKind::Commu) => [1.0, 0.0, 0.0, 1.0],
-            Screen::Camp(CampScreenKind::Item | CampScreenKind::Persona) => [0.0, 1.0, 1.0, 0.0],
-            Screen::Camp(_) | Screen::Config => [1.0, 1.0, 0.0, 0.0],
-            Screen::System | Screen::Shortcuts => [0.0, 0.0, 1.0, 1.0],
-            Screen::Root => return Vec::new(),
-        };
-        self.shards(seconds, viewport, uv, 0.75)
-    }
-
-    fn shards(&self, seconds: f32, viewport: [f32; 4], [u0, v0, u1, v1]: [f32; 4], strength: f32) -> Vec<UiItem> {
-        let t = ((seconds * 30.0 - 3.0) / 16.0).clamp(0.0, 1.0);
-        let on = ((1.0 - (1.0 - t) * (1.0 - t)) * 255.0 * strength).round() as u8;
-        if on == 0 {
+    /// The glass of `screen`, `seconds` after it opened, to be drawn before Makoto: it never tints his skin or hair. It
+    /// flies in during the 16 frames of `DT_CampParamHolog` after a wait of 3 (30 fps) and then floats, unless `still`.
+    pub fn shard_items(&self, screen: Screen, seconds: f32, still: bool, viewport: [f32; 4]) -> Vec<UiItem> {
+        let t = if still { 1.0 } else { ((seconds * 30.0 - 3.0) / 16.0).clamp(0.0, 1.0) };
+        if t == 0.0 {
             return Vec::new();
         }
+        let rate = 1.0 - (1.0 - t) * (1.0 - t);
+        let drift = if still { 0.0 } else { (seconds - 19.0 / 30.0).max(0.0) };
+        let row = shard_row(screen);
         let [x, y, w, h] = viewport;
-        [(&self.absorb, SHARD_ABSORB_ID, Blend::Absorb), (&self.light, SHARD_LIGHT_ID, Blend::Additive)]
-            .map(|(tex, id, blend)| {
-                let v = |px, py, u, t| UiVertex { pos: [px, py], uv: [u, t], rgba: [on, on, on, 255] };
-                UiItem {
-                    vertices: vec![v(x, y, u0, v0), v(x + w, y, u1, v0), v(x + w, y + h, u1, v1), v(x, y + h, u0, v1)],
-                    indices: vec![0, 1, 2, 0, 2, 3],
-                    texture: Arc::clone(tex),
-                    texture_id: Some(id),
+        let mut out = Vec::new();
+        for (i, mask) in self.masks.iter().enumerate() {
+            let Some(strip) = shard_strip(row, i, &self.curve, rate, drift) else { continue };
+            let indices: Vec<u32> = (0..strip.len() as u32 / 2 - 1).flat_map(|k| [0, 1, 2, 2, 1, 3].map(|n| k * 2 + n)).collect();
+            for blend in [Blend::Absorb, Blend::Additive] {
+                let vertices = strip.iter().map(|v| {
+                    let c = if blend == Blend::Absorb { v.absorb } else { v.light }.map(|c| (c * rate * 255.0).round().min(255.0) as u8);
+                    UiVertex { pos: [x + v.at[0] * w, y + v.at[1] * h], uv: v.uv, rgba: [c[0], c[1], c[2], 255] }
+                });
+                out.push(UiItem {
+                    vertices: vertices.collect(),
+                    indices: indices.clone(),
+                    texture: Arc::clone(mask),
+                    texture_id: Some(SHARD_MASK_ID + i as u64),
                     blend,
                     stencil: StencilMode::None,
-                }
-            })
-            .into()
+                });
+            }
+        }
+        out
+    }
+}
+
+fn shard_row(screen: Screen) -> &'static ShardRow {
+    match screen {
+        Screen::Root => &shard_rows::TOP,
+        Screen::Skill => &shard_rows::SKILL,
+        Screen::System => &shard_rows::SYSTEM,
+        Screen::Config => &shard_rows::CONFIG,
+        Screen::Shortcuts => &shard_rows::TUTORIAL,
+        Screen::Camp(kind) => match kind {
+            CampScreenKind::Item => &shard_rows::ITEM,
+            CampScreenKind::Equip => &shard_rows::EQUIP,
+            CampScreenKind::Persona => &shard_rows::PERSONA,
+            CampScreenKind::Status => &shard_rows::STATUS,
+            CampScreenKind::Quest => &shard_rows::QUEST,
+            CampScreenKind::Commu => &shard_rows::COMMU,
+            CampScreenKind::Calendar => &shard_rows::CALENDAR,
+        },
     }
 }
 
@@ -960,14 +972,16 @@ pub struct CampStageAssets {
     own: [Option<(Clip, Clip)>; 5],
 }
 
-/// In the game Makoto sinks past the menu for half a minute and is gone. Here he sinks for a moment, takes hold of the number
-/// (footage frame 7455) and sways there. All in seconds.
-const SYSTEM_FALL: f32 = 1.6;
+/// In the game Makoto sinks past the menu for half a minute, the number in his hand, and is gone. Here he slows down where
+/// footage frame 7455 shows him and sways there like a balloon. All in seconds.
+pub const SYSTEM_FALL: f32 = 6.0;
 const SYSTEM_REST: f32 = 6.2;
+/// Where in the motion he starts, just above the screen.
+const SYSTEM_FROM: f32 = 1.9;
 
 fn system_clip_time(elapsed: f32) -> f32 {
     let left = (1.0 - elapsed / SYSTEM_FALL).clamp(0.0, 1.0);
-    SYSTEM_REST - SYSTEM_FALL * left * left + 0.06 * (1.0 - ((elapsed - SYSTEM_FALL).max(0.0) * 1.3).cos())
+    SYSTEM_REST - (SYSTEM_REST - SYSTEM_FROM) * left * left + 0.06 * (1.0 - ((elapsed - SYSTEM_FALL).max(0.0) * 1.3).cos())
 }
 
 /// Metres, right and up.
@@ -1174,6 +1188,12 @@ impl CampStageAssets {
     }
 }
 
+/// Where Makoto's raised hand is on the System screen, on the canvas.
+pub fn project_raised_hand(hero_pass: &HeroPass<'_>, stage: &CampStageAssets, clip: &Clip, t: f32, cam: &HeroCamera, out: (u32, u32), vp: [f32; 4]) -> Option<[f32; 2]> {
+    let p = hero_pass.project_bone_to_canvas(&stage.hero, Some(clip), t, cam, "Jnt_R_Hand_00", (out.0 as f32, out.1 as f32))?;
+    (vp[2] > 0.0 && vp[3] > 0.0).then(|| [(p[0] - vp[0]) / vp[2] * CANVAS[0], (p[1] - vp[1]) / vp[3] * CANVAS[1]])
+}
+
 /// Projects Makoto's Evoker hand bone to 1920x1080 canvas coordinates for `CrosshairParams.anchor`.
 pub fn project_evoker_canvas(
     hero_pass: &HeroPass<'_>,
@@ -1335,16 +1355,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shards_arrive_after_the_menu_and_then_hang_still() {
+    fn the_glass_flies_in_and_then_floats_in_pieces() {
         let tex = || Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
-        let l = CampLight { water: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, absorb: tex(), light: tex() };
+        let curve = Texture { width: 1, height: 16, srgb: false, rgba8: vec![255; 64] };
+        let l = CampLight { water: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, masks: [tex(), tex(), tex(), tex()], curve };
         let vp = [0.0, 0.0, 1920.0, 1080.0];
-        assert!(l.shard_items(0.05, vp).is_empty());
-        let on = |s: f32| l.shard_items(s, vp)[0].vertices[0].rgba[0];
-        assert!(on(0.2) > 0 && on(0.2) < on(0.4));
-        assert_eq!((on(0.7), on(60.0)), (255, 255));
-        let items = l.shard_items(1.0, vp);
-        assert_eq!((items[0].blend, items[1].blend), (Blend::Absorb, Blend::Additive));
+        let at = |s: f32| l.shard_items(Screen::Root, s, false, vp);
+        assert!(at(0.05).is_empty());
+        assert_eq!(at(1.0).len(), 8, "four masks, each takes light away and adds some");
+        assert_eq!((at(1.0)[0].blend, at(1.0)[1].blend), (Blend::Absorb, Blend::Additive));
+        // Later the pieces have moved, each by a way of its own.
+        let way = |i: usize| at(4.0)[i].vertices[0].uv[0] - at(1.0)[i].vertices[0].uv[0];
+        assert!(way(0).abs() > 1e-4 && (way(0) - way(2)).abs() > 1e-4);
+        // Without motion they stand still, there from the start.
+        let still = |s: f32| l.shard_items(Screen::Root, s, true, vp)[0].vertices[0].uv;
+        assert_eq!(still(0.0), still(9.0));
+        // Equip leaves mask B out.
+        assert_eq!(l.shard_items(Screen::Camp(CampScreenKind::Equip), 1.0, false, vp).len(), 6);
     }
     use p3r_data::{AnimType, CampParamSystem, Plg, SystemSlot, TriangularCursor, UiLayout};
 
@@ -1509,13 +1536,13 @@ mod tests {
 
     #[test]
     fn makoto_sinks_to_the_number_and_stays_there() {
-        assert!((system_clip_time(0.0) - (SYSTEM_REST - SYSTEM_FALL)).abs() < 1e-4);
+        assert!((system_clip_time(0.0) - SYSTEM_FROM).abs() < 1e-4);
         assert!((system_clip_time(SYSTEM_FALL) - SYSTEM_REST).abs() < 1e-4);
         let mut last = system_clip_time(0.0);
         for i in 1..3600 {
             let t = system_clip_time(i as f32 / 30.0);
             assert!((t - last).abs() < 0.08, "no jump at frame {i}");
-            assert!(i < 48 || (t - SYSTEM_REST).abs() < 0.13, "still there after {} s", i / 30);
+            assert!(i < 180 || (t - SYSTEM_REST).abs() < 0.13, "still there after {} s", i / 30);
             last = t;
         }
     }

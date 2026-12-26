@@ -11,7 +11,7 @@ use p3r_actions::desktop::App;
 use p3r_actions::settings::{
     AudioState, DisplayState, InputState, MotionMode, NetworkState, PowerState, SettingsSnapshot,
 };
-use p3r_data::{CampParamSkill, Pack, Spr, Texture, Uim};
+use p3r_data::{CampParamSkill, Pack, Spr, Texture};
 use p3r_daemon::app::{load_config, load_root, load_system};
 use p3r_daemon::policy::Screen;
 use p3r_daemon::screens::{
@@ -21,6 +21,7 @@ use p3r_daemon::screens::{
     push_m7_hero, snapshot_texture, water_surface, CampLight, CampStageAssets, RootVfxAssets,
 };
 use p3r_daemon::snapshot::SnapshotImage;
+use p3r_daemon::wipe::{Wipe, WipeKind};
 use p3r_render::text::{FontSet, TextSpec};
 use p3r_render::{BackdropPass, HeroPass, Policy, RenderedImage, Renderer, UiItem};
 use p3r_ui::{
@@ -229,12 +230,9 @@ fn run() -> Result<(), String> {
 
     let param = CampParamSkill::from_json(&read(&format!("{CAMP}/Param/DT_CampParamSkill.json"))?)
         .map_err(|e| e.to_string())?;
-    let gun_loop = Uim::from_json(&read(&format!("{CAMP}/Skill/Uim/UIM_UI_Camp_Skill_Gun_Loop.json"))?)
-        .map_err(|e| e.to_string())?;
     let skill_data = SkillData {
         crosshair: placeholder_crosshair(&param),
         param,
-        gun_loop,
     };
     let sample_apps = vec![
         App { id: "app-kitty.desktop".into(), name: "Kitty Terminal (app)".into(), comment: None, icon: None, categories: vec!["Utility".into()], exec: "/bin/true".into(), try_exec: None, terminal: false, path: None, desktop_file: "/x".into() },
@@ -247,7 +245,7 @@ fn run() -> Result<(), String> {
     sk_ime.apply(SkillEvent::NextCategory, 0.0);
     sk_ime.apply(SkillEvent::Filter("app".into()), 0.0);
     sk_ime.set_preedit(Some("あい".into()));
-    let sk_l = build_skill_items(&sk_ime, &skill_data, &root_data.plg, &sheet, &icons, 0.0, 0.0, None, &white, vp)
+    let sk_l = build_skill_items(&sk_ime, &skill_data, &root_data.plg, &sheet, &icons, 0.0, None, &white, vp)
         .map_err(|e| e.to_string())?;
     render_and_save(
         &renderer,
@@ -286,7 +284,7 @@ fn run() -> Result<(), String> {
 
     let mut sk_2x = SkillState::new(categories_from(&sample_apps, &[]), 8);
     sk_2x.apply(SkillEvent::NextCategory, 0.0);
-    let sk2_l = build_skill_items(&sk_2x, &skill_data, &root_data.plg, &sheet, &icons, 0.0, 0.0, None, &white, vp2)
+    let sk2_l = build_skill_items(&sk_2x, &skill_data, &root_data.plg, &sheet, &icons, 0.0, None, &white, vp2)
         .map_err(|e| e.to_string())?;
     render_and_save_sized(
         &renderer,
@@ -354,7 +352,7 @@ fn run() -> Result<(), String> {
             &mut items,
         )
         .map_err(|e| e.to_string())?;
-        items.extend(camp_light.shard_items_behind(screen, 2.0, vp));
+        items.extend(camp_light.shard_items(screen, 2.0, false, vp));
         items.extend(over);
         if let Some(specs) = specs {
             let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
@@ -423,7 +421,7 @@ fn run() -> Result<(), String> {
             if let Some(anchor) = project_evoker_canvas(hp, &stage, clip, t, cam, (OUT_W, OUT_H), vp) {
                 m7_skill_data.crosshair.anchor = anchor;
             }
-            let l = build_skill_items(&sk_ime, &m7_skill_data, &root_data.plg, &sheet, &icons, 0.0, 0.0, None, &white, vp)
+            let l = build_skill_items(&sk_ime, &m7_skill_data, &root_data.plg, &sheet, &icons, 0.0, None, &white, vp)
                 .map_err(|e| e.to_string())?;
             under.extend(l.under);
             items.extend(l.over);
@@ -439,7 +437,7 @@ fn run() -> Result<(), String> {
             if let Some(anchor) = project_evoker_canvas(hp, &stage, clip, t, cam, (OUT_W, OUT_H), vp) {
                 m7_skill_data.crosshair.anchor = anchor;
             }
-            let l = build_skill_items(&sk_many, &m7_skill_data, &root_data.plg, &sheet, &icons, 0.0, 0.0, None, &white, vp)
+            let l = build_skill_items(&sk_many, &m7_skill_data, &root_data.plg, &sheet, &icons, 0.0, None, &white, vp)
                 .map_err(|e| e.to_string())?;
             under.extend(l.under);
             items.extend(l.over);
@@ -541,7 +539,7 @@ fn run() -> Result<(), String> {
                     AudioSink { id: 61, name: "Sony WH-1000XM5 Bluetooth".into(), volume_pct: Some(75), muted: false, is_default: false },
                 ],
                 display: Ok(DisplayState { brightness_pct: Some(75), outputs: vec!["eDP-1 (1920x1080)".into()] }),
-                bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: true }],
+                bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: true, paired: true, battery: None }],
             }),
             "m10-equip.png",
         ),
@@ -617,7 +615,7 @@ fn run() -> Result<(), String> {
                     WifiAp { in_use: true, ssid: "Atelier-5G".into(), signal: 92, security: "WPA2".into() },
                     WifiAp { in_use: false, ssid: "Cafe-Guest".into(), signal: 54, security: "WPA2".into() },
                 ],
-        bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false }],
+        bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None }],
             }),
             "m10-commu.png",
         ),
@@ -626,9 +624,9 @@ fn run() -> Result<(), String> {
             CampSnapshot::Calendar(CalendarSnapshot {
                 today: CalendarDate { year: 2026, month: 12, day: 8 },
                 notes: vec![
-                    CalendarNote { date: "2026-12-08".into(), title: "Complete Milestone 10 Screens".into(), category: "Release".into() },
-                    CalendarNote { date: "2026-12-12".into(), title: "System Upgrade & Backup".into(), category: "Ops".into() },
-                ],
+                    CalendarNote { date: "2026-12-08".into(), title: "Complete Milestone 10 Screens".into(), category: "Release".into(), ..Default::default() },
+                    CalendarNote { date: "2026-12-12".into(), title: "System Upgrade & Backup".into(), category: "Ops".into(), ..Default::default() },
+                ], synced: None,
             }),
             "m10-calendar.png",
         ),
@@ -677,6 +675,9 @@ fn run() -> Result<(), String> {
                             clock: RootAnimClock,
                             file: &str|
      -> Result<(), String> {
+        if std::env::var("P3R_PREVIEW_ONLY").is_ok_and(|w| !file.contains(&w)) {
+            return Ok(());
+        }
         let (clip, clip_t, cam, look, mask_id, mask_tex) = stage.pose_for(Screen::Root, hero_elapsed);
         let mut items = Vec::new();
         push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(Screen::Root), &mut items)
@@ -711,12 +712,21 @@ fn run() -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
         items.extend(post_hero);
-        items.extend(camp_light.shard_items(bg_time, vp));
+        items.extend(camp_light.shard_items(Screen::Root, bg_time, false, vp));
         let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
         items.extend(text_item);
         if let Some(old) = atlas_id.replace(fonts.atlas_texture_id()) {
             if old != fonts.atlas_texture_id() {
                 renderer.forget_ui_texture(old);
+            }
+        }
+        // The opening as it is seen, with the water that opens it.
+        if file.starts_with("m8-open") {
+            let t0 = std::time::Instant::now();
+            let at = t0 + std::time::Duration::from_secs_f32(clock.elapsed_enter_sec);
+            let wipe = Wipe::new(WipeKind::Open, t0);
+            if at < wipe.end() {
+                items.extend(wipe.items(at, (OUT_W, OUT_H), &white, None));
             }
         }
         let img = renderer
@@ -728,6 +738,11 @@ fn run() -> Result<(), String> {
         Ok(())
     };
 
+    for frame in (1..=33).step_by(2) {
+        let t = frame as f32 / 60.0;
+        let clock = RootAnimClock { is_initial_enter: true, elapsed_enter_sec: t, elapsed_select_sec: t };
+        save_m8_root(RootEntry::Skill, t, t, clock, &format!("m8-open-{frame:02}.png"))?;
+    }
     save_m8_root(
         RootEntry::Skill,
         stage.top_start.duration + 0.1,

@@ -229,11 +229,15 @@ pub struct SystemParams {
     pub menu_anchor: [f32; 2],
     /// Day of the month. The game hangs its month number there for Makoto to hold on to.
     pub day: Option<u8>,
+    /// Where Makoto's raised hand is, on the canvas: the number hangs there.
+    pub hand: Option<[f32; 2]>,
+    /// Seconds since the screen opened.
+    pub elapsed: f32,
 }
 
 impl Default for SystemParams {
     fn default() -> Self {
-        Self { menu_anchor: [1385.0, 128.0], day: None }
+        Self { menu_anchor: [1385.0, 128.0], day: None, hand: None, elapsed: 30.0 }
     }
 }
 
@@ -306,9 +310,69 @@ fn confirm(a: &mut Art, p: &PendingConfirm) {
     a.guide("Are you sure?", &[("\u{2190} \u{2192}", "Choose"), ("Enter", "Answer"), ("Esc", "Cancel")]);
 }
 
+/// Where fingers can close over each digit, from its middle at scale 1.15: the upper edge of its lowest stroke, as he holds
+/// the 9 in the game. A 7 has none and is held by its stem.
+const GRIPS: [[f32; 2]; 10] =
+    [[-20.0, 141.0], [-60.0, 135.0], [50.0, 135.0], [-13.0, 141.0], [-7.0, 44.0], [-13.0, 135.0], [-9.0, 136.0], [-70.0, 85.0], [-20.0, 141.0], [-40.0, 127.0]];
+/// From the hand's bone to the edge the fingers lie on.
+const FINGERS: [f32; 2] = [0.0, -38.0];
+
+/// The day of the month in Makoto's hand. It is drawn over him: only the fingertips show above the edge they hold.
+fn day_number(data: &SystemData, params: &SystemParams) -> Result<Vec<SceneItem>, SceneError> {
+    let Some(day) = params.day.filter(|d| (1..=31).contains(d)) else { return Ok(Vec::new()) };
+    let digits: Vec<u8> = if day > 9 { vec![day / 10, day % 10] } else { vec![day] };
+    // The right one, but rather its neighbour than a 7.
+    let held = if digits.len() == 2 && digits[1] != 7 { 1 } else { 0 };
+    let size = if digits.len() == 1 { 1.35 } else { 1.15 };
+    let step = 262.0 * size / 1.15;
+    let grip = GRIPS[digits[held] as usize].map(|g| g * size / 1.15);
+    let hand = params.hand.unwrap_or([1000.0 + step * (held as f32 + 1.0 - digits.len() as f32) + grip[0] - FINGERS[0], 400.0 + grip[1] - FINGERS[1]]);
+    let first = [hand[0] + FINGERS[0] - grip[0] - step * held as f32, hand[1] + FINGERS[1] - grip[1]];
+    digits.iter().enumerate().map(|(i, d)| {
+        let name = NUMBERS[*d as usize];
+        let p = data.plg.polygon(name).ok_or_else(|| SceneError::MissingPolygon(name.into()))?;
+        // In the file the numbers lie on their side, each about a middle of its own.
+        let [x0, y0, x1, y1] = p.bounds;
+        let vertices = p.vertices.iter().map(|v| SceneVertex {
+            pos: [first[0] + step * i as f32 + (v[1] - (y0 + y1) / 2.0) * size, first[1] - (v[0] - (x0 + x1) / 2.0) * size],
+            uv: [0.0, 0.0],
+            rgba: DAY,
+        });
+        Ok(SceneItem { name: format!("day:{d}"), vertices: vertices.collect(), indices: p.indices.clone() })
+    }).collect()
+}
+
+/// The words of the Root menu sink through the water behind everything, one after the other, without end.
+/// `SystemTopInTopMenuFrame1` is 1200 frames for the way down, `RotFrame` 400 for a swing; places from footage 7200 to 7456.
+fn sinking_words(elapsed: f32) -> Vec<SceneItem> {
+    const WORDS: [(&str, f32, f32); 9] = [
+        ("CALENDAR", 765.0, 24.0), ("SYSTEM", 735.0, 4.0), ("QUEST", 732.0, -20.0), ("SOCIAL LINK", 800.0, 6.0), ("STATS", 760.0, -8.0),
+        ("EQUIP", 900.0, -24.0), ("PERSONA", 745.0, 14.0), ("ITEM", 850.0, -12.0), ("SKILL", 730.0, 18.0),
+    ];
+    const GAP: f32 = 155.0;
+    const SPEED: f32 = 114.0; // canvas pixels a second
+    let round = GAP * 11.0;
+    WORDS.iter().enumerate().map(|(i, (text, x, lean))| {
+        let phase = i as f32 * 2.4;
+        // Each waits above the screen for its turn; the first is just out of sight when the screen opens.
+        let gone = elapsed * SPEED - i as f32 * GAP;
+        let y = if gone < 0.0 { gone } else { gone.rem_euclid(round) } - 80.0;
+        let swing = ((elapsed / 6.7 * std::f32::consts::TAU) + phase).sin();
+        Word { text, centre: [x + 14.0 * swing, y], cap: [46.0, 46.0], angle: lean + 7.0 * swing }.shape(format!("sinking:{text}"), [0, 4, 48, 190])
+    }).collect()
+}
+
+/// How far entry `i` has come in: from the bottom up, each from a little above its place (`SystemTopInMenuDist` -50).
+fn arrived(i: usize, elapsed: f32) -> f32 {
+    let u = ((elapsed - 0.42 - 0.055 * (SYSTEM_ENTRIES.len() - 1 - i) as f32) / 0.25).clamp(0.0, 1.0);
+    1.0 - (1.0 - u) * (1.0 - u)
+}
+
 /// The disc of water with the seven words, the giant title around it, and the question before a power action.
 pub fn system_scene(state: &SystemState, data: &SystemData, params: &SystemParams) -> Result<Art, SceneError> {
     let mut a = Art::default();
+    a.under.extend(sinking_words(params.elapsed).into_iter().map(Piece::Shape));
+    let first = a.under.len();
     for (name, pos, tint) in [
         ("blue", [960.0, 515.0], [0, 10, 77, 245]),
         ("white", [960.0, 515.0], WHITE),
@@ -318,26 +382,10 @@ pub fn system_scene(state: &SystemState, data: &SystemData, params: &SystemParam
         a.under.push(Piece::Plg { name, pos, scale: 1.0, angle: 0.0, tint });
     }
     // The white plane of the game ends inside a 16:9 screen when it does not swing in.
-    a.under.insert(2, Piece::Plate(slab("white_left", [0.0, 0.0, 340.0, 1080.0], 0.0, WHITE)));
-    a.under.insert(3, Piece::Plate(slab("white_floor", [0.0, 1100.0, 1920.0, 10.0], 0.0, WHITE)));
+    a.under.insert(first + 2, Piece::Plate(slab("white_left", [0.0, 0.0, 340.0, 1080.0], 0.0, WHITE)));
+    a.under.insert(first + 3, Piece::Plate(slab("white_floor", [0.0, 1100.0, 1920.0, 10.0], 0.0, WHITE)));
 
-    if let Some(day) = params.day.filter(|d| (1..=31).contains(d)) {
-        const SIZE: f32 = 1.15;
-        let digits: Vec<u8> = if day > 9 { vec![day / 10, day % 10] } else { vec![day] };
-        for (i, d) in digits.iter().enumerate() {
-            let name = NUMBERS[*d as usize];
-            let p = data.plg.polygon(name).ok_or_else(|| SceneError::MissingPolygon(name.into()))?;
-            // In the file the numbers lie on their side, each about a middle of its own.
-            let [x0, y0, x1, y1] = p.bounds;
-            let centre = [1000.0 - 262.0 * (digits.len() - 1 - i) as f32, 400.0];
-            let vertices = p.vertices.iter().map(|v| SceneVertex {
-                pos: [centre[0] + (v[1] - (y0 + y1) / 2.0) * SIZE, centre[1] - (v[0] - (x0 + x1) / 2.0) * SIZE],
-                uv: [0.0, 0.0],
-                rgba: DAY,
-            });
-            a.under.push(Piece::Shape(SceneItem { name: format!("day:{d}"), vertices: vertices.collect(), indices: p.indices.clone() }));
-        }
-    }
+    a.shapes.extend(day_number(data, params)?);
 
     let sel = state.selected();
     let words = words(state, data, params)?;
@@ -354,17 +402,25 @@ pub fn system_scene(state: &SystemState, data: &SystemData, params: &SystemParam
     };
     let (pink, white) = (corners("_R")?, corners("_W")?);
 
+    let mut words = words;
+    let come: Vec<f32> = (0..words.len()).map(|i| arrived(i, params.elapsed)).collect();
+    for (w, u) in words.iter_mut().zip(&come) {
+        w.centre[1] -= 50.0 * (1.0 - u);
+    }
+    let faded = |c: Rgba, u: f32| [c[0], c[1], c[2], (c[3] as f32 * u).round() as u8];
+    let cursor = come[0].min(((params.elapsed - 0.85) / 0.08).clamp(0.0, 1.0));
+
     let others = || words.iter().enumerate().filter(|(i, _)| *i != sel);
     for (i, w) in others() {
-        a.shapes.push(w.shape(format!("item:{}", w.text), WORDS[i]));
+        a.shapes.push(w.shape(format!("item:{}", w.text), faded(WORDS[i], come[i])));
     }
-    a.shapes.push(poly("cursor_pink", &pink, PINK));
-    a.shapes.push(poly("cursor_white", &white, WHITE));
+    a.shapes.push(poly("cursor_pink", &pink, faded(PINK, cursor)));
+    a.shapes.push(poly("cursor_white", &white, faded(WHITE, cursor)));
     for (_, w) in others() {
-        a.shapes.push(w.shape_on("item_under_cursor", &white, WORD_ON_WHITE));
+        a.shapes.push(w.shape_on("item_under_cursor", &white, faded(WORD_ON_WHITE, cursor)));
     }
-    a.shapes.push(words[sel].shape(format!("item:{}", words[sel].text), BLACK));
-    a.shapes.push(words[sel].shape_on("item_on_cursor", &white, RED));
+    a.shapes.push(words[sel].shape(format!("item:{}", words[sel].text), faded(BLACK, come[sel])));
+    a.shapes.push(words[sel].shape_on("item_on_cursor", &white, faded(RED, cursor)));
 
     match state.pending_confirm() {
         Some(p) => confirm(&mut a, p),

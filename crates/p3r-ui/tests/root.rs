@@ -2,7 +2,7 @@ use p3r_data::{CampParamTop, Plg, TriangularCursor, UiLayout, Uim};
 use p3r_ui::{
     evaluate_anim_frames, root_vfx_scene, ColourOrder, RootAnimClock, RootBindings,
     RootCursorAnim, RootData, RootEntry, RootParams, RootStatusText, SceneError,
-    ROOT_CRISP_SPRITES,
+    SceneItem, ROOT_CRISP_SPRITES,
 };
 
 fn poly(name: &str, verts: &[(f32, f32)], rgba: u32) -> String {
@@ -228,7 +228,7 @@ fn root_vfx_scene_steady_emits_pre_hero_wedge_title_top_num_and_dual_color_selec
 }
 
 #[test]
-fn root_vfx_scene_initial_enter_staggers_items_slides_wedge_and_emits_suiteki() {
+fn root_vfx_scene_initial_enter_staggers_items_and_emits_suiteki() {
     let (data, param_top, cursor_anim) = vfx_fixture();
     let status = RootStatusText {
         primary: "THU 12/03  05:20".into(),
@@ -242,12 +242,7 @@ fn root_vfx_scene_initial_enter_staggers_items_slides_wedge_and_emits_suiteki() 
     let spec = root_vfx_scene(&data, &param_top, &cursor_anim, RootEntry::Skill, &clock, &status, None).unwrap();
 
     assert!(spec.suiteki_sprite_index.is_some());
-    let wedge = spec
-        .pre_hero_shapes
-        .iter()
-        .find(|s| s.name == "root:left_white_wedge")
-        .unwrap();
-    assert!(wedge.vertices[0].pos[0] < 0.0, "wedge must start left of 0 during slide-in");
+    assert!(spec.pre_hero_shapes.iter().all(|s| s.indices.is_empty()), "no white before Makoto comes down");
     // Item 0 (wait=0) has progressed further toward its steady X than Item 8 (wait=16, still at -50 offset).
     let steady = root_vfx_scene(
         &data,
@@ -279,4 +274,68 @@ fn the_main_menu_says_what_an_entry_does_as_the_game_does() {
     }
     assert!(spec.badge_shapes.iter().any(|s| s.name == "root:badge_note" && !s.vertices.is_empty()));
     assert_eq!(spec.texts.len(), 1, "only the date is set in the font of the lists");
+}
+
+/// Lowest point of what lies on the left at column `x`, read off the triangles.
+fn lowest_at(shapes: &[SceneItem], x: f32) -> Option<f32> {
+    let mut low: Option<f32> = None;
+    for s in shapes {
+        for t in s.indices.chunks(3) {
+            let p: Vec<[f32; 2]> = t.iter().map(|i| s.vertices[*i as usize].pos).collect();
+            for k in 0..3 {
+                let (a, b) = (p[k], p[(k + 1) % 3]);
+                if a[0] != b[0] && (a[0].min(b[0])..=a[0].max(b[0])).contains(&x) {
+                    let y = a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]);
+                    low = Some(low.map_or(y, |l| l.max(y)));
+                }
+            }
+        }
+    }
+    low
+}
+
+/// Frame, column, and the band there that Makoto's hair covers (measured on renders with and without the white).
+const HIDDEN: [(u32, f32, f32, f32); 24] = [
+    (17, 5.0, 0.0, 127.0), (17, 60.0, 0.0, 272.0), (17, 300.0, 0.0, 406.0), (17, 600.0, 0.0, 374.0),
+    (18, 5.0, 0.0, 366.0), (18, 300.0, 0.0, 539.0), (18, 600.0, 0.0, 471.0),
+    (19, 5.0, 0.0, 536.0), (19, 300.0, 0.0, 656.0), (20, 5.0, 0.0, 651.0), (20, 300.0, 0.0, 767.0),
+    (21, 5.0, 43.0, 757.0), (22, 5.0, 129.0, 817.0), (23, 5.0, 209.0, 858.0), (24, 5.0, 291.0, 888.0),
+    (25, 5.0, 367.0, 899.0), (26, 5.0, 449.0, 904.0), (27, 5.0, 516.0, 925.0), (28, 5.0, 656.0, 889.0),
+    (29, 5.0, 648.0, 831.0), (30, 5.0, 754.0, 796.0), (24, 230.0, 257.0, 1016.0), (28, 230.0, 422.0, 1080.0),
+    (30, 300.0, 399.0, 1080.0),
+];
+
+#[test]
+fn the_white_and_the_title_come_down_behind_makoto() {
+    let (data, param_top, cursor_anim) = vfx_fixture();
+    let status = RootStatusText { primary: "THU 12/03  05:20".into(), secondary: "VOL 50%".into() };
+    let at = |frame: f32| {
+        let t = frame / 60.0;
+        let clock = RootAnimClock { is_initial_enter: true, elapsed_enter_sec: t, elapsed_select_sec: t };
+        root_vfx_scene(&data, &param_top, &cursor_anim, RootEntry::Skill, &clock, &status, None).unwrap()
+    };
+    for f in 0..=16 {
+        assert!(at(f as f32).pre_hero_shapes.iter().all(|s| s.indices.is_empty()), "frame {f}: he is not there yet");
+    }
+    for (f, x, from, to) in HIDDEN {
+        let y = lowest_at(&at(f as f32).pre_hero_shapes, x).unwrap();
+        assert!((from..=to).contains(&y), "frame {f}, column {x}: the edge at {y} shows outside {from}..{to}");
+    }
+    // Nothing comes from the side, and nothing turns back.
+    let steady = root_vfx_scene(&data, &param_top, &cursor_anim, RootEntry::Skill, &RootAnimClock::steady(), &status, None).unwrap();
+    let mut last = 0.0;
+    for f in 17..=40 {
+        let s = at(f as f32);
+        let y = lowest_at(&s.pre_hero_shapes, 5.0).unwrap();
+        assert!(y >= last, "frame {f}");
+        last = y;
+        assert_eq!(s.badge_shapes, steady.badge_shapes, "the box stands still");
+        assert_eq!(s.texts, steady.texts);
+        for (a, b) in s.pre_hero_shapes.iter().zip(&steady.pre_hero_shapes) {
+            let left = |i: &SceneItem| i.vertices.iter().map(|v| v.pos[0]).fold(f32::MAX, f32::min);
+            assert!(a.indices.is_empty() || left(a) >= left(b) - 0.01, "frame {f}: {} from the side", a.name);
+        }
+    }
+    let same = |f: f32| at(f).pre_hero_shapes == steady.pre_hero_shapes;
+    assert!(!same(27.0) && same(40.0), "whole at the end");
 }

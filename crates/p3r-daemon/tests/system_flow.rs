@@ -311,3 +311,23 @@ fn the_mouse_opens_a_group_and_sets_its_values() {
     assert_eq!(c.click_config(ConfigHit::Row(1), t), Action::RunConfig(ConfigCommand::ToggleMute));
     assert_eq!(c.click_config(ConfigHit::Level(0, 0.4), t), Action::RunConfig(ConfigCommand::SetVolume(60)));
 }
+
+#[test]
+fn makoto_reaches_his_place_on_system_before_the_menu_may_rest() {
+    let t0 = Instant::now();
+    let fall = Duration::from_secs_f32(p3r_daemon::screens::SYSTEM_FALL);
+    let open = |mode| {
+        let mut c = Controller::default();
+        c.policy.set_motion_mode(mode);
+        c.shown();
+        c.open_system(t0);
+        c.policy.after_present(t0);
+        c
+    };
+    let mut c = open(MotionMode::Balanced);
+    let nearly = t0 + fall - Duration::from_millis(100);
+    assert!(c.policy.wants_frame(nearly), "still sinking");
+    c.policy.after_present(t0 + fall);
+    assert!(!c.policy.wants_frame(t0 + fall + Duration::from_secs(1)), "then it rests");
+    assert!(!open(MotionMode::Reduced).policy.wants_frame(t0 + Duration::from_secs(1)));
+}

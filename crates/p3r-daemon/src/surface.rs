@@ -7,7 +7,7 @@ use crate::repeat::KeyRepeat;
 use crate::snapshot::{convert, to_logical, SnapshotError, SnapshotImage};
 use p3r_actions::runner::strip_daemon_env;
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState},
+    compositor::{CompositorHandler, CompositorState, Region},
     delegate_dispatch2, delegate_registry,
     dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
@@ -224,6 +224,8 @@ pub trait Surface {
     /// Maps the overlay and returns its size once the compositor has configured it.
     fn show(&mut self) -> Result<(u32, u32), SurfaceError>;
     fn hide(&mut self);
+    /// Gives keyboard and pointer back at once while the picture stays, for the closing wipe.
+    fn let_go(&mut self);
     fn is_visible(&self) -> bool;
 }
 
@@ -1144,6 +1146,19 @@ impl Surface for Wl {
         self.layer = None;
         self.active_output = None;
         self.state.reset_overlay_state();
+        let _ = self.queue.flush();
+    }
+
+    fn let_go(&mut self) {
+        self.sync_ime(false, None);
+        let Some(layer) = &self.layer else { return };
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        // An empty region takes no pointer. Without one the keyboard still goes back.
+        if let Ok(region) = Region::new(&self.compositor) {
+            layer.wl_surface().set_input_region(Some(region.wl_region()));
+        }
+        layer.commit();
+        self.state.clear_input_state();
         let _ = self.queue.flush();
     }
 

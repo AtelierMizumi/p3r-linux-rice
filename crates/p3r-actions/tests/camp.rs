@@ -3,7 +3,7 @@ use p3r_actions::camp::{
     parse_df_bytes, parse_loadavg, parse_meminfo, parse_swap, item_folders, parse_niri_windows, parse_niri_workspaces,
     parse_nmcli_wifi_list, parse_os_release, parse_pacman_last_upgrade, parse_recently_used_xbel,
     parse_systemd_user_units, parse_uptime, parse_wpctl_sinks, read_calendar, read_commu,
-    read_equip, read_items, read_persona, read_quests, read_status, save_quest_tasks,
+    read_equip, set_default_sink, set_sink_volume, toggle_sink_mute, read_items, read_persona, read_quests, read_status, save_quest_tasks,
     shift_days, shift_month, weekday_mon0, CalendarDate, QuestTask,
 };
 use p3r_actions::runner::{ActionError, CmdOutput, CmdRunner};
@@ -87,10 +87,85 @@ fn parses_wpctl_sinks_and_bluetooth_devices() {
 
     let all_bt = "Device AA:BB:CC:11:22:33 Sony WH-1000XM5\nDevice 11:22:33:44:55:66 Keychron K2\n";
     let conn_bt = "Device AA:BB:CC:11:22:33 Sony WH-1000XM5\n";
-    let bt = parse_bluetooth_devices(all_bt, conn_bt);
+    let bt = parse_bluetooth_devices(all_bt, all_bt, conn_bt);
     assert_eq!(bt.len(), 2);
     assert!(bt[0].connected);
     assert!(!bt[1].connected);
+}
+
+#[test]
+fn a_device_that_is_only_near_is_never_called_paired() {
+    let all = "Device AA:00:00:00:00:01 NEIGHBOUR-PC\nDevice AA:00:00:00:00:02 Phone\nDevice AA:00:00:00:00:03 Keyboard\nDevice AA:00:00:00:00:04 AA-00-00-00-00-04\n";
+    let paired = "Device AA:00:00:00:00:02 Phone\nDevice AA:00:00:00:00:03 Keyboard\n";
+    let bt = parse_bluetooth_devices(all, paired, "Device AA:00:00:00:00:03 Keyboard\n");
+    let seen: Vec<_> = bt.iter().map(|b| (b.name.as_str(), b.paired, b.connected)).collect();
+    assert_eq!(seen, [("Keyboard", true, true), ("Phone", true, false), ("NEIGHBOUR-PC", false, false)], "in use first, then the owner's, then the rest; nameless ones left out");
+}
+
+#[test]
+fn the_battery_of_a_connected_device_is_read() {
+    let r = MapRunner::new(&[
+        ("bluetoothctl devices", Ok("Device AA:00:00:00:00:03 Keyboard\n")),
+        ("bluetoothctl devices Paired", Ok("Device AA:00:00:00:00:03 Keyboard\n")),
+        ("bluetoothctl devices Connected", Ok("Device AA:00:00:00:00:03 Keyboard\n")),
+        ("bluetoothctl info AA:00:00:00:00:03", Ok("\tConnected: yes\n\tBattery Percentage: 0x64 (100)\n")),
+    ]);
+    assert_eq!(p3r_actions::camp::read_bluetooth(&r)[0].battery, Some(100));
+}
+
+#[test]
+fn a_failed_connection_says_what_to_do_and_names_no_program() {
+    let r = MapRunner::new(&[("bluetoothctl connect AA:00:00:00:00:02", Err(ActionError::Failed { program: "bluetoothctl".into(), code: Some(1), stderr: "Failed to connect: org.bluez.Error.Failed br-connection-page-timeout".into() }))]);
+    let e = p3r_actions::camp::set_bluetooth_connected("AA:00:00:00:00:02", true, &r).unwrap_err().to_string();
+    assert_eq!(e, "No answer. Is the device on and near?");
+}
+
+#[test]
+fn a_command_that_hangs_is_cut_off() {
+    use p3r_actions::runner::{CmdRunner, OsRunner};
+    let t = std::time::Instant::now();
+    assert!(OsRunner.run_within(1, "sleep", &["20"]).is_err());
+    assert!(t.elapsed().as_secs() < 5);
+    assert_eq!(OsRunner.run_within(5, "echo", &["hi"]).unwrap().stdout, "hi\n");
+}
+
+/// Trimmed from `pactl --format=json list sinks` on the owner's machine.
+const PACTL_SINKS: &str = r#"[
+ {"index":57,"name":"ath_eq","description":"ATH-M40x Neutral EQ (JM80E)","mute":false,"volume":{"front-left":{"value_percent":"50%"},"front-right":{"value_percent":"50%"}},"properties":{"object.id":"57"}},
+ {"index":70,"name":"hdmi","description":"GA107 High Definition Audio Controller Digital Stereo (HDMI) [VY249HGR]","mute":true,"volume":{"front-left":{"value_percent":"55%"}},"properties":{"object.id":"69"}},
+ {"index":82,"name":"spk","description":"600/700 Series Chipset On-Package HD Audio Speaker","mute":false,"volume":{"mono":{"value_percent":"40%"}},"properties":{"object.id":"81"}}]"#;
+
+#[test]
+fn every_output_is_listed_equalizers_too_under_a_name_people_know() {
+    let r = MapRunner::new(&[
+        ("wpctl get-volume @DEFAULT_AUDIO_SINK@", Ok("Volume: 0.55 [MUTED]\n")),
+        ("wpctl status", Ok("Sinks:\n * 69. HDMI [vol: 0.55 MUTED]\nSources:\n")),
+        ("env LC_ALL=C pactl --format=json list sinks", Ok(PACTL_SINKS)),
+        ("env LC_ALL=C pactl get-default-sink", Ok("hdmi\n")),
+    ]);
+    let s = read_equip(&r);
+    let got: Vec<_> = s.sinks.iter().map(|k| (k.id, k.name.as_str(), k.volume_pct, k.muted, k.is_default)).collect();
+    assert_eq!(got, [
+        (57, "ATH-M40x Neutral EQ (JM80E)", Some(50), false, false),
+        (69, "HDMI (VY249HGR)", Some(55), true, true),
+        (81, "Laptop speakers", Some(40), false, false),
+    ]);
+    assert_eq!(s.audio.unwrap().sink_name, "HDMI (VY249HGR)");
+}
+
+#[test]
+fn a_chosen_output_can_be_heard_and_each_output_has_its_own_volume() {
+    let r = MapRunner::new(&[
+        ("wpctl set-default 57", Ok("")),
+        ("wpctl set-mute 57 0", Ok("")),
+        ("wpctl set-mute 57 toggle", Ok("")),
+        ("wpctl set-volume 57 45%", Ok("")),
+    ]);
+    set_default_sink(57, &r).unwrap();
+    set_sink_volume(57, 45, &r).unwrap();
+    toggle_sink_mute(57, &r).unwrap();
+    let no_unmute = MapRunner::new(&[("wpctl set-default 57", Ok(""))]);
+    assert!(set_default_sink(57, &no_unmute).is_err(), "choosing an output also unmutes it");
 }
 
 #[test]
@@ -286,6 +361,7 @@ fn pure_calendar_math_and_moon_phase_and_runners() {
 
     let c_runner = MapRunner::new(&[
         ("bluetoothctl devices", Ok("Device AA:BB:CC:11:22:33 Headset\n")),
+        ("bluetoothctl devices Paired", Ok("Device AA:BB:CC:11:22:33 Headset\n")),
         ("bluetoothctl devices Connected", Ok("Device AA:BB:CC:11:22:33 Headset\n")),
         ("nmcli radio wifi", Ok("enabled\n")),
         ("nmcli -t -f NAME,TYPE,DEVICE connection show --active", Ok("Home:802-11-wireless:wlan0\n")),
@@ -296,4 +372,50 @@ fn pure_calendar_math_and_moon_phase_and_runners() {
     assert_eq!(cm.wifi_enabled, Some(true));
     assert_eq!(cm.connections.len(), 2);
     assert!(cm.bluetooth.len() == 1 && cm.bluetooth[0].connected);
+}
+
+#[test]
+fn the_calendar_shows_google_and_the_task_list_of_the_other_rice() {
+    use p3r_actions::camp::{add_shared_tasks, CalendarDate, CalendarSnapshot, QuestSnapshot, QuestTask, SharedDays};
+    let dir = tempfile::tempdir().unwrap();
+    let shared = SharedDays { dir: dir.path().into() };
+    let today = CalendarDate { year: 2026, month: 12, day: 27 };
+    let read = || {
+        let mut c = CalendarSnapshot { today, notes: vec![], synced: None };
+        shared.fill(&mut c);
+        c
+    };
+    assert_eq!((read().notes.len(), read().synced, shared.is_old()), (0, None, true));
+
+    let put = |n: &str, t: &str| std::fs::write(dir.path().join(n), t).unwrap();
+    put("gcal-events.json", r#"{"updatedAt":"2026-12-27T01:50:00+07:00","events":[
+        {"id":"g1","title":"Exam","date":"2026-12-27","time":"14:00","note":"Room 5","kind":"event","done":false},
+        {"id":"g2","title":"Early","date":"2026-12-27","time":"08:00","note":"","kind":"event","done":false},
+        {"id":"g3","title":"Broken","date":"2026-02-30","time":"","note":"","kind":"event","done":false}]}"#);
+    put("calendarcard.json", r#"{"x":5,"events":[{"id":"e1","title":"Report","date":"2026-12-20","time":"","note":"","kind":"deadline","done":false}]}"#);
+    put("todo.json", r#"{"size":"2x2","items":[{"title":"Water","done":false},{"title":"Old","done":true}]}"#);
+    let c = read();
+    assert_eq!(c.synced.as_deref(), Some("12/27 01:50"));
+    assert!(!shared.is_old());
+    let on = |c: &CalendarSnapshot, day| c.on(CalendarDate { day, ..today }).iter().map(|n| n.title.clone()).collect::<Vec<_>>();
+    assert_eq!(on(&c, 27), ["Early", "Exam", "Report", "Water", "Old"], "by time, then what is still to be done");
+    assert_eq!(on(&c, 20), ["Report"]);
+    assert!(on(&c, 28).is_empty());
+
+    // Ticked here, ticked there; nothing else in the files changes.
+    shared.toggle("card:e1").unwrap();
+    shared.toggle("todo:0:Water").unwrap();
+    assert_eq!(on(&read(), 27), ["Early", "Exam", "Water", "Old"], "an overdue one that is done is over");
+    assert!(shared.tasks()[0].done);
+    let raw = std::fs::read_to_string(dir.path().join("todo.json")).unwrap();
+    assert!(raw.contains("2x2") && raw.contains("Old"));
+    assert!(shared.toggle("todo:0:Other").is_err(), "the list changed meanwhile");
+
+    let example = QuestTask { id: "x".into(), title: "Example".into(), detail: String::new(), done: false };
+    let mut q = QuestSnapshot { tasks: vec![example.clone()], ..Default::default() };
+    add_shared_tasks(&mut q, false, shared.tasks());
+    assert_eq!(q.tasks.len(), 2);
+    let mut q = QuestSnapshot { tasks: vec![example], ..Default::default() };
+    add_shared_tasks(&mut q, true, shared.tasks());
+    assert_eq!((q.tasks.len(), q.tasks[2].title.as_str()), (3, "Example"));
 }

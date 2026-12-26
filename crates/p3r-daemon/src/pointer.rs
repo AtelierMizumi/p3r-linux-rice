@@ -431,6 +431,7 @@ mod tests {
         let cal = CampState::new(
             CampScreenKind::Calendar,
             CampSnapshot::Calendar(CalendarSnapshot {
+                synced: None,
                 today: CalendarDate { year: 2026, month: 12, day: 8 },
                 notes: vec![],
             }),

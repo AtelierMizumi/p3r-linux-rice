@@ -238,6 +238,21 @@ fn deep_link_commands_show_switch_and_toggle_targets() {
 }
 
 #[test]
+fn f1_shows_every_key_and_goes_back_to_where_it_was_pressed() {
+    let mut c = Controller::default();
+    c.shown();
+    c.open_system(Instant::now());
+    assert_eq!(c.key(Some(Intent::Help)), Action::None);
+    assert_eq!(c.screen, Screen::Shortcuts);
+    assert_eq!(c.key(Some(Intent::Cancel)), Action::None);
+    assert_eq!(c.screen, Screen::System);
+    c.command(Command::ShowTarget(DeepLinkTarget::Root));
+    c.key(Some(Intent::Help));
+    c.key(Some(Intent::Help));
+    assert_eq!(c.screen, Screen::Root);
+}
+
+#[test]
 fn pointer_hover_suppresses_redundant_redraws_and_click_scroll_navigate() {
     let mut c = Controller::default();
     let t0 = Instant::now();

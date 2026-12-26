@@ -1,6 +1,6 @@
 //! The light on the water and the glass shards of the Camp menu, baked from the game's own shapes.
 use p3r_data::{Pack, Texture, Uim};
-use p3r_render::camp_light::{bake_shards, bake_water_light, water_light_frame, LIGHT_TILE, WATER_LIGHT_FRAMES};
+use p3r_render::camp_light::{bake_water_light, shard_mask, shard_rows, shard_strip, water_light_frame, LIGHT_TILE, WATER_LIGHT_FRAMES};
 use std::path::PathBuf;
 
 fn square(x0: f32, y0: f32, x1: f32, y1: f32) -> Uim {
@@ -48,17 +48,41 @@ fn shards_float_over_the_black_date_and_leave_the_menu_alone() {
         assert!(std::env::var("P3R_REQUIRE_ASSETS").as_deref() != Ok("1"), "shard assets missing from the pack");
         return;
     };
-    let s = bake_shards(&masks, &curve, 960, 540);
-    // Share of pixels that change the picture, in canvas pixels of 1920x1080.
-    let share = |x0: usize, x1: usize| {
-        let hit = (0..540).flat_map(|y| (x0 / 2..x1 / 2).map(move |x| (y * 960 + x) * 4)).filter(|i| s.absorb.rgba8[*i..*i + 3].iter().any(|c| *c > 25)).count();
-        hit as f32 / ((x1 - x0) / 2 * 540) as f32
-    };
-    let (date, menu) = (share(0, 500), share(800, 1200));
+    // What the four masks of the Root row do to the picture, in steps of 8 canvas pixels.
+    let strips: Vec<_> = (0..4).filter_map(|i| shard_strip(&shard_rows::TOP, i, &curve, 1.0, 0.0).map(|v| (v, &masks[i]))).collect();
+    assert_eq!(strips.len(), 4);
+    let (mut date, mut menu) = ((0, 0), (0, 0));
+    let (mut r, mut g, mut n) = (0.0, 0.0, 0);
+    for y in (0..1080).step_by(8) {
+        for x in (0..1200).step_by(8) {
+            let (u, v) = (x as f32 / 1920.0, y as f32 / 1080.0);
+            let mut hit = false;
+            for (strip, mask) in &strips {
+                let k = (u * 48.0) as usize * 2;
+                let (a, b, c) = (&strip[k], &strip[k + 1], &strip[k + 2]);
+                let f = u * 48.0 - (k / 2) as f32;
+                let uv = [0, 1].map(|i| a.uv[i] + (b.uv[i] - a.uv[i]) * v + (c.uv[i] - a.uv[i]) * f);
+                let px = |t: f32, n: u32| ((t * n as f32) as i32).clamp(0, n as i32 - 1) as usize;
+                let m = mask.rgba8[(px(uv[1], mask.height) * mask.width as usize + px(uv[0], mask.width)) * 4] as f32 / 255.0;
+                hit |= a.absorb.iter().any(|c| c * m * m > 0.1);
+                if a.light[0] * m * m > 0.16 { r += a.light[0]; g += a.light[1]; n += 1; }
+            }
+            if x < 500 { date.0 += hit as i32; date.1 += 1; }
+            if x >= 800 { menu.0 += hit as i32; menu.1 += 1; }
+        }
+    }
+    let (date, menu) = (date.0 as f32 / date.1 as f32, menu.0 as f32 / menu.1 as f32);
     assert!(date > 0.01 && date < 0.4, "date {date}");
     assert!(menu < date, "menu {menu} date {date}");
     // On black only the light part shows, and it is purple or crimson: almost no green.
-    let (mut r, mut g, mut n) = (0u32, 0u32, 0);
-    for p in s.light.rgba8.chunks_exact(4).filter(|p| p[0] > 40) { r += p[0] as u32; g += p[1] as u32; n += 1; }
-    assert!(n > 50 && g * 3 < r, "red {r} green {g} of {n}");
+    assert!(n > 5 && g * 3.0 < r, "red {r} green {g} of {n}");
+}
+
+#[test]
+fn a_piece_at_the_edge_of_its_mask_does_not_run_on_forever() {
+    let m = shard_mask(&Texture { width: 4, height: 4, srgb: false, rgba8: vec![255; 64] });
+    for i in 0..16 {
+        let inside = (1..3).contains(&(i % 4)) && (1..3).contains(&(i / 4));
+        assert_eq!(m.rgba8[i * 4] > 0, inside, "pixel {i}");
+    }
 }

@@ -40,6 +40,10 @@ pub enum Intent {
     First,
     Last,
     Refresh,
+    /// Space or M on Equip: mute, so that Enter only ever chooses.
+    Mute,
+    /// F1 or ?: the page with every key.
+    Help,
 }
 
 /// Top-level keybinding preset (`DesktopErgonomic` by default per ADR 0004, or `P3rGame` for strict `DefaultInput.ini`).
@@ -283,6 +287,12 @@ impl KeyMap {
                         return Some(Intent::Text(text));
                     }
                 }
+                if screen == Screen::Camp(p3r_ui::CampScreenKind::Equip) && (keysym == b' ' as u32 || keysym == b'm' as u32) {
+                    return Some(Intent::Mute);
+                }
+                if keysym == b'?' as u32 {
+                    return Some(Intent::Help);
+                }
                 if let Some(intent) = ergonomic_non_skill_intent(keysym, mods.shift) {
                     return Some(intent);
                 }
@@ -339,6 +349,7 @@ fn default_pc_aliases() -> Vec<AliasBinding> {
         (XK_KP_ENTER, Intent::Confirm),
         (XK_ESCAPE, Intent::Cancel),
         (XK_F5, Intent::Refresh),
+        (XK_F1, Intent::Help),
         (XK_BACKSPACE, Intent::Backspace),
     ]
     .into_iter()
@@ -608,6 +619,26 @@ mod tests {
         assert_eq!(km.intent_for(Screen::Skill, &kp(XK_PAGE_DOWN, None), nomod), Some(Intent::PageDown));
         assert_eq!(km.intent_for(Screen::Skill, &kp(XK_HOME, None), nomod), Some(Intent::First));
         assert_eq!(km.intent_for(Screen::Skill, &kp(XK_END, None), nomod), Some(Intent::Last));
+    }
+
+    #[test]
+    fn space_mutes_on_equip_only_and_help_is_everywhere() {
+        let km = KeyMap::from_pack_and_config(SAMPLE_INI.as_bytes(), None).expect("valid keymap");
+        let nomod = KeyMods::default();
+        let shifted = KeyMods { shift: true, ctrl: false, alt: false };
+        let equip = Screen::Camp(p3r_ui::CampScreenKind::Equip);
+        let space = kp(b' ' as u32, Some(" "));
+        assert_eq!(km.intent_for(equip, &space, nomod), Some(Intent::Mute));
+        assert_eq!(km.intent_for(equip, &kp(b'm' as u32, Some("m")), nomod), Some(Intent::Mute));
+        assert_eq!(km.intent_for(Screen::Root, &space, nomod), Some(Intent::Confirm));
+        assert_eq!(km.intent_for(Screen::Camp(p3r_ui::CampScreenKind::Quest), &space, nomod), Some(Intent::Confirm));
+        for screen in [Screen::Root, equip, Screen::System, Screen::Skill] {
+            assert_eq!(km.intent_for(screen, &kp(XK_F1, None), nomod), Some(Intent::Help));
+        }
+        assert_eq!(km.intent_for(equip, &kp(b'?' as u32, Some("?")), shifted), Some(Intent::Help));
+        assert_eq!(km.intent_for(Screen::Skill, &kp(b'?' as u32, Some("?")), shifted), Some(Intent::Text("?".into())));
+        let own = KeyMap::from_pack_and_config(SAMPLE_INI.as_bytes(), Some(br#"{"confirm":["SpaceBar"]}"#)).unwrap();
+        assert_eq!(own.intent_for(equip, &space, nomod), Some(Intent::Confirm), "the owner's file wins");
     }
 
     #[test]

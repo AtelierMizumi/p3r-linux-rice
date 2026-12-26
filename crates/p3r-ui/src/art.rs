@@ -52,6 +52,10 @@ pub struct SpriteAt {
 /// Every sprite a sub-screen draws. The daemon packs exactly these into one small texture.
 pub mod sprite {
     pub const DIGIT0: usize = 970;
+    /// The light streaks of the Evoker on Skill: across, to the upper right, and the long one to the lower left.
+    pub const STREAK_ACROSS: usize = 171;
+    pub const STREAK_UP: usize = 172;
+    pub const STREAK_LONG: usize = 173;
     pub const INFO: usize = 193;
     pub const SLASH: usize = 243;
     pub const NEW: usize = 291;
@@ -84,7 +88,7 @@ pub mod sprite {
 
     pub fn all() -> Vec<usize> {
         let mut v = vec![
-            INFO, SLASH, NEW, DOT, DOT_RING, CARD, RANK, LIST, SOCIAL_LINK, COL_NO,
+            STREAK_ACROSS, STREAK_UP, STREAK_LONG, INFO, SLASH, NEW, DOT, DOT_RING, CARD, RANK, LIST, SOCIAL_LINK, COL_NO,
             COL_QUEST, COL_NAME, COL_STATUS, BOX, MOON_FULL, MOON_NEW, MOON_LAST, MOON_FIRST, TRIANGLE, NOTE_DOT, TODAY, CALENDAR,
         ];
         v.extend(DIGIT0..DIGIT0 + 10);
@@ -100,6 +104,8 @@ pub mod sprite {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Art {
     pub under: Vec<Piece>,
+    /// Before Makoto, below everything else.
+    pub front: Vec<SpriteAt>,
     pub shapes: Vec<SceneItem>,
     pub sprites: Vec<SpriteAt>,
     pub icons: Vec<IconAt>,
