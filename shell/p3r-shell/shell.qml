@@ -154,7 +154,9 @@ ShellRoot {
 
     LockScreen {
         id: lockScreen
-        theme: theme
+        dir: Quickshell.env("P3R_TITLE_DIR") || ""
+        clock: root.now
+        mayMove: root.batteryStatus !== "Discharging"
     }
 
     // Load of the machine, read from /proc without starting a program. Nothing is redrawn while the numbers stay.

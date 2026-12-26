@@ -33,3 +33,11 @@ needed. Run it once after converting, and again after a change to the script. Tr
 `scripts/build-hud.py` cuts the date display, moons, words, water and floor digits into
 `~/.local/share/p3r-desktop/hud`. No key is needed; it needs Pillow. The shell reads the folder at its next start. Without
 it the bar keeps its drawn date.
+
+## The lock's title screen
+
+`scripts/grab-assets.sh title`, a `convert`, then `scripts/build-title.py` render the game's title level into
+`~/.local/share/p3r-desktop/title`. No key is needed for the last two; it needs Blender, Pillow and numpy and takes about
+five minutes on the processor. The camera is `data/title-fit.json`, the places of the words `shell/p3r-shell/TitleLayout.js`.
+Without the folder, or with a broken picture, the lock shows the same words on plain blue. Check the lock without touching a
+real password: `scripts/off-screen.sh -- scripts/test-lock.sh out/lock`.

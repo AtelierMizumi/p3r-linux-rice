@@ -307,6 +307,10 @@ run_shell() {
   if [[ -z "${P3R_HUD_DIR:-}" && -f "$hud/hud.json" ]]; then
     env_args+=("P3R_HUD_DIR=$hud")
   fi
+  local title="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/title"
+  if [[ -z "${P3R_TITLE_DIR:-}" && -f "$title/title.json" ]]; then
+    env_args+=("P3R_TITLE_DIR=$title")
+  fi
   if [[ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" ]]; then
     env_args+=("__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json")
   fi
