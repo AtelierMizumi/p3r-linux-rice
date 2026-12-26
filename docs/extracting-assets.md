@@ -27,3 +27,9 @@ not encrypted. The grab copies it into the store, so the game disk can stay unmo
 `scripts/build-midnight.py` turns the converted Dark Hour clock into `~/.local/share/p3r-desktop/midnight`. No key is
 needed. Run it once after converting, and again after a change to the script. Try the scene in the session with
 `p3r-niri-session --midnight`.
+
+## The HUD's art
+
+`scripts/build-hud.py` cuts the date display, moons, words, water and floor digits into
+`~/.local/share/p3r-desktop/hud`. No key is needed; it needs Pillow. The shell reads the folder at its next start. Without
+it the bar keeps its drawn date.

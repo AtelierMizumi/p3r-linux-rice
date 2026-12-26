@@ -4,8 +4,9 @@ import Quickshell.Wayland
 import "Hud.js" as Hud
 import "Notes.js" as Notes
 
-// The strip on top of every screen: floors, notifications, vitals, date and moon. It is drawn in a space 64 units high
-// and scaled to `stripHeight`. Nothing in it moves unless something happened.
+// The top of every screen: floors, notifications, vitals, date and moon. While windows are open it is a strip, drawn in
+// a space 64 units high and scaled to `stripHeight`. On a bare desktop the strip leaves and the floor and the date stand
+// free at the game's own size. Without the game's art (`art` empty) it is always the strip, with a drawn date.
 Variants {
     id: hud
     model: Quickshell.screens
@@ -25,6 +26,8 @@ Variants {
     required property string sessionBin
     required property var notes
     property bool darkHour: true
+    property string art: ""
+    property bool mayMove: true // false on battery or behind the lock: the water stands still
     readonly property int stripHeight: 56
 
     function open(screen) {
@@ -38,7 +41,7 @@ Variants {
 
         anchors { top: true; left: true; right: true }
         // Taller than the strip so ripples and hard shadows can fall over the windows; clicks there go through.
-        implicitHeight: 128
+        implicitHeight: 176
         exclusiveZone: hud.stripHeight
         exclusionMode: ExclusionMode.Normal
         // An urgent message is seen over a fullscreen window too; everything else stays under it.
@@ -46,10 +49,18 @@ Variants {
         WlrLayershell.namespace: "p3r-hud"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
         color: "transparent"
-        mask: Region { width: bar.width; height: hud.stripHeight }
+        mask: Region {
+            width: bar.width
+            height: hud.stripHeight
+            Region { x: bar.width - (bar.bare ? 550 : 0); width: bar.bare ? 550 : 0; height: bar.bare ? 136 : 0 }
+        }
 
         readonly property string outputName: modelData && modelData.name ? modelData.name : ""
         readonly property bool speaks: hud.focusedOutput === "" || hud.focusedOutput === outputName
+        readonly property bool bare: hud.art !== "" && Hud.outputEmpty(hud.workspaces, hud.windows, outputName)
+        // 1: the strip is in place, 0: the bare desktop.
+        property real tuck: bare ? 0 : 1
+        Behavior on tuck { NumberAnimation { duration: 450; easing.type: Easing.OutCubic } }
         readonly property var floors: {
             const mine = hud.workspaces.filter(w => !w.output || outputName === "" || w.output === outputName);
             return mine.filter(w => w.is_active || w.is_urgent || w.name || w.active_window_id !== null)
@@ -75,9 +86,13 @@ Variants {
             scale: k
             transformOrigin: Item.TopLeft
 
-            Rectangle { y: 64; width: parent.width; height: 7; color: hud.theme.shadow; opacity: 0.6 }
-            Rectangle { width: parent.width; height: 64; color: hud.theme.strip }
-            Rectangle { y: 62; width: parent.width; height: 2; color: hud.theme.main; opacity: 0.45 }
+            Item {
+                y: -72 * (1 - bar.tuck)
+                width: parent.width
+                Rectangle { y: 64; width: parent.width; height: 7; color: hud.theme.shadow; opacity: 0.6 }
+                Rectangle { width: parent.width; height: 64; color: hud.theme.strip }
+                Rectangle { y: 62; width: parent.width; height: 2; color: hud.theme.main; opacity: 0.45 }
+            }
 
             Row {
                 id: floorRow
@@ -91,15 +106,57 @@ Variants {
                         readonly property bool here: modelData.is_active
                         readonly property string name: bar.floorName(modelData)
                         readonly property bool first: index === 0
-                        width: here ? num.implicitWidth + title.width + 62 : small.implicitWidth + 30
+                        readonly property bool plated: here && hud.art !== ""
+                        readonly property bool drawn: here && !plated
+                        width: plated ? plate.width : here ? num.implicitWidth + title.width + 62 : small.implicitWidth + 30
                         height: 64
 
-                        Slab { visible: floor.here; x: floor.first ? -30 : 6; y: 5; width: parent.width + (floor.first ? 38 : 2); height: 59; slant: 24; color: hud.theme.main }
-                        Slab { visible: floor.here; x: floor.first ? -30 : 0; width: parent.width + (floor.first ? 24 : -6); height: 58; slant: 24; color: "white" }
-                        Rectangle { visible: floor.here; x: floor.first ? 0 : 23; width: parent.width - (floor.first ? 6 : 29); height: 4; color: hud.theme.red }
+                        // "Thebel 16F" as in the game's dungeon: the digits stand over the plate's upper edge.
+                        Rectangle {
+                            id: plate
+                            visible: floor.plated
+                            readonly property real size: 0.62 - 0.22 * bar.tuck
+                            readonly property real numbers: Hud.floorWidth(floor.modelData.idx)
+                            x: floor.first ? -4 : 0
+                            y: 29 - 21 * bar.tuck
+                            width: plateName.x + (plateName.text === "" ? 0 : plateName.width + 14) + (numbers + 60) * size + 16
+                            height: 64 - 13 * bar.tuck
+                            topRightRadius: 6
+                            topLeftRadius: floor.first ? 0 : 6
+                            color: Hud.period(hud.nowDate, hud.darkHour).key === "dark" ? "#0a3a1c" : "#191a5c"
+                            Text {
+                                id: plateName
+                                x: 34 - 14 * bar.tuck
+                                y: digits.y + 112 * plate.size - baselineOffset
+                                width: Math.min(implicitWidth, 190)
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                                text: floor.name
+                                font.family: hud.theme.mainFont
+                                font.pixelSize: 28 - 7 * bar.tuck
+                                font.weight: Font.DemiBold
+                                color: "white"
+                            }
+                            Item {
+                                id: digits
+                                x: plateName.x + (plateName.text === "" ? 0 : plateName.width + 14)
+                                y: parent.height * 0.76 - 112 * plate.size
+                                scale: plate.size
+                                transformOrigin: Item.TopLeft
+                                component Glyph: Image { smooth: true; mipmap: true }
+                                Repeater {
+                                    model: floor.plated ? Hud.floorDigits(floor.modelData.idx) : []
+                                    Glyph { required property var modelData; x: modelData.x; source: "file://" + hud.art + "/floor-" + modelData.name + ".png" }
+                                }
+                                Glyph { x: plate.numbers; y: 45; source: floor.plated ? "file://" + hud.art + "/floor-F.png" : "" }
+                            }
+                        }
+                        Slab { visible: floor.drawn; x: floor.first ? -30 : 6; y: 5; width: parent.width + (floor.first ? 38 : 2); height: 59; slant: 24; color: hud.theme.main }
+                        Slab { visible: floor.drawn; x: floor.first ? -30 : 0; width: parent.width + (floor.first ? 24 : -6); height: 58; slant: 24; color: "white" }
+                        Rectangle { visible: floor.drawn; x: floor.first ? 0 : 23; width: parent.width - (floor.first ? 6 : 29); height: 4; color: hud.theme.red }
                         Stamp {
                             id: num
-                            visible: floor.here
+                            visible: floor.drawn
                             theme: hud.theme
                             x: floor.first ? 16 : 28
                             anchors.baseline: parent.top
@@ -110,7 +167,7 @@ Variants {
                         }
                         Text {
                             id: title
-                            visible: floor.here
+                            visible: floor.drawn
                             anchors.left: num.right
                             anchors.leftMargin: 9
                             anchors.baseline: num.baseline
@@ -123,12 +180,14 @@ Variants {
                             font.weight: Font.DemiBold
                             color: "black"
                         }
-                        Slab { visible: !floor.here && floor.modelData.is_urgent; x: 4; y: 12; width: parent.width - 4; height: 38; slant: 10; color: hud.theme.red }
+                        Slab { visible: !floor.here && floor.modelData.is_urgent; x: 4; y: 12 + (hud.art === "" ? 0 : 27 * (1 - bar.tuck)); width: parent.width - 4; height: 38; slant: 10; color: hud.theme.red }
                         Text {
                             id: small
                             visible: !floor.here
                             x: 18
-                            anchors.baseline: num.baseline
+                            y: 21 + (hud.art === "" ? 0 : 27 * (1 - bar.tuck))
+                            style: bar.tuck < 0.5 ? Text.Raised : Text.Normal
+                            styleColor: "#c0000014"
                             textFormat: Text.PlainText
                             text: floor.modelData.idx + "F" + (floor.name ? " " + (floor.name.length > 14 ? floor.name.slice(0, 13) + "…" : floor.name) : "")
                             font.family: hud.theme.mainFont
@@ -206,13 +265,15 @@ Variants {
             Row {
                 id: right
                 anchors.right: date.left
-                anchors.rightMargin: 2
+                anchors.rightMargin: 2 + (hud.art === "" ? 0 : 230 * (1 - bar.tuck))
+                // On a bare desktop only what is in danger stays.
+                readonly property real away: -72 * (1 - bar.tuck)
                 height: 64
                 spacing: 12
 
                 // Sound and input language: two quiet lines, wheel and click as before.
                 Column {
-                    y: 11
+                    y: 11 + right.away
                     width: 70
                     Text {
                         width: parent.width
@@ -244,13 +305,14 @@ Variants {
                         }
                     }
                 }
-                Vital { visible: hud.cpuPct >= 0 && strip.width >= 1500; theme: hud.theme; kind: "cpu"; label: "CPU"; value: Math.max(0, hud.cpuPct); onClicked: hud.open("status") }
-                Vital { visible: hud.memPct >= 0 && strip.width >= 1500; theme: hud.theme; kind: "memory"; label: "RAM"; value: Math.max(0, hud.memPct); onClicked: hud.open("status") }
-                Vital { visible: hud.batteryPct >= 0; theme: hud.theme; kind: "battery"; label: "BAT"; value: Math.max(0, hud.batteryPct); charging: hud.batteryStatus === "Charging" || hud.batteryStatus === "Full"; onClicked: hud.open("status") }
+                Vital { visible: hud.cpuPct >= 0 && strip.width >= 1500; theme: hud.theme; y: danger ? 0 : right.away; kind: "cpu"; label: "CPU"; value: Math.max(0, hud.cpuPct); onClicked: hud.open("status") }
+                Vital { visible: hud.memPct >= 0 && strip.width >= 1500; theme: hud.theme; y: danger ? 0 : right.away; kind: "memory"; label: "RAM"; value: Math.max(0, hud.memPct); onClicked: hud.open("status") }
+                Vital { visible: hud.batteryPct >= 0; theme: hud.theme; y: danger ? 0 : right.away; kind: "battery"; label: "BAT"; value: Math.max(0, hud.batteryPct); charging: hud.batteryStatus === "Charging" || hud.batteryStatus === "Full"; onClicked: hud.open("status") }
             }
 
             Item {
-                id: date
+                id: date // the drawn date, for a desktop without the game's art; its place is kept either way
+                visible: hud.art === ""
                 anchors.right: parent.right
                 width: 396
                 height: 64
@@ -340,6 +402,20 @@ Variants {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: hud.open("calendar")
                 }
+            }
+        }
+
+        Loader {
+            active: hud.art !== ""
+            anchors.right: parent.right
+            sourceComponent: GameDate {
+                art: hud.art
+                now: hud.nowDate
+                darkHour: hud.darkHour
+                tuck: bar.tuck
+                stripHeight: hud.stripHeight
+                moving: hud.mayMove
+                onClicked: hud.open("calendar")
             }
         }
     }

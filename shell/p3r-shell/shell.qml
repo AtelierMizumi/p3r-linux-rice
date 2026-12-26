@@ -138,6 +138,8 @@ ShellRoot {
         memPct: root.memPct
         notes: notes
         darkHour: root.darkHour
+        art: Quickshell.env("P3R_HUD_DIR") || ""
+        mayMove: root.batteryStatus !== "Discharging" && !lockScreen.locked
         batteryPct: root.batteryPct
         batteryStatus: root.batteryStatus
         imeLabel: root.imeLabel

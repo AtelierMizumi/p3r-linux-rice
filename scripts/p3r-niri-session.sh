@@ -293,6 +293,10 @@ run_shell() {
   if [[ -z "${P3R_MIDNIGHT_DIR:-}" && -f "$midnight/clock.json" ]]; then
     env_args+=("P3R_MIDNIGHT_DIR=$midnight")
   fi
+  local hud="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/hud"
+  if [[ -z "${P3R_HUD_DIR:-}" && -f "$hud/hud.json" ]]; then
+    env_args+=("P3R_HUD_DIR=$hud")
+  fi
   if [[ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" ]]; then
     env_args+=("__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json")
   fi

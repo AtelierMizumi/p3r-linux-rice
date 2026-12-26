@@ -570,15 +570,28 @@ if notify_shell && grep -qx "P3R_MIDNIGHT_DIR=$W/data/p3r-desktop/midnight" "$W/
 else
   bad "p3r-niri-session --shell hands the shell the midnight clocks"
 fi
+# So is the HUD's art.
+if ! grep -q '^P3R_HUD_DIR=' "$W/qs.env"; then
+  pass "p3r-niri-session --shell runs without the HUD art"
+else
+  bad "p3r-niri-session --shell runs without the HUD art"
+fi
+mkdir -p "$W/data/p3r-desktop/hud"
+: > "$W/data/p3r-desktop/hud/hud.json"
+if notify_shell && grep -qx "P3R_HUD_DIR=$W/data/p3r-desktop/hud" "$W/qs.env"; then
+  pass "p3r-niri-session --shell hands the shell the HUD art"
+else
+  bad "p3r-niri-session --shell hands the shell the HUD art"
+fi
 listed="$("$ROOT/scripts/install-session.sh" --dry-run --no-sddm-theme --daemon-bin "$W/ok-pack" 2>/dev/null || true)"
 missing=""
-for f in Midnight.js Midnight.qml MidnightScene.qml shaders/clock.vert shaders/clock.frag shaders/veil.frag.qsb shaders/night.frag.qsb; do
+for f in Midnight.js Midnight.qml MidnightScene.qml shaders/clock.vert shaders/clock.frag shaders/veil.frag.qsb shaders/night.frag.qsb GameDate.qml shaders/tide.frag.qsb; do
   [[ "$listed" == *"/p3r-shell/$f"* ]] || missing+=" $f"
 done
 if [[ -z "$missing" ]]; then
-  pass "install-session installs every file of the midnight scene"
+  pass "install-session installs every file of the midnight scene and the HUD"
 else
-  bad "install-session installs every file of the midnight scene (missing:$missing)"
+  bad "install-session installs every file of the midnight scene and the HUD (missing:$missing)"
 fi
 
 # Desktop wallpaper generator produces valid 1920x1080 PNG

@@ -56,3 +56,48 @@ test("a vital shouts only when something is wrong", () => {
   assert.equal(H.vitalState("battery", 20, true), "ok", "charging");
   assert.equal(H.vitalState("battery", 21, false), "ok");
 });
+
+test("the bar gives way only where the desktop shows", () => {
+  const ws = [{ id: 1, output: "A", is_active: true }, { id: 2, output: "A", is_active: false }, { id: 3, output: "B", is_active: true }];
+  assert.equal(H.outputEmpty(ws, [{ workspace_id: 2 }, { workspace_id: 3 }], "A"), true, "a window on a hidden floor does not count");
+  assert.equal(H.outputEmpty(ws, [{ workspace_id: 2 }, { workspace_id: 3 }], "B"), false, "each screen for itself");
+  assert.equal(H.outputEmpty([], [], "A"), false, "nothing known yet: stay the plain bar");
+});
+
+test("the part of the day has the game's names", () => {
+  const p = (h, d = 22) => H.partOfDay(at(2026, 12, d, h));
+  assert.deepEqual([0, 1, 5, 8, 11, 13, 17, 22].map(h => p(h)),
+    ["DarkHour", "LateNight", "EarlyMorning", "Morning", "LunchTime", "Afternoon", "Evening", "LateNight"]);
+  assert.equal(p(14, 26), "Daytime", "no lessons at the weekend");
+  assert.equal(H.partOfDay(at(2026, 9, 2, 10)), "Daytime", "nor on a holiday");
+  assert.equal(H.partOfDay(at(2026, 12, 22, 0), false), "LateNight");
+});
+
+test("the moon picture follows the phase", () => {
+  assert.equal(H.moonPicture(0.5), 14, "full");
+  assert.equal(H.moonPicture(0), 29, "new");
+  assert.equal(H.moonPicture(0.999), 29, "new again");
+  assert.equal(H.moonPicture(0.04), 0, "first sliver");
+  for (let f = 0; f < 1; f += 0.01)
+    assert.ok(H.moonPicture(f) >= 0 && H.moonPicture(f) <= 29);
+});
+
+test("the water stands highest at the new moon", () => {
+  assert.equal(H.waterLevel(0.5), 0);
+  assert.equal(H.waterLevel(0), 1);
+  assert.ok(Math.abs(H.waterLevel(0.8) - 0.6) < 1e-9);
+});
+
+test("the waves run at the game's speeds and never jump", () => {
+  const d = H.waveDrift(10);
+  [0.9, 0.4, 0.4, 0.4].forEach((x, i) => assert.ok(Math.abs(d[i] - x) < 1e-9, "wave " + i));
+  // After a week the shader still gets small numbers: float precision would otherwise make the water stutter.
+  assert.ok(H.waveDrift(7 * 86400).every(x => x >= 0 && x < 1));
+});
+
+test("floor numbers use the game's digits", () => {
+  assert.deepEqual([...H.floorDigits(16)].map(d => d.name), ["1", "6"]);
+  const [one, six] = H.floorDigits(16);
+  assert.ok(one.x === 0 && six.x > 0 && six.x < 100, "set close together");
+  assert.equal(H.floorDigits(3).length, 1);
+});
