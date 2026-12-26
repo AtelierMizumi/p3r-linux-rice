@@ -18,3 +18,8 @@ pub mod capture;
 pub mod gpucheck;
 pub mod wallpaper;
 pub mod wipe;
+
+/// Held by tests that change the environment of the process and by tests that open the GPU: the Vulkan loader reads
+/// `VK_DRIVER_FILES` at that moment.
+#[cfg(test)]
+pub(crate) static TEST_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());

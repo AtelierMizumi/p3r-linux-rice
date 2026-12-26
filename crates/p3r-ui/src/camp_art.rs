@@ -280,7 +280,8 @@ fn equip(state: &CampState, a: &mut Art) {
     let l = Listing::of(state);
     a.under.push(Piece::Plate(poly("flap", &[[1505.0, 0.0], [1858.0, 0.0], [1840.0, 232.0], [1735.0, 170.0], [1590.0, 70.0]], WHITE)));
     a.under.push(Piece::Plate(poly("strip", &[[850.0, 0.0], [1185.0, 0.0], [1890.0, 705.0], [1890.0, 1040.0]], WHITE)));
-    a.under.push(Piece::Shape(poly("board", &[[450.0, 0.0], [850.0, 0.0], [1890.0, 1040.0], [1890.0, 1080.0], [0.0, 1080.0], [0.0, 450.0]], [12, 31, 91, 255])));
+    // His head and ribbon throw their shadow on the board too (footage 4d6x1CIgLSc, frames 9000 and 9060).
+    a.under.push(Piece::Plate(poly("board", &[[450.0, 0.0], [850.0, 0.0], [1890.0, 1040.0], [1890.0, 1080.0], [0.0, 1080.0], [0.0, 450.0]], [12, 31, 91, 255])));
     a.under.push(Piece::Plg { name: "Equip", pos: [691.0, 937.0], scale: 1.0, angle: 0.0, tint: [0, 0, 0, 77] });
 
     // What is in use now, in the black bar the game shows the worn weapon in.

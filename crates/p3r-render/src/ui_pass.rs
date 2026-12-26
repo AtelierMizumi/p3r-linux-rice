@@ -39,8 +39,9 @@ pub enum Blend {
     Erase,
 }
 
-/// Added to `u`, it makes a quad a flat silhouette: the vertex colour in the shape of the texture's alpha.
-pub const FLAT_U: f32 = 2.0;
+/// Added to `u`, it makes a quad a flat silhouette: the vertex colour in the shape of the texture's alpha. Far above any
+/// `u` of a picture shown small on a large quad; the shader draws the line at half of it.
+pub const FLAT_U: f32 = 64.0;
 
 /// Stencil test/write mode for `UiItem` (used for dual-color label cutouts inside cursor wedges).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

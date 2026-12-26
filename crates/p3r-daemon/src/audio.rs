@@ -553,6 +553,7 @@ mod tests {
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         // Set daemon env vars with RAII guard so they never leak to parallel tests.
+        let _alone = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let _env = EnvGuard::set(&[
             ("P3R_PACK", "/tmp/secret-pack"),
             ("P3R_APPS_DIR", "/tmp/secret-apps"),
