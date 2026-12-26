@@ -13,7 +13,7 @@ The repository never runs `sudo` or modifies your existing `KDE Plasma`, `Niri �
 - **Wayland login options (`/usr/share/wayland-sessions/`):**
   - `p3r-niri.desktop` → **`P3R Desktop (Niri)`** (starts `niri --session -c /usr/local/share/p3r-desktop/p3r-niri.kdl`: `fcitx5` + `polkit` + `mako`, IME/Wayland env sync to `dbus`/`systemd --user`, Intel-only `p3r-shell`, crash-loop `p3r-daemon` supervisor, and optional `~/.config/p3r-desktop/startup.sh` hook)
   - *(Optional, `--with-safe-mode`)* `p3r-niri-safe.desktop` → **`P3R Desktop (Niri — Safe Mode)`** (`--safe` recovery session: omitted by default to keep SDDM clean, and any previously managed `p3r-niri-safe.desktop` is removed automatically when installing without `--with-safe-mode`)
-- **SDDM Qt6 theme (`p3r-reload`):** `/usr/share/sddm/themes/p3r-reload/` (`QtVersion=6`, pure QtQuick using measured P3R footage colours; zero idle 60fps loop)
+- **SDDM Qt6 theme (`p3r-reload`):** `/usr/share/sddm/themes/p3r-reload/` (`QtVersion=6`, pure QtQuick using measured P3R footage colours; zero idle 60fps loop). With the art of `scripts/build-login.py` it is the game's Load screen: sessions are the save slots, `Up`/`Down` choose one, `Enter` logs in, `F10` opens sleep, restart and shut down, `F2` changes the user if there are several. Without the art, or with a broken file, the plain screen stays
 - **SDDM drop-in options:** `/etc/sddm.conf.d/20-p3r-sddm.conf` (`Current=p3r-reload`, `CursorTheme=breeze_cursors`, `Numlock=on`, `RememberLastUser=true`, `RememberLastSession=true`)
 
 ## Prerequisites & Local Visual Preview (No `sudo`)
@@ -32,10 +32,10 @@ cargo build --release -p p3r-daemon
 scripts/preview-desktop.sh --interactive      # Interactive nested desktop (Mod = Alt)
 scripts/preview-desktop.sh --capture-dir out  # Captures 6 PNGs & checks 0 NVIDIA fds / 0 QML errors
 scripts/preview-nested.sh
-scripts/preview-sddm.sh
+scripts/off-screen.sh -- scripts/preview-sddm.sh out
 ```
 
-`scripts/preview-sddm.sh` launches `sddm-greeter-qt6 --test-mode --theme sddm/p3r-reload` inside a throw-away nested `niri`, checks for zero QML errors, and writes `out/sddm-preview-1080p.png`.
+`scripts/preview-sddm.sh` runs the real greeter inside a throw-away nested `niri` against `scripts/stub-sddm.py`, which plays the SDDM daemon and agrees only to the password `right`: PAM and your account are never involved. It fails on QML errors and writes `out/sddm-preview-1080p.png`; its options show many sessions, long names, a refused password or the screen without art.
 
 ## Startup Initialization, Logs & Custom User Hook
 
@@ -76,6 +76,15 @@ Optional installer flags:
 - `--numlock off` — set `Numlock=off` in `20-p3r-sddm.conf` (default: `on`)
 - `--background /path/to/wallpaper.png` — copy a custom wallpaper into the installed `p3r-reload` theme and set `Background=` in the installed `theme.conf`
 - `--font-dir /path/to/fonts` — copy `.ttf`/`.otf` fonts into the installed `p3r-reload/fonts/`
+- `--login-art DIR` — art of the Load-style login screen, copied to `p3r-reload/art/`. Default: `~/.local/share/p3r-desktop/login` of the user who called `sudo`, made by `scripts/build-login.py`. All five files or none; links are refused
+
+SDDM reads `/etc/sddm.conf.d/` in the order of the names and the last `Current=` wins. If another theme has a later file (such as `30-mizu.conf`), choose this one with a file of its own, and delete that file to go back:
+
+```bash
+printf '[Theme]\nCurrent=p3r-reload\n' | sudo tee /etc/sddm.conf.d/40-p3r-login.conf
+```
+
+The uninstaller does not know this file: delete it first.
 
 Notes for `fish` shell users: all scripts start with `#!/usr/bin/env bash` and run directly via `sudo scripts/install-session.sh`.
 
@@ -91,7 +100,7 @@ scripts/check-nvidia-suspend.sh
 
 ## Rollback / Uninstall (Owner-Run)
 
-Instant fallback to `breeze` greeter without removing sessions:
+Instant fallback to the greeter chosen by your other files (delete `40-p3r-login.conf` too, if you made it) without removing sessions:
 
 ```bash
 sudo rm -f /etc/sddm.conf.d/20-p3r-sddm.conf
