@@ -13,7 +13,7 @@ Sources: game footage `4d6x1CIgLSc` (Camp, Calendar) and a public walkthrough (d
 | Persona 5 calls with torn edges and shaking; P3R calls with water | No torn paper, no shaking except danger |
 
 ## Depth recipe, bottom to top
-1. Hard shadow, dark navy, offset down-right (HUD 4 px, window 12 px).
+1. Hard shadow, dark navy, offset down-right (HUD 4 px); behind a window it is a bright blue plane up and to the right, 10 px, as on the game's message box.
 2. Colour plane, showing 6 to 10 px on one side.
 3. Rim plane, 2 px, pale cyan.
 4. Body, black or navy. Large areas may carry one halftone corner, never two.
@@ -28,7 +28,9 @@ Sources: game footage `4d6x1CIgLSc` (Camp, Calendar) and a public walkthrough (d
 
 ## Windows
 - Corner radii **4, 20, 4, 20** (clockwise from top left): two sharp, two round, which reads as a slant though niri cannot cut a window diagonally.
-- Focused: 3 px cyan ring and full shadow. Others: thin navy ring, fainter shadow. Gap 16 px.
+- Focused: 2 px ring from cyan to blue and the blue plane. Others: muted blue ring, dark plane. Gap 16 px.
+- A window opens behind a slanted blue edge (260 ms) and is wiped away on closing (160 ms).
+- The terminal's ground is the message box: violet blue to navy (`scripts/build-terminal-panel.py`). Selection and the active tab are black on white.
 - The diagonal corner tint and inner highlight in the sketch are **not possible** in niri for foreign windows; only our own surfaces and the terminal background can have them.
 
 ## Colour

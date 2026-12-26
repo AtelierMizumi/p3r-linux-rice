@@ -232,7 +232,7 @@ X
   fi
 
   if "$INSTALL_SCRIPT" --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" --numlock off --background "$W/custom-bg.png" >/dev/null 2>&1 \
-    && [[ -x "$W/inst-bin/p3r-daemon" && -x "$W/inst-bin/p3r-niri-session" && -f "$W/inst-share/p3r-niri.kdl" && -f "$W/inst-share/p3r-mako.conf" && -f "$W/inst-share/p3r-kitty.conf" && -f "$W/inst-share/wallpaper.png" && -f "$W/inst-share/p3r-shell/shell.qml" && -f "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && -f "$W/inst-sddm-conf/20-p3r-sddm.conf" && -f "$W/inst-sddm-themes/p3r-reload/Main.qml" && -f "$W/inst-sddm-themes/p3r-reload/background.png" ]] \
+    && [[ -x "$W/inst-bin/p3r-daemon" && -x "$W/inst-bin/p3r-niri-session" && -f "$W/inst-share/p3r-niri.kdl" && -f "$W/inst-share/p3r-mako.conf" && -f "$W/inst-share/p3r-kitty.conf" && -f "$W/inst-share/kitty/kitty.conf" && -f "$W/inst-share/kitty/panel.png" && -f "$W/inst-share/wallpaper.png" && -f "$W/inst-share/p3r-shell/shell.qml" && -f "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && -f "$W/inst-sddm-conf/20-p3r-sddm.conf" && -f "$W/inst-sddm-themes/p3r-reload/Main.qml" && -f "$W/inst-sddm-themes/p3r-reload/background.png" ]] \
     && grep -q '^Numlock=off$' "$W/inst-sddm-conf/20-p3r-sddm.conf" \
     && grep -q '^Background=background.png$' "$W/inst-sddm-themes/p3r-reload/theme.conf"; then
     pass "install-session installs session + shell + wallpaper + sddm theme cleanly without safe mode by default"
@@ -282,7 +282,7 @@ X
   fi
 
   if "$UNINSTALL_SCRIPT" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
-    && [[ ! -e "$W/inst-bin/p3r-daemon" && ! -e "$W/inst-bin/p3r-niri-session" && ! -e "$W/inst-share/p3r-niri.kdl" && ! -e "$W/inst-share/p3r-mako.conf" && ! -e "$W/inst-share/p3r-kitty.conf" && ! -e "$W/inst-share/wallpaper.png" && ! -e "$W/inst-share/p3r-shell" && ! -e "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && ! -e "$W/inst-sddm-conf/20-p3r-sddm.conf" && ! -e "$W/inst-sddm-themes/p3r-reload" ]]; then
+    && [[ ! -e "$W/inst-bin/p3r-daemon" && ! -e "$W/inst-bin/p3r-niri-session" && ! -e "$W/inst-share/p3r-niri.kdl" && ! -e "$W/inst-share/p3r-mako.conf" && ! -e "$W/inst-share/p3r-kitty.conf" && ! -e "$W/inst-share/kitty" && ! -e "$W/inst-share/wallpaper.png" && ! -e "$W/inst-share/p3r-shell" && ! -e "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && ! -e "$W/inst-sddm-conf/20-p3r-sddm.conf" && ! -e "$W/inst-sddm-themes/p3r-reload" ]]; then
     pass "uninstall-session removes p3r-niri bundle, shell, and sddm theme cleanly"
   else
     bad "uninstall-session removes p3r-niri bundle, shell, and sddm theme cleanly"

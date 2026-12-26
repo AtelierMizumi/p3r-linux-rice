@@ -36,10 +36,11 @@ layout {
     default-column-width { proportion 0.5; }
 
     focus-ring {
-        width 3
-        active-color "#6AF8FD"
-        inactive-color "#2A3866"
+        width 2
+        active-gradient from="#6AF8FD" to="#2048F0" angle=90
+        inactive-color "#2B35A0"
     }
+    // The message box of the game: a thin blue line, and a bright blue plane behind it, moved up and to the right.
 
     border {
         off
@@ -47,12 +48,15 @@ layout {
 
     shadow {
         on
-        // A hard, unblurred plane down-right of the window: P3R has no soft shadows.
         softness 0
         spread 0
-        offset x=12 y=12
-        color "#020617CC"
-        inactive-color "#02061777"
+        offset x=10 y=-10
+        color "#2048F0"
+        inactive-color "#0A0C24B0"
+    }
+
+    insert-hint {
+        gradient from="#6AF8FDA0" to="#2048F0A0" angle=90
     }
 
     background-color "#091230"
@@ -63,6 +67,40 @@ overview {
 }
 
 prefer-no-csd
+animations {
+    // A window comes in behind a slanted blue edge, as the planes of the menu do.
+    window-open {
+        duration-ms 260
+        curve "ease-out-expo"
+        custom-shader r"
+            vec4 open_color(vec3 coords_geo, vec3 size_geo) {
+                float lean = 0.22 * size_geo.y / size_geo.x;
+                float at = coords_geo.x + (coords_geo.y - 0.5) * lean;
+                float edge = mix(-lean, 1.0 + lean + 0.12, niri_clamped_progress);
+                float px = 1.0 / size_geo.x;
+                vec4 window = texture2D(niri_tex, (niri_geo_to_tex * coords_geo).st);
+                vec4 blue = vec4(0.125, 0.282, 0.941, 1.0) * window.a;
+                float shown = 1.0 - smoothstep(edge - px, edge + px, at);
+                float band = smoothstep(edge - 0.12 - px, edge - 0.12 + px, at);
+                return mix(window, blue, band) * shown;
+            }
+        "
+    }
+    window-close {
+        duration-ms 160
+        curve "ease-out-quad"
+        custom-shader r"
+            vec4 close_color(vec3 coords_geo, vec3 size_geo) {
+                float lean = 0.22 * size_geo.y / size_geo.x;
+                float at = coords_geo.x + (coords_geo.y - 0.5) * lean;
+                float edge = mix(-lean, 1.0 + lean, niri_clamped_progress);
+                float px = 1.0 / size_geo.x;
+                return texture2D(niri_tex, (niri_geo_to_tex * coords_geo).st) * smoothstep(edge - px, edge + px, at);
+            }
+        "
+    }
+}
+
 screenshot-path "~/Pictures/Screenshots/P3R-%Y-%m-%d_%H-%M-%S.png"
 
 hotkey-overlay {

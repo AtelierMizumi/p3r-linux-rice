@@ -136,6 +136,15 @@ export_session_env() {
   export SDL_IM_MODULE="${SDL_IM_MODULE:-fcitx}"
   export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
   export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
+  # A kitty started from the menu looks like the one of Mod+Return, unless the owner has settings of their own.
+  [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/kitty/kitty.conf" ]] || use_kitty_dir
+}
+
+# Where kitty looks for kitty.conf and the picture named in it.
+use_kitty_dir() {
+  local dir
+  dir="$(dirname "$(find_kitty_config)")/kitty"
+  [[ ! -f "$dir/kitty.conf" ]] || export KITTY_CONFIG_DIRECTORY="$dir"
 }
 
 pick_terminal_cmd() {
@@ -222,6 +231,7 @@ startup_init() {
 
   if [[ "${P3R_SAFE_MODE:-0}" == "1" ]]; then
     local term=""
+    use_kitty_dir
     if term="$(pick_terminal_cmd)"; then
       local -a term_cmd=()
       read -r -a term_cmd <<< "$term"
@@ -485,6 +495,7 @@ toggle_menu() {
 
 launch_terminal() {
   local term=""
+  use_kitty_dir
   term="$(pick_terminal_cmd)" || {
     echo "p3r-niri-session: no terminal emulator found" >&2
     return 1
