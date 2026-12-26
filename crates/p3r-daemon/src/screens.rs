@@ -132,7 +132,7 @@ pub const ROOT_TEX03_ID: u64 = 101;
 pub const ROOT_TEX04_ID: u64 = 102;
 pub const ROOT_TEX05_ID: u64 = 103;
 /// The four masks of the glass follow each other from here.
-pub const SHARD_MASK_ID: u64 = 104;
+pub const SHARD_MASK_ID: u64 = 107;
 pub const SHEET_ID: u64 = 106;
 /// Plus the generation of the sheet of application pictures.
 pub const ICONS_ID_BASE: u64 = 1 << 58;
@@ -1353,6 +1353,17 @@ pub fn push_m7_backdrop_and_hero(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_kept_texture_has_an_id_of_its_own() {
+        let mut ids = vec![1, 2, ROOT_TEX00_ID, ROOT_TEX03_ID, ROOT_TEX04_ID, ROOT_TEX05_ID, SHEET_ID];
+        ids.extend((0..4).map(|i| SHARD_MASK_ID + i));
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n);
+    }
+
 
     #[test]
     fn the_glass_flies_in_and_then_floats_in_pieces() {

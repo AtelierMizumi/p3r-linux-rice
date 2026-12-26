@@ -212,3 +212,40 @@ fn a_flat_quad_takes_only_the_shape_from_its_texture() {
     assert!(near(px(&img, 5, 20), [0.0, 1.0, 0.0, 1.0]), "{:?}", px(&img, 5, 20));
     assert!(near(px(&img, 75, 20), [0.0, 0.0, 0.0, 1.0]), "{:?}", px(&img, 75, 20));
 }
+
+#[test]
+fn a_picture_shown_small_leaves_the_rest_of_its_quad_empty() {
+    // The glass of the Camp pages lies on a quad as large as the screen, its mask on a small part of it: `u` runs far past 1.
+    // That must never be taken for a flat silhouette, which would fill the page with the colour of the glass.
+    let Some(r) = renderer_or_skip() else { return };
+    let mut rgba8 = vec![0, 0, 0, 255].repeat(16);
+    for i in [5, 6, 9, 10] {
+        rgba8[i * 4..i * 4 + 3].fill(255);
+    }
+    let tex = Arc::new(Texture { width: 4, height: 4, srgb: false, rgba8 });
+    let (mut verts, idx) = quad(0.0, 0.0, 80.0, 80.0, [255, 0, 255, 255]);
+    for v in &mut verts {
+        v.uv = [v.uv[0] * 10.0 - 4.0, v.uv[1] * 10.0 - 4.0];
+    }
+    for blend in [Blend::Additive, Blend::Absorb] {
+        let img = r.draw_ui(80, 80, [0.0, 0.5, 0.0, 1.0], &[item(verts.clone(), idx.clone(), Arc::clone(&tex), blend)]).unwrap();
+        for x in [2, 20, 50, 60, 78] {
+            assert!((px(&img, x, 36)[0]).abs() < 0.01 && (px(&img, x, 36)[1] - 0.5).abs() < 0.01, "{blend:?} at {x}: {:?}", px(&img, x, 36));
+        }
+    }
+    let img = r.draw_ui(80, 80, [0.0, 0.0, 0.0, 1.0], &[item(verts, idx, tex, Blend::Additive)]).unwrap();
+    assert!(px(&img, 36, 36)[0] > 0.9, "the picture itself is gone: {:?}", px(&img, 36, 36));
+}
+
+#[test]
+fn a_flat_quad_moved_to_the_left_stays_flat() {
+    // Makoto's shadow is taken from beside his picture, which puts `u` a little below FLAT_U.
+    let Some(r) = renderer_or_skip() else { return };
+    let tex = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255, 0, 0, 255] });
+    let (mut verts, idx) = quad(0.0, 0.0, 80.0, 40.0, [0, 255, 0, 255]);
+    for v in &mut verts {
+        v.uv[0] += p3r_render::FLAT_U - 0.1;
+    }
+    let img = r.draw_ui(80, 40, [0.0, 0.0, 0.0, 1.0], &[item(verts, idx, tex, Blend::Alpha)]).unwrap();
+    assert!(near(px(&img, 2, 20), [0.0, 1.0, 0.0, 1.0]), "{:?}", px(&img, 2, 20));
+}
