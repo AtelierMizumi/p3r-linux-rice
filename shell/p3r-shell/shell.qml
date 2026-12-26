@@ -159,6 +159,7 @@ ShellRoot {
         mayMove: root.batteryStatus !== "Discharging"
         beforeOpen: letGo => dayChange.unlock(letGo)
         onFieldOpened: dayChange.prepare()
+        onFieldClosed: dayChange.drop()
     }
 
     DayChange {
@@ -167,7 +168,7 @@ ShellRoot {
         titleDir: lockScreen.dir
         titleClock: lockScreen.sceneClock
         locked: lockScreen.locked
-        darkHour: Hud.period(root.now(), root.darkHour).key === "dark"
+        darkHour: root.darkHour
         workspaces: root.workspaces
         windows: root.windows
         clock: root.now

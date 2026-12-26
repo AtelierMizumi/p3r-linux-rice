@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "DayChange.js" as Day
+import "Hud.js" as Hud
 import "Lock.js" as Lock
 
 // Plays DayChangeScene.qml at the first unlock of a new day. The scene is started when the password field opens and waits
@@ -10,7 +11,7 @@ import "Lock.js" as Lock
 Scope {
     id: root
 
-    required property bool darkHour // now
+    required property bool darkHour // the setting; whether it is now is asked at each decision
     required property bool locked
     required property var workspaces
     required property var windows
@@ -23,6 +24,7 @@ Scope {
     property string marked: "" // what this shell stored: the file may be written a moment later
     property var release: null // the lock's, while it waits
     property var line: null // the scene's connection, once it is ready
+    property string prepared: "" // the day the scene was started for
     property bool playing: false
     property bool rehearsing: false
 
@@ -30,19 +32,25 @@ Scope {
 
     function decide() {
         mark.reload();
+        const now = clock();
         return Day.decide({
-            shown: marked !== "" ? marked : mark.text(), now: clock(), darkHour: darkHour, workspaces: workspaces, windows: windows
+            shown: marked !== "" ? marked : mark.text(), now: now, darkHour: Hud.period(now, darkHour).key === "dark", workspaces: workspaces, windows: windows
         });
     }
 
     /// The password field opened: get the scene ready if this unlock is going to show it.
     function prepare() {
-        if (dir !== "" && !scene.running && decide().play)
-            start();
+        if (dir !== "" && decide().play)
+            start(); // one that is still ending is followed by the new one
+    }
+    /// The field closed without a password: the next one may open on another day.
+    function drop() {
+        scene.running = false;
     }
     function start() {
         line = null;
         const now = clock();
+        prepared = Day.key(now);
         scene.environment = {
             P3R_DAY_DIR: dir, P3R_DAY_DATE: Day.key(now), P3R_TITLE_DIR: titleDir, P3R_TITLE_SCENE: Lock.scene(now),
             P3R_TITLE_NOW: String(now.getTime()), P3R_TITLE_CLOCK: String(titleClock)
@@ -57,7 +65,7 @@ Scope {
             marked = Day.key(clock());
             Quickshell.execDetached(["sh", "-c", 'mkdir -p "${1%/*}" && printf "%s\\n" "$2" > "$1.part" && mv -f "$1.part" "$1"', "sh", markPath, marked]);
         }
-        if (!d.play || !scene.running) {
+        if (!d.play || !scene.running || prepared !== Day.key(clock())) {
             scene.running = false;
             letGo();
             return;

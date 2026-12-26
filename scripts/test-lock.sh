@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Locks and unlocks a copy of the shell in a nested niri, with PAM stacks that always agree or always refuse. The owner's
-# account and password are never involved. Usage: scripts/off-screen.sh -- scripts/test-lock.sh OUT [permit|deny|bare|broken|crash|rest|day|new-day|exits|hangs|busy|key|rehearse]...
+# account and password are never involved. Usage: scripts/off-screen.sh -- scripts/test-lock.sh OUT [permit|deny|bare|broken|crash|rest|day|new-day|exits|hangs|busy|key|rehearse|word|told|dark|stale|whip|again|stuck]...
 # P3R_LOCK_SHELL names another shell folder to test. Pictures go to OUT.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -9,8 +9,13 @@ if [[ "${1:-}" != --inside ]]; then
   mkdir -p "$1"; out="$(cd "$1" && pwd)"; shift
   exec "$ROOT/scripts/in-nested-niri.sh" -- "$0" --inside "$out" "$@"
 fi
+# It locks and types: only ever in the nested niri, whose one screen is called winit.
+refuse() { echo "refusing: $1" >&2; exit 77; }
+[[ -n "${WAYLAND_DISPLAY:-}" && -s "${P3R_NESTED_READY:-}" && "$(cat "$P3R_NESTED_READY")" == "$WAYLAND_DISPLAY" ]] || refuse "this is not the nested session"
+screens="$(niri msg --json outputs | python3 -c 'import json, sys; print(*sorted(json.load(sys.stdin)))')" || refuse "no niri answers"
+[[ "$screens" == winit ]] || refuse "the screens are '$screens'"
 shift; out="$1"; shift
-[[ $# -gt 0 ]] || set -- permit deny bare broken crash rest day new-day exits hangs busy key rehearse
+[[ $# -gt 0 ]] || set -- permit deny bare broken crash rest day new-day exits hangs busy key rehearse word told dark stale whip again stuck
 keys="$ROOT/target/release/examples/keys"; daemon="$ROOT/target/release/p3r-daemon"
 title="${P3R_TITLE_DIR:-$HOME/.local/share/p3r-desktop/title}"
 day="${P3R_DAY_DIR:-$HOME/.local/share/p3r-desktop/day-change}"
@@ -25,12 +30,20 @@ cp -r "${P3R_LOCK_SHELL:-$ROOT/shell/p3r-shell}" "$tmp/shell"
 mkdir "$tmp/pam"
 sed -i -e "s|config: \"system-auth\"|configDirectory: \"$tmp/pam\"; config: \"p3r-test\"|" \
   -e 's|^\( *\)readonly property bool secure: sessionLock.secure|&\n\1onSecureChanged: console.warn("TEST secure", secure)|' "$tmp/shell/LockScreen.qml"
+sed -i 's|^    property var face: Lock.start()|&\n    onFaceChanged: console.warn("TEST face", face.phase, face.message)|' "$tmp/shell/LockScreen.qml"
+sed -i 's|^    readonly property bool turning:.*|&\n    onTurningChanged: console.warn("TEST turning", turning)|' "$tmp/shell/TitleScene.qml"
+grep -q 'TEST face' "$tmp/shell/LockScreen.qml" && grep -q 'TEST turning' "$tmp/shell/TitleScene.qml" || { echo "the copy could not be prepared" >&2; exit 1; }
 ! grep -q 'system-auth' "$tmp/shell/LockScreen.qml" && grep -q "$tmp/pam" "$tmp/shell/LockScreen.qml" || { echo "refusing: the copy still asks the real PAM stack" >&2; exit 1; }
 # Nothing outside the nested session may lock or be held up by the copy.
 sed -i -e 's|\["dbus-monitor".*|["sleep", "infinity"|' -e "/type='signal',interface='org.freedesktop.login1.Manager'/s|.*|]|" -e 's|\["systemd-inhibit".*"cat"\]|["cat"]|' "$tmp/shell/shell.qml"
 ! grep -qE 'command: \["(dbus-monitor|systemd-inhibit)' "$tmp/shell/shell.qml" || { echo "refusing: the copy still talks to logind" >&2; exit 1; }
 
 pam() { printf 'auth required pam_%s.so\naccount required pam_permit.so\n' "$1" > "$tmp/pam/p3r-test"; }
+# A stack that asks for a word, as the real one does, and agrees to "abc" only. $1: seconds it thinks.
+asks() {
+  printf '#!/bin/sh\nsleep %s\n[ "$(tr -d "\\000")" = abc ]\n' "$1" > "$tmp/pam/check"; chmod +x "$tmp/pam/check"
+  printf 'auth required pam_exec.so expose_authtok quiet %s\naccount required pam_permit.so\n' "$tmp/pam/check" > "$tmp/pam/p3r-test"
+}
 start() { # DIR TIME
   : > "$tmp/log"; rm -f "$tmp/run/p3r-shell.sock"
   env QT_QPA_PLATFORM=wayland P3R_NO_AUDIO=1 XDG_STATE_HOME="$tmp/state" P3R_DAY_DIR="$day" P3R_TITLE_DIR="$1" P3R_FAKE_TIME="$2" QSG_INFO=0 \
@@ -91,6 +104,38 @@ for t in "$@"; do
   key) pam permit; yesterday 2026-12-26; start "$title" 2026-12-27T07:12; lock; await true 20 || true; "$keys" a; sleep 1.5; "$keys" enter; await false 20 || true
     sleep .8; ok "the scene runs" scene; "$keys" b; ok "a key ends it" gone 6 ;;
   rehearse) yesterday 2026-12-20; start "$title" 2026-12-27T07:12; say day-change; sleep 2; ok "plays on demand" scene; shot rehearse; ok "ends by itself" gone 50; ok "stores nothing" test "$(shown)" = 2026-12-20 ;;
+  word) asks 0; start "$title" $night; lock; await true 20 || true; "$keys" a b d enter; sleep 3; ok "another word stays locked" not await false 5
+    "$keys" a b c enter; ok "the typed word reaches PAM" await false 80 ;;
+  told) printf 'auth optional pam_echo.so The account is locked\nauth required pam_deny.so\naccount required pam_permit.so\n' > "$tmp/pam/p3r-test"
+    start "$title" $night; lock; await true 20 || true; "$keys" a enter; sleep 4; ok "PAM's own words are shown" grep -q 'TEST face entry The account is locked' "$tmp/log"
+    ok "and it stays locked" not await false 5 ;;
+  dark) pam permit; yesterday 2026-12-26; P3R_FAKE_RUN=1 start "$title" 2026-12-26T23:59:50; lock; await true 20 || true; sleep 13
+    "$keys" a; sleep 1.2; ok "no scene in a Dark Hour that began after the shell" not scene; "$keys" enter; ok "unlocks in the Dark Hour" await false 20
+    sleep .5; ok "the day is kept for the morning" test "$(shown)" = 2026-12-26 ;;
+  stale) pam permit; yesterday 2026-12-26; start "$title" 2026-12-27T07:12; lock; await true 20 || true; "$keys" a; sleep 1.2; ok "the scene waits" scene
+    "$keys" esc; ok "back at the title it is gone" gone 10; "$keys" a esc b; sleep 1.5; ok "the next key prepares a new one" scene
+    "$keys" enter; ok "unlocks" await false 20; sleep 1; ok "and it plays" scene ;;
+  whip) pam permit; start "$title" $night; lock; await true 20 || true; sleep 12; "$keys" a; sleep 1; ok "the camera turns after a rest" grep -q 'TEST turning true' "$tmp/log"
+    "$keys" enter; ok "unlocks after a rest" await false 60 ;;
+  again) asks 1.5; start "$title" $night; lock; await true 20 || true; KEYS_NO_WAIT=1 "$keys" a b c enter; sleep .7; lock; sleep 3
+    ok "a lock asked for while PAM checks holds" not await false 5; ok "it is back at the title" sh -c "grep 'TEST face' '$tmp/log' | tail -1 | grep -q 'face title'"
+    "$keys" a b c enter; ok "and unlocks afterwards" await false 80 ;;
+  stuck) pam permit; yesterday 2026-12-26; cp "$tmp/shell/DayChangeScene.qml" "$tmp/scene.qml"
+    cat > "$tmp/shell/DayChangeScene.qml" <<'Q'
+import Quickshell
+import Quickshell.Io
+import QtQuick
+ShellRoot {
+    Socket {
+        path: Quickshell.env("XDG_RUNTIME_DIR") + "/p3r-shell.sock"
+        connected: true
+        onConnectedChanged: if (connected) { write("day-ready\n"); flush(); }
+        parser: SplitParser { onRead: word => { while (true) {} } }
+    }
+}
+Q
+    start "$title" 2026-12-27T07:12; lock; await true 20 || true; "$keys" a; sleep 1.5; "$keys" enter; ok "a scene that freezes at go lets the lock leave" await false 20
+    ok "it was running" scene; ok "and is ended by the limit" gone 100; cp "$tmp/scene.qml" "$tmp/shell/DayChangeScene.qml" ;;
   *) echo "unknown check: $t" >&2; exit 64 ;;
   esac
   cp "$tmp/log" "$out/$t.log"; ok "$t: no QML errors" clean

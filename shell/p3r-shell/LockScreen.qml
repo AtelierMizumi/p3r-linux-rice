@@ -20,6 +20,10 @@ Item {
     property var beforeOpen: letGo => letGo()
     property real sceneClock: 0
     signal fieldOpened
+    /// Back at the title without an unlock.
+    signal fieldClosed
+    /// A lock was asked for while the last password was still being answered: the answer must not open the screen.
+    property bool lockAgain: false
     property string pendingPassword: ""
     property string pamWords: ""
     property date nowDate: new Date()
@@ -40,6 +44,8 @@ Item {
             nowDate = clock();
             locked = true;
             stir.restart();
+        } else if (face.phase === "checking") {
+            lockAgain = true;
         }
     }
 
@@ -50,13 +56,21 @@ Item {
     function tell(event) {
         const before = face;
         const typed = face.text;
+        if (event.type !== "idle") stir.restart(); // first: at rest the camera would jump instead of turn
         face = Lock.step(face, event);
         if (face.phase === "entry") idle.restart(); else idle.stop();
-        if (event.type !== "idle") stir.restart();
         if (before.phase === "title" && face.phase === "entry")
             fieldOpened();
+        if (before.phase === "entry" && face.phase === "title")
+            fieldClosed();
         if (before.phase !== "checking" && face.phase === "checking")
             check(typed);
+    }
+
+    function stayLocked() {
+        lockAgain = false;
+        tell({ type: "ok" }); // to the title, with the lock still there
+        fieldClosed();
     }
 
     function check(password) {
@@ -102,17 +116,26 @@ Item {
             lockRoot.pendingPassword = "";
             if (result === PamResult.Success) {
                 // The face stays as it is until the lock is gone.
-                lockRoot.beforeOpen(() => {
-                    lockRoot.locked = false;
-                    lockRoot.tell({ type: "ok" });
-                });
+                if (lockRoot.lockAgain)
+                    lockRoot.stayLocked();
+                else
+                    lockRoot.beforeOpen(() => {
+                        if (lockRoot.lockAgain) {
+                            lockRoot.stayLocked();
+                            return;
+                        }
+                        lockRoot.locked = false;
+                        lockRoot.tell({ type: "ok" });
+                    });
             } else {
+                lockRoot.lockAgain = false;
                 lockRoot.tell({ type: "fail", pam: lockRoot.pamWords });
             }
         }
 
         onError: function(err) {
             lockRoot.pendingPassword = "";
+            lockRoot.lockAgain = false;
             lockRoot.tell({ type: "fail", pam: "The password check failed: " + PamError.toString(err) });
         }
     }
