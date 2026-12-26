@@ -49,3 +49,10 @@ real password: `scripts/off-screen.sh -- scripts/test-lock.sh out/lock`.
 `scripts/build-day-change.py` turns the game's day change into `~/.local/share/p3r-desktop/day-change` in a second or two; no
 key is needed. It plays at the first unlock of a new day over an empty desktop. Try it with `p3r-niri-session --day-change`.
 The date last shown is in `~/.local/state/p3r-desktop/day-shown`.
+
+## The login screen
+
+`scripts/build-login.py` puts the art of the Load-style login screen into `~/.local/share/p3r-desktop/login`: two atlases, the
+word LOAD, the game's list font, and the wallpaper Mizu remembers in the colours of the save screen (`--wallpaper FILE` for
+another). No key is needed; it needs Pillow and numpy. `install-session.sh` copies the folder into the SDDM theme, so run both
+again after changing the wallpaper: the greeter never reads a home folder.

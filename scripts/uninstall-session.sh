@@ -90,7 +90,7 @@ if [[ -d "$target_theme_dir" ]]; then
       printf '[dry-run] remove managed SDDM theme dir %s\n' "$target_theme_dir"
     else
       find "$target_theme_dir" -maxdepth 2 -type f -delete
-      rmdir --ignore-fail-on-non-empty "$target_theme_dir/components" "$target_theme_dir/fonts" "$target_theme_dir" 2>/dev/null || true
+      rmdir --ignore-fail-on-non-empty "$target_theme_dir/components" "$target_theme_dir/fonts" "$target_theme_dir/art" "$target_theme_dir" 2>/dev/null || true
     fi
   else
     echo "warning: leaving unmanaged SDDM theme untouched: $target_theme_dir" >&2

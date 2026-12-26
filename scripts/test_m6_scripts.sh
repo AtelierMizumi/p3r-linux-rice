@@ -731,4 +731,50 @@ else
   bad "the drawn desktop is gone"
 fi
 
+# The login screen's art: five files, only from a complete folder, and only plain files (the installer runs as root).
+if [[ -x "$W/fake-daemon" ]]; then
+  ART_FILES=(background.png atlas0.png atlas2.png word.png Amrys-Medium.otf)
+  L="$W/login-inst"; T="$L/themes/p3r-reload"
+  mkdir -p "$W/login-home/.local/share/p3r-desktop/login" "$W/empty-home" "$L"
+  for f in "${ART_FILES[@]}" extra.txt; do printf '%s\n' "$f" > "$W/login-home/.local/share/p3r-desktop/login/$f"; done
+  chmod 0600 "$W/login-home/.local/share/p3r-desktop/login/"*
+  cp -r "$W/login-home/.local/share/p3r-desktop/login" "$W/login-link"
+  rm "$W/login-link/word.png"; ln -s "$W/login-home/.local/share/p3r-desktop/login/word.png" "$W/login-link/word.png"
+  login_install() { # HOME ARGS...
+    local home="$1"; shift
+    env -u SUDO_USER HOME="$home" "$INSTALL_SCRIPT" --daemon-bin "$W/fake-daemon" --bin-dir "$L/bin" --wayland-sessions-dir "$L/ws" --share-dir "$L/share" --sddm-conf-dir "$L/conf" --sddm-themes-dir "$L/themes" "$@"
+  }
+  art_ok() {
+    local f
+    [[ "$(ls -A "$T/art" | wc -l)" -eq 5 ]] || return 1
+    for f in "${ART_FILES[@]}"; do
+      [[ "$(stat -c %a "$T/art/$f")" == 644 && "$(cat "$T/art/$f")" == "$f" ]] || return 1
+    done
+  }
+  check_login() { if "${@:2}"; then pass "$1"; else bad "$1"; fi; }
+
+  login_dry() { local o; o="$(login_install "$W/login-home" --dry-run 2>&1)" && [[ "$o" == *"/art/word.png"* && -z "$(ls -A "$L")" ]]; }
+  check_login "install-session --dry-run names the login art and writes nothing" login_dry
+  login_default() { login_install "$W/login-home" >/dev/null 2>&1 && art_ok; }
+  check_login "install-session copies the login art of the calling user" login_default
+  login_scripts() { diff -r "$ROOT/sddm/p3r-reload/components" "$T/components"; }
+  check_login "install-session installs every component of the SDDM theme" login_scripts
+  login_none() { login_install "$W/empty-home" >/dev/null 2>&1 && [[ -f "$T/Main.qml" && ! -e "$T/art" ]]; }
+  check_login "install-session without login art succeeds and leaves no old art" login_none
+  login_named() { login_install "$W/empty-home" --login-art "$W/login-home/.local/share/p3r-desktop/login" >/dev/null 2>&1 && art_ok; }
+  check_login "install-session --login-art takes the named folder" login_named
+  login_link() { local o; o="$(login_install "$W/empty-home" --login-art "$W/login-link" 2>&1)" && [[ "$o" == *"word.png"* && ! -e "$T/art" ]]; }
+  check_login "install-session takes no incomplete or linked login art and says so" login_link
+  login_missing() { ! login_install "$W/empty-home" --login-art "$W/nowhere" >/dev/null 2>&1; }
+  check_login "install-session refuses a --login-art folder that is not there" login_missing
+  login_gone() {
+    login_install "$W/login-home" >/dev/null 2>&1 && art_ok \
+      && "$UNINSTALL_SCRIPT" --bin-dir "$L/bin" --wayland-sessions-dir "$L/ws" --share-dir "$L/share" --sddm-conf-dir "$L/conf" --sddm-themes-dir "$L/themes" >/dev/null 2>&1 \
+      && [[ ! -e "$T" ]]
+  }
+  check_login "uninstall-session removes the login art with the theme" login_gone
+else
+  bad "the login art tests need the installer tests above"
+fi
+
 exit $fail

@@ -19,6 +19,8 @@ numlock="on"
 background_path=""
 desktop_wallpaper=""
 font_dir=""
+login_art=""
+login_files=(background.png atlas0.png atlas2.png word.png Amrys-Medium.otf)
 
 usage() {
   cat >&2 <<'EOF'
@@ -27,7 +29,7 @@ usage: install-session.sh [--dry-run] [--bin-dir DIR] [--wayland-sessions-dir DI
                           [--sddm-conf-dir DIR] [--sddm-themes-dir DIR]
                           [--no-sddm-theme] [--with-safe-mode] [--numlock on|off]
                           [--background PATH] [--desktop-wallpaper PATH]
-                          [--font-dir DIR]
+                          [--font-dir DIR] [--login-art DIR]
 EOF
   exit 2
 }
@@ -47,6 +49,7 @@ while [[ $# -gt 0 ]]; do
     --background) background_path="${2:-}"; shift 2 ;;
     --desktop-wallpaper) desktop_wallpaper="${2:-}"; shift 2 ;;
     --font-dir) font_dir="${2:-}"; shift 2 ;;
+    --login-art) login_art="${2:-}"; shift 2 ;;
     -h|--help) usage ;;
     *) usage ;;
   esac
@@ -83,6 +86,28 @@ if [[ -n "$desktop_wallpaper" && ! -f "$desktop_wallpaper" ]]; then
 fi
 if [[ -n "$font_dir" && ! -d "$font_dir" ]]; then
   echo "error: --font-dir directory not found: $font_dir" >&2; exit 1
+fi
+
+if [[ -n "$login_art" && ! -d "$login_art" ]]; then
+  echo "error: --login-art directory not found: $login_art" >&2; exit 1
+fi
+if [[ -z "$login_art" ]]; then
+  # Under sudo HOME may be root's; scripts/build-login.py wrote to the home of the user who called it.
+  owner_home="${HOME:-}"
+  [[ -z "${SUDO_USER:-}" ]] || owner_home="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+  login_art="$owner_home/.local/share/p3r-desktop/login"
+fi
+# All five or none. Links are refused: root would copy whatever they point at to a place everybody can read.
+if [[ "$install_sddm_theme" -eq 1 && -d "$login_art" ]]; then
+  for f in "${login_files[@]}"; do
+    if [[ ! -f "$login_art/$f" || -L "$login_art/$f" ]]; then
+      echo "warning: no login art installed, $login_art/$f is missing or a link (run scripts/build-login.py)" >&2
+      login_art=""
+      break
+    fi
+  done
+else
+  login_art=""
 fi
 
 niri validate -c "$ROOT/session/p3r-niri.kdl" >/dev/null
@@ -156,7 +181,7 @@ if [[ "$install_sddm_theme" -eq 1 ]]; then
   run_or_print install -d -m 0755 "$sddm_conf_dir" "$target_theme_dir" "$target_theme_dir/components"
   run_or_print install -m 0644 "$ROOT/sddm/p3r-reload/metadata.desktop" "$target_theme_dir/metadata.desktop"
   run_or_print install -m 0644 "$ROOT/sddm/p3r-reload/Main.qml" "$target_theme_dir/Main.qml"
-  for comp in "$ROOT/sddm/p3r-reload/components/"*.qml; do
+  for comp in "$ROOT/sddm/p3r-reload/components/"*.{qml,js}; do
     run_or_print install -m 0644 "$comp" "$target_theme_dir/components/$(basename "$comp")"
   done
 
@@ -181,6 +206,18 @@ if [[ "$install_sddm_theme" -eq 1 ]]; then
       [[ -f "$f" ]] || continue
       run_or_print install -m 0644 "$f" "$target_theme_dir/fonts/$(basename "$f")"
     done
+  fi
+
+  if [[ -n "$login_art" ]]; then
+    run_or_print install -d -m 0755 "$target_theme_dir/art"
+    for f in "${login_files[@]}"; do
+      run_or_print install -m 0644 "$login_art/$f" "$target_theme_dir/art/$f"
+    done
+  elif [[ -d "$target_theme_dir/art" ]]; then
+    for f in "${login_files[@]}"; do
+      run_or_print rm -f "$target_theme_dir/art/$f"
+    done
+    run_or_print rmdir --ignore-fail-on-non-empty "$target_theme_dir/art"
   fi
 
   if [[ "$dry_run" -eq 1 ]]; then
