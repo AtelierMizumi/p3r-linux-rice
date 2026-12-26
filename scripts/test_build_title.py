@@ -35,7 +35,7 @@ class Check(unittest.TestCase):
         haze = px[3:4]; screen = lambda c: c + haze * (1 - c)
         low, top, a = px[0], px[1], px[2]
         self.assertTrue(np.allclose(screen(low) * (1 - a) + screen(top) * a, screen(low * (1 - a) + top * a)))
-        im = Image.new("RGBA", (1920, 1080), (10, 20, 30, 77)); out = bt.haze(im, "night")
+        im = Image.new("RGBA", (1920, 1080), (10, 20, 30, 77)); out = bt.haze(im, "day")
         self.assertEqual(out.getpixel((0, 0))[3], 77); self.assertGreater(out.getpixel((0, 0))[2], 30)
         self.assertEqual(out.getpixel((1919, 1079))[:3], (10, 20, 30))
     def test_the_outline_has_no_lines_inside_a_letter(self):
@@ -46,6 +46,23 @@ class Check(unittest.TestCase):
     def test_makoto_may_be_missing(self):
         # His pose needs a file the owner grabs separately; the night works without him.
         self.assertNotIn("night-press-makoto", bt.pictures(LAYOUT))
+
+    def test_the_night_filter_lights_the_corners_only(self):
+        noise = Image.new("RGB", (64, 64), (128, 128, 128))
+        out = bt.night_filter(Image.new("RGBA", (2048, 1080), (90, 60, 60, 77)), noise)
+        self.assertEqual(out.getpixel((1024, 648)), (90, 60, 60, 77))  # its centre is (0.5, 0.6)
+        r, g, b, a = out.getpixel((64, 0)); self.assertEqual(a, 77); self.assertLess(r, 90); self.assertGreater(b, g); self.assertGreater(b, 120)
+    def test_the_night_filter_keeps_layers_apart(self):
+        noise = Image.fromarray(np.random.default_rng(2).integers(0, 256, (64, 64, 3), np.uint8))
+        flat = lambda *c: Image.new("RGBA", (1920, 1080), c)
+        low, top = flat(20, 40, 50, 255), flat(10, 20, 30, 128)  # dark enough that no channel is cut at 255
+        whole = low.copy(); whole.alpha_composite(top); whole = np.asarray(bt.night_filter(whole, noise)).astype(int)
+        low, top = bt.night_filter(low, noise), bt.night_filter(top, noise); low.alpha_composite(top)
+        self.assertLessEqual(np.abs(np.asarray(low).astype(int) - whole).max(), 3)
+    def test_the_line_stays_inside_the_figure(self):
+        im = Image.new("RGBA", (40, 40)); im.paste((0, 206, 254, 255), (10, 10, 30, 40))
+        out = bt.with_lines(im); self.assertEqual(out.getpixel((5, 5))[3], 0)
+        self.assertLess(out.getpixel((10, 20))[1], 206); self.assertEqual(out.getpixel((20, 20)), (0, 206, 254, 255))
 
 
 if __name__ == "__main__": unittest.main()

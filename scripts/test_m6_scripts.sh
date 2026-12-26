@@ -232,12 +232,12 @@ X
   fi
 
   if "$INSTALL_SCRIPT" --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" --numlock off --background "$W/custom-bg.png" >/dev/null 2>&1 \
-    && [[ -x "$W/inst-bin/p3r-daemon" && -x "$W/inst-bin/p3r-niri-session" && -f "$W/inst-share/p3r-niri.kdl" && -f "$W/inst-share/p3r-mako.conf" && -f "$W/inst-share/p3r-kitty.conf" && -f "$W/inst-share/kitty/kitty.conf" && -f "$W/inst-share/kitty/panel.png" && -f "$W/inst-share/wallpaper.png" && -f "$W/inst-share/p3r-shell/shell.qml" && -f "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && -f "$W/inst-sddm-conf/20-p3r-sddm.conf" && -f "$W/inst-sddm-themes/p3r-reload/Main.qml" && -f "$W/inst-sddm-themes/p3r-reload/background.png" ]] \
+    && [[ -x "$W/inst-bin/p3r-daemon" && -x "$W/inst-bin/p3r-niri-session" && -f "$W/inst-share/p3r-niri.kdl" && -f "$W/inst-share/p3r-mako.conf" && -f "$W/inst-share/p3r-kitty.conf" && -f "$W/inst-share/kitty/kitty.conf" && -f "$W/inst-share/kitty/panel.png" && ! -e "$W/inst-share/wallpaper.png" && -f "$W/inst-share/p3r-shell/shell.qml" && -f "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && -f "$W/inst-sddm-conf/20-p3r-sddm.conf" && -f "$W/inst-sddm-themes/p3r-reload/Main.qml" && -f "$W/inst-sddm-themes/p3r-reload/background.png" ]] \
     && grep -q '^Numlock=off$' "$W/inst-sddm-conf/20-p3r-sddm.conf" \
     && grep -q '^Background=background.png$' "$W/inst-sddm-themes/p3r-reload/theme.conf"; then
-    pass "install-session installs session + shell + wallpaper + sddm theme cleanly without safe mode by default"
+    pass "install-session installs session + shell + sddm theme and no wallpaper cleanly without safe mode by default"
   else
-    bad "install-session installs session + shell + wallpaper + sddm theme cleanly without safe mode by default"
+    bad "install-session installs session + shell + sddm theme and no wallpaper cleanly without safe mode by default"
   fi
 
   # Everything the shell loads at run time is installed: a missing script or shader is a blank desktop.
@@ -466,39 +466,38 @@ else
 fi
 
 # --shell restricts Quickshell to Mesa EGL + Intel ICD + P3R_WALLPAPER
-if P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" P3R_WALLPAPER="$ROOT/out/desktop-wallpaper-1080p.png" \
+if P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" P3R_WALLPAPER="$W/given.png" \
   XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" \
   "$SESSION_SCRIPT" --shell >/dev/null 2>&1 \
   && grep -q "__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json" "$W/qs.env" \
-  && grep -q "P3R_WALLPAPER=$ROOT/out/desktop-wallpaper-1080p.png" "$W/qs.env" \
+  && grep -q "P3R_WALLPAPER=$W/given.png" "$W/qs.env" \
   && grep -q -- "-p $ROOT/shell/p3r-shell" "$W/qs.args"; then
   pass "p3r-niri-session --shell isolates Quickshell GPU vendor and passes wallpaper"
 else
   bad "p3r-niri-session --shell isolates Quickshell GPU vendor and passes wallpaper"
 fi
 
-# The owner's own wallpaper (the path Mizu remembers) stands on the desktop, ahead of the generated picture.
-mkdir -p "$W/cache/mizu/state" "$W/share-wp"
-: > "$W/mine.jpg"; : > "$W/share-wp/wallpaper.png"
+# What stands on the desktop: a picture given to the installer, else the title scene, else the wallpaper Mizu remembers.
+mkdir -p "$W/cache/mizu/state" "$W/share-wp" "$W/data-wp/p3r-desktop/title"
+: > "$W/mine.jpg"; : > "$W/data-wp/p3r-desktop/title/title.json"
 printf '%s' "$W/mine.jpg" > "$W/cache/mizu/state/wallpaper"
-own_shell() {
+own_shell() { # DATA_HOME [VAR=VALUE...]
+  local data="$1"; shift
   rm -f "$W/qs.env"
-  env -u P3R_WALLPAPER -u P3R_WALLPAPER_STYLE P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" \
-    P3R_SHARE_DIR="$W/share-wp" XDG_CACHE_HOME="$W/cache" XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" \
-    QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" "$SESSION_SCRIPT" --shell >/dev/null 2>&1
+  env -u P3R_WALLPAPER -u P3R_WALLPAPER_STYLE -u P3R_TITLE_DIR P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" \
+    P3R_SHARE_DIR="$W/share-wp" XDG_DATA_HOME="$data" XDG_CACHE_HOME="$W/cache" XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" \
+    QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" "$@" "$SESSION_SCRIPT" --shell >/dev/null 2>&1
 }
-if own_shell && grep -qx "P3R_WALLPAPER=$W/mine.jpg" "$W/qs.env" && grep -qx "P3R_WALLPAPER_STYLE=picture" "$W/qs.env"; then
-  pass "p3r-niri-session --shell shows the owner's current wallpaper"
-else
-  bad "p3r-niri-session --shell shows the owner's current wallpaper"
-fi
-
-printf '%s' "$W/gone.jpg" > "$W/cache/mizu/state/wallpaper"
-if own_shell && grep -qx "P3R_WALLPAPER=$W/share-wp/wallpaper.png" "$W/qs.env" && ! grep -q "^P3R_WALLPAPER_STYLE=" "$W/qs.env"; then
-  pass "p3r-niri-session --shell falls back when the remembered wallpaper is gone"
-else
-  bad "p3r-niri-session --shell falls back when the remembered wallpaper is gone"
-fi
+shows() { grep -qx "P3R_WALLPAPER=$1" "$W/qs.env" && grep -qx "P3R_WALLPAPER_STYLE=picture" "$W/qs.env"; }
+check_shell() { if "${@:2}"; then pass "p3r-niri-session --shell $1"; else bad "p3r-niri-session --shell $1"; fi; }
+no_picture() { [[ -s "$W/qs.env" ]] && ! grep -q "^P3R_WALLPAPER_STYLE=picture" "$W/qs.env"; }
+own_shell "$W/data-wp" || true; check_shell "shows the title scene ahead of the owner's Mizu wallpaper" no_picture
+own_shell "$W/data-wp" P3R_WALLPAPER_STYLE=picture || true; check_shell "shows the owner's wallpaper when asked for a picture" shows "$W/mine.jpg"
+own_shell "$W/no-data" || true; check_shell "shows the owner's wallpaper without the title scene" shows "$W/mine.jpg"
+: > "$W/share-wp/wallpaper.png"
+own_shell "$W/data-wp" || true; check_shell "shows a picture given to the installer first" shows "$W/share-wp/wallpaper.png"
+rm "$W/share-wp/wallpaper.png"; printf '%s' "$W/gone.jpg" > "$W/cache/mizu/state/wallpaper"
+own_shell "$W/no-data" || true; check_shell "shows no picture when the remembered one is gone" no_picture
 
 # With the game's cues at hand, the notification sound lands beside the pack, outside the repository.
 mkdir -p "$W/cues" "$W/inst"
@@ -517,7 +516,6 @@ PV="$W/pv"
 mkdir -p "$PV/scripts" "$PV/session" "$PV/target/release" "$PV/out" "$PV/bin"
 cp "$ROOT/scripts/preview-desktop.sh" "$PV/scripts/"
 cp "$ROOT/session/p3r-niri.kdl" "$PV/session/"
-: > "$PV/out/desktop-wallpaper-1080p.png"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$PV/target/release/p3r-daemon"
 cat > "$PV/bin/niri" <<'X'
 #!/usr/bin/env bash
@@ -633,12 +631,12 @@ else
   bad "install-session installs every file of the midnight scene and the HUD (missing:$missing)"
 fi
 
-# Desktop wallpaper generator produces valid 1920x1080 PNG
-if python3 "$ROOT/scripts/render-desktop-wallpaper.py" --out "$W/wp-test.png" >/dev/null 2>&1 \
-  && python3 -c "from PIL import Image; im=Image.open('$W/wp-test.png'); assert im.size==(1920,1080); ext=im.getextrema(); assert any(hi>lo+50 for lo,hi in ext)"; then
-  pass "render-desktop-wallpaper.py generates valid 1920x1080 P3R PNG"
+# The desktop shows the game's title scene; nothing of the drawn sea, moon and date is left.
+if [[ "$listed" == *"/p3r-shell/TitleLayers.qml"* && "$listed" != *sea.frag* && ! "$listed" =~ install[^$'\n']*wallpaper\.png && ! -e "$ROOT/scripts/render-desktop-wallpaper.py" ]] \
+  && ! grep -rqE 'sea\.frag|render-desktop-wallpaper|desktop-wallpaper-1080p' "$ROOT/scripts" "$ROOT/shell" --include=*.sh --include=*.qml --include=*.py --exclude=test_m6_scripts.sh; then
+  pass "the drawn desktop is gone"
 else
-  bad "render-desktop-wallpaper.py generates valid 1920x1080 P3R PNG"
+  bad "the drawn desktop is gone"
 fi
 
 exit $fail

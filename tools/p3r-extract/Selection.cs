@@ -44,12 +44,13 @@ public sealed class Selection
     public static string BaseLanguage(string path) =>
         Regex.Replace(path, "/Content/L10N/(?!en/)[^/]+/", "/Content/", RegexOptions.IgnoreCase);
 
-    /// <summary>P3R/Content/A/B.uasset is known to the engine as /Game/A/B.</summary>
+    /// <summary>P3R/Content/A/B.uasset is known to the engine as /Game/A/B, P3R/Plugins/X/Content/A.uasset as /X/A.</summary>
     public static string? PackageName(string path)
     {
         foreach (var (dir, name) in new[] { ("P3R/Content/", "/Game/"), ("Engine/Content/", "/Engine/") })
             if (path.StartsWith(dir, StringComparison.OrdinalIgnoreCase))
                 return name + Path.ChangeExtension(path[dir.Length..], null);
-        return null;
+        var plugin = Regex.Match(path, "^(?:P3R|Engine)/Plugins/(?:.+/)?([^/]+)/Content/(.+)$", RegexOptions.IgnoreCase);
+        return plugin.Success ? $"/{plugin.Groups[1].Value}/{Path.ChangeExtension(plugin.Groups[2].Value, null)}" : null;
     }
 }

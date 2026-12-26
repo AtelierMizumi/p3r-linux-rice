@@ -1,10 +1,12 @@
 """Blender side of the title pictures: builds the game's title level and renders it.
 usage: blender -b -P scripts/title_scene.py -- --store DIR --scene night|day --shot press|room --out DIR [--fit FILE] [--clay]
 """
-import argparse, json, math, sys
+import argparse, json, math, sys, tempfile
 from pathlib import Path
 import bpy
 from mathutils import Matrix, Vector
+sys.path.insert(0, str(Path(__file__).parent))
+import pose_glb
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--store", type=Path, required=True)
@@ -93,7 +95,26 @@ def place(names):
                 if over: o["over"] = json.dumps(over)
 
 
+def stand(who):
+    """A character of the night, frozen in the title pose. The level names only the blueprint; its mesh and pose are in there."""
+    exports = level("LV_Title_Before")
+    data = json.loads((a.store / "json" / X / f"Blueprints/Characters/Player/BP_Title{who}.uasset.json").read_text())
+    own = next(e["Properties"] for e in data if e["Type"] == "SkeletalMeshComponent")
+    file = lambda kind, ref: a.store / kind / (ref["ObjectPath"].replace("/Game/", "P3R/Content/").rsplit(".", 1)[0] + ".glb")
+    actor = next(e for e in exports if e["Type"] == f"BP_Title{who}_C")
+    root = exports[int(actor["Properties"]["RootComponent"]["ObjectPath"].rsplit(".", 1)[1])]
+    with tempfile.TemporaryDirectory() as tmp:
+        posed = pose_glb.pose(file("meshes", own["SkeletalMesh"]), file("anims", own["AnimationData"]["AnimToPlay"]), 0.0, Path(tmp) / "posed.glb")
+        before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=str(posed))
+    hold = bpy.data.objects.new(who, None); scene.collection.objects.link(hold); hold.matrix_world = world(exports, root)
+    for o in set(bpy.data.objects) - before - {hold}:
+        if o.parent is None: o.parent = hold
+        if o.type == "MESH": o["src"] = o["who"] = who
+
+
 place(["LV_Title_BG", "LV_Title_Before" if a.scene == "night" else "LV_Title_After"])
+# The level holds five of the party on one spot and the game shows one; the footage has the hero.
+if a.scene == "night": stand("PC0001")
 fit = {"loc": [268.729, 152.36963, 83.85324], "pitch": 0.0, "yaw": -195.00014, "roll": 0.0, "fov": 90.0}
 if a.fit and a.fit.exists(): fit.update(json.loads(a.fit.read_text()).get(a.shot, {}))
 if a.look: fit.update(json.loads(a.look))
@@ -193,9 +214,24 @@ class Nodes:
 made = {}
 
 
+# What the footage shows of the two fill colours after the game's tone curve; the files hold them before it.
+FILLS = {"FillColorA": (0, 206, 254), "FillColorB": (68, 240, 240), "FillColorB red": (253, 2, 6)}
+
+
+def flat(p, n):
+    """A character's title material: two flat colours and a mask, no light."""
+    tone = lambda k: tuple((v / 255 / 12.92 if v < 10.4 else ((v / 255 + 0.055) / 1.055) ** 2.4) for v in FILLS[k])
+    second = p.get("FillColorB", (0, 1, 1))
+    colour = tone("FillColorA")
+    if p.get("FillMaskTex") in pics:
+        colour = n.add("ShaderNodeMix", 2, _data_type="RGBA", i0=n.tex(p["FillMaskTex"], True), i6=colour, i7=tone("FillColorB red" if second[0] > second[1] else "FillColorB"))
+    n.end(n.add("ShaderNodeEmission", Color=colour))
+
+
 def dress(name):
     if name in made: return made[name]
     p = params(name); m = made[name] = bpy.data.materials.new("P3R " + name); n = Nodes(m)
+    if "_TiFi" in name: flat(p, n); return m
     pic = p.get("カラーマップ") or p.get("ColorTex")
     colour = n.tex(pic) if pic in pics else n.add("ShaderNodeRGB")
     if "マテリアルカラー" in p and "Branch" not in name: colour = n.mul(colour, p["マテリアルカラー"])
@@ -274,15 +310,15 @@ def sky():
         c1 = cloud("T_FLD_SkySunny", a.tiles, a.low, a.high, a.turn)
         col = mix(soft(c1, 0.12, 0.3), col, ramp(c1, [(0.0, (170, 206, 240)), (0.45, (188, 208, 244)), (0.62, (214, 224, 250)), (1.0, (226, 234, 254))]))
     else:
-        col = ramp(height, [(0.0, (90, 120, 215)), (0.12, (40, 70, 200)), (0.4, (22, 50, 190)), (0.7, (0, 40, 245)), (1.0, (0, 20, 230))])
-        c1 = cloud("T_FLD_Cloud_B", 2.0, -8.0, 70.0, 0.3, 1)
-        col = mix(m("MULTIPLY", c1, 0.22), col, (0.12, 0.22, 0.62))
+        col = ramp(height, [(0.0, (80, 110, 205)), (0.12, (32, 60, 172)), (0.36, (24, 50, 158)), (0.6, (14, 34, 200)), (1.0, (0, 10, 220))])
+        c1 = cloud("T_FLD_Cloud_B", 6.0, -4.0, 32.0, 0.3)
+        col = mix(m("MULTIPLY", soft(c1, 0.34, 0.80), 0.70), col, (0.07, 0.16, 0.62))
         moon = next(o for o in bpy.data.objects if o.type == "MESH" and "MoonSphere" in o.get("src", ""))
         at = (moon.matrix_world.translation - cam.matrix_world.translation).normalized(); size = math.asin(max(moon.dimensions) / 2 / (moon.matrix_world.translation - cam.matrix_world.translation).length)
         print("MOON", at, math.degrees(size))
         off = m("ARCCOSINE", n.add("ShaderNodeVectorMath", 1, _operation="DOT_PRODUCT", i0=way, i1=tuple(at)))
-        glow = m("POWER", soft(off, size * 1.55, size * 0.98), 2.2)
-        col = mix(m("MULTIPLY", glow, 0.85), col, (0.12, 0.55, 1.0))
+        glow = m("POWER", soft(off, size * 1.62, size * 0.98), 1.7)
+        col = mix(m("MULTIPLY", glow, 0.95), col, (0.30, 0.62, 1.0))
     o = t.nodes.new("ShaderNodeOutputWorld"); b = n.add("ShaderNodeBackground", Color=col); t.links.new(b, o.inputs[0])
 
 
@@ -290,10 +326,10 @@ def dress_far(o):
     m = bpy.data.materials.new("far"); n = Nodes(m)
     if "MoonSphere" in o["src"]:
         grey = n.add("ShaderNodeRGBToBW", Color=n.tex("T_Title_SkyMoon"))
-        tone = n.add("ShaderNodeMapRange", _data_type="FLOAT_VECTOR", Vector=n.add("ShaderNodeCombineXYZ", i0=grey, i1=grey, i2=grey), i7=(0.03, 0.03, 0.03), i8=(0.42, 0.42, 0.42), i9=(0.16, 0.44, 0.72), i10=(0.78, 0.98, 1.0), out=1)
+        tone = n.add("ShaderNodeMapRange", _data_type="FLOAT_VECTOR", Vector=n.add("ShaderNodeCombineXYZ", i0=grey, i1=grey, i2=grey), i7=(0.03, 0.03, 0.03), i8=(0.34, 0.34, 0.34), i9=(0.14, 0.42, 0.80), i10=(0.76, 1.0, 1.0), out=1)
         n.end(n.add("ShaderNodeEmission", Color=tone))
     else:
-        c = n.tex("T_Title_Cloud01"); cut = n.tex("T_Title_Cloud01", out=1)
+        c = n.tex("T_Title_Cloud02"); cut = n.tex("T_Title_Cloud02", out=1)
         n.end(n.add("ShaderNodeMixShader", Fac=cut, i1=n.add("ShaderNodeBsdfTransparent"), i2=n.add("ShaderNodeEmission", Color=n.mul(c, (0.16, 0.42, 0.95)))))
     for sl in o.material_slots: sl.link = "OBJECT"; sl.material = m
 
@@ -304,8 +340,17 @@ for o in bpy.data.objects:
 def shoot(name):
     if a.only and name not in a.only.split(","): return
     r.filepath = str(a.out / f"{a.scene}-{a.shot}-{name}.png"); bpy.ops.render.render(write_still=True)
+people = [o for o in bpy.data.objects if o.get("who")]
+for o in people: o.hide_render = True  # out of the room's picture, where their feet would shade the wall
 for o in tree: o.visible_camera = False
 shoot("room")
+if people and a.shot == "press":
+    others = [o for o in bpy.data.objects if o.type == "MESH" and not o.get("who") and not o.hide_render]
+    for o in people: o.hide_render = False
+    for o in others: o.is_holdout = True
+    shoot("chara")
+    for o in others: o.is_holdout = False
+    for o in people: o.hide_render = True
 if tree:
     for o in tree: o.visible_camera = True
     for o in bpy.data.objects:
@@ -319,7 +364,7 @@ if a.scene == "night":
     far = {k: [o for o in bpy.data.objects if o.get("far") and k in o["src"]] for k in ("MoonSphere", "Cloud01")}
     for o in far["MoonSphere"] + far["Cloud01"]: dress_far(o)
     for o in far["Cloud01"]: o.hide_render = False
-    for o in {o.parent for o in far["Cloud01"]}: o.location.z -= 42  # the material scrolls and sinks them in the game
+    for o in {o.parent for o in far["Cloud01"]}: o.location.z -= 12  # the material scrolls and sinks them in the game
     shoot("clouds")
     for o in far["Cloud01"]: o.hide_render = True
     for o in far["MoonSphere"]: o.hide_render = False

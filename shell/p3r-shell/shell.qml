@@ -1,7 +1,6 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import "Hud.js" as Hud
 
@@ -9,7 +8,7 @@ ShellRoot {
     id: root
 
     // P3R_WALLPAPER_STYLE=picture shows P3R_WALLPAPER (the session sets it when the owner has a wallpaper of their own);
-    // otherwise the drawn wallpaper is shown.
+    // otherwise the game's title scene is shown.
     // Files change under a running shell when a new version is installed; reloading then would drop a standing lock.
     Component.onCompleted: Quickshell.watchFiles = false
     readonly property string picturePath: Quickshell.env("P3R_WALLPAPER_STYLE") === "picture" ? (Quickshell.env("P3R_WALLPAPER") || "") : ""
@@ -91,22 +90,11 @@ ShellRoot {
         windows: root.windows
         mayMove: root.batteryStatus !== "Discharging" && !lockScreen.locked
         picturePath: root.picturePath
-        beat: root.beat
+        titleDir: lockScreen.dir
         ringTime: midnight.ringTime
         sudden: midnight.playing
     }
 
-    // Music lights the water. The sound is only listened to while something plays and some water is in view.
-    readonly property bool playing: Mpris.players.values.some(p => p.isPlaying)
-    readonly property bool waterSeen: wallpaper.instances.some(w => w.awake)
-    property real beat: 0
-    PwNodePeakMonitor {
-        id: peaks
-        node: Pipewire.defaultAudioSink
-        enabled: root.playing && root.waterSeen
-        onPeakChanged: root.beat = Math.max(root.beat * 0.86, Math.min(1, peak * peak * 1.6))
-        onEnabledChanged: if (!enabled) root.beat = 0
-    }
     PwObjectTracker { objects: [Pipewire.defaultAudioSink] }
 
     NoteServer {

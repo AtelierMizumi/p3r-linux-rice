@@ -43,37 +43,6 @@ Item {
         onTriggered: root.clock += Math.min(frameTime, 0.1)
     }
 
-    component Layers: Item {
-        id: layers
-        required property string shot
-        readonly property bool good: root.dir !== "" && loaded === names.length
-        readonly property var names: root.lay.scenes[root.scene].layers
-        property int loaded: 0
-        clip: true
-        Repeater {
-            model: root.dir === "" ? [] : layers.names
-            Image {
-                required property string modelData
-                readonly property bool drifts: root.lay.drift.layer.includes(modelData)
-                readonly property real over: drifts ? root.lay.overscan : 0
-                property bool counted: false
-                source: "file://" + root.dir + "/" + root.scene + "-" + layers.shot + "-" + modelData + ".png"
-                asynchronous: true
-                smooth: true
-                width: (1920 + 2 * over) * layers.width / 1920
-                height: layers.height
-                x: (-over + (drifts ? Math.sin(root.clock * root.lay.drift.pxPerSecond / 60) * (over - 4) : 0)) * layers.width / 1920
-                function count() {
-                    const ok = status === Image.Ready;
-                    if (ok !== counted) { counted = ok; layers.loaded += ok ? 1 : -1; }
-                }
-                onStatusChanged: count()
-                Component.onCompleted: count()
-                Component.onDestruction: if (counted) layers.loaded--
-            }
-        }
-    }
-
     // The pictures cover the screen whatever its shape; half a picture is never shown.
     Item {
         id: view
@@ -83,8 +52,8 @@ Item {
         anchors.centerIn: parent
         opacity: root.pictured ? 1 : 0
 
-        Layers { id: press; shot: "press"; anchors.fill: parent; visible: root.turn < 1 }
-        Layers { id: room; shot: "room"; anchors.fill: parent; visible: root.turn > 0 }
+        TitleLayers { id: press; dir: root.dir; scene: root.scene; shot: "press"; clock: root.clock; anchors.fill: parent; visible: root.turn < 1 }
+        TitleLayers { id: room; dir: root.dir; scene: root.scene; shot: "room"; clock: root.clock; anchors.fill: parent; visible: root.turn > 0 }
         ShaderEffect {
             anchors.fill: parent
             visible: root.turning && root.pictured

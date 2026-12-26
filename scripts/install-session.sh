@@ -120,28 +120,6 @@ run_or_print() {
   fi
 }
 
-tmp_wp=""
-cleanup() {
-  if [[ -n "$tmp_wp" ]]; then
-    rm -f "$tmp_wp"
-  fi
-}
-trap cleanup EXIT
-
-if [[ -z "$desktop_wallpaper" ]]; then
-  if [[ -f "$ROOT/out/desktop-wallpaper-1080p.png" ]]; then
-    desktop_wallpaper="$ROOT/out/desktop-wallpaper-1080p.png"
-  elif [[ -f "$ROOT/scripts/render-desktop-wallpaper.py" ]]; then
-    if [[ "$dry_run" -eq 1 ]]; then
-      desktop_wallpaper="<generated:desktop-wallpaper-1080p.png>"
-    else
-      tmp_wp="$(mktemp --suffix=.png)"
-      python3 "$ROOT/scripts/render-desktop-wallpaper.py" --out "$tmp_wp" >/dev/null
-      desktop_wallpaper="$tmp_wp"
-    fi
-  fi
-fi
-
 run_or_print install -d -m 0755 "$bin_dir" "$share_dir" "$share_dir/p3r-shell/shaders" "$share_dir/kitty" "$ws_dir"
 run_or_print install -m 0755 "$daemon_bin" "$bin_dir/p3r-daemon"
 run_or_print install -m 0755 "$ROOT/scripts/p3r-niri-session.sh" "$bin_dir/p3r-niri-session"
@@ -156,6 +134,8 @@ for f in "$ROOT/shell/p3r-shell/"*.{qml,js,wav} "$ROOT/shell/p3r-shell/shaders/"
 done
 if [[ -n "$desktop_wallpaper" ]]; then
   run_or_print install -m 0644 "$desktop_wallpaper" "$share_dir/wallpaper.png"
+elif [[ -f "$share_dir/wallpaper.png" ]]; then
+  run_or_print rm -f "$share_dir/wallpaper.png" # earlier versions put a drawn picture here
 fi
 if [[ "$dry_run" -eq 1 ]]; then
   printf '[dry-run] touch %s\n' "$share_dir/.p3r-desktop-fresh-managed"

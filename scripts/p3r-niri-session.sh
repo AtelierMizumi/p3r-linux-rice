@@ -71,12 +71,10 @@ find_wallpaper() {
   own="$(current_wallpaper)"
   if [[ -n "${P3R_WALLPAPER:-}" ]]; then
     echo "$P3R_WALLPAPER"
-  elif [[ -n "$own" ]]; then
-    echo "$own"
   elif [[ -f "$share/wallpaper.png" ]]; then
     echo "$share/wallpaper.png"
-  elif [[ -f "$ROOT/out/desktop-wallpaper-1080p.png" ]]; then
-    echo "$ROOT/out/desktop-wallpaper-1080p.png"
+  elif [[ -n "$own" ]]; then
+    echo "$own"
   else
     echo ""
   fi
@@ -291,8 +289,11 @@ run_shell() {
     "P3R_WALLPAPER=$wp"
     "P3R_SESSION_BIN=${P3R_SESSION_SELF:-$0}"
   )
-  # The owner's own wallpaper replaces the drawn desktop. P3R_WALLPAPER_STYLE=living keeps the drawn one.
-  if [[ -z "${P3R_WALLPAPER_STYLE:-}" && -n "$wp" && "$wp" == "$(current_wallpaper)" ]]; then
+  # The title scene stands on the desktop. A picture given to the installer replaces it; the wallpaper Mizu remembers
+  # only stands in while the scene is not built. P3R_WALLPAPER_STYLE=picture or living decides by hand.
+  local scene="${P3R_TITLE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/title}/title.json"
+  if [[ -z "${P3R_WALLPAPER_STYLE:-}" && -z "${P3R_WALLPAPER:-}" && -n "$wp" ]] \
+    && [[ ! -f "$scene" || "$wp" != "$(current_wallpaper)" ]]; then
     env_args+=("P3R_WALLPAPER_STYLE=picture")
   fi
   local notify="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/sounds/notify.wav"

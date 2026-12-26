@@ -45,11 +45,6 @@ if [[ "$mode" == "capture" && ! -x "$keys_bin" ]]; then
   exit 1
 fi
 
-wallpaper="$ROOT/out/desktop-wallpaper-1080p.png"
-if [[ ! -f "$wallpaper" ]]; then
-  python3 "$ROOT/scripts/render-desktop-wallpaper.py" --out "$wallpaper"
-fi
-
 tmp="$(mktemp -d)"
 niri_pid=""
 cleanup() {
@@ -143,6 +138,7 @@ export P3R_SKIP_MAKO=1
 export P3R_SKIP_POLKIT=1
 export P3R_SKIP_CLIPHIST=1
 export P3R_NO_AUDIO=1
+export P3R_WALLPAPER_STYLE=living # the title scene, not the owner's wallpaper
 real_rt="\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}"
 export XDG_RUNTIME_DIR="$tmp/runtime"
 if [[ -n "\${WAYLAND_DISPLAY:-}" && ! -e "\$XDG_RUNTIME_DIR/\$WAYLAND_DISPLAY" && -e "\$real_rt/\$WAYLAND_DISPLAY" ]]; then
@@ -230,7 +226,7 @@ sleep 1.0
 "$daemon_bin" capture "$capture_dir/desktop-clean.png"
 
 # 2. Busy desktop (P3R-themed Kitty terminal + fastfetch)
-"$tmp/session-wrapper-iso.sh" --terminal sh -c "command -v fastfetch >/dev/null && fastfetch || uname -a; printf '\n[P3R Desktop (Niri)]  Mod+Space: Camp Menu   Mod+Return: Terminal\n'; sleep 120" >/dev/null 2>&1 &
+"$tmp/session-wrapper-iso.sh" --terminal sh -c "command -v fastfetch >/dev/null && fastfetch -s OS:Kernel:WM:Terminal:CPU:Memory:Break:Colors || uname -sr; printf '\n[P3R Desktop (Niri)]  Mod+Space: Camp Menu   Mod+Return: Terminal\n'; sleep 120" >/dev/null 2>&1 &
 term_pid=$!
 for _ in $(seq 1 80); do
   niri msg --json windows 2>/dev/null | grep -qi 'kitty' && break

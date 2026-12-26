@@ -16,7 +16,7 @@ Pure Qt6 greeter theme (`sddm/p3r-reload/`) captured via `sddm-greeter-qt6 --tes
 
 ## 02b · Live Wayland Desktop (`P3R Desktop (Niri)` + `p3r-shell`)
 
-Isolated `niri` Wayland compositor (`session/p3r-niri.kdl`) running `shell/p3r-shell/` (`Quickshell` P3R HUD bar, procedural `render-desktop-wallpaper.py` midnight-navy Tartarus backdrop, volume/brightness OSD, and `WlSessionLock` PAM lock screen), `mako` (`p3r-mako.conf`), and `kitty` (`p3r-kitty.conf` + `fastfetch`) with zero NVIDIA GPU wakeups (`0` `/dev/nvidia*` fds).
+Isolated `niri` Wayland compositor (`session/p3r-niri.kdl`) running `shell/p3r-shell/` (`Quickshell` P3R HUD bar, the game's title scene from `build-title.py` as the desktop, volume/brightness OSD, and `WlSessionLock` PAM lock screen), `mako` (`p3r-mako.conf`), and `kitty` (`p3r-kitty.conf` + `fastfetch`) with zero NVIDIA GPU wakeups (`0` `/dev/nvidia*` fds).
 
 | Clean Desktop (Wallpaper + Top HUD) | Active Terminal (`kitty` + `fastfetch` + Focus Ring) |
 |---|---|
@@ -61,7 +61,7 @@ Live Arch/Wayland hardware and input control screen (`Audio` via `wpctl`, `Displ
 ```bash
 cargo build --release -p p3r-daemon --example preview_offscreen --example keys
 python3 scripts/render-limine-wallpaper.py --out out/limine-wallpaper-1080p.png --mockup out/limine-preview-1080p.png
-python3 scripts/render-desktop-wallpaper.py --out out/desktop-wallpaper-1080p.png
+python3 scripts/build-title.py   # the owner's extracted title level, see docs/extracting-assets.md
 bash scripts/preview-sddm.sh out
 bash scripts/preview-desktop.sh --capture-dir out
 bash scripts/preview-desktop.sh --interactive   # live nested session (Mod = Alt)

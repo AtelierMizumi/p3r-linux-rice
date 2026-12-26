@@ -46,6 +46,7 @@ public class CommandTests
     [Theory]
     [InlineData("P3R/Content/A/B.uasset", "/Game/A/B")]
     [InlineData("Engine/Content/Animation/C.uasset", "/Engine/Animation/C")]
+    [InlineData("P3R/Plugins/CharacterBase/Content/Human/D.uasset", "/CharacterBase/Human/D")]
     [InlineData("P3R/Config/D.ini", null)]
     public void package_names_follow_the_engine(string path, string? expected) =>
         Assert.Equal(expected, Selection.PackageName(path));

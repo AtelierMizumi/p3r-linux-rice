@@ -15,8 +15,10 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 FONT = "/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf"
 SHOTS = ("press", "room")
-# Light of the window over the whole picture, screened on: colour at the top left, colour half way, end of the slope.
-HAZE = {"night": ((0, 40, 255, .42), (10, 50, 220, .10), .45), "day": ((110, 130, 255, .34), (110, 130, 255, .12), .5)}
+# Light of the window over the day's picture, screened on: colour at the top left, colour half way, end of the slope.
+HAZE = {"day": ((110, 130, 255, .34), (110, 130, 255, .12), .5)}
+NOISE = "textures/P3R/Content/Xrd777/Environments/Textures/T_EN_CloudNoise.png"
+CHARA = "night-press-chara"  # rendered apart; becomes a part of the room's picture
 
 
 def layout():
@@ -54,6 +56,35 @@ def haze(im, scene):
     px = np.asarray(im).astype(np.float32); c = px[..., :3] / 255
     px[..., :3] = (c + add * (1 - c)) * 255
     return Image.fromarray(np.rint(np.clip(px, 0, 255)).astype(np.uint8), im.mode)
+
+
+def night_filter(im, noise):
+    """The game's own filter over the title at night (MI_EN_P_TitleFil): blue light that grows from (0.5, 0.6) to the corners.
+
+    It works on each layer alone: what it does to a colour is linear on either side of the middle, so until a channel is full stacking filtered layers is filtering the stack.
+    """
+    w, h = im.size; over = (w - 1920) / 2
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32); u, v = (x - over + .5) / 1920, (y + .5) / h
+    mask = np.exp(-(3.0 * np.clip(1 - np.hypot(u - .5, v - .6), 0, None)) ** 2)[..., None]
+    n = np.asarray(noise.convert("RGB")).astype(np.float32) / 255
+    at = lambda a, b: n[(b * .25 * n.shape[0]).astype(int) % n.shape[0], (a * .25 * n.shape[1]).astype(int) % n.shape[1]]
+    lean = (at(u, v) + at(-u, -v)) * mask * (np.array([.181164, .955973, 1.0], np.float32) - .5)
+    px = np.asarray(im).astype(np.float32); c = px[..., :3] / 255
+    c = np.where(c >= .5, 1 - 2 * (1 - c) * (.5 - lean), 2 * c * (lean + .5)) + np.array([0, .27293, .989583], np.float32) * .5 * mask
+    px[..., :3] = c * 255
+    return Image.fromarray(np.rint(np.clip(px, 0, 255)).astype(np.uint8), im.mode)
+
+
+def with_lines(im):
+    """The thin darker line the game draws round a character's flat colours, on the inner side."""
+    px = np.asarray(im).astype(np.float32); a = px[..., 3] / 255; c = px[..., :3] * a[..., None]
+    step = np.zeros(a.shape, np.float32)
+    for axis in (0, 1):
+        for way in (1, -1):
+            step = np.maximum(step, np.abs(np.roll(np.dstack([c / 255, a]), way, axis) - np.dstack([c / 255, a])).max(-1))
+    step[[0, -1]] = 0; step[:, [0, -1]] = 0
+    px[..., :3] *= 1 - np.clip(step * .75, 0, .3)[..., None]
+    return Image.fromarray(np.rint(px).astype(np.uint8), "RGBA")
 
 
 def prompt(lay):
@@ -107,8 +138,12 @@ def main():
                     print("rendering", scene, shot, flush=True)
                     subprocess.run(["blender", "-b", "-P", str(ROOT / "scripts/title_scene.py"), "--", "--store", str(a.store), "--scene", scene, "--shot", shot,
                                     "--fit", str(a.fit), "--out", str(made), "--samples", str(a.samples)], check=True, env=env, stdout=subprocess.DEVNULL)
+        noise = Image.open(a.store / NOISE)
         for name in pictures(lay):
-            if (made / f"{name}.png").exists(): haze(Image.open(made / f"{name}.png"), name.split("-")[0]).save(new / f"{name}.png")
+            if not (made / f"{name}.png").exists(): continue
+            im = Image.open(made / f"{name}.png")
+            if name == "night-press-room" and (made / f"{CHARA}.png").exists(): im.alpha_composite(with_lines(Image.open(made / f"{CHARA}.png")))
+            (night_filter(im, noise) if name.startswith("night") else haze(im, "day")).save(new / f"{name}.png")
         for n, im in zip(("prompt-fill", "prompt-line"), prompt(lay)): im.save(new / f"{n}.png")
         (new / "title.json").write_text('{"version": 1}\n')
         bad = check(new)

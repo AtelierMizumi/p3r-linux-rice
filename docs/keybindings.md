@@ -27,8 +27,8 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 | `Super+Shift+/` / `Super+Shift+E` | Show Niri hotkey overlay / Quit session |
 
 Environment of the shell, for trying things out: `P3R_FAKE_TIME=2026-12-24T00:10` pins the clock, `P3R_DARK_HOUR=0`
-turns the Dark Hour (00:00-01:00, green, messages only counted) off, `P3R_WALLPAPER_STYLE=picture` keeps the installed
-picture instead of the water.
+turns the Dark Hour (00:00-01:00, green, messages only counted) off, `P3R_WALLPAPER_STYLE=picture` shows your own
+wallpaper instead of the game's title scene, `living` always shows the scene.
 
 ## 2. Camp Menu Root Entries & Sub-screens (`p3r-daemon`)
 

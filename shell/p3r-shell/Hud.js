@@ -47,11 +47,11 @@ function dayWord(date, darkHour) {
 }
 
 // The game keeps one blue through the day; only the Dark Hour changes it.
-// `body` is the plane that carries text; `deep` and `lit` colour the water.
+// `body` is the plane that carries text.
 const RED = "#e8123f";
 const PALETTES = {
-    evening: { strip: "#081138", main: "#0a35ff", mid: "#0d1f9a", hi: "#6af8fd", dim: "#9db2e6", rim: "#9fe9ff", body: "#050a26", shadow: "#020617", red: RED, deep: "#002ef2", lit: "#59f2ff", moon: "#f7fbff", moonDark: "#1238c8" },
-    dark: { strip: "#04190f", main: "#0fa336", mid: "#063a1b", hi: "#a4ffac", dim: "#93c9a0", rim: "#c8ffc0", body: "#02100a", shadow: "#010a05", red: RED, deep: "#004d21", lit: "#73ff73", moon: "#eaffa0", moonDark: "#0b3b1c" }
+    evening: { strip: "#081138", main: "#0a35ff", mid: "#0d1f9a", hi: "#6af8fd", dim: "#9db2e6", rim: "#9fe9ff", body: "#050a26", shadow: "#020617", red: RED },
+    dark: { strip: "#04190f", main: "#0fa336", mid: "#063a1b", hi: "#a4ffac", dim: "#93c9a0", rim: "#c8ffc0", body: "#02100a", shadow: "#010a05", red: RED }
 };
 
 function palette(key) {

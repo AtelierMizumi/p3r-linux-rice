@@ -8,7 +8,7 @@ The repository never runs `sudo` or modifies your existing `KDE Plasma`, `Niri �
 - **Isolated desktop assets (`/usr/local/share/p3r-desktop/`):**
   - `p3r-niri.kdl` (`session/p3r-niri.kdl`) — isolated `niri` compositor config (layout, cyan focus ring, keybindings, spawn-at-startup)
   - `p3r-mako.conf` (`session/p3r-mako.conf`) & `p3r-kitty.conf` (`session/p3r-kitty.conf`) — isolated P3R-styled notifications and terminal
-  - `wallpaper.png` — procedural 1920x1080 P3R wallpaper generated via `scripts/render-desktop-wallpaper.py`
+  - `wallpaper.png` — only with `--desktop-wallpaper PATH`; without a picture of yours the desktop shows the game's title scene (`scripts/build-title.py`)
   - `p3r-shell/` (`shell/p3r-shell/`) — Quickshell (`0.3.2`) desktop layer providing the wallpaper (`WallpaperLayer.qml`), top P3R HUD (`HudBar.qml`), volume/brightness OSD (`OsdOverlay.qml`), PAM lock screen (`LockScreen.qml`), and the midnight and day-change scenes (`MidnightScene.qml`, `DayChangeScene.qml`)
 - **Wayland login options (`/usr/share/wayland-sessions/`):**
   - `p3r-niri.desktop` → **`P3R Desktop (Niri)`** (starts `niri --session -c /usr/local/share/p3r-desktop/p3r-niri.kdl`: `fcitx5` + `polkit` + `mako`, IME/Wayland env sync to `dbus`/`systemd --user`, Intel-only `p3r-shell`, crash-loop `p3r-daemon` supervisor, and optional `~/.config/p3r-desktop/startup.sh` hook)
