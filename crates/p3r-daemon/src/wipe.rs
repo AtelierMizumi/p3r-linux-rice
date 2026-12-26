@@ -319,6 +319,7 @@ mod tests {
     /// Alpha and colour of a red screen under each wipe, halfway and at both ends.
     #[test]
     fn the_desktop_shows_exactly_where_the_menu_is_not() {
+        let _alone = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(r) = Renderer::new(Policy::intel_igpu()) else {
             assert!(std::env::var_os("P3R_REQUIRE_GPU").is_none(), "no GPU");
             return;
@@ -348,6 +349,7 @@ mod tests {
 
     #[test]
     fn the_old_screen_is_kept_outside_the_drop_and_gone_at_the_end() {
+        let _alone = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(r) = Renderer::new(Policy::intel_igpu()) else {
             assert!(std::env::var_os("P3R_REQUIRE_GPU").is_none(), "no GPU");
             return;
