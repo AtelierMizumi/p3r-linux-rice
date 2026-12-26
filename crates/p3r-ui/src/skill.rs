@@ -3,9 +3,9 @@
 //! Placeholders (not game values, listed in data/unknown.json as `render.chosen_constants.m4`): the list and
 //! category geometry (taken from the owner-approved mockup, `skill.list_shapes`), the crosshair anchor and scale
 //! (`skill.crosshair_anchor`), the rotation easing and its 5-frame duration (`skill.rotation_timing`).
-use crate::root::{SceneError, SceneItem, SceneVertex};
+use crate::root::{SceneError, SceneItem};
 use p3r_actions::desktop::App;
-use p3r_data::{AnimType, CampParamSkill, Uim};
+use p3r_data::{AnimType, CampParamSkill};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +57,11 @@ pub struct Crosshair {
 }
 
 impl Crosshair {
+    /// When the last selection was made.
+    pub fn changed_at(&self) -> f32 {
+        self.start
+    }
+
     pub fn new(duration_seconds: f32) -> Crosshair {
         Crosshair { duration: duration_seconds.max(1e-3), from: 0.0, target: 0.0, start: 0.0 }
     }
@@ -450,9 +455,6 @@ pub struct CrosshairParams {
 
 pub struct SkillData {
     pub param: CampParamSkill,
-    /// `UIM_UI_Camp_Skill_Gun_Loop`: a tick whose four vertices move frame by frame; four copies turned 90 degrees
-    /// apart make the four streaks.
-    pub gun_loop: Uim,
     pub crosshair: CrosshairParams,
 }
 
@@ -475,6 +477,8 @@ pub struct TextRun {
 pub struct SkillScene {
     /// Behind Makoto.
     pub under: Vec<crate::art::Piece>,
+    /// Before Makoto, below the lists.
+    pub front: Vec<crate::art::SpriteAt>,
     pub shapes: Vec<SceneItem>,
     pub sprites: Vec<crate::art::SpriteAt>,
     pub icons: Vec<crate::art::IconAt>,
@@ -497,13 +501,25 @@ pub mod layout {
 
 pub const SKILL_FPS: f32 = 60.0;
 
-/// `t` is the screen's clock (the crosshair turns against it); `loop_t` is the time inside the crosshair's Loop
-/// motion (0 is its rest pose, so the caller lets it run one cycle after each input and then stops asking for frames).
-pub fn skill_scene(state: &SkillState, data: &SkillData, t: f32, loop_t: f32) -> Result<SkillScene, SceneError> {
+/// Where the streaks rest: from the upper left to the lower right, with the long one at the lower left.
+const STREAK_REST: f32 = 52.0;
+
+/// Measured on footage frames 253 to 380: they sweep in from 150 degrees back (`GunRefOffset`) in 18 frames after 10,
+/// and every selection sets them 90 degrees back to turn to the same rest in 10.
+fn streak_angle(c: &Crosshair, t: f32) -> f32 {
+    let ease = |u: f32| { let u = u.clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) };
+    if c.target_deg() == 0.0 {
+        return STREAK_REST - 150.0 * (1.0 - ease((t * SKILL_FPS - 10.0) / 18.0));
+    }
+    STREAK_REST - 90.0 * (1.0 - ease((t - c.changed_at()) * SKILL_FPS / 10.0))
+}
+
+/// `t` is the screen's clock.
+pub fn skill_scene(state: &SkillState, data: &SkillData, t: f32) -> Result<SkillScene, SceneError> {
     if let AnimType::Other(name) = &data.param.gun_rot_anim {
         return Err(SceneError::UnknownAnim(name.clone()));
     }
-    use crate::art::{poly, Art, Piece, BLACK, CYAN, TITLE_GREY, WEDGES, WHITE};
+    use crate::art::{poly, sprite, Art, Piece, SpriteAt, BLACK, CYAN, TITLE_GREY, WEDGES, WHITE};
     use layout::*;
     let mut a = Art::default();
     a.under.push(Piece::Plate(poly("wedge_left", &[[0.0, 0.0], [105.0, 0.0], [307.0, 200.0], [0.0, 200.0]], WHITE)));
@@ -549,40 +565,12 @@ pub fn skill_scene(state: &SkillState, data: &SkillData, t: f32, loop_t: f32) ->
         a.info(note, [1215.0, 640.0], 420.0, 3, CYAN);
     }
     a.guide("Which app do you want to start?", &[("Tab", "List"), ("Enter", "Start"), ("Esc", "Back")]);
-    // The sights of the Evoker: long hairs that turn about the hand (footage frame 440, rest angle 52 degrees).
+    // Three light streaks of the game about one centre at the gun. The long one runs behind him, the others cross his sleeve.
     let c = [data.crosshair.anchor[0] + 76.0, data.crosshair.anchor[1] + 21.0];
-    let turn = 52.0 + state.crosshair().angle_deg(t) - state.crosshair().target_deg();
-    for (quarter, from, len) in [(0.0f32, 70.0, 560.0), (90.0, 90.0, 1500.0), (180.0, 60.0, 420.0), (270.0, 60.0, 620.0)] {
-        let (s, k) = (turn + quarter).to_radians().sin_cos();
-        let at = |r: f32, w: f32| [c[0] + r * k - w * s, c[1] + r * s + w * k];
-        let hair = poly("hair", &[at(from, -0.6), at(from + len * 0.55, -2.2), at(from + len, 0.0), at(from + len * 0.55, 2.2), at(from, 0.6)], [236, 244, 255, 225]);
-        // Three of them cross his sleeve, the long one runs behind him. All stay below the list.
-        if quarter == 90.0 {
-            a.under.push(Piece::Shape(hair));
-        } else {
-            a.shapes.insert(0, hair);
-        }
-    }
-    let Art { under, mut shapes, sprites, icons, texts } = a;
-
-    // Crosshair: the Gun loop's tick at this frame (rest + animated offset), four copies a quarter turn apart.
-    let frame = ((loop_t.max(0.0) * SKILL_FPS).floor() as u32) % data.gun_loop.frame_count;
-    let offs = data.gun_loop.positions_at(frame).map_err(|e| SceneError::MissingRow(e.to_string()))?;
-    let angle = state.crosshair().angle_deg(t).to_radians();
-    for k in 0..4 {
-        let a = angle + k as f32 * std::f32::consts::FRAC_PI_2;
-        let (s, c) = a.sin_cos();
-        let vertices = data
-            .gun_loop
-            .vertices
-            .iter()
-            .zip(&offs)
-            .map(|(v, o)| {
-                let (x, y) = (v.x + o[0], v.y + o[1]);
-                SceneVertex { pos: [data.crosshair.anchor[0] + data.crosshair.scale * (x * c - y * s), data.crosshair.anchor[1] + data.crosshair.scale * (x * s + y * c)], uv: [0.0, 0.0], rgba: [255; 4] }
-            })
-            .collect();
-        shapes.push(SceneItem { name: format!("crosshair-{k}"), vertices, indices: data.gun_loop.indices.clone() });
-    }
-    Ok(SkillScene { under, shapes, sprites, icons, texts })
+    let turn = streak_angle(state.crosshair(), t);
+    let streak = |id, pivot, angle: f32| SpriteAt { id, pos: c, pivot: Some(pivot), scale: [1.0; 2], angle: turn + angle, tint: WHITE };
+    a.under.push(Piece::Sprite(streak(sprite::STREAK_LONG, [-13.0, 29.0], 90.0)));
+    let front = vec![streak(sprite::STREAK_ACROSS, [880.0, 29.0], 0.0), streak(sprite::STREAK_UP, [1717.0, 29.0], 90.0)];
+    let Art { under, shapes, sprites, icons, texts, .. } = a;
+    Ok(SkillScene { under, front, shapes, sprites, icons, texts })
 }

@@ -591,6 +591,26 @@ pub fn load_motion_mode(path: &Path) -> MotionMode {
 }
 
 pub fn save_motion_mode(path: &Path, mode: MotionMode) -> Result<(), String> {
+    save_key(path, "motion_mode", Value::String(mode.as_str().to_string()))
+}
+
+/// How loud the menu's own sounds are, in percent, when nothing is chosen.
+pub const MENU_SOUND_DEFAULT: u8 = 40;
+
+pub fn load_menu_sound(path: &Path) -> u8 {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.get("menu_sound").and_then(Value::as_u64))
+        .map_or(MENU_SOUND_DEFAULT, |p| p.min(100) as u8)
+}
+
+pub fn save_menu_sound(path: &Path, pct: u8) -> Result<(), String> {
+    save_key(path, "menu_sound", Value::from(pct.min(100)))
+}
+
+/// Writes one setting and keeps the others.
+fn save_key(path: &Path, key: &str, value: Value) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -599,7 +619,7 @@ pub fn save_motion_mode(path: &Path, mode: MotionMode) -> Result<(), String> {
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    obj.insert("motion_mode".to_string(), Value::String(mode.as_str().to_string()));
+    obj.insert(key.to_string(), value);
     let body = serde_json::to_vec_pretty(&Value::Object(obj)).map_err(|e| e.to_string())?;
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
     std::fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;
@@ -612,6 +632,18 @@ pub fn save_motion_mode(path: &Path, mode: MotionMode) -> Result<(), String> {
 #[cfg(test)]
 mod motion_tests {
     use super::*;
+
+    #[test]
+    fn the_menu_sound_is_kept_beside_the_other_settings() {
+        let dir = std::env::temp_dir().join(format!("p3r-sound-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        assert_eq!(load_menu_sound(&path), MENU_SOUND_DEFAULT);
+        save_motion_mode(&path, MotionMode::Full).unwrap();
+        save_menu_sound(&path, 15).unwrap();
+        assert_eq!(load_menu_sound(&path), 15);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("full"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn motion_mode_round_trips_and_defaults_to_balanced() {

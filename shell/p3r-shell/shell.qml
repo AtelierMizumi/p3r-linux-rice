@@ -1,22 +1,22 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import "Hud.js" as Hud
+import "Sound.js" as Sound
 
 ShellRoot {
     id: root
 
     // P3R_WALLPAPER_STYLE=picture shows P3R_WALLPAPER (the session sets it when the owner has a wallpaper of their own);
-    // otherwise the drawn wallpaper is shown.
+    // otherwise the game's title scene is shown.
     // Files change under a running shell when a new version is installed; reloading then would drop a standing lock.
     Component.onCompleted: Quickshell.watchFiles = false
     readonly property string picturePath: Quickshell.env("P3R_WALLPAPER_STYLE") === "picture" ? (Quickshell.env("P3R_WALLPAPER") || "") : ""
     readonly property bool darkHour: Quickshell.env("P3R_DARK_HOUR") !== "0"
     // The game's own message sound when the owner has it (install-assets.sh), else the bundled chime.
     readonly property string ownSound: Quickshell.env("P3R_NOTIFY_SOUND") || ""
-    readonly property string chime: Quickshell.env("P3R_NO_AUDIO") === "1" ? "" : ownSound || Qt.resolvedUrl("chime.wav").toString().replace("file://", "")
+    readonly property string chime: Quickshell.env("P3R_NO_AUDIO") === "1" ? "" : ownSound || Quickshell.shellPath("chime.wav")
     readonly property string sessionBin: Quickshell.env("P3R_SESSION_BIN") || "/usr/local/bin/p3r-niri-session"
     readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
 
@@ -33,15 +33,50 @@ ShellRoot {
     property date nowDate: now()
     property bool pendingVolOsd: false
     property bool pendingBrightOsd: false
+    property bool pendingImeOsd: false
 
     property int cpuPct: -1
     property int memPct: -1
     property string lastStat: ""
 
     // Previews and tests set a fixed moment, for example P3R_FAKE_TIME=2026-12-24T00:10.
+    // With P3R_FAKE_RUN=1 that clock goes on from there.
     readonly property string fakeTime: Quickshell.env("P3R_FAKE_TIME") || ""
+    readonly property bool fakeRun: Quickshell.env("P3R_FAKE_RUN") === "1"
+    property real clockShift: fakeTime !== "" && fakeRun ? new Date(fakeTime).getTime() - Date.now() : 0
     function now() {
-        return fakeTime !== "" ? new Date(fakeTime) : new Date();
+        return fakeTime !== "" && !fakeRun ? new Date(fakeTime) : new Date(Date.now() + clockShift);
+    }
+    function minuteTick() {
+        const t = now();
+        if (Math.floor(t.getTime() / 60000) !== Math.floor(nowDate.getTime() / 60000))
+            nowDate = t;
+        if (fakeTime === "" || fakeRun)
+            midnight.tick(t);
+    }
+
+    Midnight {
+        id: midnight
+        darkHour: root.darkHour
+        locked: lockScreen.locked
+        workspaces: root.workspaces
+        windows: root.windows
+        dir: Quickshell.env("P3R_MIDNIGHT_DIR") || ""
+        clock: root.now
+        onStruck: root.minuteTick()
+        onRehearsed: {
+            root.clockShift = 0;
+            root.minuteTick();
+        }
+    }
+    // Plays the scene now: the shell's clock jumps to shortly before midnight and comes back afterwards.
+    function rehearseMidnight() {
+        if (midnight.rehearsing || midnight.playing || fakeTime !== "" || midnight.dir === "")
+            return;
+        midnight.rehearse();
+        const t = new Date();
+        clockShift = new Date(t.getFullYear(), t.getMonth(), t.getDate(), 23, 59, 47).getTime() - t.getTime();
+        minuteTick();
     }
 
     Theme {
@@ -57,20 +92,11 @@ ShellRoot {
         windows: root.windows
         mayMove: root.batteryStatus !== "Discharging" && !lockScreen.locked
         picturePath: root.picturePath
-        beat: root.beat
+        titleDir: lockScreen.dir
+        ringTime: midnight.ringTime
+        sudden: midnight.playing
     }
 
-    // Music lights the water. The sound is only listened to while something plays and some water is in view.
-    readonly property bool playing: Mpris.players.values.some(p => p.isPlaying)
-    readonly property bool waterSeen: wallpaper.instances.some(w => w.awake)
-    property real beat: 0
-    PwNodePeakMonitor {
-        id: peaks
-        node: Pipewire.defaultAudioSink
-        enabled: root.playing && root.waterSeen
-        onPeakChanged: root.beat = Math.max(root.beat * 0.86, Math.min(1, peak * peak * 1.6))
-        onEnabledChanged: if (!enabled) root.beat = 0
-    }
     PwObjectTracker { objects: [Pipewire.defaultAudioSink] }
 
     NoteServer {
@@ -79,10 +105,18 @@ ShellRoot {
         // Milliseconds between the sound's two notes: the game's message 270, the chime 140.
         beat: root.ownSound !== "" ? 270 : 140
         onChimed: {
-            if (root.chime !== "")
-                // The game's sound is about 7 dB hotter than the chime.
-                    Quickshell.execDetached(["pw-play", "--volume", root.ownSound !== "" ? "0.2" : "0.45", root.chime]);
+            menuSettings.reload();
+            const volume = Sound.chimeVolume(menuSettings.text(), root.ownSound !== "");
+            if (root.chime !== "" && volume > 0)
+                Quickshell.execDetached(["pw-play", "--volume", volume.toFixed(4), root.chime]);
         }
+    }
+
+    FileView {
+        id: menuSettings
+        path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/p3r-desktop/settings.json"
+        blockLoading: true
+        printErrors: false
     }
 
     NoteLog {
@@ -102,11 +136,20 @@ ShellRoot {
         memPct: root.memPct
         notes: notes
         darkHour: root.darkHour
+        art: Quickshell.env("P3R_HUD_DIR") || ""
+        mayMove: root.batteryStatus !== "Discharging" && !lockScreen.locked
         batteryPct: root.batteryPct
         batteryStatus: root.batteryStatus
         imeLabel: root.imeLabel
         nowDate: root.nowDate
         sessionBin: root.sessionBin
+    }
+
+    DisplayMenu {
+        id: displayMenu
+        theme: theme
+        output: root.focusedOutput
+        onChosen: mode => Quickshell.execDetached([root.sessionBin, "--display", mode])
     }
 
     OsdOverlay {
@@ -116,7 +159,24 @@ ShellRoot {
 
     LockScreen {
         id: lockScreen
-        theme: theme
+        dir: Quickshell.env("P3R_TITLE_DIR") || ""
+        clock: root.now
+        mayMove: root.batteryStatus !== "Discharging"
+        beforeOpen: letGo => dayChange.unlock(letGo)
+        onFieldOpened: dayChange.prepare()
+        onFieldClosed: dayChange.drop()
+    }
+
+    DayChange {
+        id: dayChange
+        dir: Quickshell.env("P3R_DAY_DIR") || ""
+        titleDir: lockScreen.dir
+        titleClock: lockScreen.sceneClock
+        locked: lockScreen.locked
+        darkHour: root.darkHour
+        workspaces: root.workspaces
+        windows: root.windows
+        clock: root.now
     }
 
     // Load of the machine, read from /proc without starting a program. Nothing is redrawn while the numbers stay.
@@ -148,10 +208,9 @@ ShellRoot {
         interval: 15000
         running: true
         repeat: true
+        triggeredOnStart: true
         onTriggered: {
-            const t = root.now();
-            if (Math.floor(t.getTime() / 60000) !== Math.floor(root.nowDate.getTime() / 60000))
-                root.nowDate = t;
+            root.minuteTick();
             if (!statusPoll.running) {
                 statusPoll.running = true;
             }
@@ -255,7 +314,7 @@ ShellRoot {
             "p=$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -n1); " + // BAT0 or BAT1, by machine
             "bat=$(cat \"$p/capacity\" 2>/dev/null || echo -1); " +
             "bs=$(cat \"$p/status\" 2>/dev/null || echo ''); " +
-            "ime=$(fcitx5-remote 2>/dev/null || echo 1); " +
+            "ime=$(fcitx5-remote -n 2>/dev/null); " +
             "printf '%s|%s|%s|%s|%s|%s\\n' \"$v\" \"$b\" \"$bm\" \"$bat\" \"$bs\" \"$ime\""
         ]
         running: true
@@ -283,8 +342,11 @@ ShellRoot {
                 root.batteryPct = (!isNaN(batVal) && batVal >= 0) ? batVal : -1;
                 root.batteryStatus = parts[4].trim();
 
-                var imeVal = parts[5].trim();
-                root.imeLabel = imeVal === "2" ? "IME" : "EN";
+                root.imeLabel = Hud.imeLabel(parts[5].trim());
+                if (root.pendingImeOsd) {
+                    root.pendingImeOsd = false;
+                    osd.trigger("TYPING", ({ EN: "English", VI: "Tiếng Việt", JA: "日本語" })[root.imeLabel] || root.imeLabel, 1, false);
+                }
 
                 if (root.pendingVolOsd) {
                     root.pendingVolOsd = false;
@@ -354,12 +416,25 @@ ShellRoot {
                         clientSock.flush();
                     } else if (cmd === "lock") {
                         lockScreen.lockNow();
+                    } else if (cmd === "midnight") {
+                        root.rehearseMidnight();
+                    } else if (cmd === "day-change") {
+                        dayChange.rehearse();
+                    } else if (cmd === "day-ready") {
+                        dayChange.ready(clientSock);
                     } else if (cmd === "notes") {
                         notes.toggleLog();
                     } else if (cmd === "notes-close") {
                         notes.logOpen = false;
                     } else if (cmd === "quiet") {
                         notes.quietByHand = !notes.quietByHand;
+                    } else if (cmd.startsWith("display")) {
+                        notes.logOpen = false;
+                        displayMenu.press(cmd.split(" ")[1] || "extend");
+                    } else if (cmd === "osd-ime") {
+                        root.pendingImeOsd = true;
+                        statusPoll.running = false;
+                        statusPoll.running = true;
                     } else if (cmd === "osd-vol") {
                         root.pendingVolOsd = true;
                         statusPoll.running = false;

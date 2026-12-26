@@ -21,7 +21,7 @@ pub mod cbuffers;
 pub mod skinned;
 pub use skinned::{Cull, RenderedImage, SkinnedDraw};
 pub mod ui_pass;
-pub use ui_pass::{Blend, FLAT_U, StencilMode, UiItem, UiVertex};
+pub use ui_pass::{Blend, FLAT_U, KeptUi, StencilMode, UiItem, UiVertex};
 pub mod present;
 pub mod text;
 pub(crate) mod vk_util;

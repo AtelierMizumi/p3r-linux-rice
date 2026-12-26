@@ -17,3 +17,4 @@ pub mod app;
 pub mod capture;
 pub mod gpucheck;
 pub mod wallpaper;
+pub mod wipe;

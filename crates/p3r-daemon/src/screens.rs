@@ -9,7 +9,7 @@ use p3r_data::{
 use crate::icon_sheet::IconSheet;
 use crate::sheet::Sheet;
 use p3r_render::text::{Align, TextSpec};
-use p3r_render::camp_light::{bake_shards, bake_water_light, WATER_LIGHT_FRAMES};
+use p3r_render::camp_light::{bake_water_light, shard_mask, shard_rows, shard_strip, ShardRow, WATER_LIGHT_FRAMES};
 use p3r_render::{
     BackdropParams, BackdropPass, BackdropTextures, Blend, HeroAssets, HeroBlitParams, HeroCamera,
     HeroPass, StencilMode, UiItem, UiVertex, FLAT_U,
@@ -20,8 +20,7 @@ use p3r_ui::{
     system_scene, CampScreenKind, CampState, ColourOrder, ConfigData, ConfigState,
     CrosshairParams, RootAnimClock, RootBindings, RootCursorAnim, RootData, RootEntry, RootParams,
     RootStatusText, SceneItem, SkillData, SkillState, SystemData, SystemParams, SystemState,
-    TextRun, ROOT_CMD_FG_SPRITE, ROOT_LINE_FG_SPRITE,
-};
+    TextRun, };
 use std::sync::Arc;
 
 /// UI canvas the layout tables are written for.
@@ -132,8 +131,8 @@ pub const ROOT_TEX00_ID: u64 = 100;
 pub const ROOT_TEX03_ID: u64 = 101;
 pub const ROOT_TEX04_ID: u64 = 102;
 pub const ROOT_TEX05_ID: u64 = 103;
-pub const SHARD_ABSORB_ID: u64 = 104;
-pub const SHARD_LIGHT_ID: u64 = 105;
+/// The four masks of the glass follow each other from here.
+pub const SHARD_MASK_ID: u64 = 104;
 pub const SHEET_ID: u64 = 106;
 /// Plus the generation of the sheet of application pictures.
 pub const ICONS_ID_BASE: u64 = 1 << 58;
@@ -190,7 +189,24 @@ fn shape_to_item(shape: &SceneItem, white: &Arc<Texture>, viewport: [f32; 4]) ->
 }
 
 fn shapes_to_items(shapes: &[SceneItem], white: &Arc<Texture>, viewport: [f32; 4]) -> Vec<UiItem> {
-    shapes.iter().map(|s| shape_to_item(s, white, viewport)).collect()
+    joined(shapes.iter().map(|s| shape_to_item(s, white, viewport)))
+}
+
+/// Joins flat pieces drawn one after the other in the same way. Each item gets two buffers of its own in every frame, so
+/// many small ones cost far more than their triangles. The order of the triangles, and so the picture, stays.
+fn joined(items: impl Iterator<Item = UiItem>) -> Vec<UiItem> {
+    let mut out: Vec<UiItem> = Vec::new();
+    for i in items {
+        match out.last_mut() {
+            Some(o) if i.texture_id.is_some() && o.texture_id == i.texture_id && o.blend == i.blend && o.stencil == i.stencil => {
+                let first = o.vertices.len() as u32;
+                o.vertices.extend(i.vertices);
+                o.indices.extend(i.indices.iter().map(|k| first + k));
+            }
+            _ => out.push(i),
+        }
+    }
+    out
 }
 
 fn canvas_rect_item(
@@ -226,15 +242,15 @@ fn maybe_push_banner_bg(items: &mut Vec<UiItem>, banner: Option<&str>, white: &A
 
 pub fn root_entry_hint(entry: RootEntry) -> &'static str {
     match entry {
-        RootEntry::Skill => "SKILL  —  Search apps, windows and pages",
-        RootEntry::Item => "ITEM  —  Clipboard History & Recent Files",
-        RootEntry::Equip => "EQUIP  —  Audio Sinks, Display & Bluetooth",
-        RootEntry::Persona => "PERSONA  —  Live Windows & Workspaces",
-        RootEntry::Status => "STATUS  —  System Vitals, Power & Thermals",
-        RootEntry::Quest => "QUEST  —  Tasks, User Services & Packages",
-        RootEntry::Commu => "COMMU  —  Network Profiles & Wi-Fi",
-        RootEntry::Calendar => "CALENDAR  —  Monthly Calendar, Moon Phase & Agenda",
-        RootEntry::System => "SYSTEM  —  Settings, Lock, Sleep, Restart & Shut Down",
+        RootEntry::Skill => "Search apps, windows and pages",
+        RootEntry::Item => "View the clipboard and recent files",
+        RootEntry::Equip => "Set sound, displays and Bluetooth",
+        RootEntry::Persona => "Switch windows and workspaces",
+        RootEntry::Status => "Check how the machine is doing",
+        RootEntry::Quest => "Check tasks, services and packages",
+        RootEntry::Commu => "Connect to a network",
+        RootEntry::Calendar => "View the calendar and the moon",
+        RootEntry::System => "Settings, lock, sleep and shut down",
     }
 }
 
@@ -565,33 +581,8 @@ pub fn build_root_vfx_layers(
     // 4. Top-left desktop status badge box.
     post_hero_items.extend(shapes_to_items(&spec.badge_shapes, white, viewport));
 
-    // 5. Bottom-right `COMMAND` + divider rule on `T_UI_Camp_00_texture` (drawn with 1px shadow).
-    let cmd_spr = require_sprite(spr, ROOT_CMD_FG_SPRITE, "T_UI_Camp_00_texture", "COMMAND")?;
-    let line_spr = require_sprite(spr, ROOT_LINE_FG_SPRITE, "T_UI_Camp_00_texture", "LINE")?;
-    let shadow_rgba = [10, 22, 48, 215];
-    let fg_rgba = [255, 255, 255, 255];
-    for (offset, rgba) in [([1.0, 1.0], shadow_rgba), ([0.0, 0.0], fg_rgba)] {
-        post_hero_items.push(top_left_sprite_item(
-            cmd_spr,
-            [1300.0 + offset[0], 902.0 + offset[1]],
-            0.78,
-            0.78,
-            rgba,
-            &assets.tex00,
-            ROOT_TEX00_ID,
-            viewport,
-        ));
-        post_hero_items.push(top_left_sprite_item(
-            line_spr,
-            [1384.0 + offset[0], 908.0 + offset[1]],
-            0.48,
-            0.75,
-            rgba,
-            &assets.tex00,
-            ROOT_TEX00_ID,
-            viewport,
-        ));
-    }
+    // 5. What the entry does and the keys, bottom right.
+    post_hero_items.extend(shapes_to_items(&spec.guide, white, viewport));
 
     maybe_push_banner_bg(&mut post_hero_items, banner, white, viewport);
 
@@ -677,7 +668,7 @@ pub struct CampLayers {
 }
 
 /// Stencil value of the planes that catch Makoto's shadow (1 belongs to the Root cursor).
-const PLATE_STENCIL: u32 = 7;
+pub const PLATE_STENCIL: u32 = 7;
 
 fn camp_layers(
     art: Art,
@@ -713,14 +704,14 @@ fn camp_layers(
             }
         });
     }
-    let mut over = shapes_to_items(&art.shapes, white, viewport);
+    // The banner lies where the keys are.
+    let covered = |s: &SceneItem| banner.is_some() && ["help", "key", "guide_l"].iter().any(|n| s.name.starts_with(n));
+    let mut over: Vec<UiItem> = art.front.iter().map(sprite).collect::<Result<_, _>>()?;
+    over.extend(joined(art.shapes.iter().filter(|s| !covered(s)).map(|s| shape_to_item(s, white, viewport))));
     for s in &art.sprites {
         over.push(sprite(s)?);
     }
     let mut texts = art.texts;
-    if banner.is_some() {
-        texts.retain(|t| !matches!(t.role, "help" | "help_edge" | "key_centre"));
-    }
     let mut quads = Vec::new();
     for i in art.icons {
         let Some([u0, v0, u1, v1]) = icons.uv(&i.key) else {
@@ -755,13 +746,12 @@ pub fn build_skill_items(
     sheet: &Sheet,
     icons: &IconSheet,
     clock: f32,
-    loop_t: f32,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
-    let s = skill_scene(state, data, clock, loop_t).map_err(|e| AppError::Render(e.to_string()))?;
-    let art = Art { under: s.under, shapes: s.shapes, sprites: s.sprites, icons: s.icons, texts: s.texts };
+    let s = skill_scene(state, data, clock).map_err(|e| AppError::Render(e.to_string()))?;
+    let art = Art { under: s.under, front: s.front, shapes: s.shapes, sprites: s.sprites, icons: s.icons, texts: s.texts };
     camp_layers(art, plg, sheet, icons, Some(clock), banner, white, viewport)
 }
 
@@ -876,8 +866,8 @@ fn load_clip(pack: &Pack, path: &str) -> Result<Clip, AppError> {
 /// The sunlight on the water and the glass shards of the Root menu.
 pub struct CampLight {
     pub water: Texture,
-    absorb: Arc<Texture>,
-    light: Arc<Texture>,
+    masks: [Arc<Texture>; 4],
+    curve: Texture,
 }
 
 impl CampLight {
@@ -896,48 +886,60 @@ impl CampLight {
         let water = bake_water_light(&layer('a')?, &layer('b')?).map_err(|e| AppError::Render(e.to_string()))?;
         let mask = |m: char| load_tex(pack, &format!("Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_{m}_00_Alp"));
         let curve = load_tex(pack, "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve")?;
-        let shards = bake_shards(&[mask('A')?, mask('B')?, mask('C')?, mask('D')?], &curve, 960, 540);
-        Ok(Self { water, absorb: Arc::new(shards.absorb), light: Arc::new(shards.light) })
+        let masks = [mask('A')?, mask('B')?, mask('C')?, mask('D')?].map(|m| Arc::new(shard_mask(&m)));
+        Ok(Self { water, masks, curve })
     }
 
-    /// The shards over everything drawn so far. `seconds` since the menu opened: they arrive in the 16 frames of
-    /// `DT_CampParamHolog` after a wait of 3 (30 fps), then hang still.
-    pub fn shard_items(&self, seconds: f32, viewport: [f32; 4]) -> Vec<UiItem> {
-        self.shards(seconds, viewport, [0.0, 0.0, 1.0, 1.0], 1.0)
-    }
-
-    /// The same glass on a sub-screen, seen from another side, below the lists and paler. `None` for the other screens.
-    pub fn shard_items_behind(&self, screen: Screen, seconds: f32, viewport: [f32; 4]) -> Vec<UiItem> {
-        let uv = match screen {
-            Screen::Skill | Screen::Camp(CampScreenKind::Status | CampScreenKind::Commu) => [1.0, 0.0, 0.0, 1.0],
-            Screen::Camp(CampScreenKind::Item | CampScreenKind::Persona) => [0.0, 1.0, 1.0, 0.0],
-            Screen::Camp(_) | Screen::Config => [1.0, 1.0, 0.0, 0.0],
-            Screen::System | Screen::Shortcuts => [0.0, 0.0, 1.0, 1.0],
-            Screen::Root => return Vec::new(),
-        };
-        self.shards(seconds, viewport, uv, 0.75)
-    }
-
-    fn shards(&self, seconds: f32, viewport: [f32; 4], [u0, v0, u1, v1]: [f32; 4], strength: f32) -> Vec<UiItem> {
-        let t = ((seconds * 30.0 - 3.0) / 16.0).clamp(0.0, 1.0);
-        let on = ((1.0 - (1.0 - t) * (1.0 - t)) * 255.0 * strength).round() as u8;
-        if on == 0 {
+    /// The glass of `screen`, `seconds` after it opened, to be drawn before Makoto: it never tints his skin or hair. It
+    /// flies in during the 16 frames of `DT_CampParamHolog` after a wait of 3 (30 fps) and then floats, unless `still`.
+    pub fn shard_items(&self, screen: Screen, seconds: f32, still: bool, viewport: [f32; 4]) -> Vec<UiItem> {
+        let t = if still { 1.0 } else { ((seconds * 30.0 - 3.0) / 16.0).clamp(0.0, 1.0) };
+        if t == 0.0 {
             return Vec::new();
         }
+        let rate = 1.0 - (1.0 - t) * (1.0 - t);
+        let drift = if still { 0.0 } else { (seconds - 19.0 / 30.0).max(0.0) };
+        let row = shard_row(screen);
         let [x, y, w, h] = viewport;
-        [(&self.absorb, SHARD_ABSORB_ID, Blend::Absorb), (&self.light, SHARD_LIGHT_ID, Blend::Additive)]
-            .map(|(tex, id, blend)| {
-                let v = |px, py, u, t| UiVertex { pos: [px, py], uv: [u, t], rgba: [on, on, on, 255] };
-                UiItem {
-                    vertices: vec![v(x, y, u0, v0), v(x + w, y, u1, v0), v(x + w, y + h, u1, v1), v(x, y + h, u0, v1)],
-                    indices: vec![0, 1, 2, 0, 2, 3],
-                    texture: Arc::clone(tex),
-                    texture_id: Some(id),
+        let mut out = Vec::new();
+        for (i, mask) in self.masks.iter().enumerate() {
+            let Some(strip) = shard_strip(row, i, &self.curve, rate, drift) else { continue };
+            let indices: Vec<u32> = (0..strip.len() as u32 / 2 - 1).flat_map(|k| [0, 1, 2, 2, 1, 3].map(|n| k * 2 + n)).collect();
+            for blend in [Blend::Absorb, Blend::Additive] {
+                let vertices = strip.iter().map(|v| {
+                    let c = if blend == Blend::Absorb { v.absorb } else { v.light }.map(|c| (c * rate * 255.0).round().min(255.0) as u8);
+                    UiVertex { pos: [x + v.at[0] * w, y + v.at[1] * h], uv: v.uv, rgba: [c[0], c[1], c[2], 255] }
+                });
+                out.push(UiItem {
+                    vertices: vertices.collect(),
+                    indices: indices.clone(),
+                    texture: Arc::clone(mask),
+                    texture_id: Some(SHARD_MASK_ID + i as u64),
                     blend,
                     stencil: StencilMode::None,
-                }
-            })
-            .into()
+                });
+            }
+        }
+        out
+    }
+}
+
+fn shard_row(screen: Screen) -> &'static ShardRow {
+    match screen {
+        Screen::Root => &shard_rows::TOP,
+        Screen::Skill => &shard_rows::SKILL,
+        Screen::System => &shard_rows::SYSTEM,
+        Screen::Config => &shard_rows::CONFIG,
+        Screen::Shortcuts => &shard_rows::TUTORIAL,
+        Screen::Camp(kind) => match kind {
+            CampScreenKind::Item => &shard_rows::ITEM,
+            CampScreenKind::Equip => &shard_rows::EQUIP,
+            CampScreenKind::Persona => &shard_rows::PERSONA,
+            CampScreenKind::Status => &shard_rows::STATUS,
+            CampScreenKind::Quest => &shard_rows::QUEST,
+            CampScreenKind::Commu => &shard_rows::COMMU,
+            CampScreenKind::Calendar => &shard_rows::CALENDAR,
+        },
     }
 }
 
@@ -970,14 +972,16 @@ pub struct CampStageAssets {
     own: [Option<(Clip, Clip)>; 5],
 }
 
-/// In the game Makoto sinks past the menu for half a minute and is gone. Here he sinks for a moment, takes hold of the number
-/// (footage frame 7455) and sways there. All in seconds.
-const SYSTEM_FALL: f32 = 1.6;
+/// In the game Makoto sinks past the menu for half a minute, the number in his hand, and is gone. Here he slows down where
+/// footage frame 7455 shows him and sways there like a balloon. All in seconds.
+pub const SYSTEM_FALL: f32 = 6.0;
 const SYSTEM_REST: f32 = 6.2;
+/// Where in the motion he starts, just above the screen.
+const SYSTEM_FROM: f32 = 1.9;
 
 fn system_clip_time(elapsed: f32) -> f32 {
     let left = (1.0 - elapsed / SYSTEM_FALL).clamp(0.0, 1.0);
-    SYSTEM_REST - SYSTEM_FALL * left * left + 0.06 * (1.0 - ((elapsed - SYSTEM_FALL).max(0.0) * 1.3).cos())
+    SYSTEM_REST - (SYSTEM_REST - SYSTEM_FROM) * left * left + 0.06 * (1.0 - ((elapsed - SYSTEM_FALL).max(0.0) * 1.3).cos())
 }
 
 /// Metres, right and up.
@@ -1184,6 +1188,12 @@ impl CampStageAssets {
     }
 }
 
+/// Where Makoto's raised hand is on the System screen, on the canvas.
+pub fn project_raised_hand(hero_pass: &HeroPass<'_>, stage: &CampStageAssets, clip: &Clip, t: f32, cam: &HeroCamera, out: (u32, u32), vp: [f32; 4]) -> Option<[f32; 2]> {
+    let p = hero_pass.project_bone_to_canvas(&stage.hero, Some(clip), t, cam, "Jnt_R_Hand_00", (out.0 as f32, out.1 as f32))?;
+    (vp[2] > 0.0 && vp[3] > 0.0).then(|| [(p[0] - vp[0]) / vp[2] * CANVAS[0], (p[1] - vp[1]) / vp[3] * CANVAS[1]])
+}
+
 /// Projects Makoto's Evoker hand bone to 1920x1080 canvas coordinates for `CrosshairParams.anchor`.
 pub fn project_evoker_canvas(
     hero_pass: &HeroPass<'_>,
@@ -1345,16 +1355,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shards_arrive_after_the_menu_and_then_hang_still() {
+    fn the_glass_flies_in_and_then_floats_in_pieces() {
         let tex = || Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
-        let l = CampLight { water: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, absorb: tex(), light: tex() };
+        let curve = Texture { width: 1, height: 16, srgb: false, rgba8: vec![255; 64] };
+        let l = CampLight { water: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, masks: [tex(), tex(), tex(), tex()], curve };
         let vp = [0.0, 0.0, 1920.0, 1080.0];
-        assert!(l.shard_items(0.05, vp).is_empty());
-        let on = |s: f32| l.shard_items(s, vp)[0].vertices[0].rgba[0];
-        assert!(on(0.2) > 0 && on(0.2) < on(0.4));
-        assert_eq!((on(0.7), on(60.0)), (255, 255));
-        let items = l.shard_items(1.0, vp);
-        assert_eq!((items[0].blend, items[1].blend), (Blend::Absorb, Blend::Additive));
+        let at = |s: f32| l.shard_items(Screen::Root, s, false, vp);
+        assert!(at(0.05).is_empty());
+        assert_eq!(at(1.0).len(), 8, "four masks, each takes light away and adds some");
+        assert_eq!((at(1.0)[0].blend, at(1.0)[1].blend), (Blend::Absorb, Blend::Additive));
+        // Later the pieces have moved, each by a way of its own.
+        let way = |i: usize| at(4.0)[i].vertices[0].uv[0] - at(1.0)[i].vertices[0].uv[0];
+        assert!(way(0).abs() > 1e-4 && (way(0) - way(2)).abs() > 1e-4);
+        // Without motion they stand still, there from the start.
+        let still = |s: f32| l.shard_items(Screen::Root, s, true, vp)[0].vertices[0].uv;
+        assert_eq!(still(0.0), still(9.0));
+        // Equip leaves mask B out.
+        assert_eq!(l.shard_items(Screen::Camp(CampScreenKind::Equip), 1.0, false, vp).len(), 6);
     }
     use p3r_data::{AnimType, CampParamSystem, Plg, SystemSlot, TriangularCursor, UiLayout};
 
@@ -1373,7 +1390,7 @@ mod tests {
 
     #[test]
     fn roles_place_text_and_calendar_leaves_makoto_out() {
-        assert_eq!((align_of("guide_right"), align_of("key_centre"), align_of("row")), (Align::Right, Align::Centre, Align::Left));
+        assert_eq!((align_of("count_right"), align_of("icon_centre"), align_of("row")), (Align::Right, Align::Centre, Align::Left));
         assert!(!hero_style(Screen::Camp(CampScreenKind::Calendar)).visible);
         assert!(hero_style(Screen::Camp(CampScreenKind::Item)).silhouette);
         for k in CampScreenKind::ALL {
@@ -1519,15 +1536,26 @@ mod tests {
 
     #[test]
     fn makoto_sinks_to_the_number_and_stays_there() {
-        assert!((system_clip_time(0.0) - (SYSTEM_REST - SYSTEM_FALL)).abs() < 1e-4);
+        assert!((system_clip_time(0.0) - SYSTEM_FROM).abs() < 1e-4);
         assert!((system_clip_time(SYSTEM_FALL) - SYSTEM_REST).abs() < 1e-4);
         let mut last = system_clip_time(0.0);
         for i in 1..3600 {
             let t = system_clip_time(i as f32 / 30.0);
             assert!((t - last).abs() < 0.08, "no jump at frame {i}");
-            assert!(i < 48 || (t - SYSTEM_REST).abs() < 0.13, "still there after {} s", i / 30);
+            assert!(i < 180 || (t - SYSTEM_REST).abs() < 0.13, "still there after {} s", i / 30);
             last = t;
         }
+    }
+
+    #[test]
+    fn flat_pieces_are_joined_in_their_order() {
+        let white = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
+        let vp = fit_viewport((1920, 1080));
+        let rect = |x, id, stencil| UiItem { texture_id: id, stencil, ..canvas_rect_item(x, 0.0, x + 9.0, 9.0, [255; 4], &white, vp) };
+        let n = StencilMode::None;
+        let out = joined([rect(0.0, Some(1), n), rect(20.0, Some(1), n), rect(40.0, Some(2), n), rect(60.0, Some(1), n), rect(80.0, Some(1), StencilMode::WriteRef(1))].into_iter());
+        assert_eq!(out.iter().map(|i| i.vertices.len()).collect::<Vec<_>>(), [8, 4, 4, 4]);
+        assert_eq!(out[0].vertices[out[0].indices[6] as usize].pos[0], 20.0, "the second piece keeps its own corners");
     }
 
     #[test]
@@ -1536,7 +1564,6 @@ mod tests {
         let (state, params, vp) = (SystemState::new(), SystemParams::default(), fit_viewport((1920, 1080)));
         let build = |banner| build_system_items(&state, &data, &params, &Sheet::blank(), &IconSheet::default(), banner, &white, vp).unwrap();
         let (without, with) = (build(None), build(Some("Lock failed")));
-        assert_eq!(with.over.len(), without.over.len() + 1);
         let ys = |i: &UiItem| i.vertices.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.pos[1]), b.max(v.pos[1])));
         let (y0, y1) = ys(with.over.last().unwrap());
         assert!(y0 >= 980.0 && y1 <= 1080.0);
@@ -1546,7 +1573,9 @@ mod tests {
         for t in rest {
             assert!(t.y + t.px * 1.25 <= y0 + 2.0 || t.y >= y1, "{:?} at {} lies on the banner", t.text, t.y);
         }
-        assert!(without.specs.iter().any(|t| t.text == "Enter"), "the keys come back with the next frame");
+        let keys = |items: &[UiItem]| items.iter().flat_map(|i| &i.vertices).filter(|v| v.pos[1] > y0 + 6.0).count();
+        assert_eq!(keys(&with.over[..with.over.len() - 1]), 0, "a piece of the guide shows round the banner");
+        assert!(keys(&without.over) > 0, "the keys come back with the next frame");
     }
 
     #[test]
@@ -1686,15 +1715,15 @@ mod tests {
             vp,
         )
         .unwrap();
-        assert_eq!(pre_hero.len(), 5, "strip, wedge, title, num0, num9");
+        assert_eq!(pre_hero.len(), 1, "strip, wedge, title and both digits are drawn in one go");
         let w_idx = post_hero.iter().position(|i| i.stencil == StencilMode::WriteRef(1)).unwrap();
         let not_eq_idx = post_hero.iter().position(|i| i.stencil == StencilMode::TestNotEqual(1)).unwrap();
         let eq_idx = post_hero.iter().position(|i| i.stencil == StencilMode::TestEqual(1)).unwrap();
         assert!(w_idx < not_eq_idx && w_idx < eq_idx, "selected black/red passes must draw after _W cursor");
         assert_eq!(
-            post_hero.iter().filter(|i| i.texture_id == Some(ROOT_TEX00_ID)).count(),
-            14,
-            "8 unselected labels + selected TestNotEqual(1) + selected TestEqual(1) + COMMAND (shadow+fg) + line (shadow+fg)"
+            post_hero.iter().filter(|i| i.texture_id == Some(ROOT_TEX00_ID)).map(|i| i.indices.len() / 6).sum::<usize>(),
+            10,
+            "8 unselected labels + selected TestNotEqual(1) + selected TestEqual(1)"
         );
         assert!(post_hero.iter().all(|i| !matches!(
             i.texture_id,

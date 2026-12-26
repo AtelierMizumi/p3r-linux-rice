@@ -3,6 +3,7 @@
 //! Positions, rotations and scales come only from the data tables. What the tables do not state is passed in
 //! as parameters (`RootParams`) and recorded in `data/unknown.json`: the anchor, the polygon unit scale, the
 //! byte order of packed colours, the label and wedge colours, and which polygon draws which label.
+use crate::art::{Art, GuideLine};
 use crate::skill::TextRun;
 use p3r_data::{CampParamTop, Plg, TriangularCursor, UiLayout, Uim};
 
@@ -93,10 +94,6 @@ pub const ROOT_CRISP_SPRITES: [(RootEntry, usize); 9] = [
     (RootEntry::System, 23),
 ];
 
-/// `COMMAND` header sprite index on `T_UI_Camp_00_texture`.
-pub const ROOT_CMD_FG_SPRITE: usize = 28;
-/// Thin horizontal divider line sprite index on `T_UI_Camp_00_texture`.
-pub const ROOT_LINE_FG_SPRITE: usize = 26;
 /// Water droplet entry splash (`suiteki`) sprite range (`140..=149`) across `T_UI_Camp_03/04/05_texture`.
 pub const ROOT_SUITEKI_START: usize = 140;
 pub const ROOT_SUITEKI_FRAMES: usize = 10;
@@ -235,8 +232,25 @@ const ROOT_CURSOR_PINK: [u8; 4] = [249, 45, 180, 255];
 const ROOT_BLACK: [u8; 4] = [0, 0, 0, 255];
 const ROOT_WHITE: [u8; 4] = [255, 255, 255, 255];
 const ROOT_TOP_NUM_GREY: [u8; 4] = [116, 116, 116, 255];
-const ROOT_SIRO_ITA_OFFSET_X: f32 = -950.0;
-const ROOT_SIRO_ITA_FRAMES: u32 = 18;
+/// The frame in which Makoto's hair enters from the top, and the time the title takes to come down with him.
+const ROOT_BODY_WAIT: u32 = 16;
+const ROOT_TITLE_FRAMES: u32 = 12;
+/// Lower edge of the white, per frame: height at the left side of the canvas and at the column `ROOT_EDGE_X`.
+/// It keeps behind the hair (measured on renders), rests while the hair covers everything, then opens the last
+/// corner like a fan.
+const ROOT_EDGE_X: f32 = 460.0;
+const ROOT_EDGE: [(f32, f32, f32); 10] = [
+    (16.0, 0.0, 0.0),
+    (17.0, 110.0, 130.0),
+    (18.0, 340.0, 360.0),
+    (19.0, 500.0, 520.0),
+    (20.0, 630.0, 650.0),
+    (21.0, 715.0, 730.0),
+    (22.0, 770.0, 770.0),
+    (30.0, 775.0, 770.0),
+    (31.0, 1090.0, 830.0),
+    (36.0, 2700.0, 1140.0),
+];
 const ROOT_SUITEKI_TOTAL_FRAMES: f32 = 20.0;
 const ROOT_FPS: f32 = 60.0;
 
@@ -379,6 +393,8 @@ pub struct RootVfxSpec {
     pub white_cursor: Option<SceneItem>,
     pub selected_red_label: RootSpritePlacement,
     pub badge_shapes: Vec<SceneItem>,
+    /// What the selected entry does, over the keys, at the lower right.
+    pub guide: Vec<SceneItem>,
     pub suiteki_sprite_index: Option<usize>,
     pub texts: Vec<TextRun>,
 }
@@ -452,6 +468,44 @@ fn cursor_triangle_item(
     })
 }
 
+/// Heights of the white's lower edge at column 0 and at `ROOT_EDGE_X`; `None` once all of it is there.
+fn root_edge(frame: f32) -> Option<[f32; 2]> {
+    if frame <= ROOT_EDGE[0].0 {
+        // Above the title too, which waits over the screen.
+        return Some([f32::MIN / 4.0; 2]);
+    }
+    let i = ROOT_EDGE.iter().position(|k| k.0 > frame)?;
+    let (a, b) = (ROOT_EDGE[i - 1], ROOT_EDGE[i]);
+    let t = (frame - a.0) / (b.0 - a.0);
+    Some([a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t])
+}
+
+/// What of `item` lies above the edge.
+fn cut_below(item: SceneItem, [left, right]: [f32; 2]) -> SceneItem {
+    let above = |v: &SceneVertex| left + (right - left) * v.pos[0] / ROOT_EDGE_X - v.pos[1];
+    let mut out = SceneItem { name: item.name, vertices: Vec::new(), indices: Vec::new() };
+    for t in item.indices.chunks_exact(3) {
+        let corners = [0, 1, 2].map(|k| item.vertices[t[k] as usize]);
+        let mut kept: Vec<SceneVertex> = Vec::with_capacity(4);
+        for k in 0..3 {
+            let (a, b) = (corners[k], corners[(k + 1) % 3]);
+            let (da, db) = (above(&a), above(&b));
+            if da > 0.0 {
+                kept.push(a);
+            }
+            if (da > 0.0) != (db > 0.0) {
+                let u = da / (da - db);
+                let mix = |p: f32, q: f32| p + (q - p) * u;
+                kept.push(SceneVertex { pos: [mix(a.pos[0], b.pos[0]), mix(a.pos[1], b.pos[1])], ..a });
+            }
+        }
+        let base = out.vertices.len() as u32;
+        out.indices.extend((2..kept.len() as u32).flat_map(|k| [base, base + k - 1, base + k]));
+        out.vertices.extend(kept);
+    }
+    out
+}
+
 /// Builds the authentic M8 Root VFX scene: pre-hero white strip/wedge + TitleLogo_MAIN + Top_Num_0X,
 /// crisp 9 menu labels with dual-color black/red stencil cutout, animated cursors, status badge,
 /// `suiteki` droplet splash, and crisp HUD hints.
@@ -467,22 +521,19 @@ pub fn root_vfx_scene(
     let elapsed_enter = clock.elapsed_enter_sec.max(0.0) * ROOT_FPS;
     let elapsed_select = clock.elapsed_select_sec.max(0.0) * ROOT_FPS;
 
-    let (title_t, wedge_t) = if clock.is_initial_enter {
-        (
-            evaluate_anim_frames(elapsed_enter, param_top.title_wait, param_top.title_frame),
-            evaluate_anim_frames(elapsed_enter, 0, ROOT_SIRO_ITA_FRAMES),
-        )
+    // The table of the game moves the title by one height of the screen (`TopInDist`): from the top, with Makoto.
+    let (title_offset_y, edge) = if clock.is_initial_enter {
+        let t = evaluate_anim_frames(elapsed_enter, ROOT_BODY_WAIT, ROOT_TITLE_FRAMES);
+        ((1.0 - t) * param_top.in_dist, root_edge(elapsed_enter))
     } else {
-        (1.0, 1.0)
+        (0.0, None)
     };
-    let title_offset_x = (1.0 - title_t) * param_top.in_dist;
-    let wedge_offset_x = (1.0 - wedge_t) * ROOT_SIRO_ITA_OFFSET_X;
 
     let strip = rect_item(
         "root:left_white_strip",
-        title_offset_x,
         0.0,
-        225.0 + title_offset_x,
+        0.0,
+        225.0,
         1080.0,
         ROOT_WHITE,
     );
@@ -497,7 +548,7 @@ pub fn root_vfx_scene(
         vertices: wedge_verts
             .iter()
             .map(|p| SceneVertex {
-                pos: [p[0] + wedge_offset_x, p[1]],
+                pos: *p,
                 uv: [0.0, 0.0],
                 rgba: ROOT_WHITE,
             })
@@ -509,7 +560,7 @@ pub fn root_vfx_scene(
         &data.plg,
         "TitleLogo_MAIN",
         "root:title_main",
-        [267.0 + title_offset_x, 253.0],
+        [267.0, 253.0 + title_offset_y],
         1.0,
         ROOT_BLACK,
     )?;
@@ -517,7 +568,7 @@ pub fn root_vfx_scene(
         &data.plg,
         "Top_Num_0",
         "root:top_num_0",
-        [238.0 + title_offset_x, -145.0],
+        [238.0, -145.0 + title_offset_y],
         1.12,
         ROOT_TOP_NUM_GREY,
     )?;
@@ -527,12 +578,15 @@ pub fn root_vfx_scene(
         &data.plg,
         &slot_poly_name,
         &format!("root:top_num_{slot}"),
-        [245.0 + title_offset_x, 68.0],
+        [245.0, 68.0 + title_offset_y],
         1.12,
         ROOT_TOP_NUM_GREY,
     )?;
 
-    let pre_hero_shapes = vec![strip, wedge, title_main, top_num_0, top_num_slot];
+    let mut pre_hero_shapes = vec![strip, wedge, title_main, top_num_0, top_num_slot];
+    if let Some(edge) = edge {
+        pre_hero_shapes = pre_hero_shapes.into_iter().map(|s| cut_below(s, edge)).collect();
+    }
 
     // Delay cursor-on text/wedge bounce until white cursor is visible during initial entrance.
     let active_select_frames = if clock.is_initial_enter {
@@ -642,12 +696,12 @@ pub fn root_vfx_scene(
     };
 
     let money_y = data.layout.row("TOP_MONEY").map(|r| r.y).unwrap_or(-39.0);
-    let badge_x = 168.0 + title_offset_x;
+    let badge_x = 168.0;
     let badge_y = (91.0 + money_y).max(24.0);
     let badge_w = 328.0;
     let badge_h = 94.0;
-    let border = 3.0;
-    let badge_shapes = vec![
+    let border = 2.0;
+    let mut badge_shapes = vec![
         rect_item("root:badge_border", badge_x, badge_y, badge_x + badge_w, badge_y + badge_h, ROOT_BLACK),
         rect_item(
             "root:badge_fill",
@@ -656,14 +710,6 @@ pub fn root_vfx_scene(
             badge_x + badge_w - border,
             badge_y + badge_h - border,
             ROOT_WHITE,
-        ),
-        rect_item(
-            "root:badge_accent",
-            badge_x + border,
-            badge_y + border,
-            badge_x + border + 8.0,
-            badge_y + badge_h - border,
-            [24, 152, 240, 255],
         ),
     ];
 
@@ -677,77 +723,24 @@ pub fn root_vfx_scene(
         None
     };
 
-    let mut texts = vec![
-        TextRun {
-            role: "root_badge_primary",
-            text: status.primary.clone(),
-            x: badge_x + 22.0,
-            y: badge_y + 12.0,
-            max_width: badge_w - 34.0,
-            h: 36.0,
-            px: 26.0,
-            color: [12, 16, 26, 255],
-            selected: false,
-        },
-        TextRun {
-            role: "root_badge_secondary",
-            text: status.secondary.clone(),
-            x: badge_x + 22.0,
-            y: badge_y + 48.0,
-            max_width: badge_w - 34.0,
-            h: 30.0,
-            px: 18.0,
-            color: [44, 58, 82, 255],
-            selected: false,
-        },
-    ];
+    // As the wallet of the game stands there (footage frame 560): the figure in Amrys, a small slanted word under it.
+    let texts = vec![TextRun {
+        role: "root_badge_primary",
+        text: status.primary.clone(),
+        x: badge_x + 17.0,
+        y: badge_y + 8.0,
+        max_width: badge_w - 30.0,
+        h: 50.0,
+        px: 40.0,
+        color: ROOT_BLACK,
+        selected: false,
+    }];
+    let note = GuideLine { text: &status.secondary, left: badge_x + 18.0, base: badge_y + 79.0, cap: 13.0, upright: false };
+    badge_shapes.push(note.plain("root:badge_note", ROOT_BLACK));
 
+    let mut lower = Art::default();
     if let Some(hint) = desktop_hint {
-        texts.push(TextRun {
-            role: "root_hint_shadow",
-            text: hint.to_string(),
-            x: 1302.0,
-            y: 932.0,
-            max_width: 576.0,
-            h: 40.0,
-            px: 21.0,
-            color: [8, 16, 40, 220],
-            selected: false,
-        });
-        texts.push(TextRun {
-            role: "root_hint",
-            text: hint.to_string(),
-            x: 1300.0,
-            y: 930.0,
-            max_width: 576.0,
-            h: 40.0,
-            px: 21.0,
-            color: [245, 250, 255, 255],
-            selected: false,
-        });
-        let controls = "Arrows · 1-9 · Type to search · Enter · Esc";
-        texts.push(TextRun {
-            role: "root_controls_shadow",
-            text: controls.to_string(),
-            x: 1301.0,
-            y: 1019.0,
-            max_width: 576.0,
-            h: 34.0,
-            px: 19.0,
-            color: [8, 16, 40, 220],
-            selected: false,
-        });
-        texts.push(TextRun {
-            role: "root_controls",
-            text: controls.to_string(),
-            x: 1300.0,
-            y: 1018.0,
-            max_width: 576.0,
-            h: 34.0,
-            px: 19.0,
-            color: [215, 240, 255, 255],
-            selected: false,
-        });
+        lower.guide_named("Command", hint, &[("F1", "All keys"), ("Type", "Search"), ("Enter", "Open"), ("Esc", "Close")]);
     }
 
     Ok(RootVfxSpec {
@@ -757,6 +750,7 @@ pub fn root_vfx_scene(
         white_cursor,
         selected_red_label,
         badge_shapes,
+        guide: lower.shapes,
         suiteki_sprite_index,
         texts,
     })

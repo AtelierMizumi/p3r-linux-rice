@@ -5,6 +5,7 @@ layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec2 in_uv;
 layout(location = 3) in uvec4 in_joints;
 layout(location = 4) in vec4 in_weights;
+layout(location = 5) in float in_line; // share of the width at this vertex, painted into the model
 
 layout(set = 0, binding = 0) uniform FrameUbo {
     mat4 view_proj;
@@ -21,7 +22,7 @@ layout(std430, set = 0, binding = 1) readonly buffer BonesSsbo {
 
 layout(push_constant) uniform OutlinePush {
     vec4 line_color_and_near; // rgb = line color (linear), w = near width (m)
-    vec4 far_and_sign;        // x = far width (m), y = outline sign (+1.0), zw = reserved
+    vec4 far_and_sign;        // x = far width (m), y = outline sign, z = share of the far width per metre
 } p;
 
 void main() {
@@ -40,9 +41,8 @@ void main() {
     vec3 world_norm = n_len2 > 1e-8 ? skinned_n * inversesqrt(n_len2) : vec3(0.0);
 
     vec4 view_pos = u_frame.view * world_pos;
-    float view_depth = max(0.1, -view_pos.z);
-    float dist_lerp = clamp(view_depth * 0.07, 0.0, 1.0);
-    float world_width = mix(p.line_color_and_near.w, p.far_and_sign.x, dist_lerp);
+    float dist_lerp = clamp(-view_pos.z * p.far_and_sign.z, 0.0, 1.0);
+    float world_width = in_line * mix(p.line_color_and_near.w, p.far_and_sign.x, dist_lerp);
 
     world_pos.xyz += world_norm * (world_width * p.far_and_sign.y);
     gl_Position = u_frame.view_proj * world_pos;

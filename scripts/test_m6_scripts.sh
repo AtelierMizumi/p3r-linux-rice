@@ -232,12 +232,12 @@ X
   fi
 
   if "$INSTALL_SCRIPT" --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" --numlock off --background "$W/custom-bg.png" >/dev/null 2>&1 \
-    && [[ -x "$W/inst-bin/p3r-daemon" && -x "$W/inst-bin/p3r-niri-session" && -f "$W/inst-share/p3r-niri.kdl" && -f "$W/inst-share/p3r-mako.conf" && -f "$W/inst-share/p3r-kitty.conf" && -f "$W/inst-share/wallpaper.png" && -f "$W/inst-share/p3r-shell/shell.qml" && -f "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && -f "$W/inst-sddm-conf/20-p3r-sddm.conf" && -f "$W/inst-sddm-themes/p3r-reload/Main.qml" && -f "$W/inst-sddm-themes/p3r-reload/background.png" ]] \
+    && [[ -x "$W/inst-bin/p3r-daemon" && -x "$W/inst-bin/p3r-niri-session" && -f "$W/inst-share/p3r-niri.kdl" && -f "$W/inst-share/p3r-mako.conf" && -f "$W/inst-share/p3r-kitty.conf" && -f "$W/inst-share/kitty/kitty.conf" && -f "$W/inst-share/kitty/panel.png" && ! -e "$W/inst-share/wallpaper.png" && -f "$W/inst-share/p3r-shell/shell.qml" && -f "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && -f "$W/inst-sddm-conf/20-p3r-sddm.conf" && -f "$W/inst-sddm-themes/p3r-reload/Main.qml" && -f "$W/inst-sddm-themes/p3r-reload/background.png" ]] \
     && grep -q '^Numlock=off$' "$W/inst-sddm-conf/20-p3r-sddm.conf" \
     && grep -q '^Background=background.png$' "$W/inst-sddm-themes/p3r-reload/theme.conf"; then
-    pass "install-session installs session + shell + wallpaper + sddm theme cleanly without safe mode by default"
+    pass "install-session installs session + shell + sddm theme and no wallpaper cleanly without safe mode by default"
   else
-    bad "install-session installs session + shell + wallpaper + sddm theme cleanly without safe mode by default"
+    bad "install-session installs session + shell + sddm theme and no wallpaper cleanly without safe mode by default"
   fi
 
   # Everything the shell loads at run time is installed: a missing script or shader is a blank desktop.
@@ -282,7 +282,7 @@ X
   fi
 
   if "$UNINSTALL_SCRIPT" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
-    && [[ ! -e "$W/inst-bin/p3r-daemon" && ! -e "$W/inst-bin/p3r-niri-session" && ! -e "$W/inst-share/p3r-niri.kdl" && ! -e "$W/inst-share/p3r-mako.conf" && ! -e "$W/inst-share/p3r-kitty.conf" && ! -e "$W/inst-share/wallpaper.png" && ! -e "$W/inst-share/p3r-shell" && ! -e "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && ! -e "$W/inst-sddm-conf/20-p3r-sddm.conf" && ! -e "$W/inst-sddm-themes/p3r-reload" ]]; then
+    && [[ ! -e "$W/inst-bin/p3r-daemon" && ! -e "$W/inst-bin/p3r-niri-session" && ! -e "$W/inst-share/p3r-niri.kdl" && ! -e "$W/inst-share/p3r-mako.conf" && ! -e "$W/inst-share/p3r-kitty.conf" && ! -e "$W/inst-share/kitty" && ! -e "$W/inst-share/wallpaper.png" && ! -e "$W/inst-share/p3r-shell" && ! -e "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && ! -e "$W/inst-sddm-conf/20-p3r-sddm.conf" && ! -e "$W/inst-sddm-themes/p3r-reload" ]]; then
     pass "uninstall-session removes p3r-niri bundle, shell, and sddm theme cleanly"
   else
     bad "uninstall-session removes p3r-niri bundle, shell, and sddm theme cleanly"
@@ -439,7 +439,99 @@ Mod+Escape|"--lock"
 Mod+Alt+V|switch-focus-between-floating-and-tiling
 Mod+Shift+H|move-column-left
 Mod+Shift+L|move-column-right
+Mod+Shift+WheelScrollDown|focus-column-right
+Mod+Shift+WheelScrollUp|focus-column-left
+Mod+BackSpace|"--ime" "next"
+Mod+Alt+Space|"--ime" "vi"
+Mod+Shift+Space|"--ime" "ja"
+Mod+P|"--display" "menu"
+Mod+Slash|"--toggle" "shortcuts"
 X
+
+# --ime goes through the languages of the owner's own fcitx5 profile, in its order
+mkdir -p "$W/ime/fcitx5"
+printf '%s\n' '[Groups/0]' 'Name=Default' '[Groups/0/Items/0]' 'Name=keyboard-us' '[Groups/0/Items/1]' 'Name=lotus' \
+  '[Groups/0/Items/2]' 'Name=anthy' '[GroupOrder]' '0=Default' > "$W/ime/fcitx5/profile"
+cat > "$W/helper-bin/fcitx5-remote" <<'X'
+#!/usr/bin/env bash
+case "$1" in
+  -n) cat "${IME_NOW:?}" ;;
+  -s) printf '%s\n' "$2" > "${IME_NOW:?}" ;;
+esac
+X
+chmod +x "$W/helper-bin/fcitx5-remote"
+ime() {
+  PATH="$W/helper-bin:$PATH" XDG_CONFIG_HOME="$W/ime" XDG_RUNTIME_DIR="$W/no-sock" IME_NOW="$W/ime/now" "$SESSION_SCRIPT" --ime "$1" >/dev/null 2>&1
+}
+echo keyboard-us > "$W/ime/now"
+got=""
+for step in next next next ja vi en; do ime "$step"; got+="$(cat "$W/ime/now") "; done
+if [[ "$got" == "lotus anthy keyboard-us anthy lotus keyboard-us " ]]; then
+  pass "p3r-niri-session --ime switches English, Vietnamese and Japanese"
+else
+  bad "p3r-niri-session --ime switches English, Vietnamese and Japanese (got: $got)"
+fi
+ime klingon; rc=$?
+if [[ $rc -eq 2 ]]; then pass "p3r-niri-session --ime refuses an unknown language"; else bad "p3r-niri-session --ime refuses an unknown language (rc=$rc)"; fi
+
+# --display: the laptop stays at 0,0 and every other screen stands to its right, tops level
+cat > "$W/helper-bin/niri" <<'X'
+#!/usr/bin/env bash
+if [[ "$*" == "msg --json outputs" ]]; then cat "${OUTPUTS:?}"; else echo "$*" >> "${NIRI_LOG:?}"; fi
+X
+cat > "$W/helper-bin/wl-mirror" <<'X'
+#!/usr/bin/env bash
+echo "wl-mirror $*" >> "${NIRI_LOG:?}"
+X
+chmod +x "$W/helper-bin/niri" "$W/helper-bin/wl-mirror"
+echo '{"DP-2":{"logical":{"width":2560}},"HDMI-A-1":{"logical":{"width":1920}},"eDP-1":{"logical":{"width":1600}}}' > "$W/three.json"
+echo '{"eDP-1":{"logical":{"width":1600}}}' > "$W/one.json"
+display() {
+  : > "$W/niri.log"
+  mkdir -p "$W/rt-display"
+  PATH="$W/helper-bin:$PATH" OUTPUTS="$1" NIRI_LOG="$W/niri.log" NOTIFY_LOG="$W/notify-display.log" P3R_DISPLAY_WATCH=0 \
+    XDG_RUNTIME_DIR="$W/rt-display" "$SESSION_SCRIPT" --display "$2" >/dev/null 2>&1
+}
+has() { local l; for l in "$@"; do grep -qxF -- "$l" "$W/niri.log" || return 1; done; }
+if display "$W/three.json" extend && has "msg output eDP-1 on" "msg output eDP-1 position set 0 0" \
+  "msg output DP-2 on" "msg output DP-2 position set 1600 0" "msg output HDMI-A-1 position set 4160 0"; then
+  pass "p3r-niri-session --display extend puts screens to the right"
+else
+  bad "p3r-niri-session --display extend puts screens to the right"
+fi
+if display "$W/three.json" pc && has "msg output eDP-1 on" "msg output DP-2 off" "msg output HDMI-A-1 off"; then
+  pass "p3r-niri-session --display pc leaves only the laptop on"
+else
+  bad "p3r-niri-session --display pc leaves only the laptop on"
+fi
+if display "$W/three.json" second && has "msg output DP-2 on" "msg output DP-2 position set 0 0" "msg output eDP-1 off" \
+  && [[ "$(tail -n1 "$W/niri.log")" == "msg output eDP-1 off" ]]; then
+  pass "p3r-niri-session --display second turns the laptop off last"
+else
+  bad "p3r-niri-session --display second turns the laptop off last"
+fi
+display "$W/three.json" mirror; sleep 0.3
+if has "msg output DP-2 on" "wl-mirror --fullscreen-output DP-2 eDP-1"; then
+  pass "p3r-niri-session --display mirror shows the laptop on the other screen"
+else
+  bad "p3r-niri-session --display mirror shows the laptop on the other screen"
+fi
+if ! display "$W/one.json" second && ! has "msg output eDP-1 off" && grep -q "No other screen" "$W/notify-display.log"; then
+  pass "p3r-niri-session --display second never leaves a lone laptop dark"
+else
+  bad "p3r-niri-session --display second never leaves a lone laptop dark"
+fi
+rm -f "$W/helper-bin/niri" "$W/helper-bin/fcitx5-remote" "$W/helper-bin/wl-mirror"
+if grep -Pzoq 'output "eDP-1" \{\n\s*position x=0 y=0\n\}' "$KDL_FILE"; then
+  pass "the laptop is pinned at 0,0, so niri places a new screen to its right"
+else
+  bad "the laptop is pinned at 0,0, so niri places a new screen to its right"
+fi
+if grep -q '^include optional=true "~/.config/p3r-desktop/niri.kdl"$' "$KDL_FILE"; then
+  pass "the owner's own workspaces and window places are included"
+else
+  bad "the owner's own workspaces and window places are included"
+fi
 
 # --terminal passes isolated p3r-kitty.conf
 if PATH="$W/helper-bin:$PATH" P3R_SHARE_DIR="$ROOT/session" KITTY_LOG="$W/kitty.log" \
@@ -466,39 +558,38 @@ else
 fi
 
 # --shell restricts Quickshell to Mesa EGL + Intel ICD + P3R_WALLPAPER
-if P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" P3R_WALLPAPER="$ROOT/out/desktop-wallpaper-1080p.png" \
+if P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" P3R_WALLPAPER="$W/given.png" \
   XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" \
   "$SESSION_SCRIPT" --shell >/dev/null 2>&1 \
   && grep -q "__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json" "$W/qs.env" \
-  && grep -q "P3R_WALLPAPER=$ROOT/out/desktop-wallpaper-1080p.png" "$W/qs.env" \
+  && grep -q "P3R_WALLPAPER=$W/given.png" "$W/qs.env" \
   && grep -q -- "-p $ROOT/shell/p3r-shell" "$W/qs.args"; then
   pass "p3r-niri-session --shell isolates Quickshell GPU vendor and passes wallpaper"
 else
   bad "p3r-niri-session --shell isolates Quickshell GPU vendor and passes wallpaper"
 fi
 
-# The owner's own wallpaper (the path Mizu remembers) stands on the desktop, ahead of the generated picture.
-mkdir -p "$W/cache/mizu/state" "$W/share-wp"
-: > "$W/mine.jpg"; : > "$W/share-wp/wallpaper.png"
+# What stands on the desktop: a picture given to the installer, else the title scene, else the wallpaper Mizu remembers.
+mkdir -p "$W/cache/mizu/state" "$W/share-wp" "$W/data-wp/p3r-desktop/title"
+: > "$W/mine.jpg"; : > "$W/data-wp/p3r-desktop/title/title.json"
 printf '%s' "$W/mine.jpg" > "$W/cache/mizu/state/wallpaper"
-own_shell() {
+own_shell() { # DATA_HOME [VAR=VALUE...]
+  local data="$1"; shift
   rm -f "$W/qs.env"
-  env -u P3R_WALLPAPER -u P3R_WALLPAPER_STYLE P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" \
-    P3R_SHARE_DIR="$W/share-wp" XDG_CACHE_HOME="$W/cache" XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" \
-    QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" "$SESSION_SCRIPT" --shell >/dev/null 2>&1
+  env -u P3R_WALLPAPER -u P3R_WALLPAPER_STYLE -u P3R_TITLE_DIR P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" \
+    P3R_SHARE_DIR="$W/share-wp" XDG_DATA_HOME="$data" XDG_CACHE_HOME="$W/cache" XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" \
+    QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" "$@" "$SESSION_SCRIPT" --shell >/dev/null 2>&1
 }
-if own_shell && grep -qx "P3R_WALLPAPER=$W/mine.jpg" "$W/qs.env" && grep -qx "P3R_WALLPAPER_STYLE=picture" "$W/qs.env"; then
-  pass "p3r-niri-session --shell shows the owner's current wallpaper"
-else
-  bad "p3r-niri-session --shell shows the owner's current wallpaper"
-fi
-
-printf '%s' "$W/gone.jpg" > "$W/cache/mizu/state/wallpaper"
-if own_shell && grep -qx "P3R_WALLPAPER=$W/share-wp/wallpaper.png" "$W/qs.env" && ! grep -q "^P3R_WALLPAPER_STYLE=" "$W/qs.env"; then
-  pass "p3r-niri-session --shell falls back when the remembered wallpaper is gone"
-else
-  bad "p3r-niri-session --shell falls back when the remembered wallpaper is gone"
-fi
+shows() { grep -qx "P3R_WALLPAPER=$1" "$W/qs.env" && grep -qx "P3R_WALLPAPER_STYLE=picture" "$W/qs.env"; }
+check_shell() { if "${@:2}"; then pass "p3r-niri-session --shell $1"; else bad "p3r-niri-session --shell $1"; fi; }
+no_picture() { [[ -s "$W/qs.env" ]] && ! grep -q "^P3R_WALLPAPER_STYLE=picture" "$W/qs.env"; }
+own_shell "$W/data-wp" || true; check_shell "shows the title scene ahead of the owner's Mizu wallpaper" no_picture
+own_shell "$W/data-wp" P3R_WALLPAPER_STYLE=picture || true; check_shell "shows the owner's wallpaper when asked for a picture" shows "$W/mine.jpg"
+own_shell "$W/no-data" || true; check_shell "shows the owner's wallpaper without the title scene" shows "$W/mine.jpg"
+: > "$W/share-wp/wallpaper.png"
+own_shell "$W/data-wp" || true; check_shell "shows a picture given to the installer first" shows "$W/share-wp/wallpaper.png"
+rm "$W/share-wp/wallpaper.png"; printf '%s' "$W/gone.jpg" > "$W/cache/mizu/state/wallpaper"
+own_shell "$W/no-data" || true; check_shell "shows no picture when the remembered one is gone" no_picture
 
 # With the game's cues at hand, the notification sound lands beside the pack, outside the repository.
 mkdir -p "$W/cues" "$W/inst"
@@ -517,7 +608,6 @@ PV="$W/pv"
 mkdir -p "$PV/scripts" "$PV/session" "$PV/target/release" "$PV/out" "$PV/bin"
 cp "$ROOT/scripts/preview-desktop.sh" "$PV/scripts/"
 cp "$ROOT/session/p3r-niri.kdl" "$PV/session/"
-: > "$PV/out/desktop-wallpaper-1080p.png"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$PV/target/release/p3r-daemon"
 cat > "$PV/bin/niri" <<'X'
 #!/usr/bin/env bash
@@ -557,12 +647,88 @@ else
   bad "p3r-niri-session --shell hands the shell the owner's notification sound"
 fi
 
-# Desktop wallpaper generator produces valid 1920x1080 PNG
-if python3 "$ROOT/scripts/render-desktop-wallpaper.py" --out "$W/wp-test.png" >/dev/null 2>&1 \
-  && python3 -c "from PIL import Image; im=Image.open('$W/wp-test.png'); assert im.size==(1920,1080); ext=im.getextrema(); assert any(hi>lo+50 for lo,hi in ext)"; then
-  pass "render-desktop-wallpaper.py generates valid 1920x1080 P3R PNG"
+# The midnight clocks are the owner's too: handed over only when built.
+if ! grep -q '^P3R_MIDNIGHT_DIR=' "$W/qs.env"; then
+  pass "p3r-niri-session --shell runs without the midnight clocks"
 else
-  bad "render-desktop-wallpaper.py generates valid 1920x1080 P3R PNG"
+  bad "p3r-niri-session --shell runs without the midnight clocks"
+fi
+mkdir -p "$W/data/p3r-desktop/midnight"
+: > "$W/data/p3r-desktop/midnight/clock.json"
+if notify_shell && grep -qx "P3R_MIDNIGHT_DIR=$W/data/p3r-desktop/midnight" "$W/qs.env"; then
+  pass "p3r-niri-session --shell hands the shell the midnight clocks"
+else
+  bad "p3r-niri-session --shell hands the shell the midnight clocks"
+fi
+# So is the HUD's art.
+if ! grep -q '^P3R_HUD_DIR=' "$W/qs.env"; then
+  pass "p3r-niri-session --shell runs without the HUD art"
+else
+  bad "p3r-niri-session --shell runs without the HUD art"
+fi
+mkdir -p "$W/data/p3r-desktop/hud"
+: > "$W/data/p3r-desktop/hud/hud.json"
+if notify_shell && grep -qx "P3R_HUD_DIR=$W/data/p3r-desktop/hud" "$W/qs.env"; then
+  pass "p3r-niri-session --shell hands the shell the HUD art"
+else
+  bad "p3r-niri-session --shell hands the shell the HUD art"
+fi
+if ! grep -q '^P3R_TITLE_DIR=' "$W/qs.env"; then
+  pass "p3r-niri-session --shell runs without the title pictures"
+else
+  bad "p3r-niri-session --shell runs without the title pictures"
+fi
+mkdir -p "$W/data/p3r-desktop/title"
+: > "$W/data/p3r-desktop/title/title.json"
+if notify_shell && grep -qx "P3R_TITLE_DIR=$W/data/p3r-desktop/title" "$W/qs.env"; then
+  pass "p3r-niri-session --shell hands the lock the title pictures"
+else
+  bad "p3r-niri-session --shell hands the lock the title pictures"
+fi
+if ! grep -q '^P3R_DAY_DIR=' "$W/qs.env"; then
+  pass "p3r-niri-session --shell runs without the day change"
+else
+  bad "p3r-niri-session --shell runs without the day change"
+fi
+mkdir -p "$W/data/p3r-desktop/day-change"
+: > "$W/data/p3r-desktop/day-change/day.json"
+if notify_shell && grep -qx "P3R_DAY_DIR=$W/data/p3r-desktop/day-change" "$W/qs.env"; then
+  pass "p3r-niri-session --shell hands the shell the day change"
+else
+  bad "p3r-niri-session --shell hands the shell the day change"
+fi
+rm -rf "$W/day-rt"; mkdir -m 700 "$W/day-rt"
+python3 - "$W/day-rt/p3r-shell.sock" > "$W/day-said" <<'PY' &
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(1); s.settimeout(5)
+print(s.accept()[0].recv(99).decode().strip())
+PY
+day_pid=$!
+for _ in $(seq 40); do [[ -S "$W/day-rt/p3r-shell.sock" ]] && break; sleep 0.05; done
+XDG_RUNTIME_DIR="$W/day-rt" "$ROOT/scripts/p3r-niri-session.sh" --day-change >/dev/null 2>&1 || true
+wait "$day_pid" 2>/dev/null || true
+if grep -qx day-change "$W/day-said"; then
+  pass "p3r-niri-session --day-change asks the shell for the scene"
+else
+  bad "p3r-niri-session --day-change asks the shell for the scene"
+fi
+listed="$("$ROOT/scripts/install-session.sh" --dry-run --no-sddm-theme --daemon-bin "$W/ok-pack" 2>/dev/null || true)"
+missing=""
+for f in Midnight.js Midnight.qml MidnightScene.qml shaders/clock.vert shaders/clock.frag shaders/veil.frag.qsb shaders/night.frag.qsb GameDate.qml shaders/tide.frag.qsb Lock.js TitleLayout.js TitleScene.qml shaders/prompt.frag.qsb shaders/whip.frag.qsb DayChange.js DayChange.qml DayChangeScene.qml shaders/tint.frag.qsb shaders/wipe.frag.qsb; do
+  [[ "$listed" == *"/p3r-shell/$f"* ]] || missing+=" $f"
+done
+if [[ -z "$missing" ]]; then
+  pass "install-session installs every file of the midnight scene and the HUD"
+else
+  bad "install-session installs every file of the midnight scene and the HUD (missing:$missing)"
+fi
+
+# The desktop shows the game's title scene; nothing of the drawn sea, moon and date is left.
+if [[ "$listed" == *"/p3r-shell/TitleLayers.qml"* && "$listed" != *sea.frag* && ! "$listed" =~ install[^$'\n']*wallpaper\.png && ! -e "$ROOT/scripts/render-desktop-wallpaper.py" ]] \
+  && ! grep -rqE 'sea\.frag|render-desktop-wallpaper|desktop-wallpaper-1080p' "$ROOT/scripts" "$ROOT/shell" --include=*.sh --include=*.qml --include=*.py --exclude=test_m6_scripts.sh; then
+  pass "the drawn desktop is gone"
+else
+  bad "the drawn desktop is gone"
 fi
 
 exit $fail

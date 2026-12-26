@@ -315,7 +315,7 @@
   },
   {
     "id": "outline.distance_curve",
-    "question": "chara_outline.vert blends LineWidthNear to LineWidthFar with clamp(view_depth * 0.07, 0, 1); the constant is chosen so the Root line looks as thin as in footage frame 543, not read from any asset or shader. How the game maps camera distance to outline width is unknown."
+    "question": "Settled 2026-12-26 from the MB_CH_OlOpCamp vertex shader: width = 2 * vertex colour red * mix(Near, Far, clamp(depth_cm * 4 / (1000 pi) * half the view angle, 0, 1)); the view and light bias terms (0.2 * 0.2 * at most 0.71, so under 3% of a full line) are left out because the light direction comes from an unidentified parameter collection. View[36].x being the tangent of half the horizontal view angle is inferred from the atan around it."
   },
   {
     "id": "outline.section_rule",
@@ -323,6 +323,6 @@
   },
   {
     "id": "outline.composite",
-    "question": "How the outline is composited in Camp is unknown. The Root line colour is measured on the footage, sRGB (110,151,186) on the white neck; it is darker than Edit_Root_FillColor of DT_CampParamCommon, so the game multiplies it by something not identified. Other screens use their table colour unchanged and are not compared with footage."
+    "question": "How the outline is composited in Camp is unknown. The Root line colour is measured on the footage, sRGB (94,126,153) on the white neck (matched at the footage size); it is darker than Edit_Root_FillColor of DT_CampParamCommon, so the game multiplies it by something not identified. Other screens use their table colour unchanged and are not compared with footage."
   }
 ]

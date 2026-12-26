@@ -1,9 +1,9 @@
 //! How the seven Camp sub-screens look. State and keys are in `camp.rs`.
 
 use crate::art::*;
-use crate::camp::{files_of, layout, CampScreenKind, CampSnapshot, CampState};
+use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState};
 use crate::root::SceneError;
-use p3r_actions::camp::{days_in_month, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot};
+use p3r_actions::camp::{days_in_month, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot};
 use p3r_data::Plg;
 
 const MUTED: Rgba = [150, 154, 167, 255];
@@ -26,6 +26,22 @@ fn row(left: impl Into<String>, right: impl Into<String>, tag: impl Into<String>
     Row { left: left.into(), right: right.into(), tag: tag.into(), active, info: info.into() }
 }
 
+fn bluetooth_row(b: &BluetoothDevice, busy: Option<&CampCommand>) -> Row {
+    let doing = match busy {
+        Some(CampCommand::SetBluetooth { mac, connect }) if *mac == b.mac => Some(if *connect { "Connecting…" } else { "Disconnecting…" }),
+        Some(CampCommand::PairBluetooth(mac)) if *mac == b.mac => Some("Pairing…"),
+        _ => None,
+    };
+    let (value, info) = if b.connected {
+        (b.battery.map_or("Connected".to_string(), |p| format!("Battery {p}")), "In use. Enter disconnects it.")
+    } else if b.paired {
+        ("Not connected".to_string(), "One of your devices. Enter connects it; it must be on and near.")
+    } else {
+        ("New".to_string(), "Not one of your devices yet. Enter pairs and connects it.")
+    };
+    row(&b.name, doing.map_or(value, str::to_string), if b.connected { "E" } else { "" }, b.connected, format!("{} {}", if doing.is_some() { "You can go on using the menu." } else { info }, b.mac))
+}
+
 fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
     match (state.snapshot(), state.tab()) {
         (CampSnapshot::Item(s), 0) => (
@@ -43,7 +59,7 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
                 Err(_) => ("n/a".to_string(), false),
             };
             let note = match &s.audio {
-                Ok(_) => "Left and Right change it by 5%, Enter mutes it.".to_string(),
+                Ok(_) => "The output in use. Left and Right change it by 5%, Space mutes it.".to_string(),
                 Err(e) => e.clone(),
             };
             let mut v = vec![row("Master volume", value, "", on, note)];
@@ -53,8 +69,10 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
                     (Some(p), _) => format!("{p}%"),
                     _ => String::new(),
                 };
-                row(&k.name, value, if k.is_default { "E" } else { "" }, k.is_default, if k.is_default { "Sound comes out here now." } else { "Enter sends the sound here." })
+                row(&k.name, value, if k.is_default { "E" } else { "" }, k.is_default, if k.is_default { "Sound comes out here now. Left and Right change it, Space mutes it." } else { "Enter sends the sound here. Left and Right change its own volume." })
             }));
+            let value = if state.menu_sound() == 0 { "Off".to_string() } else { format!("{}%", state.menu_sound()) };
+            v.push(row("Menu sounds", value, "", false, "How loud this menu and its messages are. Left and Right change it, Space turns it off."));
             (v, "No sound devices")
         }
         (CampSnapshot::Equip(s), 1) => {
@@ -75,10 +93,12 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
             }
             (v, "No screens")
         }
-        (CampSnapshot::Equip(s), _) => (
-            s.bluetooth.iter().map(|b| row(&b.name, if b.connected { "Connected" } else { "Paired" }, if b.connected { "E" } else { "" }, b.connected, format!("{} {}", if b.connected { "Enter disconnects it." } else { "Enter connects it." }, b.mac))).collect(),
-            "No paired devices",
-        ),
+        (CampSnapshot::Equip(_), _) => {
+            let mut v: Vec<Row> = state.bluetooth_rows().iter().map(|b| bluetooth_row(b, state.busy())).collect();
+            let looking = state.busy() == Some(&CampCommand::SearchBluetooth);
+            v.push(row("Look for new devices", if looking { "Searching…" } else { "" }, "", false, "Put the device in pairing mode, then press Enter. It takes 8 seconds."));
+            (v, "")
+        }
         (CampSnapshot::Persona(s), 0) => (
             s.windows.iter().map(|w| row(&w.title, "", &w.app_id, w.is_focused, &w.title)).collect(),
             "No windows are open",
@@ -307,8 +327,19 @@ fn equip(state: &CampState, a: &mut Art) {
     a.scrollbar([60.0, 356.0, 14.0, 330.0], 0.0, l.first, l.shown, l.rows.len());
     a.info(l.info(), [196.0, 826.0], 480.0, 3, CYAN);
     let keys: &[(&str, &str)] = match state.tab() {
-        2 => &[("Tab", "Page"), ("Enter", "Connect"), ("Esc", "Back")],
-        _ => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Enter", "Choose"), ("Esc", "Back")],
+        0 => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Volume"), ("Space", "Mute"), ("Enter", "Choose"), ("Esc", "Back")],
+        1 => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Esc", "Back")],
+        _ => {
+            let rows = state.bluetooth_rows();
+            let does = match rows.get(state.selected()) {
+                Some(d) if d.connected => "Disconnect",
+                Some(d) if d.paired => "Connect",
+                Some(_) => "Pair",
+                None => "Search",
+            };
+            a.guide("What will you equip?", &[("Tab", "Page"), ("Enter", does), ("Esc", "Back")]);
+            return;
+        }
     };
     a.guide("What will you equip?", keys);
 }
@@ -601,8 +632,11 @@ fn phase_on(date: CalendarDate) -> Option<(&'static str, usize, Rgba)> {
 fn coming_up(a: &mut Art, cal: &CalendarSnapshot) {
     const W: f32 = 540.0;
     let today = cal.today.ymd_string();
-    let mut notes: Vec<_> = cal.notes.iter().filter(|n| n.date > today).collect();
-    notes.sort_by(|a, b| a.date.cmp(&b.date));
+    let mut notes: Vec<_> = cal.notes.iter().filter(|n| n.date > today && !n.done).collect();
+    notes.sort_by(|a, b| (&a.date, &a.time).cmp(&(&b.date, &b.time)));
+    // Of a series only the next one.
+    let mut seen = std::collections::HashSet::new();
+    notes.retain(|n| seen.insert(n.title.as_str()));
     let days = (1..=45).map(|k| (k, shift_days(cal.today, k)));
     let when = |k: i32, d: CalendarDate| format!("{}/{}, {}", d.month, d.day, if k == 1 { "tomorrow".into() } else { format!("in {k} days") });
     // Days from today, for the order of the two.
@@ -610,7 +644,7 @@ fn coming_up(a: &mut Art, cal: &CalendarSnapshot) {
         .iter()
         .take(2)
         .map(|n| {
-            let (k, at) = days.clone().find(|(_, d)| d.ymd_string() == n.date).map_or_else(|| (i32::MAX, n.date.clone()), |(k, d)| (k, when(k, d)));
+            let (k, at) = days.clone().find(|(_, d)| d.ymd_string() == n.date).map_or_else(|| (i32::MAX, n.date.clone()), |(k, d)| (k, if n.time.is_empty() { when(k, d) } else { format!("{} at {}", when(k, d), n.time) }));
             (k, n.title.clone(), at, None)
         })
         .collect();
@@ -626,8 +660,9 @@ fn coming_up(a: &mut Art, cal: &CalendarSnapshot) {
             None => a.sprite(sprite::TRIANGLE, [x + 60.0, y + 53.0], 0.9, [255, 60, 235, 255]),
         }
         a.text("coming_title", title, [x + 142.0, y + 8.0, 370.0, 48.0], 34.0, WHITE);
-        a.shapes.push(pill("coming_tag", [x + 142.0, y + 62.0, 212.0, 32.0], 6.0, WHITE));
-        a.text("coming_when_centre", when, [x + 148.0, y + 62.0, 200.0, 32.0], 22.0, INK);
+        let tag = if when.contains(" at ") { 310.0 } else { 212.0 };
+        a.shapes.push(pill("coming_tag", [x + 142.0, y + 62.0, tag, 32.0], 6.0, WHITE));
+        a.text("coming_when_centre", when, [x + 148.0, y + 62.0, tag - 12.0, 32.0], 22.0, INK);
     }
 }
 
@@ -637,7 +672,6 @@ fn calendar(state: &CampState, cal: &CalendarSnapshot, a: &mut Art, plg: &Plg) -
     const SAT: Rgba = [43, 255, 248, 255];
     let (year, month, day) = (state.cal_view_year(), state.cal_view_month(), state.cal_selected_day());
     let sel = CalendarDate { year, month, day };
-    let ymd = sel.ymd_string();
 
     // The water shows through a disc; the page outside it is white with a yellow corner.
     a.under.push(Piece::Shape(ring("page", [442.0, 193.0], 910.0, 2600.0, WHITE)));
@@ -708,25 +742,83 @@ fn calendar(state: &CampState, cal: &CalendarSnapshot, a: &mut Art, plg: &Plg) -
     a.text("cal_agenda_date_centre", format!("{month}/{day} ({})", DOW[p3r_actions::camp::weekday_mon0(sel) as usize]), [1200.0, 589.0, 262.0, 48.0], 32.0, NAVY);
     let name: String = moon.name.chars().take(1).chain(moon.name.to_lowercase().chars().skip(1)).collect();
     a.text("cal_moon_name", name, [1484.0, 589.0, 380.0, 48.0], 28.0, [92, 100, 124, 255]);
-    let notes: Vec<_> = cal.notes.iter().filter(|n| n.date == ymd).collect();
+    let synced = match (state.busy(), &cal.synced) {
+        (Some(super::camp::CampCommand::SyncCalendar { .. }), _) => "Asking Google Calendar…".to_string(),
+        (_, Some(t)) => format!("Google Calendar, {t}"),
+        _ => String::new(),
+    };
+    if !synced.is_empty() {
+        a.text("cal_synced", synced, [1285.0, 636.0, 560.0, 30.0], 20.0, [128, 132, 142, 255]);
+    }
+    let notes = state.cal_entries();
     if notes.is_empty() {
-        a.sprite(sprite::DOT, [1262.0, 681.0], 0.8, [178, 178, 178, 255]);
-        a.text("cal_agenda_empty", "Nothing in particular", [1285.0, 657.0, 560.0, 48.0], 31.0, [128, 132, 142, 255]);
+        a.sprite(sprite::DOT, [1262.0, 693.0], 0.8, [178, 178, 178, 255]);
+        a.text("cal_agenda_empty", "Nothing in particular", [1285.0, 669.0, 560.0, 48.0], 31.0, [128, 132, 142, 255]);
     }
-    let mut y = 657.0;
-    for n in notes.iter().take(3) {
-        a.sprite(sprite::DOT, [1262.0, y + 24.0], 0.8, [255, 60, 235, 255]);
-        for line in wrap(&n.title, 31.0, 540.0, 2) {
-            a.text("cal_agenda_item", line, [1285.0, y, 600.0, 46.0], 31.0, INK);
-            y += 42.0;
+    // Each entry with its lines and height; the chosen one also tells its place and description.
+    const TOP: f32 = 672.0;
+    const BOTTOM: f32 = 912.0;
+    let blocks: Vec<_> = notes.iter().enumerate().map(|(i, n)| {
+        let on = state.cal_line() == Some(i);
+        let more = [n.detail.as_str(), n.category.as_str()].into_iter().find(|t| !t.is_empty()).filter(|_| on);
+        let lines = wrap(&n.title, 29.0, if n.time.is_empty() { 540.0 } else { 450.0 }, if on { 2 } else { 1 });
+        let h = 38.0 * lines.len() as f32 + if more.is_some() { 30.0 } else { 0.0 } + 10.0;
+        (*n, on, lines, more, h)
+    }).collect();
+    let mut from = state.cal_line().unwrap_or(0).min(blocks.len().saturating_sub(1));
+    let mut used: f32 = blocks.get(from).map_or(0.0, |b| b.4);
+    while from > 0 && used + blocks[from - 1].4 <= BOTTOM - TOP {
+        from -= 1;
+        used += blocks[from].4;
+    }
+    let mut y = TOP;
+    let mut shown = from;
+    for (n, on, lines, more, h) in blocks.iter().skip(from) {
+        if y + h > BOTTOM {
+            break;
         }
-        a.text("cal_agenda_kind", &n.category, [1285.0, y - 4.0, 600.0, 32.0], 22.0, [92, 100, 124, 255]);
-        y += 40.0;
+        if *on {
+            a.shapes.push(slab("agenda_cursor", [1232.0, y - 4.0, 660.0, h - 2.0], 0.0, NAVY));
+            a.shapes.push(slab("agenda_edge", [1232.0, y - 8.0, 660.0, 4.0], 0.0, RED));
+        }
+        let ink = if n.done { [140, 146, 160, 255] } else if *on { WHITE } else { INK };
+        let mark: Rgba = [255, 60, 235, 255];
+        if n.task.is_some() {
+            // A box to tick.
+            a.shapes.push(slab("task_box", [1250.0, y + 7.0, 24.0, 24.0], 0.0, ink));
+            a.shapes.push(slab("task_open", [1253.0, y + 10.0, 18.0, 18.0], 0.0, if *on { NAVY } else { WHITE }));
+            if n.done {
+                a.shapes.push(slab("task_done", [1256.0, y + 13.0, 12.0, 12.0], 0.0, mark));
+            }
+        } else {
+            a.sprite(sprite::DOT, [1262.0, y + 19.0], 0.8, mark);
+        }
+        let x = if n.time.is_empty() { 1290.0 } else { 1380.0 };
+        if !n.time.is_empty() {
+            a.text("cal_agenda_time", &n.time, [1290.0, y, 90.0, 38.0], 27.0, if *on { [120, 232, 255, 255] } else { [20, 84, 196, 255] });
+        }
+        for line in lines {
+            a.text("cal_agenda_item", line.clone(), [x, y, 1880.0 - x, 38.0], 29.0, ink);
+            y += 38.0;
+        }
+        if let Some(t) = more {
+            a.text("cal_agenda_kind", *t, [x, y - 2.0, 1880.0 - x, 30.0], 21.0, [170, 190, 224, 255]);
+            y += 30.0;
+        }
+        y += 10.0;
+        shown += 1;
     }
-    if notes.len() > 3 {
-        a.text("cal_agenda_more", format!("{} more", notes.len() - 3), [1285.0, y, 400.0, 36.0], 25.0, [92, 100, 124, 255]);
+    if shown < notes.len() {
+        a.text("cal_agenda_more", format!("{} more", notes.len() - shown), [1700.0, 636.0, 180.0, 30.0], 20.0, [92, 100, 124, 255]);
     }
-    a.guide("Which day do you want to view?", &[("Arrows", "Day"), ("Tab", "Month"), ("Home", "Today"), ("Esc", "Back")]);
+    if let Some(l) = state.cal_line() {
+        let task = notes.get(l).filter(|n| n.task.is_some());
+        let tick = task.map(|n| ("Enter", if n.done { "Undo" } else { "Done" }));
+        let keys: Vec<_> = tick.into_iter().chain([("Up Down", "Choose"), ("Esc", "Month")]).collect();
+        a.guide(if task.is_some() { "Is this one done?" } else { "What is on this day?" }, &keys);
+        return Ok(());
+    }
+    a.guide("Which day do you want to view?", &[("Enter", "Look"), ("Tab", "Month"), ("Home", "Today"), ("F5", "Sync"), ("Esc", "Back")]);
     Ok(())
 }
 

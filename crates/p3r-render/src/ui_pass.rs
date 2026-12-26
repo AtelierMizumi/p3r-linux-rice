@@ -1,7 +1,9 @@
 //! Flat 2D pass: textured, vertex-coloured triangles on a canvas measured in pixels (origin top left, y down).
 //! The shaders are ours (`shaders/ui.*`, rebuilt by `scripts/build-ui-shaders.sh`); the game's native UI draw
 //! state is not in the assets, so the blend mode is a parameter (`ui.sprite_draw_state` in `data/unknown.json`).
+use crate::hero_pass::slice_bytes;
 use crate::skinned::{f16_to_f32, CachedTexture, RenderedImage, Scope};
+use crate::vk_util::OwnedImage;
 use crate::{RenderError, Renderer};
 use ash::vk;
 use p3r_data::Texture;
@@ -10,9 +12,12 @@ use std::sync::Arc;
 
 /// Cache keys of UI textures carry this bit so they never meet the skinned pass's ids (which count up from 1).
 const UI_NAMESPACE: u64 = 1 << 63;
+const _: () = assert!(std::mem::size_of::<UiVertex>() == 20);
 const VERT: &[u8] = include_bytes!("../shaders/ui.vert.spv");
 const FRAG: &[u8] = include_bytes!("../shaders/ui.frag.spv");
 
+/// Copied to the vertex buffer as it is: 20 bytes, no padding.
+#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiVertex {
     pub pos: [f32; 2],
@@ -30,6 +35,8 @@ pub enum Blend {
     Additive,
     /// `dst * (1 - src)`: takes the colour of the source away, whatever its alpha.
     Absorb,
+    /// Leaves nothing, not even coverage: what is behind the surface shows.
+    Erase,
 }
 
 /// Added to `u`, it makes a quad a flat silhouette: the vertex colour in the shape of the texture's alpha.
@@ -159,6 +166,7 @@ impl UiPipelineCache {
             Blend::Premultiplied => (vk::BlendFactor::ONE, vk::BlendFactor::ONE_MINUS_SRC_ALPHA),
             Blend::Additive => (vk::BlendFactor::SRC_ALPHA, vk::BlendFactor::ONE),
             Blend::Absorb => (vk::BlendFactor::ZERO, vk::BlendFactor::ONE_MINUS_SRC_COLOR),
+            Blend::Erase => (vk::BlendFactor::ZERO, vk::BlendFactor::ZERO),
         };
         let stages = [
             vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(self.vsm).name(c"main"),
@@ -223,6 +231,8 @@ impl UiPipelineCache {
         // Coverage adds up the same way for every mode except light and shade, which cover nothing.
         let (src_a, dst_a) = if matches!(blend, Blend::Additive | Blend::Absorb) {
             (vk::BlendFactor::ZERO, vk::BlendFactor::ONE)
+        } else if blend == Blend::Erase {
+            (vk::BlendFactor::ZERO, vk::BlendFactor::ZERO)
         } else {
             (vk::BlendFactor::ONE, vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
         };
@@ -270,6 +280,8 @@ impl UiPipelineCache {
 pub(crate) enum Sink {
     /// A private RGBA16F image read back to the CPU; the canvas is the image.
     Readback,
+    /// An RGBA8 image of the caller, left ready for sampling.
+    Keep(vk::Image, vk::ImageView),
     /// An already-acquired swapchain image.
     Present(PresentSlot),
 }
@@ -338,7 +350,48 @@ fn validate_items(
     Ok(())
 }
 
+/// A finished picture that stays on the GPU; items draw it through `texture_id: Some(id())` until it is dropped.
+pub struct KeptUi<'r> {
+    r: &'r Renderer,
+    id: u64,
+    image: OwnedImage,
+}
+
+impl KeptUi<'_> {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+}
+
+impl Drop for KeptUi<'_> {
+    fn drop(&mut self) {
+        // Every draw waits for the GPU, so nothing in flight still reads it.
+        self.r.unregister_external_ui_view(self.id);
+        self.image.destroy(&self.r.device);
+    }
+}
+
 impl Renderer {
+    /// Draws `items` as `draw_ui` does, into a picture that stays on the GPU under `id`.
+    pub fn keep_ui(&self, id: u64, width: u32, height: u32, items: &[UiItem]) -> Result<KeptUi<'_>, RenderError> {
+        validate_items(items, &self.resources.borrow().external_views)?;
+        let image = OwnedImage::create(
+            self,
+            vk::Format::R8G8B8A8_UNORM,
+            (width, height),
+            vk::SampleCountFlags::TYPE_1,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+        )?;
+        let kept = KeptUi { r: self, id, image };
+        let mut sc = Scope::default();
+        let r = self.draw_ui_inner(&mut sc, width, height, [0.0, 0.0, 0.0, 1.0], items, &Sink::Keep(kept.image.image, kept.image.view));
+        sc.destroy(&self.device);
+        r?;
+        self.register_external_ui_view(id, kept.image.view, kept.image.extent);
+        Ok(kept)
+    }
+
     /// Registers an external GPU-resident UI texture view (e.g. `RT_BackdropFinal` or `RT_HeroFinal`).
     /// The caller retains ownership of the `vk::Image` and `vk::ImageView`.
     pub(crate) fn register_external_ui_view(&self, id: u64, view: vk::ImageView, extent: (u32, u32)) {
@@ -400,9 +453,13 @@ impl Renderer {
             base_array_layer: 0,
             layer_count: 1,
         };
+        let readback = matches!(sink, Sink::Readback);
         let (color_img, color_view, msaa_color, (ds_img, ds_view), color_format) = match sink {
-            Sink::Readback => {
-                let fmt = vk::Format::R16G16B16A16_SFLOAT;
+            Sink::Readback | Sink::Keep(..) => {
+                let fmt = if readback { vk::Format::R16G16B16A16_SFLOAT } else { vk::Format::R8G8B8A8_UNORM };
+                let (img, v) = if let Sink::Keep(img, v) = sink {
+                    (*img, *v)
+                } else {
                 let img = self.device_image(
                     sc,
                     vk::ImageCreateInfo::default()
@@ -416,6 +473,8 @@ impl Renderer {
                 )?;
                 let v = unsafe { d.create_image_view(&vk::ImageViewCreateInfo::default().image(img).view_type(vk::ImageViewType::TYPE_2D).format(fmt).subresource_range(range), None) }.map_err(e)?;
                 sc.views.push(v);
+                (img, v)
+                };
                 let msaa = if samples != vk::SampleCountFlags::TYPE_1 {
                     let m_img = self.device_image(
                         sc,
@@ -451,7 +510,6 @@ impl Renderer {
             }
             Sink::Present(p) => (p.image, p.view, p.msaa_color, p.depth_stencil, p.format),
         };
-        let readback = matches!(sink, Sink::Readback);
 
         // Reuse cached UI shader modules, layouts, sampler, and per-(format, samples, blend, stencil) pipelines across frames.
         let (set_layout, layout, sampler, pipelines) = {
@@ -499,16 +557,8 @@ impl Renderer {
         let mut prepared: Vec<Prepared> = Vec::new();
         let mut pending: Vec<((u64, bool), CachedTexture)> = Vec::new();
         for it in items.iter().filter(|i| !i.indices.is_empty()) {
-            let mut vbytes = Vec::with_capacity(it.vertices.len() * 20);
-            for v in &it.vertices {
-                for f in v.pos.iter().chain(v.uv.iter()) {
-                    vbytes.extend_from_slice(&f.to_le_bytes());
-                }
-                vbytes.extend_from_slice(&v.rgba);
-            }
-            let vbuf = self.host_buffer(sc, vk::BufferUsageFlags::VERTEX_BUFFER, &vbytes)?;
-            let ibytes: Vec<u8> = it.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
-            let ibuf = self.host_buffer(sc, vk::BufferUsageFlags::INDEX_BUFFER, &ibytes)?;
+            let vbuf = self.host_buffer(sc, vk::BufferUsageFlags::VERTEX_BUFFER, slice_bytes(&it.vertices))?;
+            let ibuf = self.host_buffer(sc, vk::BufferUsageFlags::INDEX_BUFFER, slice_bytes(&it.indices))?;
             let t = &it.texture;
             let key = it.texture_id.map(|id| (UI_NAMESPACE | id, false));
             let ext_view = it
@@ -690,7 +740,7 @@ impl Renderer {
                 .depth_attachment(&ds_att)
                 .stencil_attachment(&ds_att);
             let (canvas, vp) = match sink {
-                Sink::Readback => ([width as f32, height as f32], [0.0, 0.0, width as f32, height as f32]),
+                Sink::Readback | Sink::Keep(..) => ([width as f32, height as f32], [0.0, 0.0, width as f32, height as f32]),
                 Sink::Present(p) => (p.canvas, p.viewport),
             };
             let mut canvas_bytes = [0u8; 8];
@@ -719,6 +769,8 @@ impl Renderer {
                     let host = vk::BufferMemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::HOST_READ).src_queue_family_index(vk::QUEUE_FAMILY_IGNORED).dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED).buffer(out_buf).offset(0).size(vk::WHOLE_SIZE);
                     d.cmd_pipeline_barrier(cb, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::HOST, vk::DependencyFlags::empty(), &[], &[host], &[]);
                 }
+            } else if let Sink::Keep(..) = sink {
+                barrier(color_img, L::COLOR_ATTACHMENT_OPTIMAL, L::SHADER_READ_ONLY_OPTIMAL, vk::AccessFlags::COLOR_ATTACHMENT_WRITE, vk::AccessFlags::SHADER_READ, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::PipelineStageFlags::FRAGMENT_SHADER);
             } else {
                 barrier(color_img, L::COLOR_ATTACHMENT_OPTIMAL, L::PRESENT_SRC_KHR, vk::AccessFlags::COLOR_ATTACHMENT_WRITE, vk::AccessFlags::empty(), vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::PipelineStageFlags::BOTTOM_OF_PIPE);
             }
@@ -727,10 +779,10 @@ impl Renderer {
                 let cbs = [cb];
                 let (waits, wait_stages, signals) = match sink {
                     Sink::Present(p) => ([p.wait], [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT], [p.signal]),
-                    Sink::Readback => ([vk::Semaphore::null()], [vk::PipelineStageFlags::empty()], [vk::Semaphore::null()]),
+                    Sink::Readback | Sink::Keep(..) => ([vk::Semaphore::null()], [vk::PipelineStageFlags::empty()], [vk::Semaphore::null()]),
                 };
                 let mut si = vk::SubmitInfo::default().command_buffers(&cbs);
-                if !readback {
+                if matches!(sink, Sink::Present(_)) {
                     si = si.wait_semaphores(&waits).wait_dst_stage_mask(&wait_stages).signal_semaphores(&signals);
                 }
                 d.queue_submit(self.queue, &[si], fence).map_err(e)?;

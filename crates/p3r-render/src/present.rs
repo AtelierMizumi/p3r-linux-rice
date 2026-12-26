@@ -178,7 +178,10 @@ impl PresentTarget<'_> {
             .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
             .pre_transform(caps.current_transform)
-            .composite_alpha(if caps.supported_composite_alpha.contains(vk::CompositeAlphaFlagsKHR::OPAQUE) {
+            // The wipes of opening and closing cut through to the desktop; every other frame is opaque.
+            .composite_alpha(if caps.supported_composite_alpha.contains(vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED) {
+                vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED
+            } else if caps.supported_composite_alpha.contains(vk::CompositeAlphaFlagsKHR::OPAQUE) {
                 vk::CompositeAlphaFlagsKHR::OPAQUE
             } else {
                 vk::CompositeAlphaFlagsKHR::INHERIT

@@ -1,0 +1,13 @@
+# The title screen: the moonlit window with Makoto, the classroom by day, their light and their camera.
+P3R/Content/Xrd777/Field/Resource/TitleBG/**
+P3R/Content/Xrd777/Field/Resource/Common/Objects/Title/**
+P3R/Content/Xrd777/Characters/Player/PC0001/Models/*Title*
+P3R/Content/Xrd777/Characters/Player/PC0001/AnmUI/*Title*
+# The pose moves this skeleton, which no name above matches.
+P3R/Content/Xrd777/Characters/Player/PC0001/Models/SK_PC0001_BaseSkelton.uasset
++P3R/Content/Xrd777/Maps/Title/**
++P3R/Content/Xrd777/Blueprints/Title/**
++P3R/Content/Xrd777/Blueprints/Characters/Player/BP_Title*
++P3R/Content/Xrd777/Blueprints/Field/Common/Objects/BP_FLD_TitleLogo.uasset
+# The room is built from pieces of the school and the dormitory.
+~P3R/Content/Xrd777/Field/Resource/F1**

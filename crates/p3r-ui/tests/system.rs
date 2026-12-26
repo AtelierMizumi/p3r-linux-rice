@@ -326,8 +326,8 @@ fn the_help_and_the_question_are_straight_text_inside_the_screen() {
     let mut s = SystemState::new();
     s.apply(SystemEvent::SelectIndex(5));
     let sc = system_scene(&s, &data, &params()).unwrap();
-    let help = sc.texts.iter().find(|t| t.text == SYSTEM_ENTRIES[5].help && t.role == "guide_right").unwrap();
-    assert!(help.x >= 0.0 && help.x + help.max_width <= 1920.0 && help.y > 900.0);
+    let help = bounds(sc.shapes.iter().find(|s| s.name == format!("guide:{}", SYSTEM_ENTRIES[5].help)).unwrap());
+    assert!(help[0] >= 0.0 && help[2] <= 1920.0 && help[1] > 900.0);
 
     s.apply(SystemEvent::Confirm);
     for (press, cancel) in [(None, true), (Some(SystemEvent::Right), false)] {
@@ -429,12 +429,11 @@ fn a_word_under_the_cursor_is_drawn_dark_where_the_white_covers_it() {
 
 #[test]
 fn the_day_hangs_in_the_disc_beside_the_words() {
-    use p3r_ui::Piece;
     let data = system_data(true);
     let days = |day| {
         let p = SystemParams { day, ..params() };
         let sc = system_scene(&SystemState::new(), &data, &p).unwrap();
-        sc.under.iter().filter_map(|p| if let Piece::Shape(s) = p { s.name.strip_prefix("day:").map(|d| (d.to_string(), bounds(s))) } else { None }).collect::<Vec<_>>()
+        sc.shapes.iter().filter_map(|s| s.name.strip_prefix("day:").map(|d| (d.to_string(), bounds(s)))).collect::<Vec<_>>()
     };
     let names = |v: &[(String, [f32; 4])]| v.iter().map(|d| d.0.clone()).collect::<String>();
     assert_eq!(names(&days(Some(23))), "23");
@@ -444,7 +443,7 @@ fn the_day_hangs_in_the_disc_beside_the_words() {
     let foot = |d| {
         let p = SystemParams { day: Some(d), ..params() };
         let sc = system_scene(&SystemState::new(), &data, &p).unwrap();
-        sc.under.iter().find_map(|p| if let Piece::Shape(s) = p { s.name.starts_with("day:").then(|| s.vertices[0].pos) } else { None }).unwrap()
+        sc.shapes.iter().find_map(|s| s.name.starts_with("day:").then(|| s.vertices[0].pos)).unwrap()
     };
     let b = days(Some(7))[0].1;
     assert_eq!(foot(7), [b[0], b[3]], "upright, neither turned over nor mirrored");
@@ -453,4 +452,43 @@ fn the_day_hangs_in_the_disc_beside_the_words() {
     for (_, b) in two {
         assert!(b[0] > 560.0 && b[2] < 1160.0 && b[1] > 150.0 && b[3] < 660.0 && b[3] - b[1] > b[2] - b[0], "{b:?}");
     }
+}
+
+#[test]
+fn the_number_follows_the_hand_and_lies_over_makoto() {
+    let data = system_data(true);
+    let at = |hand| {
+        let sc = system_scene(&SystemState::new(), &data, &SystemParams { day: Some(27), hand: Some(hand), ..params() }).unwrap();
+        assert!(sc.shapes[0].name.starts_with("day:"), "over him, under the words");
+        bounds(&sc.shapes[0])
+    };
+    let (a, b) = (at([900.0, 300.0]), at([940.0, 380.0]));
+    assert!((b[0] - a[0] - 40.0).abs() < 0.01 && (b[1] - a[1] - 80.0).abs() < 0.01);
+    assert!(a[0] < 900.0 && a[2] > 900.0 && a[1] < 300.0 && a[3] > 300.0, "the hand is on the 2, not on the 7: {a:?}");
+}
+
+#[test]
+fn the_words_of_the_root_menu_sink_behind_everything() {
+    use p3r_ui::Piece;
+    let data = system_data(true);
+    let calendar = |elapsed| {
+        let sc = system_scene(&SystemState::new(), &data, &SystemParams { elapsed, ..params() }).unwrap();
+        let Piece::Shape(s) = &sc.under[0] else { panic!("not the first") };
+        assert_eq!(s.name, "sinking:CALENDAR");
+        // Its middle: the ends go up and down as it swings.
+        (bounds(s)[1] + bounds(s)[3]) / 2.0
+    };
+    assert!(calendar(0.0) < 0.0, "above the screen at first");
+    assert!((calendar(4.0) - calendar(3.0) - 114.0).abs() < 8.0, "slowly, as in the game");
+}
+
+#[test]
+fn the_entries_come_in_from_the_bottom_up() {
+    let data = system_data(true);
+    let alpha = |elapsed: f32, word: &str| {
+        let sc = system_scene(&SystemState::new(), &data, &SystemParams { elapsed, ..params() }).unwrap();
+        sc.shapes.iter().find(|s| s.name == format!("item:{word}")).unwrap().vertices[0].rgba[3]
+    };
+    assert_eq!((alpha(0.3, "SHUT DOWN"), alpha(5.0, "CONFIG")), (0, 255));
+    assert!(alpha(0.6, "SHUT DOWN") > alpha(0.6, "CONFIG"));
 }

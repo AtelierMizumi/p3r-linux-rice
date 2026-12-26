@@ -2,7 +2,7 @@
 
 layout(push_constant) uniform OutlinePush {
     vec4 line_color_and_near; // rgb = line color (linear), w = near width (m)
-    vec4 far_and_sign;        // x = far width (m), y = outline sign (+1.0), zw = reserved
+    vec4 far_and_sign;        // x = far width (m), y = outline sign, z = share of the far width per metre
 } p;
 
 layout(location = 0) out vec4 out_color;

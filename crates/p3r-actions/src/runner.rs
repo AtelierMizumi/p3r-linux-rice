@@ -84,6 +84,11 @@ pub fn strip_daemon_env(cmd: &mut Command) {
 /// Runs an OS command directly without invoking a shell.
 pub trait CmdRunner {
     fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError>;
+
+    /// Like `run`, for a program that may never answer: it is ended after `secs`.
+    fn run_within(&self, _secs: u32, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
+        self.run(program, args)
+    }
 }
 
 /// Real OS process runner using `std::process::Command`.
@@ -91,6 +96,16 @@ pub trait CmdRunner {
 pub struct OsRunner;
 
 impl CmdRunner for OsRunner {
+    fn run_within(&self, secs: u32, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
+        let secs = secs.to_string();
+        self.run("timeout", &[&["-k", "1", &secs, program], args].concat()).map_err(|e| match e {
+            // `timeout` ends with 124 when it had to step in.
+            ActionError::Failed { code: Some(124 | 137), .. } => ActionError::Unavailable(format!("{program} gave no answer")),
+            ActionError::Failed { code, stderr, .. } => ActionError::Failed { program: program.to_string(), code, stderr },
+            other => other,
+        })
+    }
+
     fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
         let mut cmd = Command::new(program);
         cmd.args(args).stdin(Stdio::null());
@@ -106,7 +121,8 @@ impl CmdRunner for OsRunner {
             return Err(ActionError::Failed {
                 program: program.to_string(),
                 code,
-                stderr: single_line_stderr(&output.stderr),
+                // bluetoothctl tells its failures on the normal output.
+                stderr: single_line_stderr(if output.stderr.is_empty() { &output.stdout } else { &output.stderr }),
             });
         }
 

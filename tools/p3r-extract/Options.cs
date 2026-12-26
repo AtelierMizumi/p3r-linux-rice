@@ -26,23 +26,31 @@ public record ExtractOptions(string PaksDir, string OutDir, string AesKey, strin
         }
         if (string.IsNullOrWhiteSpace(paks)) throw new OptionsException("--paks is required");
         if (string.IsNullOrWhiteSpace(outDir)) throw new OptionsException("--out is required");
+        var key = RequireKey(env);
+        GuardOutput("--out", outDir, paks, env);
+        return new ExtractOptions(paks, outDir, key, list);
+    }
+
+    public static string RequireKey(IReadOnlyDictionary<string, string?> env)
+    {
         env.TryGetValue("P3R_AES_KEY", out var key);
         if (string.IsNullOrWhiteSpace(key)) throw new OptionsException("environment variable P3R_AES_KEY is required");
 
         // Validating the shape here means FAesKey can never throw (and never have its text echoed).
         if (!Regex.IsMatch(key, "^0x[0-9A-Fa-f]{64}$"))
             throw new OptionsException("P3R_AES_KEY must be 0x followed by 64 hex digits");
-        var paksFull = Norm(paks);
-        var outFull = Norm(outDir);
-        if (outFull == paksFull || outFull.StartsWith(paksFull + "/"))
-            throw new OptionsException("--out must not be the pak directory or inside it");
-        if (env.TryGetValue("P3R_EXTRACT_DIR", out var protectedDir) && !string.IsNullOrWhiteSpace(protectedDir))
-        {
-            var prot = Norm(protectedDir);
-            if (outFull == prot || outFull.StartsWith(prot + "/"))
-                throw new OptionsException("--out must not be P3R_EXTRACT_DIR or inside it");
-        }
-        return new ExtractOptions(paks, outDir, key, list);
+        return key;
+    }
+
+    /// <summary>Refuses to write into the pak directory or into the read-only P3R_EXTRACT_DIR.</summary>
+    public static void GuardOutput(string option, string dir, string? paks, IReadOnlyDictionary<string, string?> env)
+    {
+        var full = Norm(dir);
+        bool Inside(string root) => full == root || full.StartsWith(root + "/");
+        if (!string.IsNullOrWhiteSpace(paks) && Inside(Norm(paks)))
+            throw new OptionsException($"{option} must not be the pak directory or inside it");
+        if (env.TryGetValue("P3R_EXTRACT_DIR", out var prot) && !string.IsNullOrWhiteSpace(prot) && Inside(Norm(prot)))
+            throw new OptionsException($"{option} must not be P3R_EXTRACT_DIR or inside it");
     }
 
     /// <summary>Absolute path with every existing symlink component resolved (the path itself may not exist yet).</summary>

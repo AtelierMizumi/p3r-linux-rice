@@ -1,0 +1,21 @@
+# Shared by every set: exclusions, and the engine assets the converters need.
+# Imports are followed automatically; an exclusion also stops them.
+Engine/Content/Animation/*
+P3R/Content/Xrd777/Kernel/**
+P3R/Content/Xrd777/Font/**
+P3R/Content/Xrd777/UI/Common/**
+!**.umap
+!**.bin
+!P3R/Content/Xrd777/Maps/**
+!P3R/Content/Xrd777/Events/**
+# Town and school scenery; Tartarus (F2xx) stays allowed.
+!P3R/Content/Xrd777/Field/Resource/F1**
+!P3R/Content/Xrd777/Field/Resource/F3**
+!P3R/Content/Xrd777/Field/Resource/F4**
+!P3R/Content/Xrd777/Field/Resource/F5**
+!P3R/Content/Xrd777/Field/Resource/F6**
+!P3R/Content/Xrd777/Field/Resource/F7**
+!P3R/Content/Xrd777/Field/Resource/F8**
+!P3R/Content/Xrd777/Field/Resource/F9**
+!P3R/Content/Xrd777/Blueprints/**
+!P3R/Content/Astrea/Blueprints/**

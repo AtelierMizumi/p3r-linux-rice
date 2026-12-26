@@ -3,8 +3,7 @@ pub mod root;
 pub use root::{
     evaluate_anim_frames, root_scene, root_vfx_scene, ColourOrder, RootAnimClock, RootBindings,
     RootCursorAnim, RootData, RootEntry, RootParams, RootScene, RootSpritePlacement,
-    RootStatusText, RootVfxSpec, SceneError, SceneItem, SceneVertex, ROOT_CMD_FG_SPRITE,
-    ROOT_CRISP_SPRITES, ROOT_LINE_FG_SPRITE, ROOT_SUITEKI_FRAMES, ROOT_SUITEKI_START,
+    RootStatusText, RootVfxSpec, SceneError, SceneItem, SceneVertex, ROOT_CRISP_SPRITES, ROOT_SUITEKI_FRAMES, ROOT_SUITEKI_START,
 };
 
 pub mod art;

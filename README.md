@@ -9,9 +9,11 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 > [!NOTE]
 > Unofficial fan project, not affiliated with ATLUS, SEGA or Microsoft. The repository contains **no game assets**: you extract them from your own copy of the game.
 
-| ![Desktop with the date, moving water and the moon](docs/screenshots/2026-12-desktop.jpg) | ![The same desktop in green during the Dark Hour](docs/screenshots/2026-12-dark-hour.jpg) |
+| ![Desktop at night: the hero at the classroom window in front of the moon](docs/screenshots/2026-12-desktop.jpg) | ![The same desktop in green during the Dark Hour](docs/screenshots/2026-12-dark-hour.jpg) |
 |---|---|
-| **Desktop.** Moving water, the date and the real moon phase | **Dark Hour.** From midnight to one, the desktop turns green |
+| **Desktop.** The game's title screen, with drifting clouds | **Dark Hour.** From midnight to one, the desktop turns green |
+| ![The same window by day with the cherry tree](docs/screenshots/2026-12-day.jpg) | ![Lock screen with the words PRESS ANY BUTTON](docs/screenshots/2026-12-lock.jpg) |
+| **By day.** From six to five the cherry tree stands outside | **Lock.** The same scene; any key opens the password |
 | ![System menu with lock, sleep, log out, restart and shut down](docs/screenshots/2026-12-system.jpg) | ![Config screen with audio, display, network, power and input](docs/screenshots/2026-12-config.jpg) |
 | **System.** Power actions ask before they run | **Config.** Audio, display, network, power and input |
 

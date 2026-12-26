@@ -2,7 +2,7 @@
 //! no darkening factor, no invented minimum width, no fallback when a parameter is missing.
 
 use p3r_data::MaterialInstance;
-use p3r_render::hero_pass::{camp_light_offset, is_outline_material, outline_params, OutlineParams};
+use p3r_render::hero_pass::{camp_light_offset, is_outline_material, outline_far_per_metre, outline_params, outline_weights, OutlineParams};
 use std::collections::BTreeMap;
 
 fn outline_material(scalars: &[(&str, f32)], colors: &[(&str, [f32; 4])]) -> MaterialInstance {
@@ -99,4 +99,20 @@ fn each_screen_has_the_games_light_offset() {
     assert_eq!(camp_light_offset("Top").to_array(), [0.019, 0.2, -0.8]);
     assert_eq!(camp_light_offset("Item").to_array(), [0.0, 0.0, -0.0]);
     assert_eq!(camp_light_offset("Status").to_array(), [0.030713, 1.0, -0.029557]);
+}
+
+#[test]
+fn the_line_thickens_with_distance_as_the_games_shader_does() {
+    // MB_CH_OlOpCamp vertex shader: clamp(depth in cm * 4 / (1000 pi) * atan(tan of half the view angle), 0, 1).
+    let per_metre = outline_far_per_metre(90.0);
+    assert!((per_metre - 0.1).abs() < 1e-5, "a 90 degree view reaches the far width at ten metres: {per_metre}");
+    assert!((outline_far_per_metre(37.35) - 0.0415).abs() < 1e-4);
+}
+
+#[test]
+fn the_model_says_where_a_line_is_drawn() {
+    // Red of the vertex colour, twice over: half is the full width, black has no line (the lips of F000).
+    let w = outline_weights(&[[0.0, 0.0, 0.0, 1.0], [0.5, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]], 3).unwrap();
+    assert_eq!(w, [0.0, 1.0, 2.0]);
+    assert!(outline_weights(&[], 3).unwrap_err().to_string().contains("_UE_COLOR_0"), "never a guessed width");
 }

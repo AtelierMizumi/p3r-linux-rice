@@ -3,17 +3,30 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.Pam
+import "Lock.js" as Lock
 
 Item {
     id: lockRoot
 
-    required property var theme
     property bool locked: false
+    /// Folder of build-title.py, or empty.
+    property string dir: ""
+    /// False on battery: the scene stands still.
+    property bool mayMove: true
+    /// Tells the time; previews hand in a fixed one.
+    property var clock: () => new Date()
+    property var face: Lock.start()
+    /// Called with the function that takes the lock away, once the password was right.
+    property var beforeOpen: letGo => letGo()
+    property real sceneClock: 0
+    signal fieldOpened
+    /// Back at the title without an unlock.
+    signal fieldClosed
+    /// A lock was asked for while the last password was still being answered: the answer must not open the screen.
+    property bool lockAgain: false
     property string pendingPassword: ""
-    property string statusMsg: ""
-    property bool isError: false
-    property bool busy: false
-    property var nowDate: new Date()
+    property string pamWords: ""
+    property date nowDate: new Date()
     /// The compositor confirmed that every screen is covered.
     readonly property bool secure: sessionLock.secure
 
@@ -27,11 +40,45 @@ Item {
     function lockNow() {
         if (!locked) {
             pendingPassword = "";
-            statusMsg = "";
-            isError = false;
-            busy = false;
-            nowDate = new Date();
+            face = Lock.start();
+            nowDate = clock();
             locked = true;
+            stir.restart();
+        } else if (face.phase === "checking") {
+            lockAgain = true;
+        }
+    }
+
+    // The scene moves for a while after the lock and after every key, then rests. Longer without a key: back to the title.
+    Timer { id: stir; interval: 10000 }
+    Timer { id: idle; interval: 20000; onTriggered: lockRoot.tell({ type: "idle" }) }
+
+    function tell(event) {
+        const before = face;
+        const typed = face.text;
+        if (event.type !== "idle") stir.restart(); // first: at rest the camera would jump instead of turn
+        face = Lock.step(face, event);
+        if (face.phase === "entry") idle.restart(); else idle.stop();
+        if (before.phase === "title" && face.phase === "entry")
+            fieldOpened();
+        if (before.phase === "entry" && face.phase === "title")
+            fieldClosed();
+        if (before.phase !== "checking" && face.phase === "checking")
+            check(typed);
+    }
+
+    function stayLocked() {
+        lockAgain = false;
+        tell({ type: "ok" }); // to the title, with the lock still there
+        fieldClosed();
+    }
+
+    function check(password) {
+        pamWords = "";
+        pendingPassword = password;
+        if (!pam.start()) {
+            pendingPassword = "";
+            tell({ type: "fail", pam: "The password check did not start. Try again." });
         }
     }
 
@@ -39,7 +86,11 @@ Item {
         interval: 1000
         running: lockRoot.locked
         repeat: true
-        onTriggered: lockRoot.nowDate = new Date()
+        onTriggered: {
+            const t = lockRoot.clock();
+            if (Math.floor(t.getTime() / 60000) !== Math.floor(lockRoot.nowDate.getTime() / 60000))
+                lockRoot.nowDate = t;
+        }
     }
 
     PamContext {
@@ -56,31 +107,36 @@ Item {
         }
 
         onPamMessage: {
-            if (pam.message !== "" && pam.messageIsError) {
-                lockRoot.isError = true;
-                lockRoot.statusMsg = pam.message;
-            }
+            // Also what is no error to PAM: a locked account is told as plain information.
+            if (pam.message !== "" && !pam.responseRequired)
+                lockRoot.pamWords = (lockRoot.pamWords + " " + pam.message.trim()).trim();
         }
 
         onCompleted: function(result) {
-            lockRoot.busy = false;
+            lockRoot.pendingPassword = "";
             if (result === PamResult.Success) {
-                lockRoot.pendingPassword = "";
-                lockRoot.statusMsg = "";
-                lockRoot.isError = false;
-                lockRoot.locked = false;
+                // The face stays as it is until the lock is gone.
+                if (lockRoot.lockAgain)
+                    lockRoot.stayLocked();
+                else
+                    lockRoot.beforeOpen(() => {
+                        if (lockRoot.lockAgain) {
+                            lockRoot.stayLocked();
+                            return;
+                        }
+                        lockRoot.locked = false;
+                        lockRoot.tell({ type: "ok" });
+                    });
             } else {
-                lockRoot.pendingPassword = "";
-                lockRoot.isError = true;
-                lockRoot.statusMsg = "INVALID CREDENTIALS — TRY AGAIN";
+                lockRoot.lockAgain = false;
+                lockRoot.tell({ type: "fail", pam: lockRoot.pamWords });
             }
         }
 
         onError: function(err) {
-            lockRoot.busy = false;
             lockRoot.pendingPassword = "";
-            lockRoot.isError = true;
-            lockRoot.statusMsg = "PAM ERROR: " + PamError.toString(err);
+            lockRoot.lockAgain = false;
+            lockRoot.tell({ type: "fail", pam: "The password check failed: " + PamError.toString(err) });
         }
     }
 
@@ -90,214 +146,41 @@ Item {
 
         WlSessionLockSurface {
             id: lockSurface
-            color: theme.navyBg
+            color: "#050a26"
 
-            function submitPassword() {
-                if (lockRoot.busy) return;
-                if (passInput.text.length === 0) {
-                    lockRoot.isError = true;
-                    lockRoot.statusMsg = "ENTER PASSWORD TO UNLOCK";
-                    return;
-                }
-                lockRoot.pendingPassword = passInput.text;
-                passInput.text = "";
-                lockRoot.isError = false;
-                lockRoot.statusMsg = "VERIFYING...";
-                lockRoot.busy = true;
-                if (!pam.start()) {
-                    lockRoot.busy = false;
-                    lockRoot.pendingPassword = "";
-                    lockRoot.isError = true;
-                    lockRoot.statusMsg = "PAM START FAILED";
-                }
-            }
-
-            // Background P3R diagonal geometry matching SDDM greeter
-            Canvas {
+            TitleScene {
                 anchors.fill: parent
-                onPaint: {
-                    var ctx = getContext("2d");
-                    var w = width;
-                    var h = height;
-                    var grad = ctx.createLinearGradient(0, 0, 0, h);
-                    grad.addColorStop(0.0, "#091230");
-                    grad.addColorStop(0.5, "#0E2464");
-                    grad.addColorStop(1.0, "#070E24");
-                    ctx.fillStyle = grad;
-                    ctx.fillRect(0, 0, w, h);
-
-                    ctx.fillStyle = "rgba(7, 15, 44, 0.72)";
-                    ctx.beginPath();
-                    ctx.moveTo(0, 0);
-                    ctx.lineTo(w * 0.42, 0);
-                    ctx.lineTo(w * 0.56, h);
-                    ctx.lineTo(0, h);
-                    ctx.closePath();
-                    ctx.fill();
-
-                    ctx.fillStyle = "#FA1D49";
-                    ctx.beginPath();
-                    ctx.moveTo(0, h * 0.21);
-                    ctx.lineTo(w * 0.46, h);
-                    ctx.lineTo(w * 0.44, h);
-                    ctx.lineTo(0, h * 0.24);
-                    ctx.closePath();
-                    ctx.fill();
-
-                    ctx.fillStyle = "#FFFFFF";
-                    ctx.beginPath();
-                    ctx.moveTo(0, h * 0.23);
-                    ctx.lineTo(w * 0.445, h);
-                    ctx.lineTo(0, h);
-                    ctx.closePath();
-                    ctx.fill();
-                }
+                dir: lockRoot.dir
+                scene: Lock.scene(lockRoot.nowDate)
+                face: lockRoot.face
+                now: lockRoot.nowDate
+                mayMove: lockRoot.mayMove && stir.running
+                onClockChanged: lockRoot.sceneClock = clock
+                onPrompted: lockRoot.tell({ type: "open" })
             }
 
-            // Bottom-left rotated watermark inside white shard
-            Text {
-                anchors.left: parent.left
-                anchors.leftMargin: 36
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 70
-                text: "LOCKED"
-                rotation: 33
-                font.family: theme.mainFont
-                font.pixelSize: 96
-                font.weight: Font.Black
-                color: theme.ink
-            }
-
-            // Top-left P3R Date & Clock HUD
-            Column {
-                anchors.left: parent.left
-                anchors.leftMargin: 44
-                anchors.top: parent.top
-                anchors.topMargin: 36
-                spacing: 6
-
-                Rectangle {
-                    width: dateTxt.implicitWidth + 24
-                    height: 28
-                    color: theme.white
-                    Rectangle {
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        height: 3
-                        color: theme.crimson
-                    }
-                    Text {
-                        id: dateTxt
-                        anchors.centerIn: parent
-                        text: theme.dateLabel(lockRoot.nowDate)
-                        font.family: theme.monoFont
-                        font.pixelSize: 13
-                        font.weight: Font.Black
-                        color: theme.ink
-                    }
+            // Takes the keys and is never seen; every screen has one, and all follow the one state.
+            TextInput {
+                id: keys
+                width: 1
+                height: 1
+                opacity: 0
+                focus: true
+                echoMode: TextInput.Password
+                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                activeFocusOnPress: false
+                cursorDelegate: Item {} // the built-in one blinks, and redraws the screen, even unseen
+                Component.onCompleted: { text = lockRoot.face.text; forceActiveFocus(); }
+                onTextChanged: {
+                    lockRoot.tell({ type: "text", text: text });
+                    text = lockRoot.face.text; // letters typed while PAM checks are dropped
                 }
-
-                Text {
-                    text: theme.timeLabel(lockRoot.nowDate)
-                    font.family: theme.mainFont
-                    font.pixelSize: 52
-                    font.weight: Font.Black
-                    color: theme.white
-                }
-
-                Text {
-                    text: theme.periodLabel(lockRoot.nowDate) + " // " + theme.moonPhaseName(lockRoot.nowDate)
-                    font.family: theme.monoFont
-                    font.pixelSize: 12
-                    font.weight: Font.Bold
-                    color: theme.cyan
-                }
-            }
-
-            // Centered Unlock Panel
-            Column {
-                anchors.centerIn: parent
-                width: 420
-                spacing: 14
-
-                Row {
-                    spacing: 8
-                    Rectangle {
-                        width: 4
-                        height: 16
-                        color: theme.crimson
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Text {
-                        text: "ACCESS TERMINAL // " + (Quickshell.env("USER") || "USER").toUpperCase()
-                        font.family: theme.monoFont
-                        font.pixelSize: 13
-                        font.weight: Font.Bold
-                        color: theme.cyan
-                    }
-                }
-
-                Rectangle {
-                    width: parent.width
-                    height: 50
-                    color: theme.white
-                    border.width: 2
-                    border.color: lockRoot.isError ? theme.crimson : theme.cyan
-
-                    Rectangle {
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        height: 3
-                        color: theme.crimson
-                    }
-
-                    TextInput {
-                        id: passInput
-                        anchors.fill: parent
-                        anchors.leftMargin: 16
-                        anchors.rightMargin: 16
-                        verticalAlignment: Text.AlignVCenter
-                        echoMode: TextInput.Password
-                        color: theme.ink
-                        font.family: theme.monoFont
-                        font.pixelSize: 16
-                        font.weight: Font.Bold
-                        focus: true
-                        Component.onCompleted: forceActiveFocus()
-                        Keys.onReturnPressed: lockSurface.submitPassword()
-                        Keys.onEnterPressed: lockSurface.submitPassword()
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.leftMargin: 16
-                        visible: passInput.text.length === 0
-                        text: "PASSWORD"
-                        font.family: theme.monoFont
-                        font.pixelSize: 14
-                        font.weight: Font.Bold
-                        color: "#77091230"
-                    }
-                }
-
-                Text {
-                    width: parent.width
-                    visible: lockRoot.statusMsg !== ""
-                    text: lockRoot.statusMsg
-                    font.family: theme.monoFont
-                    font.pixelSize: 12
-                    font.weight: Font.Bold
-                    color: lockRoot.isError ? theme.crimson : theme.cyan
-                }
-
-                Text {
-                    text: "ENTER: UNLOCK SESSION"
-                    font.family: theme.monoFont
-                    font.pixelSize: 11
-                    color: "#99E8F6FF"
+                Keys.onReturnPressed: lockRoot.tell({ type: "submit" })
+                Keys.onEnterPressed: lockRoot.tell({ type: "submit" })
+                Keys.onEscapePressed: lockRoot.tell({ type: "escape" })
+                Connections {
+                    target: lockRoot
+                    function onFaceChanged() { if (keys.text !== lockRoot.face.text) keys.text = lockRoot.face.text; }
                 }
             }
         }

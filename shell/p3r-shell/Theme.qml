@@ -17,8 +17,6 @@ QtObject {
     property color rim: p.rim
     property color body: p.body
     property color shadow: p.shadow
-    property color moon: p.moon
-    property color moonDark: p.moonDark
     readonly property color red: p.red
 
     Behavior on strip { ColorAnimation { duration: theme.fadeMs } }
@@ -29,8 +27,6 @@ QtObject {
     Behavior on rim { ColorAnimation { duration: theme.fadeMs } }
     Behavior on body { ColorAnimation { duration: theme.fadeMs } }
     Behavior on shadow { ColorAnimation { duration: theme.fadeMs } }
-    Behavior on moon { ColorAnimation { duration: theme.fadeMs } }
-    Behavior on moonDark { ColorAnimation { duration: theme.fadeMs } }
 
     readonly property color white: "#FFFFFF"
     readonly property color ink: "#050A18"

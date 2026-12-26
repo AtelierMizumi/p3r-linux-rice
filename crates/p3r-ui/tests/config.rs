@@ -330,7 +330,7 @@ fn the_list_of_groups_stands_where_the_game_has_it_and_shows_each_value() {
     assert_eq!(values.len(), 5);
     assert!(values.iter().all(|v| !v.text.is_empty() && v.x > 690.0));
     assert!(sc.texts.iter().any(|t| t.role == "config_info" && t.text == ConfigGroup::Audio.description()));
-    assert!(sc.texts.iter().any(|t| t.role == "guide_right"));
+    assert!(sc.shapes.iter().any(|s| s.name.starts_with("guide:")));
 }
 
 #[test]

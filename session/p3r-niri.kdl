@@ -17,6 +17,11 @@ input {
     }
 }
 
+// The laptop is the only fixed place. niri puts every other screen to the right of it, tops level.
+output "eDP-1" {
+    position x=0 y=0
+}
+
 cursor {
     xcursor-theme "breeze_cursors"
     xcursor-size 24
@@ -35,10 +40,11 @@ layout {
 
     default-column-width { proportion 0.5; }
 
+    // The message box of the game: a thin blue line, and a bright blue plane behind it, moved up and to the right.
     focus-ring {
-        width 3
-        active-color "#6AF8FD"
-        inactive-color "#2A3866"
+        width 2
+        active-gradient from="#6AF8FD" to="#2048F0" angle=90
+        inactive-color "#2B35A0"
     }
 
     border {
@@ -47,15 +53,52 @@ layout {
 
     shadow {
         on
-        // A hard, unblurred plane down-right of the window: P3R has no soft shadows.
         softness 0
         spread 0
-        offset x=12 y=12
-        color "#020617CC"
-        inactive-color "#02061777"
+        offset x=10 y=-10
+        color "#2048F0"
+        inactive-color "#0A0C24B0"
+    }
+
+    insert-hint {
+        gradient from="#6AF8FDA0" to="#2048F0A0" angle=90
     }
 
     background-color "#091230"
+}
+
+animations {
+    // A window comes in behind a slanted blue edge, as the planes of the menu do.
+    window-open {
+        duration-ms 260
+        curve "ease-out-expo"
+        custom-shader r"
+            vec4 open_color(vec3 coords_geo, vec3 size_geo) {
+                float lean = 0.22 * size_geo.y / size_geo.x;
+                float at = coords_geo.x + (coords_geo.y - 0.5) * lean;
+                float edge = mix(-lean, 1.0 + lean + 0.12, niri_clamped_progress);
+                float px = 1.0 / size_geo.x;
+                vec4 window = texture2D(niri_tex, (niri_geo_to_tex * coords_geo).st);
+                vec4 blue = vec4(0.125, 0.282, 0.941, 1.0) * window.a;
+                float shown = 1.0 - smoothstep(edge - px, edge + px, at);
+                float band = smoothstep(edge - 0.12 - px, edge - 0.12 + px, at);
+                return mix(window, blue, band) * shown;
+            }
+        "
+    }
+    window-close {
+        duration-ms 160
+        curve "ease-out-quad"
+        custom-shader r"
+            vec4 close_color(vec3 coords_geo, vec3 size_geo) {
+                float lean = 0.22 * size_geo.y / size_geo.x;
+                float at = coords_geo.x + (coords_geo.y - 0.5) * lean;
+                float edge = mix(-lean, 1.0 + lean, niri_clamped_progress);
+                float px = 1.0 / size_geo.x;
+                return texture2D(niri_tex, (niri_geo_to_tex * coords_geo).st) * smoothstep(edge - px, edge + px, at);
+            }
+        "
+    }
 }
 
 overview {
@@ -92,6 +135,18 @@ binds {
     // Messages
     Mod+N hotkey-overlay-title="Messages" { spawn "/usr/local/bin/p3r-niri-session" "--notes"; }
     Mod+Shift+N hotkey-overlay-title="Quiet: messages are only counted" { spawn "/usr/local/bin/p3r-niri-session" "--quiet"; }
+
+    // Every key on one page
+    Mod+Slash hotkey-overlay-title="All keys" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "shortcuts"; }
+
+    // Typing language, through the owner's fcitx5 list. The same keys as in the Mizu session.
+    Mod+BackSpace hotkey-overlay-title="Typing: next language" { spawn "/usr/local/bin/p3r-niri-session" "--ime" "next"; }
+    Mod+Alt+Space hotkey-overlay-title="Typing: Vietnamese" { spawn "/usr/local/bin/p3r-niri-session" "--ime" "vi"; }
+    Mod+Shift+Space hotkey-overlay-title="Typing: Japanese" { spawn "/usr/local/bin/p3r-niri-session" "--ime" "ja"; }
+
+    // Screens: extend, mirror, only the laptop, only the other one
+    Mod+P hotkey-overlay-title="Screens" { spawn "/usr/local/bin/p3r-niri-session" "--display" "menu"; }
+    XF86Display { spawn "/usr/local/bin/p3r-niri-session" "--display" "menu"; }
 
     // Terminals & File Manager
     Mod+Return { spawn "/usr/local/bin/p3r-niri-session" "--terminal"; }
@@ -164,6 +219,9 @@ binds {
     Mod+Page_Up   { focus-workspace-up; }
     Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
     Mod+WheelScrollUp   cooldown-ms=150 { focus-workspace-up; }
+    // Shift turns the wheel sideways, through the columns.
+    Mod+Shift+WheelScrollDown { focus-column-right; }
+    Mod+Shift+WheelScrollUp   { focus-column-left; }
 
     // Screenshots
     Print       { screenshot; }
@@ -187,3 +245,6 @@ binds {
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--startup-init"
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--shell"
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--supervise"
+
+// The owner's own workspaces, window places and keys. Programs to start at login go into ~/.config/p3r-desktop/startup.sh.
+include optional=true "~/.config/p3r-desktop/niri.kdl"

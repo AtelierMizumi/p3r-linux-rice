@@ -63,6 +63,9 @@ remove_if_present "$bin_dir/p3r-niri-session"
 remove_if_present "$share_dir/p3r-niri.kdl"
 remove_if_present "$share_dir/p3r-mako.conf"
 remove_if_present "$share_dir/p3r-kitty.conf"
+remove_if_present "$share_dir/kitty/kitty.conf"
+remove_if_present "$share_dir/kitty/panel.png"
+[[ "$dry_run" -eq 1 || ! -d "$share_dir/kitty" ]] || rmdir --ignore-fail-on-non-empty "$share_dir/kitty"
 remove_if_present "$share_dir/wallpaper.png"
 remove_if_present "$share_dir/.p3r-desktop-fresh-managed"
 
@@ -70,7 +73,7 @@ if [[ -d "$share_dir/p3r-shell" ]]; then
   if [[ "$dry_run" -eq 1 ]]; then
     printf '[dry-run] remove the shell files in %s\n' "$share_dir/p3r-shell"
   else
-    find "$share_dir/p3r-shell" -maxdepth 2 -type f \( -name '*.qml' -o -name '*.js' -o -name '*.wav' -o -name '*.qsb' \) -delete
+    find "$share_dir/p3r-shell" -maxdepth 2 -type f \( -name '*.qml' -o -name '*.js' -o -name '*.wav' -o -name '*.qsb' -o -name 'clock.vert' -o -name 'clock.frag' \) -delete
     rmdir --ignore-fail-on-non-empty "$share_dir/p3r-shell/shaders" 2>/dev/null || true
     rmdir --ignore-fail-on-non-empty "$share_dir/p3r-shell" 2>/dev/null || true
   fi

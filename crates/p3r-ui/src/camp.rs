@@ -214,6 +214,8 @@ pub enum CampEvent {
     SelectCalendarDay(u8),
     JumpSlot(usize),
     Confirm,
+    /// Space on the Audio page; elsewhere the same as `Confirm`.
+    Mute,
     Refresh,
     Back,
 }
@@ -225,19 +227,45 @@ pub enum CampCommand {
     SetDefaultSink(u32),
     SetVolume(u8),
     ToggleMute,
+    SetSinkVolume { id: u32, pct: u8 },
+    ToggleSinkMute(u32),
+    /// How loud this menu itself is, in percent.
+    SetMenuSound(u8),
     SetBrightness(u8),
     SetMotionMode(MotionMode),
     SetBluetooth { mac: String, connect: bool },
+    SearchBluetooth,
+    PairBluetooth(String),
     FocusWindow(u64),
     FocusWorkspace(u8),
     ToggleOverview,
     SetPowerProfile(String),
     ToggleQuestTask(String),
+    /// Ask Google Calendar again. `asked` is false when the menu does it by itself: then a failure is not worth a word.
+    SyncCalendar { asked: bool },
     RestartUserService(String),
     SetWifi(bool),
     SetConnectionActive { name: String, up: bool },
     ConnectWifi(String),
     Refresh { rescan_wifi: bool },
+}
+
+impl CampCommand {
+    /// Waits for another device or service, up to half a minute: never run where the menu is drawn.
+    pub fn is_slow(&self) -> bool {
+        matches!(
+            self,
+            Self::SetBluetooth { .. }
+                | Self::SearchBluetooth
+                | Self::PairBluetooth(_)
+                | Self::RestartUserService(_)
+                | Self::SetWifi(_)
+                | Self::SetConnectionActive { .. }
+                | Self::ConnectWifi(_)
+                | Self::SyncCalendar { .. }
+                | Self::Refresh { rescan_wifi: true }
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,7 +285,14 @@ pub struct CampState {
     cal_view_year: i32,
     cal_view_month: u8,
     cal_selected_day: u8,
+    /// The line of the day the cursor is on, once Enter has gone into the day.
+    cal_line: Option<usize>,
     snapshot: CampSnapshot,
+    /// The slow command that is running; its row says so and no second one starts.
+    busy: Option<CampCommand>,
+    menu_sound: u8,
+    /// A search was made since the screen opened: devices that are only near are listed too.
+    searched: bool,
 }
 
 impl CampState {
@@ -275,12 +310,41 @@ impl CampState {
             cal_view_year: y,
             cal_view_month: m,
             cal_selected_day: d,
+            cal_line: None,
             snapshot,
+            busy: None,
+            menu_sound: p3r_actions::settings::MENU_SOUND_DEFAULT,
+            searched: false,
         }
     }
 
     pub fn kind(&self) -> CampScreenKind {
         self.kind
+    }
+
+    pub fn menu_sound(&self) -> u8 {
+        self.menu_sound
+    }
+
+    pub fn set_menu_sound(&mut self, percent: u8) {
+        self.menu_sound = percent;
+    }
+
+    pub fn busy(&self) -> Option<&CampCommand> {
+        self.busy.as_ref()
+    }
+
+    pub fn set_busy(&mut self, cmd: Option<CampCommand>) {
+        self.searched |= cmd == Some(CampCommand::SearchBluetooth);
+        self.busy = cmd;
+    }
+
+    /// The Bluetooth devices listed on Equip, the owner's own first.
+    pub fn bluetooth_rows(&self) -> Vec<&p3r_actions::camp::BluetoothDevice> {
+        match &self.snapshot {
+            CampSnapshot::Equip(s) => s.bluetooth.iter().filter(|d| d.paired || d.connected || self.searched).collect(),
+            _ => Vec::new(),
+        }
     }
 
     pub fn tab(&self) -> usize {
@@ -301,6 +365,18 @@ impl CampState {
 
     pub fn set_motion_mode(&mut self, mode: MotionMode) {
         self.motion_mode = mode;
+    }
+
+    pub fn cal_line(&self) -> Option<usize> {
+        self.cal_line
+    }
+
+    /// What stands on the day chosen in the calendar.
+    pub fn cal_entries(&self) -> Vec<&p3r_actions::camp::CalendarNote> {
+        match &self.snapshot {
+            CampSnapshot::Calendar(c) => c.on(CalendarDate { year: self.cal_view_year, month: self.cal_view_month, day: self.cal_selected_day }),
+            _ => Vec::new(),
+        }
     }
 
     pub fn cal_view_year(&self) -> i32 {
@@ -325,6 +401,8 @@ impl CampState {
 
     pub fn update_snapshot(&mut self, snapshot: CampSnapshot) {
         self.snapshot = snapshot;
+        let n = self.cal_entries().len();
+        self.cal_line = self.cal_line.filter(|_| n > 0).map(|l| l.min(n - 1));
         self.clamp_cursor();
     }
 
@@ -332,12 +410,12 @@ impl CampState {
         match (&self.kind, &self.snapshot, self.tab) {
             (CampScreenKind::Item, CampSnapshot::Item(s), 0) => s.clipboard.len(),
             (CampScreenKind::Item, CampSnapshot::Item(s), t) => files_of(s, t).len(),
-            (CampScreenKind::Equip, CampSnapshot::Equip(s), 0) => 1 + s.sinks.len(),
+            (CampScreenKind::Equip, CampSnapshot::Equip(s), 0) => 2 + s.sinks.len(),
             (CampScreenKind::Equip, CampSnapshot::Equip(s), 1) => {
                 let outs = s.display.as_ref().map(|d| d.outputs.len()).unwrap_or(0);
                 2 + outs
             }
-            (CampScreenKind::Equip, CampSnapshot::Equip(s), _) => s.bluetooth.len(),
+            (CampScreenKind::Equip, CampSnapshot::Equip(_), _) => self.bluetooth_rows().len() + 1,
             (CampScreenKind::Persona, CampSnapshot::Persona(s), 0) => s.windows.len(),
             (CampScreenKind::Persona, CampSnapshot::Persona(s), _) => 1 + s.workspaces.len(),
             (CampScreenKind::Status, CampSnapshot::Status(_), _) => 1,
@@ -394,14 +472,27 @@ impl CampState {
     }
 
     pub fn apply(&mut self, ev: CampEvent) -> CampOutcome {
+        match self.outcome(ev) {
+            CampOutcome::Run(cmd) if cmd.is_slow() && self.busy.is_some() => CampOutcome::None,
+            out => out,
+        }
+    }
+
+    fn outcome(&mut self, ev: CampEvent) -> CampOutcome {
         if ev == CampEvent::Back {
-            return CampOutcome::Back;
+            return if self.cal_line.take().is_some() { CampOutcome::None } else { CampOutcome::Back };
+        }
+        if ev == CampEvent::Refresh && self.kind == CampScreenKind::Calendar {
+            return CampOutcome::Run(CampCommand::SyncCalendar { asked: true });
         }
         if ev == CampEvent::Refresh {
             return CampOutcome::Run(CampCommand::Refresh {
                 rescan_wifi: self.kind == CampScreenKind::Commu,
             });
         }
+
+        let on_audio = self.kind == CampScreenKind::Equip && self.tab == 0;
+        let ev = if ev == CampEvent::Mute && !on_audio { CampEvent::Confirm } else { ev };
 
         if self.kind == CampScreenKind::Calendar {
             return self.apply_calendar(ev);
@@ -469,12 +560,32 @@ impl CampState {
                 }
                 CampOutcome::None
             }
-            CampEvent::Left | CampEvent::Right | CampEvent::Confirm => self.apply_action(ev),
+            CampEvent::Left | CampEvent::Right | CampEvent::Confirm | CampEvent::Mute => self.apply_action(ev),
             CampEvent::SelectCalendarDay(_) | CampEvent::Refresh | CampEvent::Back => CampOutcome::None,
         }
     }
 
     fn apply_calendar(&mut self, ev: CampEvent) -> CampOutcome {
+        let entries = self.cal_entries();
+        match (self.cal_line, ev) {
+            (None, CampEvent::Confirm) if !entries.is_empty() => {
+                // Straight to the first thing that can be ticked off.
+                self.cal_line = Some(entries.iter().position(|n| n.task.is_some() && !n.done).unwrap_or(0));
+                return CampOutcome::None;
+            }
+            (Some(l), CampEvent::Confirm) => {
+                return entries.get(l).and_then(|n| n.task.clone()).map_or(CampOutcome::None, |id| CampOutcome::Run(CampCommand::ToggleQuestTask(id)));
+            }
+            (Some(l), CampEvent::Up) => {
+                self.cal_line = Some(l.saturating_sub(1));
+                return CampOutcome::None;
+            }
+            (Some(l), CampEvent::Down) => {
+                self.cal_line = Some((l + 1).min(entries.len() - 1));
+                return CampOutcome::None;
+            }
+            _ => {}
+        }
         let cur = CalendarDate {
             year: self.cal_view_year,
             month: self.cal_view_month,
@@ -512,6 +623,7 @@ impl CampState {
             _ => None,
         };
         if let Some(d) = next {
+            self.cal_line = None;
             self.cal_view_year = d.year;
             self.cal_view_month = d.month;
             self.cal_selected_day = d.day;
@@ -557,16 +669,32 @@ impl CampState {
                             (Ok(a), CampEvent::Right) => {
                                 CampOutcome::Run(CampCommand::SetVolume(a.volume_pct.saturating_add(5).min(150)))
                             }
-                            (_, CampEvent::Confirm) => CampOutcome::Run(CampCommand::ToggleMute),
+                            (_, CampEvent::Mute) => CampOutcome::Run(CampCommand::ToggleMute),
                             _ => CampOutcome::None,
                         }
-                    } else if ev == CampEvent::Confirm {
-                        s.sinks
-                            .get(self.selected - 1)
-                            .map(|sink| CampOutcome::Run(CampCommand::SetDefaultSink(sink.id)))
-                            .unwrap_or(CampOutcome::None)
+                    } else if self.selected == s.sinks.len() + 1 {
+                        let now = self.menu_sound;
+                        let to = match ev {
+                            CampEvent::Left => now.saturating_sub(5),
+                            CampEvent::Right => (now + 5).min(100),
+                            CampEvent::Mute if now == 0 => p3r_actions::settings::MENU_SOUND_DEFAULT,
+                            CampEvent::Mute => 0,
+                            _ => return CampOutcome::None,
+                        };
+                        // Taken over at once: the next key press may come before the command has run.
+                        self.menu_sound = to;
+                        CampOutcome::Run(CampCommand::SetMenuSound(to))
                     } else {
-                        step_tab(self, ev)
+                        let Some(sink) = s.sinks.get(self.selected - 1) else { return CampOutcome::None };
+                        let id = sink.id;
+                        let to = |pct: Option<u8>| pct.map_or(CampOutcome::None, |p| CampOutcome::Run(CampCommand::SetSinkVolume { id, pct: p.min(150) }));
+                        match ev {
+                            CampEvent::Confirm => CampOutcome::Run(CampCommand::SetDefaultSink(id)),
+                            CampEvent::Mute => CampOutcome::Run(CampCommand::ToggleSinkMute(id)),
+                            CampEvent::Left => to(sink.volume_pct.map(|v| v.saturating_sub(5))),
+                            CampEvent::Right => to(sink.volume_pct.map(|v| v.saturating_add(5))),
+                            _ => CampOutcome::None,
+                        }
                     }
                 }
                 1 => {
@@ -593,22 +721,18 @@ impl CampState {
                             _ => CampOutcome::None,
                         }
                     } else {
-                        step_tab(self, ev)
+                        CampOutcome::None
                     }
                 }
                 _ => {
                     if ev == CampEvent::Confirm {
-                        s.bluetooth
-                            .get(self.selected)
-                            .map(|d| {
-                                CampOutcome::Run(CampCommand::SetBluetooth {
-                                    mac: d.mac.clone(),
-                                    connect: !d.connected,
-                                })
-                            })
-                            .unwrap_or(CampOutcome::None)
+                        CampOutcome::Run(match self.bluetooth_rows().get(self.selected) {
+                            Some(d) if d.paired || d.connected => CampCommand::SetBluetooth { mac: d.mac.clone(), connect: !d.connected },
+                            Some(d) => CampCommand::PairBluetooth(d.mac.clone()),
+                            None => CampCommand::SearchBluetooth,
+                        })
                     } else {
-                        step_tab(self, ev)
+                        CampOutcome::None
                     }
                 }
             },
@@ -663,14 +787,11 @@ impl CampState {
                 _ => CampOutcome::None,
             },
             (CampScreenKind::Commu, CampSnapshot::Commu(s)) => {
-                if self.tab == 0 && self.selected == 0 {
-                    if matches!(ev, CampEvent::Confirm | CampEvent::Left | CampEvent::Right) {
-                        if let Some(enabled) = s.wifi_enabled {
-                            return CampOutcome::Run(CampCommand::SetWifi(!enabled));
-                        }
-                        return CampOutcome::Run(CampCommand::Refresh { rescan_wifi: true });
-                    }
-                    return CampOutcome::None;
+                if self.tab == 0 && self.selected == 0 && ev == CampEvent::Confirm {
+                    return CampOutcome::Run(match s.wifi_enabled {
+                        Some(on) => CampCommand::SetWifi(!on),
+                        None => CampCommand::Refresh { rescan_wifi: true },
+                    });
                 }
                 if ev == CampEvent::Confirm {
                     if self.tab == 0 {

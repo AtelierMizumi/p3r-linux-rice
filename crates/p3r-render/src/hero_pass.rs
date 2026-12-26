@@ -42,7 +42,7 @@ fn bytes_of<T: Copy>(v: &T) -> &[u8] {
     unsafe { std::slice::from_raw_parts((v as *const T) as *const u8, std::mem::size_of::<T>()) }
 }
 
-fn slice_bytes<T: Copy>(s: &[T]) -> &[u8] {
+pub(crate) fn slice_bytes<T: Copy>(s: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(s.as_ptr() as *const u8, std::mem::size_of_val(s)) }
 }
 
@@ -337,6 +337,8 @@ struct HeroVertex {
     uv: [f32; 2],
     joints: [u32; 4],
     weights: [f32; 4],
+    /// Share of the line width drawn here (see [`outline_weights`]).
+    line: f32,
 }
 
 #[repr(C)]
@@ -393,8 +395,8 @@ pub fn camp_light_offset(screen: &str) -> Vec3 {
 pub fn camp_contour(screen: &str) -> Option<OutlineParams> {
     let (color_linear, near, far) = match screen {
         // The table says [0.332, 0.543, 0.807]; the game multiplies it further. This is the line itself, sRGB
-        // (110, 151, 186), measured on the white neck in the Root footage.
-        "Top" => ([0.156, 0.309, 0.491], 0.08, 0.65),
+        // (94, 126, 153): drawn at the size of the Root footage it is as dark as the line on the white neck there.
+        "Top" => ([0.112, 0.209, 0.319], 0.08, 0.65),
         "Skill" => ([0.079888, 0.103164, 0.161458], 0.09, 0.6),
         "Item" => ([0.027746, 0.082817, 0.255208], 0.06, 0.1),
         "Equip" => ([0.572086, 0.666188, 0.791667], 0.18, 0.1),
@@ -433,6 +435,22 @@ pub fn outline_params(m: &MaterialInstance) -> Result<OutlineParams, RenderError
     })
 }
 
+/// Share of the way from the near to the far width gained per metre of depth, for a horizontal view angle. From the
+/// game's vertex shader (`MB_CH_OlOpCamp`): clamp(depth in cm * 4 / (1000 pi) * half the view angle, 0, 1).
+pub fn outline_far_per_metre(fov_h_deg: f32) -> f32 {
+    CM_PER_M * 4.0 / (1000.0 * std::f32::consts::PI) * (fov_h_deg.to_radians() * 0.5)
+}
+
+/// Share of the line width at each vertex: twice the red of its colour. The artists painted the lips and other inner
+/// folds black, which leaves them without a line. (The shader also adds
+/// 0.2 * 0.2 * terms of the view and the light, at most 3% of a full line: left out.)
+pub fn outline_weights(colors: &[[f32; 4]], vertices: usize) -> Result<Vec<f32>, RenderError> {
+    if colors.len() != vertices {
+        return Err(data_err(format!("outline mesh: {} values of _UE_COLOR_0 for {vertices} vertices", colors.len())));
+    }
+    Ok(colors.iter().map(|c| c[0] * 2.0).collect())
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct OutlinePush {
@@ -440,11 +458,14 @@ struct OutlinePush {
     far_and_sign: [f32; 4],
 }
 
-impl From<OutlineParams> for OutlinePush {
-    fn from(p: OutlineParams) -> Self {
+impl OutlinePush {
+    fn new(p: OutlineParams, fov_h_deg: f32) -> Self {
         let [r, g, b] = p.color_linear;
         // The hull's normals point inwards, so a negative width makes it larger.
-        Self { line_color_and_near: [r, g, b, p.near_width_m], far_and_sign: [p.far_width_m, -1.0, 0.0, 0.0] }
+        Self {
+            line_color_and_near: [r, g, b, p.near_width_m],
+            far_and_sign: [p.far_width_m, -1.0, outline_far_per_metre(fov_h_deg), 0.0],
+        }
     }
 }
 
@@ -518,7 +539,7 @@ pub struct HeroPass<'r> {
     textures: Vec<OwnedImage>,
     materials: Vec<GpuMaterial>,
     meshes: Vec<GpuMesh>,
-    outline_push: Option<OutlinePush>,
+    outline: Option<OutlineParams>,
     bound_backdrop_view: Option<vk::ImageView>,
     samples: vk::SampleCountFlags,
     supersample: Option<f32>,
@@ -765,6 +786,11 @@ impl<'r> HeroPass<'r> {
                 .binding(0)
                 .format(vk::Format::R32G32B32A32_SFLOAT)
                 .offset(48),
+            vk::VertexInputAttributeDescription::default()
+                .location(5)
+                .binding(0)
+                .format(vk::Format::R32_SFLOAT)
+                .offset(64),
         ];
 
         let mk_3d_pipe =
@@ -1060,6 +1086,11 @@ impl<'r> HeroPass<'r> {
         let mut meshes = Vec::with_capacity(assets.meshes.len());
         for ma in &assets.meshes {
             let m = &ma.mesh;
+            let lines = if ma.sections.iter().any(|s| is_outline_material(&s.material)) {
+                outline_weights(&m.colors, m.positions.len())?
+            } else {
+                vec![0.0; m.positions.len()]
+            };
             let verts: Vec<HeroVertex> = (0..m.positions.len())
                 .map(|i| HeroVertex {
                     pos: m.positions[i],
@@ -1067,6 +1098,7 @@ impl<'r> HeroPass<'r> {
                     uv: m.uv0.get(i).copied().unwrap_or([0.0, 0.0]),
                     joints: m.joints.get(i).map(|j| [j[0] as u32, j[1] as u32, j[2] as u32, j[3] as u32]).unwrap_or([0; 4]),
                     weights: m.weights.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 0.0]),
+                    line: lines[i],
                 })
                 .collect();
             let vbuf = OwnedBuffer::create_host_visible(
@@ -1169,12 +1201,7 @@ impl<'r> HeroPass<'r> {
         .map_err(vk_err)?[0];
 
         // No outline material in the pack: no outline is drawn (never invented values).
-        let outline_push = assets
-            .outline_material
-            .as_ref()
-            .map(outline_params)
-            .transpose()?
-            .map(OutlinePush::from);
+        let outline = assets.outline_material.as_ref().map(outline_params).transpose()?;
 
         Ok(Self {
             r,
@@ -1199,7 +1226,7 @@ impl<'r> HeroPass<'r> {
             textures,
             materials,
             meshes,
-            outline_push,
+            outline,
             bound_backdrop_view: None,
             samples,
             supersample: None,
@@ -1422,10 +1449,7 @@ impl<'r> HeroPass<'r> {
             mask_strength,
             silhouette: blit.silhouette,
         };
-        let outline_push = self.outline_push.map(|p| match camera.contour {
-            Some(c) => OutlinePush::from(c),
-            None => p,
-        });
+        let outline_push = self.outline.map(|p| OutlinePush::new(camera.contour.unwrap_or(p), camera.fov_h_deg));
         let use_msaa = self.samples != vk::SampleCountFlags::TYPE_1;
 
         submit_one_shot(self.r, |cb| {

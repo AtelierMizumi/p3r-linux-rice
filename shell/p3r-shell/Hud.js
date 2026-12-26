@@ -46,17 +46,67 @@ function dayWord(date, darkHour) {
     return d === 0 || d === 6 ? "WEEKEND" : "WEEKDAY";
 }
 
-// One set of roles per period. `body` is the plane that carries text; `deep` and `lit` colour the water.
+// The game keeps one blue through the day; only the Dark Hour changes it.
+// `body` is the plane that carries text.
 const RED = "#e8123f";
 const PALETTES = {
-    day: { strip: "#0a3f86", main: "#1693ff", mid: "#0b4c9c", hi: "#9ff6ff", dim: "#b9d8ff", rim: "#c9f6ff", body: "#06204a", shadow: "#021028", red: RED, deep: "#0a78e6", lit: "#c2fbff", moon: "#ffffff", moonDark: "#2a7fd6" },
-    evening: { strip: "#081138", main: "#0a35ff", mid: "#0d1f9a", hi: "#6af8fd", dim: "#9db2e6", rim: "#9fe9ff", body: "#050a26", shadow: "#020617", red: RED, deep: "#002ef2", lit: "#59f2ff", moon: "#f7fbff", moonDark: "#1238c8" },
-    night: { strip: "#050a22", main: "#1b34a8", mid: "#0a1552", hi: "#7fd3ee", dim: "#8d9cc8", rim: "#93bfe0", body: "#030716", shadow: "#01030c", red: RED, deep: "#04154f", lit: "#2f7fb4", moon: "#e6effa", moonDark: "#14275f" },
-    dark: { strip: "#04190f", main: "#0fa336", mid: "#063a1b", hi: "#a4ffac", dim: "#93c9a0", rim: "#c8ffc0", body: "#02100a", shadow: "#010a05", red: RED, deep: "#004d21", lit: "#73ff73", moon: "#eaffa0", moonDark: "#0b3b1c" }
+    evening: { strip: "#081138", main: "#0a35ff", mid: "#0d1f9a", hi: "#6af8fd", dim: "#9db2e6", rim: "#9fe9ff", body: "#050a26", shadow: "#020617", red: RED },
+    dark: { strip: "#04190f", main: "#0fa336", mid: "#063a1b", hi: "#a4ffac", dim: "#93c9a0", rim: "#c8ffc0", body: "#02100a", shadow: "#010a05", red: RED }
 };
 
 function palette(key) {
     return PALETTES[key] || PALETTES.evening;
+}
+
+/** Nothing open on the floor this screen shows. Before niri has answered the plain bar stays. */
+function outputEmpty(workspaces, windows, output) {
+    const shown = workspaces.find(w => w.is_active && (!w.output || !output || w.output === output));
+    return !!shown && !windows.some(w => w.workspace_id === shown.id);
+}
+
+/** The game's names for the parts of a day, as in its pictures. Lessons only on working days. */
+function partOfDay(date, darkHour) {
+    const h = date.getHours();
+    if (period(date, darkHour).key === "dark")
+        return "DarkHour";
+    if (h >= 22 || h < 5)
+        return "LateNight";
+    if (h >= 17)
+        return "Evening";
+    if (h < 8)
+        return "EarlyMorning";
+    if (dayWord(date, darkHour) !== "WEEKDAY")
+        return "Daytime";
+    return h < 11 ? "Morning" : h < 13 ? "LunchTime" : "Afternoon";
+}
+
+/** One of the game's 30 moons: 14 is full, 29 new. */
+function moonPicture(fraction) {
+    return (Math.round(fraction * SYNODIC_DAYS) + 29) % 30;
+}
+
+/** How far the waves stand up, 0 at full moon to 1 at new moon. Fitted to three days of footage, all after a full moon. */
+function waterLevel(fraction) {
+    return Math.abs(fraction - 0.5) * 2;
+}
+
+/** Sideways offsets of the four waves; the speeds are the defaults of the game's MM_UI_Wave. */
+function waveDrift(seconds) {
+    return [0.09, 0.14, 0.04, 0.04].map(v => seconds * v % 1);
+}
+
+// Widths of the floor digits' pictures; they are set 6 units apart. All are 112 high, the F 67.
+const DIGIT_WIDTH = [80, 55, 85, 82, 80, 82, 82, 76, 82, 83];
+function floorDigits(n) {
+    let x = 0;
+    return String(n).split("").map(c => {
+        const d = { name: c, x: x };
+        x += DIGIT_WIDTH[Number(c)] + 6;
+        return d;
+    });
+}
+function floorWidth(n) {
+    return String(n).split("").reduce((a, c) => a + DIGIT_WIDTH[Number(c)] + 6, 0);
 }
 
 /** Busy share between two copies of /proc/stat; -1 while there is nothing to compare. */
@@ -84,4 +134,24 @@ function vitalState(kind, value, charging) {
     if (kind === "battery")
         return value <= 20 && !charging ? "danger" : "ok";
     return value >= 90 ? "danger" : "ok";
+}
+
+/** Two letters for the fcitx5 input method in use. */
+function imeLabel(name) {
+    if (!name || name.startsWith("keyboard-"))
+        return "EN";
+    if (/^(lotus|unikey|bamboo)/.test(name))
+        return "VI";
+    if (/^(anthy|mozc|kkc|skk)/.test(name))
+        return "JA";
+    return name.slice(0, 3).toUpperCase();
+}
+
+// Inside the strip the date is this much smaller, and moved up this many units of the game's frame.
+var DATE_SHRINK = 0.42;
+var DATE_LIFT = 36;
+
+/** Upper edge and size of the word behind the date: the game's own at 0, whole inside the strip at 1. */
+function wordPlace(tuck) {
+    return [-2 + 45 * tuck, 1 - 0.2 * tuck];
 }

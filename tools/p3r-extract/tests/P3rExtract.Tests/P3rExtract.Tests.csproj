@@ -9,6 +9,6 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
     <PackageReference Include="xunit" Version="2.*" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.*" />
-    <Compile Include="../../Options.cs" Link="Options.cs" />
+    <Compile Include="../../Options.cs;../../Selection.cs;../../Grabber.cs;../../Command.cs;../../ScaleTracks.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

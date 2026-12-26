@@ -8,8 +8,8 @@ The repository never runs `sudo` or modifies your existing `KDE Plasma`, `Niri �
 - **Isolated desktop assets (`/usr/local/share/p3r-desktop/`):**
   - `p3r-niri.kdl` (`session/p3r-niri.kdl`) — isolated `niri` compositor config (layout, cyan focus ring, keybindings, spawn-at-startup)
   - `p3r-mako.conf` (`session/p3r-mako.conf`) & `p3r-kitty.conf` (`session/p3r-kitty.conf`) — isolated P3R-styled notifications and terminal
-  - `wallpaper.png` — procedural 1920x1080 P3R wallpaper generated via `scripts/render-desktop-wallpaper.py`
-  - `p3r-shell/` (`shell/p3r-shell/`) — Quickshell (`0.3.2`) desktop layer providing the wallpaper (`WallpaperLayer.qml`), top P3R HUD (`HudBar.qml`), volume/brightness OSD (`OsdOverlay.qml`), and PAM lock screen (`LockScreen.qml`)
+  - `wallpaper.png` — only with `--desktop-wallpaper PATH`; without a picture of yours the desktop shows the game's title scene (`scripts/build-title.py`)
+  - `p3r-shell/` (`shell/p3r-shell/`) — Quickshell (`0.3.2`) desktop layer providing the wallpaper (`WallpaperLayer.qml`), top P3R HUD (`HudBar.qml`), volume/brightness OSD (`OsdOverlay.qml`), PAM lock screen (`LockScreen.qml`), and the midnight and day-change scenes (`MidnightScene.qml`, `DayChangeScene.qml`)
 - **Wayland login options (`/usr/share/wayland-sessions/`):**
   - `p3r-niri.desktop` → **`P3R Desktop (Niri)`** (starts `niri --session -c /usr/local/share/p3r-desktop/p3r-niri.kdl`: `fcitx5` + `polkit` + `mako`, IME/Wayland env sync to `dbus`/`systemd --user`, Intel-only `p3r-shell`, crash-loop `p3r-daemon` supervisor, and optional `~/.config/p3r-desktop/startup.sh` hook)
   - *(Optional, `--with-safe-mode`)* `p3r-niri-safe.desktop` → **`P3R Desktop (Niri — Safe Mode)`** (`--safe` recovery session: omitted by default to keep SDDM clean, and any previously managed `p3r-niri-safe.desktop` is removed automatically when installing without `--with-safe-mode`)
@@ -45,6 +45,15 @@ When `P3R Desktop (Niri)` starts:
 - Runs `niri --session` on real TTY/SDDM login so portal and systemd user services track the session cleanly.
 - Runs `p3r-niri-session --startup-init` to import these variables into `dbus-update-activation-environment --systemd` and `systemctl --user import-environment`, launch `polkit-kde-authentication-agent-1`, `fcitx5 -d --replace`, isolated `mako -c .../p3r-mako.conf`, and optional `${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/startup.sh`.
 - Runs `p3r-niri-session --shell` (Intel Vulkan ICD + Mesa EGL isolation so `quickshell` touches `0` NVIDIA devices) and `p3r-niri-session --supervise` (`p3r-daemon`), persisting logs under `${XDG_STATE_HOME:-$HOME/.local/state}/p3r-desktop/` (`startup.log`, `shell.log`, `daemon.log`). If `p3r-niri-session --toggle` fails to open the overlay, it sends a visible `notify-send` / `mako` alert pointing to `daemon.log`.
+
+## Lock Screen & Day Change
+
+- **Lock (`Super+Escape`, sleep, `loginctl lock-session`):** the game's title screen. The classroom window by day (06:00 to 16:59), the moon otherwise. The first letter opens the field and is already part of the password; `Enter` or a click on the words opens it empty; `Escape`, or 20 s without a key, goes back. PAM's own messages are shown. The scene rests 10 s after the last key and hardly moves on battery.
+- **Day change:** plays at the first unlock of a new day, about 4.7 s; any key or click ends it. It is skipped for the day when a window is on a visible workspace, and waits for the next unlock during the Dark Hour. The first unlock after installing only stores the date (`${XDG_STATE_HOME:-$HOME/.local/state}/p3r-desktop/day-shown`). `p3r-niri-session --day-change` plays it at any time.
+- **Pictures:** `scripts/build-title.py` and `scripts/build-day-change.py`, see [`docs/extracting-assets.md`](extracting-assets.md). Without them the lock shows the same words and field on plain blue, and the day change does not play.
+- **A failing scene never keeps the session locked:** the lock leaves after 300 ms at the latest once the password was right. If the shell dies while locked, the next one locks again.
+- **Check without a real password:** `scripts/off-screen.sh -- scripts/test-lock.sh out/lock` (needs `target/release/p3r-daemon` and `cargo build --release -p p3r-daemon --example keys`).
+- A new version is used after the next login: a running shell does not reload, so that a standing lock is never dropped.
 
 ## Install (Owner-Run)
 

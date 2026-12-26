@@ -1,0 +1,8 @@
+# Day change, time change, Dark Hour, calendar.
+P3R/Content/Xrd777/UI/DayChange/**
+P3R/Content/Xrd777/UI/TimeChange/**
+P3R/Content/Xrd777/UI/Wipe/**
+P3R/Content/Xrd777/UI/Facility/**
+P3R/Content/Xrd777/Schedule/Data/**
+P3R/Content/L10N/en/Xrd777/UI/TimeChange/**
+P3R/Content/L10N/en/Xrd777/UI/Facility/**
