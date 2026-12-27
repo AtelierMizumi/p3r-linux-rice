@@ -26,6 +26,16 @@ test("windows stand from left to right, floating ones last", () => {
     assert.equal(f[2].windows.length, 0);
 });
 
+test("the bar and the tower name a floor after the same window", () => {
+    const Hud = load("Hud.js");
+    const wins = [win(12, 1, 2), win(11, 1, 1), win(14, 1, 1, 1, { is_floating: true })];
+    for (const active of [11, 12, 14, null, 99]) {
+        const floor = ws(1, 1, "eDP", { active_window_id: active });
+        const [f] = Space.floors([floor], wins, ["eDP"]);
+        assert.equal(f.windows[f.front].id, Hud.frontWindow(floor, wins).id, `active ${active}`);
+    }
+});
+
 test("a floor calls when niri or one of its windows says so", () => {
     const f = Space.floors([ws(1, 1, "a", { is_urgent: true }), ws(2, 2, "a"), ws(3, 3, "a")], [win(5, 2, 1, 1, { is_urgent: true })], ["a"]);
     assert.deepEqual(Array.from(f, x => x.calls), [true, true, false]);

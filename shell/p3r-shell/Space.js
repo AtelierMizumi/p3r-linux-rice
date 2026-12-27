@@ -12,7 +12,7 @@ function place(win) {
 
 /**
  * The floors, lowest first. Each screen is a block of the tower, in the order of `outputs`; screens missing there come
- * after them by name. `front` is the window niri would show first.
+ * after them by name. `front` is the place of the window that names the floor.
  */
 function floors(workspaces, windows, outputs) {
     const order = Array.from(outputs || []);
@@ -22,11 +22,13 @@ function floors(workspaces, windows, outputs) {
     const used = order.filter(name => on.some(w => w.output === name));
     on.sort((a, b) => used.indexOf(a.output) - used.indexOf(b.output) || a.idx - b.idx);
     return on.map(w => {
-        const mine = Array.from(windows || []).filter(v => v.workspace_id === w.id).sort((a, b) => place(a) - place(b));
+        const there = Array.from(windows || []).filter(v => v.workspace_id === w.id);
+        const front = there.find(v => v.id === w.active_window_id) || there[0]; // the same choice as Hud.frontWindow
+        const mine = there.slice().sort((a, b) => place(a) - place(b));
         return {
             id: w.id, number: w.idx, block: used.indexOf(w.output) + 1, output: w.output, here: !!w.is_focused,
             calls: !!w.is_urgent || mine.some(v => v.is_urgent),
-            windows: mine, front: Math.max(0, mine.findIndex(v => v.id === w.active_window_id))
+            windows: mine, front: Math.max(0, mine.indexOf(front))
         };
     });
 }

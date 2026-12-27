@@ -300,7 +300,15 @@ Item {
                 if (f)
                     root.floorPressed(f.id);
             }
-            onWheel: event => root.stepped(event.angleDelta.y > 0 ? 1 : -1)
+            // A touchpad sends many small turns for one swipe.
+            property real turned: 0
+            onWheel: event => {
+                turned += event.angleDelta.y;
+                const by = Math.trunc(turned / 120);
+                turned -= by * 120;
+                if (by)
+                    root.stepped(by);
+            }
         }
 
         // The floor, at the right edge.
