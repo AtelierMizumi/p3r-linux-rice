@@ -2,7 +2,9 @@
 
 A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from the boot screen to the app launcher. Written in Rust and Vulkan for [niri](https://github.com/YaLTeR/niri).
 
-![The Camp Menu over a live desktop wallpaper](docs/screenshots/2026-12-menu.jpg)
+[![Login, lock screen, menu and Dark Hour, one after the other](docs/screenshots/showcase.webp)](docs/videos/showcase.mp4)
+
+[Watch the whole tour](docs/videos/showcase.mp4) (1080p, no sound)
 
 [Install](#install) · [Keybindings](docs/keybindings.md) · [Tiếng Việt](README.vi.md) · Just want to see the menu? [Play the web version](https://p3r-menu.minhthuan.dev/)
 
@@ -14,6 +16,10 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 | **Desktop.** The game's title screen, with drifting clouds | **Dark Hour.** From midnight to one, the desktop turns green |
 | ![The same window by day with the cherry tree](docs/screenshots/2026-12-day.jpg) | ![Lock screen with the words PRESS ANY BUTTON](docs/screenshots/2026-12-lock.jpg) |
 | **By day.** From six to five the cherry tree stands outside | **Lock.** The same scene; any key opens the password |
+| ![Login screen in the style of the game's Load screen: every session is a save slot](docs/screenshots/2026-12-login.jpg) | ![The app launcher with Makoto upside down beside the list](docs/screenshots/2026-12-skill.jpg) |
+| **Login.** Sessions are the save slots of the Load screen | **Skill.** Starts apps; just type to search |
+| ![Sound, displays and Bluetooth on the Equip page](docs/screenshots/2026-12-equip.jpg) | ![Calendar with the moon phases and appointments](docs/screenshots/2026-12-calendar.jpg) |
+| **Equip.** Sound, displays and Bluetooth | **Calendar.** Appointments and moon phases |
 | ![System menu with lock, sleep, log out, restart and shut down](docs/screenshots/2026-12-system.jpg) | ![Config screen with audio, display, network, power and input](docs/screenshots/2026-12-config.jpg) |
 | **System.** Power actions ask before they run | **Config.** Audio, display, network, power and input |
 
@@ -22,38 +28,49 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 - **The whole path is themed:** Limine boot menu, SDDM login, wallpaper, top bar, notifications, lock screen and menu.
 - **The menu does real work.** `Skill` starts apps, with Vietnamese and Japanese typing through fcitx5. `Config` changes sound, brightness and network. `System` locks, sleeps and shuts down.
 - **Built from the game's data.** Layouts, polygons, fonts and animation are read from extracted files. What the files don't say is measured from footage and recorded in [`data/measured/`](data/measured/reference-frames.json).
-- **Quiet when idle.** Frames are drawn only when something changes, and only on the Intel GPU, so a hybrid laptop's NVIDIA card can sleep.
+- **Quiet when idle.** Frames are drawn only when something changes, and on the Intel or AMD GPU if there is one, so a hybrid laptop's NVIDIA card can sleep.
 - **Lives beside your current desktop.** It is a separate login session. Installers have `--dry-run` and a matching uninstall script, and leave Plasma and `~/.config/niri` alone.
 
 ## Status
 
-The menu, launcher, settings and session work in a nested niri, where the tests run. SDDM, Limine and the full session are installed by you with `sudo`. It has been developed on one laptop with Intel Iris Xe graphics; other GPUs are untested. Known gaps are listed in [`data/unknown.json`](data/unknown.json).
-
-## Bring your own assets
-
-1. Extract assets from your legal copy of *Persona 3 Reload* in your own shell (`P3R_AES_KEY` is read strictly from environment memory and never stored):
-   - See **[`docs/install-assets.md`](docs/install-assets.md)** and **[`ASSET-GUIDE.md`](ASSET-GUIDE.md)**.
-2. Build the workspace:
-   ```bash
-   cargo build --release -p p3r-daemon
-   ```
+The menu, launcher, settings and session work in a nested niri, where the tests run. SDDM, Limine and the full session are installed by you with `sudo`. It is used daily on one laptop with Intel Iris Xe graphics. The daemon also picks AMD and NVIDIA cards, but nobody has tried it on one yet: `P3R_GPU=intel`, `amd`, `nvidia` or `software` overrides the choice. Known gaps are listed in [`data/unknown.json`](data/unknown.json).
 
 ## Install
 
-All system installers support `--dry-run`, refuse to overwrite foreign unmanaged files, and include matching uninstall scripts:
+You need assets built from your own copy of the game; none are in this repository.
 
-- **Wayland Sessions & SDDM Qt6 Theme (`p3r-reload`):** see **[`docs/install-session.md`](docs/install-session.md)**
-  ```bash
-  scripts/preview-sddm.sh
-  scripts/install-session.sh --dry-run
-  sudo scripts/install-session.sh
-  ```
-- **Limine 12 Boot Menu Rice:** see **[`docs/install-limine.md`](docs/install-limine.md)**
-  ```bash
-  scripts/install-limine-theme.sh --dry-run
-  sudo scripts/install-limine-theme.sh
-  ```
-- **Keybindings & Custom Overrides (`~/.config/p3r-desktop/keybindings.json`):** see **[`docs/keybindings.md`](docs/keybindings.md)**
+**On a new machine, when the desktop already runs on another one of yours:**
+
+```bash
+# on the machine that has it
+scripts/setup.sh --export-assets ~/p3r-assets.tar.gz
+
+# on the new one, with that file copied over
+git clone https://github.com/AtelierMizumi/p3r-linux-rice
+cd p3r-linux-rice
+scripts/setup.sh --assets ~/p3r-assets.tar.gz
+```
+
+The file holds parts of the game: keep it to yourself.
+
+**For the first time:** build the assets from the game with [`docs/install-assets.md`](docs/install-assets.md), then run `scripts/setup.sh`.
+
+`setup.sh` installs the packages, builds the daemon and adds **P3R Desktop (Niri)** to the login screen. It asks before it starts and calls `sudo` only for packages and the session. `--dry-run` prints every command, `--check` says what is missing, and `--login-theme` chooses the P3R login screen over another theme.
+
+| Distribution | State |
+|---|---|
+| Arch, CachyOS and other relatives | Tested from an empty container; used daily on CachyOS |
+| Fedora | @FEDORA@ |
+| openSUSE Tumbleweed | `quickshell` is not in its repositories: install it first, then run the setup |
+| Debian testing, Ubuntu | `niri` is not in the repositories: install it first, then run the setup |
+| Others | Install the programs yourself and use `--no-packages` |
+
+Systems with a read-only `/usr`, such as Fedora Silverblue, are not supported.
+
+**Update:** `scripts/setup.sh --update`, then log out and in.
+**Remove:** `sudo scripts/uninstall-session.sh`.
+
+More: [session and login screen](docs/install-session.md) · [Limine boot menu](docs/install-limine.md) · [keybindings](docs/keybindings.md)
 
 ## Repository layout
 
@@ -71,14 +88,14 @@ shell/p3r-shell/ Quickshell wallpaper, top P3R HUD bar, OSD overlay, and PAM WlS
 limine/          Limine 12 boot menu config template
 session/         Isolated niri/mako/kitty configs, P3R Desktop + Safe Mode entries, SDDM drop-in
 data/            Measured footage values (data/measured/) and explicit open unknowns (data/unknown.json)
-docs/            Guides (install-*.md), SHOWCASE.md, screenshots/, milestone reports, specs & ADRs
+docs/            Guides (install-*.md), SHOWCASE.md, screenshots/, videos/, milestone reports, specs & ADRs
 scripts/         Installers/uninstallers, nested-niri test harness, wallpaper & showcase builders
 tools/           Local extraction helper (requires owner P3R_AES_KEY in env)
 ```
 
 ## Build and test
 
-Requires Rust, an Intel GPU with Vulkan, `niri`, Python 3 (`Pillow`, `numpy`), and Qt6 (`sddm-greeter-qt6` for SDDM preview):
+Requires Rust, an Intel GPU with Vulkan (the tests ask for one), `niri`, Python 3 (`Pillow`, `numpy`), and Qt6 (`sddm-greeter-qt6` for SDDM preview):
 
 ```bash
 # Full release workspace suite
@@ -93,6 +110,7 @@ P3R_NO_AUDIO=1 P3R_REQUIRE_WAYLAND=1 P3R_REQUIRE_GPU=1 P3R_REQUIRE_ASSETS=1 \
   cargo test --release -p p3r-daemon -- --test-threads=1
 
 # Session, SDDM, Asset Pack, and Limine installers
+bash scripts/test_setup.sh
 bash scripts/test_m6_scripts.sh
 bash scripts/test_limine_theme.sh
 bash scripts/tests/install-assets.test.sh

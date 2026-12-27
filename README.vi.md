@@ -2,7 +2,9 @@
 
 Desktop Linux có giao diện và chuyển động như Camp Menu của *Persona 3 Reload*, từ màn hình khởi động đến trình mở ứng dụng. Viết bằng Rust và Vulkan cho [niri](https://github.com/YaLTeR/niri).
 
-![Camp Menu hiện trên hình nền desktop](docs/screenshots/2026-12-menu.jpg)
+[![Đăng nhập, màn khóa, menu và Dark Hour](docs/screenshots/showcase.webp)](docs/videos/showcase.mp4)
+
+[Xem video đầy đủ](docs/videos/showcase.mp4) (1080p, không tiếng)
 
 [English](README.md) · [Phím tắt](docs/keybindings.md) · [Chơi thử bản web của menu](https://p3r-menu.minhthuan.dev/)
 
@@ -11,14 +13,41 @@ Desktop Linux có giao diện và chuyển động như Camp Menu của *Persona
 - **Đồng bộ từ đầu đến cuối:** menu khởi động Limine, màn hình đăng nhập SDDM, hình nền, thanh trên, thông báo, khoá màn hình và menu.
 - **Menu dùng được thật:** `Skill` mở ứng dụng, gõ được tiếng Việt và tiếng Nhật; `Config` chỉnh âm thanh, độ sáng, mạng; `System` khoá, ngủ, tắt máy.
 - **Dựng từ dữ liệu của game,** phần còn thiếu thì đo từ video.
-- **Rảnh thì không vẽ,** và chỉ dùng GPU Intel.
+- **Rảnh thì không vẽ,** và ưu tiên GPU Intel hoặc AMD để card NVIDIA được ngủ.
 - **Là một phiên đăng nhập riêng,** không đụng tới Plasma hay `~/.config/niri`.
 
 ## Cài đặt
 
-1. Trích asset: [docs/install-assets.md](docs/install-assets.md)
-2. Build: `cargo build --release -p p3r-daemon`
-3. Cài phiên đăng nhập, xem trước bằng `--dry-run`: [docs/install-session.md](docs/install-session.md)
-4. Tuỳ chọn, menu khởi động: [docs/install-limine.md](docs/install-limine.md)
+Bạn cần asset dựng từ bản game của chính mình; repo không chứa asset nào.
+
+**Máy mới, khi một máy khác của bạn đã chạy rice này:**
+
+```bash
+# trên máy đang chạy
+scripts/setup.sh --export-assets ~/p3r-assets.tar.gz
+
+# trên máy mới, sau khi chép file đó sang
+git clone https://github.com/AtelierMizumi/p3r-linux-rice
+cd p3r-linux-rice
+scripts/setup.sh --assets ~/p3r-assets.tar.gz
+```
+
+File này chứa một phần của game: chỉ giữ cho riêng bạn.
+
+**Lần đầu tiên:** dựng asset từ game theo [docs/install-assets.md](docs/install-assets.md), rồi chạy `scripts/setup.sh`.
+
+`setup.sh` cài gói, build daemon và thêm **P3R Desktop (Niri)** vào màn hình đăng nhập. Script hỏi trước khi bắt đầu, và chỉ gọi `sudo` cho phần gói và phiên đăng nhập. `--dry-run` in ra từng lệnh, `--check` cho biết còn thiếu gì, `--login-theme` chọn màn đăng nhập P3R thay cho theme khác.
+
+| Distro | Tình trạng |
+|---|---|
+| Arch, CachyOS và họ hàng | Đã thử từ container trắng; dùng hằng ngày trên CachyOS |
+| Fedora | @FEDORAVI@ |
+| openSUSE Tumbleweed | Kho không có `quickshell`: cài nó trước rồi chạy setup |
+| Debian testing, Ubuntu | Kho không có `niri`: cài nó trước rồi chạy setup |
+| Khác | Tự cài các chương trình rồi dùng `--no-packages` |
+
+- **Cập nhật:** `scripts/setup.sh --update`, rồi đăng xuất và đăng nhập lại.
+- **Gỡ:** `sudo scripts/uninstall-session.sh`.
+- **Chi tiết:** [phiên và màn đăng nhập](docs/install-session.md) · [menu khởi động Limine](docs/install-limine.md)
 
 Mã nguồn theo giấy phép [MIT](LICENSE).

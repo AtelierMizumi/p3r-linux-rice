@@ -2,6 +2,8 @@
 
 The repository never runs `sudo` or modifies your existing `KDE Plasma`, `Niri — Mizu` (`p3r-niri-legacy.desktop`), default `niri` (`niri.desktop`), `/etc/sddm.conf.d/10-theme.conf`, or `~/.config/niri`. Installing the SDDM bundle is an explicit owner-run step.
 
+`scripts/setup.sh` does everything on this page for you, packages and build included (see the README). This page is about the single steps.
+
 ## What Gets Installed
 
 - **Binary & session entrypoint:** `/usr/local/bin/p3r-daemon`, `/usr/local/bin/p3r-niri-session` (`scripts/p3r-niri-session.sh`)
@@ -44,11 +46,11 @@ When `P3R Desktop (Niri)` starts:
 - Prepends `/usr/local/bin` and `~/.local/bin` to `PATH`, exports `XDG_CURRENT_DESKTOP=niri`, `XDG_SESSION_TYPE=wayland`, `GTK_IM_MODULE=fcitx`, `QT_IM_MODULE=fcitx`, `XMODIFIERS=@im=fcitx`, `SDL_IM_MODULE=fcitx`, `QT_QPA_PLATFORM="wayland;xcb"`, `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`, and `ELECTRON_OZONE_PLATFORM_HINT=auto`.
 - Runs `niri --session` on real TTY/SDDM login so portal and systemd user services track the session cleanly.
 - Runs `p3r-niri-session --startup-init` to import these variables into `dbus-update-activation-environment --systemd` and `systemctl --user import-environment`, launch `polkit-kde-authentication-agent-1`, `fcitx5 -d --replace`, isolated `mako -c .../p3r-mako.conf`, and optional `${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/startup.sh`.
-- Runs `p3r-niri-session --shell` (Intel Vulkan ICD + Mesa EGL isolation so `quickshell` touches `0` NVIDIA devices) and `p3r-niri-session --supervise` (`p3r-daemon`), persisting logs under `${XDG_STATE_HOME:-$HOME/.local/state}/p3r-desktop/` (`startup.log`, `shell.log`, `daemon.log`). If `p3r-niri-session --toggle` fails to open the overlay, it sends a visible `notify-send` / `mako` alert pointing to `daemon.log`.
+- Runs `p3r-niri-session --shell` (on a machine with an Intel card: Intel Vulkan ICD + Mesa EGL isolation so `quickshell` touches `0` NVIDIA devices) and `p3r-niri-session --supervise` (`p3r-daemon`), persisting logs under `${XDG_STATE_HOME:-$HOME/.local/state}/p3r-desktop/` (`startup.log`, `shell.log`, `daemon.log`). If `p3r-niri-session --toggle` fails to open the overlay, it sends a visible `notify-send` / `mako` alert pointing to `daemon.log`.
 
 ## Lock Screen & Day Change
 
-- **Lock (`Super+Escape`, sleep, `loginctl lock-session`):** the game's title screen. The classroom window by day (06:00 to 16:59), the moon otherwise. The first letter opens the field and is already part of the password; `Enter` or a click on the words opens it empty; `Escape`, or 20 s without a key, goes back. PAM's own messages are shown. The scene rests 10 s after the last key and hardly moves on battery.
+- **Lock (`Super+Escape`, sleep, `loginctl lock-session`):** the game's title screen. The classroom window by day (06:00 to 16:59), the moon otherwise. The first letter opens the field and is already part of the password; `Enter` or a click on the words opens it empty; `Escape`, or 20 s without a key, goes back. PAM's own messages are shown. The password is checked by the PAM service `system-auth`, or `common-auth` where the distribution calls it that. The scene rests 10 s after the last key and hardly moves on battery.
 - **Day change:** plays at the first unlock of a new day, about 4.7 s; any key or click ends it. It is skipped for the day when a window is on a visible workspace, and waits for the next unlock during the Dark Hour. The first unlock after installing only stores the date (`${XDG_STATE_HOME:-$HOME/.local/state}/p3r-desktop/day-shown`). `p3r-niri-session --day-change` plays it at any time.
 - **Pictures:** `scripts/build-title.py` and `scripts/build-day-change.py`, see [`docs/extracting-assets.md`](extracting-assets.md). Without them the lock shows the same words and field on plain blue, and the day change does not play.
 - **A failing scene never keeps the session locked:** the lock leaves after 300 ms at the latest once the password was right. If the shell dies while locked, the next one locks again.

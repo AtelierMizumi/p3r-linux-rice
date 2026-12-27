@@ -582,11 +582,21 @@ pub fn supersample_for((w, h): (u32, u32)) -> f32 {
     }
 }
 
+/// Two samples where the card has them. Vulkan only promises 1 and 4: asking for two regardless leaves him out.
+fn hero_samples(screen: vk::SampleCountFlags, offered: vk::SampleCountFlags) -> vk::SampleCountFlags {
+    if screen == vk::SampleCountFlags::TYPE_1 || !offered.contains(vk::SampleCountFlags::TYPE_2) {
+        screen
+    } else {
+        vk::SampleCountFlags::TYPE_2
+    }
+}
+
 impl<'r> HeroPass<'r> {
     pub fn new(r: &'r Renderer, assets: &HeroAssets) -> Result<Self, RenderError> {
         let d = &r.device;
         // Two samples at 1.5 times the size are 4.5 for a pixel of the screen, and the inside is finer too.
-        let samples = if r.msaa_samples == vk::SampleCountFlags::TYPE_1 { vk::SampleCountFlags::TYPE_1 } else { vk::SampleCountFlags::TYPE_2 };
+        let limits = unsafe { r.instance.get_physical_device_properties(r.phys) }.limits;
+        let samples = hero_samples(r.msaa_samples, limits.framebuffer_color_sample_counts & limits.framebuffer_depth_sample_counts);
         let clamp_sampler = unsafe {
             d.create_sampler(
                 &vk::SamplerCreateInfo::default()
@@ -1773,5 +1783,18 @@ impl Drop for HeroPass<'_> {
             d.destroy_sampler(self.repeat_sampler, None);
             d.destroy_sampler(self.clamp_sampler, None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_samples_only_where_the_card_has_them() {
+        use vk::SampleCountFlags as S;
+        assert_eq!(hero_samples(S::TYPE_4, S::TYPE_1 | S::TYPE_2 | S::TYPE_4), S::TYPE_2);
+        assert_eq!(hero_samples(S::TYPE_4, S::TYPE_1 | S::TYPE_4 | S::TYPE_8), S::TYPE_4);
+        assert_eq!(hero_samples(S::TYPE_1, S::TYPE_1 | S::TYPE_2), S::TYPE_1);
     }
 }
