@@ -156,7 +156,7 @@ binds {
     // Hotkey Reference & Overview
     Mod+Shift+Slash { show-hotkey-overlay; }
     Mod+O { toggle-overview; }
-    Mod+Tab { toggle-overview; }
+    Mod+Tab repeat=false hotkey-overlay-title="Floors of Tartarus" { spawn "/usr/local/bin/p3r-niri-session" "--space"; }
 
     // Window & Column Controls
     Mod+Q { close-window; }

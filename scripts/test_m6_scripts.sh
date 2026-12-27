@@ -756,9 +756,51 @@ if grep -qx day-change "$W/day-said"; then
 else
   bad "p3r-niri-session --day-change asks the shell for the scene"
 fi
+if ! grep -q '^P3R_SPACE_DIR=' "$W/qs.env"; then
+  pass "p3r-niri-session --shell runs without the Space screen's art"
+else
+  bad "p3r-niri-session --shell runs without the Space screen's art"
+fi
+mkdir -p "$W/data/p3r-desktop/space"
+: > "$W/data/p3r-desktop/space/space.json"
+if notify_shell && grep -qx "P3R_SPACE_DIR=$W/data/p3r-desktop/space" "$W/qs.env"; then
+  pass "p3r-niri-session --shell hands the shell the Space screen's art"
+else
+  bad "p3r-niri-session --shell hands the shell the Space screen's art"
+fi
+rm -rf "$W/space-rt"; mkdir -m 700 "$W/space-rt" "$W/space-bin"
+printf '#!/bin/sh\necho "$@" >> "%s/space-niri"\n' "$W" > "$W/space-bin/niri"
+printf '#!/bin/sh\necho "$@" >> "%s/space-daemon"\n' "$W" > "$W/space-bin/daemon"
+chmod +x "$W/space-bin/niri" "$W/space-bin/daemon"
+python3 - "$W/space-rt/p3r-shell.sock" > "$W/space-said" <<'PY' &
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(1); s.settimeout(5)
+print(s.accept()[0].recv(99).decode().strip())
+PY
+space_pid=$!
+for _ in $(seq 40); do [[ -S "$W/space-rt/p3r-shell.sock" ]] && break; sleep 0.05; done
+PATH="$W/space-bin:$PATH" P3R_DAEMON_BIN="$W/space-bin/daemon" XDG_RUNTIME_DIR="$W/space-rt" "$ROOT/scripts/p3r-niri-session.sh" --space >/dev/null 2>&1 || true
+wait "$space_pid" 2>/dev/null || true
+if grep -qx space "$W/space-said" && grep -qx hide "$W/space-daemon" && [[ ! -e "$W/space-niri" ]]; then
+  pass "p3r-niri-session --space closes the menu and asks the shell for the floors"
+else
+  bad "p3r-niri-session --space closes the menu and asks the shell for the floors"
+fi
+mkdir -m 700 "$W/space-none"
+PATH="$W/space-bin:$PATH" P3R_DAEMON_BIN="$W/space-bin/daemon" XDG_RUNTIME_DIR="$W/space-none" "$ROOT/scripts/p3r-niri-session.sh" --space >/dev/null 2>&1 || true
+if grep -qx "msg action toggle-overview" "$W/space-niri" 2>/dev/null; then
+  pass "p3r-niri-session --space opens niri's overview when no shell answers"
+else
+  bad "p3r-niri-session --space opens niri's overview when no shell answers"
+fi
+if grep -Eq '^ *Mod\+Tab +repeat=false .*"--space"' "$ROOT/session/p3r-niri.kdl" && grep -Eq '^ *Mod\+O .*toggle-overview' "$ROOT/session/p3r-niri.kdl"; then
+  pass "Super+Tab opens the floors and Super+O keeps niri's overview"
+else
+  bad "Super+Tab opens the floors and Super+O keeps niri's overview"
+fi
 listed="$("$ROOT/scripts/install-session.sh" --dry-run --no-sddm-theme --daemon-bin "$W/ok-pack" 2>/dev/null || true)"
 missing=""
-for f in Midnight.js Midnight.qml MidnightScene.qml shaders/clock.vert shaders/clock.frag shaders/veil.frag.qsb shaders/night.frag.qsb GameDate.qml shaders/tide.frag.qsb Lock.js TitleLayout.js TitleScene.qml shaders/prompt.frag.qsb shaders/whip.frag.qsb DayChange.js DayChange.qml DayChangeScene.qml shaders/tint.frag.qsb shaders/wipe.frag.qsb; do
+for f in Midnight.js Midnight.qml MidnightScene.qml shaders/clock.vert shaders/clock.frag shaders/veil.frag.qsb shaders/night.frag.qsb GameDate.qml shaders/tide.frag.qsb Lock.js TitleLayout.js TitleScene.qml shaders/prompt.frag.qsb shaders/whip.frag.qsb DayChange.js DayChange.qml DayChangeScene.qml shaders/tint.frag.qsb shaders/wipe.frag.qsb Space.js SpaceScreen.qml SpaceScene.qml Programs.qml shaders/glow.frag.qsb shaders/tower.frag.qsb; do
   [[ "$listed" == *"/p3r-shell/$f"* ]] || missing+=" $f"
 done
 if [[ -z "$missing" ]]; then

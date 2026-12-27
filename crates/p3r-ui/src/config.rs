@@ -580,7 +580,7 @@ pub const SHORTCUT_BINDINGS: [(&str, &str); 14] = [
     ("Super+Alt+Space / Super+Shift+Space", "Typing: straight to Vietnamese / Japanese"),
     ("Super+P", "Screens: extend, mirror, only one"),
     ("Super+N / Super+Shift+N", "Messages / Quiet: only count them"),
-    ("Super+Enter / Super+O", "Terminal / Overview of workspaces"),
+    ("Super+Tab / Super+O / Super+Enter", "Floors / All windows / Terminal"),
     ("Super+Q / Super+F / Super+V", "Close / Maximize / Float window"),
     ("Super+Left / Super+Shift+Left", "Go to the window beside / Move this one"),
     ("Super+1 / Super+Shift+1", "Go to workspace 1-9 / Take the window there"),

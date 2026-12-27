@@ -364,6 +364,10 @@ run_shell() {
   if [[ -z "${P3R_DAY_DIR:-}" && -f "$day/day.json" ]]; then
     env_args+=("P3R_DAY_DIR=$day")
   fi
+  local space="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/space"
+  if [[ -z "${P3R_SPACE_DIR:-}" && -f "$space/space.json" ]]; then
+    env_args+=("P3R_SPACE_DIR=$space")
+  fi
   local vendors pam_service
   vendors="$(gpu_vendors)"
   # Mesa draws the shell, except where the only card is NVIDIA's.
@@ -541,7 +545,7 @@ toggle_menu() {
   esac
   daemon="$(find_daemon_bin)"
   state_dir="$(state_log_dir)"
-  # Menu and message list both take the whole keyboard: only one may be open.
+  # Menu, message list and floors all take the whole keyboard: only one may be open. This closes both of the shell's.
   send_shell_ipc "notes-close" || true
   if "$daemon" toggle ${screen:+"$screen"} >/dev/null 2>&1; then
     return 0
@@ -791,6 +795,11 @@ case "${1:-}" in
     "$(find_daemon_bin)" hide >/dev/null 2>&1 || true
     send_shell_ipc "notes"
     ;;
+  --space)
+    "$(find_daemon_bin)" hide >/dev/null 2>&1 || true
+    # The shell itself opens the overview when it has no pictures for the floors.
+    send_shell_ipc "space" || niri msg action toggle-overview
+    ;;
   --midnight)
     send_shell_ipc "midnight"
     ;;
@@ -833,7 +842,7 @@ case "${1:-}" in
     launch_niri "$cfg"
     ;;
   *)
-    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
+    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --space | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
     exit 2
     ;;
 esac
