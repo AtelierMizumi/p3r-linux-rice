@@ -27,12 +27,12 @@ D="$W/home/data/p3r-desktop"
 t_no_assets() { os arch; ! setup --yes && [[ "$out" == *"no game assets"* && ! -s "$W/calls" ]]; }
 check "without assets it stops before anything is installed" t_no_assets
 
-mkdir -p "$D/pack-dev" "$D/title"; echo menu > "$D/pack-dev/x"; echo moon > "$D/title/y"
+mkdir -p "$D/pack-dev" "$D/title" "$D/space"; echo menu > "$D/pack-dev/x"; echo moon > "$D/title/y"; echo floor > "$D/space/z"
 t_export() { os arch; setup --export-assets "$W/a.tar.gz" && [[ "$(stat -c %a "$W/a.tar.gz")" == 600 ]] && ! setup --export-assets "$W/a.tar.gz"; }
 check "assets are saved, readable by the owner only, and never over a file" t_export
 t_import() {
   rm -r "$D"; os arch; setup --yes --no-packages --assets "$W/a.tar.gz" \
-    && [[ "$(cat "$D/pack-dev/x" "$D/title/y")" == $'menu\nmoon' && -z "$(ls -A "$D" | grep import)" ]]
+    && [[ "$(cat "$D/pack-dev/x" "$D/title/y" "$D/space/z")" == $'menu\nmoon\nfloor' && -z "$(ls -A "$D" | grep import)" ]]
 }
 check "they are put back on a machine without any" t_import
 t_import_keeps() { echo own > "$D/title/y"; setup --yes --no-packages --assets "$W/a.tar.gz" && [[ "$(cat "$D"/title.before-import-*/y)" == own ]]; }

@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop"
 # Everything under $DATA that is built from the game. pack-dev is the one the menu cannot start without.
-PARTS=(pack-dev title hud midnight day-change login sounds)
+PARTS=(pack-dev title hud midnight day-change login space sounds)
 
 usage() {
   cat <<'EOF'
