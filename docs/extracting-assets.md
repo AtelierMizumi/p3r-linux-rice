@@ -60,7 +60,8 @@ moon, the tower and the alarm mark were measured on footage.
 ## Personas and the tarot card
 
 `scripts/build-soul.py` puts twelve Personas and the card Makoto holds on Social Link into `~/.local/share/p3r-desktop/soul`
-(about 40 MB). No key is needed. The places, turns and words of the Personas are the game's own (`PersonaListLayoutDataAsset`,
+(about 40 MB) from the extracted game files, `--store`, and the raw card model, `--card-store`. No key is needed. Another machine
+gets the folder with `setup.sh --assets`. The places, turns and words of the Personas are the game's own (`PersonaListLayoutDataAsset`,
 `DT_CampParamPersona`); their light was measured on footage. A program keeps its Persona: which one follows from its name.
 Without the folder both pages show Makoto alone.
 

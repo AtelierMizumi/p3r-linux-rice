@@ -384,7 +384,8 @@ fn persona(state: &CampState, a: &mut Art) {
 }
 
 /// Rows of the workspace map, and the band they stand in to the right of Makoto.
-const MAP_ROWS: usize = 6;
+/// Those around the chosen one: the words of the Persona begin below the third.
+const MAP_ROWS: usize = 3;
 const MAP: [f32; 3] = [1572.0, 262.0, 300.0];
 
 /// Every workspace as niri lays it out: columns side by side, windows of a column below each other. The chosen window

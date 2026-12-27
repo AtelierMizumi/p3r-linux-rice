@@ -91,9 +91,11 @@ void main() {
     if (mode > 5.5) {
         vec3 n = normalize(mat3(u_frame.view) * v_world_norm);
         float front = smoothstep(0.42, 0.66, dot(n, normalize(vec3(-0.35, 0.60, 0.72))));
-        float behind = smoothstep(0.42, 0.62, dot(n, normalize(vec3(-0.70, 0.66, -0.28))));
-        vec3 col = tex_sample.rgb * mix(vec3(0.32, 0.30, 0.64), vec3(1.50, 1.65, 2.20), front);
-        out_color = vec4(clamp(col + vec3(0.8, 1.3, 2.0) * 0.50 * behind, 0.0, 1.0), 1.0);
+        float behind = smoothstep(0.38, 0.55, dot(n, normalize(vec3(-0.70, 0.66, -0.28))));
+        // What is dark in the texture is nearly black on the game's screen.
+        vec3 tex = tex_sample.rgb * mix(0.45, 1.0, smoothstep(0.0, 0.2, dot(tex_sample.rgb, vec3(0.2126, 0.7152, 0.0722))));
+        vec3 col = tex * mix(vec3(0.32, 0.30, 0.64), vec3(1.50, 1.65, 2.20), front);
+        out_color = vec4(clamp(col + vec3(0.8, 1.3, 2.0) * 0.75 * behind, 0.0, 1.0), 1.0);
         return;
     }
 
