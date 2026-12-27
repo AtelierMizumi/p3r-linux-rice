@@ -313,7 +313,7 @@ fn the_mouse_opens_a_group_and_sets_its_values() {
 }
 
 #[test]
-fn makoto_reaches_his_place_on_system_before_the_menu_may_rest() {
+fn makoto_and_the_words_are_gone_from_system_before_the_menu_may_rest() {
     let t0 = Instant::now();
     let fall = Duration::from_secs_f32(p3r_daemon::screens::SYSTEM_FALL);
     let open = |mode| {
@@ -326,7 +326,7 @@ fn makoto_reaches_his_place_on_system_before_the_menu_may_rest() {
     };
     let mut c = open(MotionMode::Balanced);
     let nearly = t0 + fall - Duration::from_millis(100);
-    assert!(c.policy.wants_frame(nearly), "still sinking");
+    assert!(c.policy.wants_frame(nearly), "still falling");
     c.policy.after_present(t0 + fall);
     // The words behind him are still on their way down: resting now would leave them standing in the water.
     assert!(c.policy.wants_frame(t0 + fall + Duration::from_secs(1)), "the words still sink");

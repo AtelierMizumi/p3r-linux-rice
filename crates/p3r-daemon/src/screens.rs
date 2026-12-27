@@ -1032,16 +1032,33 @@ pub struct CampStageAssets {
     own: [Option<(Clip, Clip)>; 5],
 }
 
-/// In the game Makoto sinks past the menu for half a minute, the number in his hand, and is gone. Here he slows down where
-/// footage frame 7455 shows him and sways there like a balloon. All in seconds.
-pub const SYSTEM_FALL: f32 = 6.0;
-const SYSTEM_REST: f32 = 6.2;
-/// Where in the motion he starts, just above the screen.
-const SYSTEM_FROM: f32 = 1.9;
+/// Seconds of `A_PC0051_UIA0019_BASE_SYSTEMTOP`: Makoto sinks past the menu, the number in his hand, and is gone.
+pub const SYSTEM_FALL: f32 = 14.0;
 
+/// The game plays it straight through, from the moment the page opens (footage 7084 to 7456), and leaves the page empty.
 fn system_clip_time(elapsed: f32) -> f32 {
-    let left = (1.0 - elapsed / SYSTEM_FALL).clamp(0.0, 1.0);
-    SYSTEM_REST - (SYSTEM_REST - SYSTEM_FROM) * left * left + 0.06 * (1.0 - ((elapsed - SYSTEM_FALL).max(0.0) * 1.3).cos())
+    elapsed.min(SYSTEM_FALL)
+}
+
+/// Since when a page is open. The water of System goes on while the settings or the keys are looked at, as in the game:
+/// coming back from them does not bring Makoto and the words down once more.
+#[derive(Default)]
+pub struct SystemClock {
+    since: Option<std::time::Instant>,
+}
+
+impl SystemClock {
+    /// `from` was open since `since` and gives way to `to` at `now`. Tells since when `to` counts as open.
+    pub fn entered(&mut self, from: Screen, to: Screen, since: std::time::Instant, now: std::time::Instant) -> std::time::Instant {
+        let aside = |s| matches!(s, Screen::Config | Screen::Shortcuts);
+        if from == Screen::System {
+            self.since = aside(to).then_some(since);
+        }
+        match (to, self.since) {
+            (Screen::System, Some(t)) if aside(from) => t,
+            _ => now,
+        }
+    }
 }
 
 /// Metres, right and up.
@@ -1233,8 +1250,8 @@ impl CampStageAssets {
         let start_dur = match screen {
             Screen::Root => self.top_start.duration,
             Screen::Skill => self.skill_start.duration,
-            // At rest in the same pose, three sways later: by then the sinking words are gone, so none stands still.
-            Screen::System => SYSTEM_FALL + 4.0 * std::f32::consts::TAU / 1.3,
+            // Without motion the water is empty: nothing hangs in it half way down.
+            Screen::System => SYSTEM_FALL.max(p3r_ui::system::WORDS_SINK),
             Screen::Config | Screen::Shortcuts => self.config_start.duration,
             Screen::Camp(CampScreenKind::Item | CampScreenKind::Equip) => self.item_start.duration,
             Screen::Camp(CampScreenKind::Persona) => self.skill_start.duration,
@@ -1627,16 +1644,25 @@ mod tests {
     }
 
     #[test]
-    fn makoto_sinks_to_the_number_and_stays_there() {
-        assert!((system_clip_time(0.0) - SYSTEM_FROM).abs() < 1e-4);
-        assert!((system_clip_time(SYSTEM_FALL) - SYSTEM_REST).abs() < 1e-4);
-        let mut last = system_clip_time(0.0);
-        for i in 1..3600 {
-            let t = system_clip_time(i as f32 / 30.0);
-            assert!((t - last).abs() < 0.08, "no jump at frame {i}");
-            assert!(i < 180 || (t - SYSTEM_REST).abs() < 0.13, "still there after {} s", i / 30);
-            last = t;
+    fn makoto_falls_past_the_menu_and_is_gone() {
+        // The game plays his 14 seconds straight through: he hangs on the number like on a balloon and sinks out of sight.
+        for t in [0.0, 2.4, 6.2, 9.0, 13.5] {
+            assert_eq!(system_clip_time(t), t, "never held back");
         }
+        assert_eq!(system_clip_time(60.0), SYSTEM_FALL, "he does not come round again");
+    }
+
+    #[test]
+    fn a_look_at_the_settings_does_not_start_the_fall_again() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut c = SystemClock::default();
+        assert_eq!(c.entered(Screen::Root, Screen::System, t0, at(20)), at(20));
+        assert_eq!(c.entered(Screen::System, Screen::Config, at(20), at(23)), at(23));
+        assert_eq!(c.entered(Screen::Config, Screen::System, at(23), at(30)), at(20), "the water went on meanwhile");
+        assert_eq!(c.entered(Screen::System, Screen::Root, at(20), at(31)), at(31));
+        assert_eq!(c.entered(Screen::Root, Screen::System, at(31), at(40)), at(40), "from the menu it is a new fall");
     }
 
     #[test]

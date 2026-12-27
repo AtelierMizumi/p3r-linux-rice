@@ -14,7 +14,7 @@ pub use crate::screens::{
     build_skill_items, build_system_items, fit_viewport, icon_px, ICONS_ID_BASE, hero_style, load_sheet, identified_bindings,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, project_raised_hand, push_m7_backdrop,
     push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, snapshot_texture, text_specs, water_surface,
-    to_output, CampStageAssets, RootVfxAssets, CANVAS,
+    to_output, CampStageAssets, RootVfxAssets, SystemClock, CANVAS,
 };
 use crate::search::extras;
 use crate::snapshot::SnapshotImage;
@@ -479,6 +479,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut screen_entered_at = overlay_shown_at;
     let mut last_drawn = overlay_shown_at;
     let mut last_screen = ctl.screen;
+    let mut system_clock = SystemClock::default();
     let mut root_initial_enter = true;
     let mut root_last_selection = ctl.selection;
     let mut root_selected_at = overlay_shown_at;
@@ -892,10 +893,11 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 root_last_selection = ctl.selection;
                 root_selected_at = now;
             }
+            let entered = system_clock.entered(last_screen, ctl.screen, screen_entered_at, now);
             last_screen = ctl.screen;
             // Behind the drops that lead back, Makoto already hangs in place, as in the game.
             let there = if ctl.screen == Screen::Root { stage.steady_elapsed(Screen::Root) } else { 0.0 };
-            screen_entered_at = now.checked_sub(Duration::from_secs_f32(there)).unwrap_or(now);
+            screen_entered_at = entered.checked_sub(Duration::from_secs_f32(there)).unwrap_or(entered);
         }
         if ctl.screen == Screen::Root && ctl.selection != root_last_selection {
             root_last_selection = ctl.selection;
