@@ -1,0 +1,175 @@
+# User guide
+
+[Tiếng Việt](HUONG-DAN.md) · [README](../README.md) · [Every key](keybindings.md)
+
+`Super` is the key with the Windows sign. Whenever you forget a key, press **`Super+/`**: the SHORTCUTS page opens on the screen.
+
+## 1. Log in
+
+The login screen is the game's Load screen, and every session is a save slot.
+
+| Key | What it does |
+|---|---|
+| Any letter | Goes straight into the password |
+| `↑` `↓` | Choose the session; take **P3R Desktop (Niri)** |
+| `Enter` | Log in |
+| `F10` | Sleep, restart, shut down |
+| `F2` | Another user, where there are several |
+
+## 2. Five keys to remember
+
+| Key | What it does |
+|---|---|
+| `Super+Space` | Open the menu |
+| `Super+D` | Find and start an app: type its name, press `Enter` |
+| `Super+Enter` | Terminal |
+| `Super+Q` | Close the window |
+| `Super+Escape` | Lock the screen |
+
+## 3. The menu
+
+Arrow keys move, `Enter` chooses, `Tab` goes to the next page, `Escape` goes back. Typing on the first screen starts a search.
+
+| Entry | Use it for | Straight there |
+|---|---|---|
+| **Skill** | Starting apps, finding windows | `Super+D` |
+| **Item** | Clipboard history, recent files | `Super+Shift+V` |
+| **Equip** | Volume, outputs, displays, Bluetooth | `Super+S` |
+| **Persona** | Open windows and workspaces | |
+| **Stats** | CPU, memory, battery, heat, power profile | |
+| **Quest** | Tasks, services, package updates | |
+| **Social Link** | Wi-Fi and VPN | |
+| **Calendar** | Appointments, tasks, moon phases | |
+| **System** | Lock, sleep, log out, restart, shut down | |
+| **Config** | Brightness, network, power, typing, motion | `Super+Alt+S` |
+
+On **Equip**, `←` `→` change the volume, `Space` mutes, `Enter` chooses the output.
+
+## 4. Windows and workspaces
+
+Windows stand as columns on one long strip; workspaces are floors, shown at the left end of the bar (`1F`, `2F`…).
+
+| Key | What it does |
+|---|---|
+| `Super+←` `→` | Go to the window beside |
+| `Super+Shift+←` `→` | Move the window |
+| `Super+1` … `9` | Go to floor 1 … 9 |
+| `Super+Shift+1` … `9` | Take the window to that floor |
+| `Super+R`, `Super+-` `=` | Change the width |
+| `Super+F`, `Super+Shift+F` | Maximize, full screen |
+| `Super+V` | Float the window |
+| `Super+Tab` | See everything at once |
+| `Super+Shift+S` | Picture of a part of the screen |
+
+## 5. The bar
+
+Without windows the bar steps back and only the floor and the date stay.
+
+- **Floors:** click one to go there.
+- **Envelope with a number:** unread messages.
+- **EN / VI / JA:** the typing language; click to change it.
+- **Two panels:** CPU and battery above, memory and volume below. A red number is a warning: CPU or memory from 90 %, battery at 20 % or less without a charger. `MAX` is a full battery. Turn the wheel over `VOL` for the volume.
+- **Date and moon:** click for the calendar. The moon shows today's real phase.
+
+## 6. Messages
+
+A new message slides in as a row of the game's mail screen. People are cyan, programs pale blue, urgent ones red; those stay until you close them. Left click opens, right click closes.
+
+| Key | What it does |
+|---|---|
+| `Super+N` | Open the mail |
+| `Enter`, `Del`, `Shift+Del` | Open, close, close all |
+| `M` or `Super+Shift+N` | Quiet: messages are only counted |
+
+## 7. Typing Vietnamese and Japanese
+
+This needs Fcitx5 with Unikey (or Lotus) and Mozc (or Anthy).
+
+| Key | What it does |
+|---|---|
+| `Super+BackSpace` | English, Vietnamese, Japanese in turn |
+| `Super+Alt+Space` | Straight to Vietnamese |
+| `Super+Shift+Space` | Straight to Japanese |
+
+## 8. Lock, midnight and a new day
+
+- **PRESS ANY BUTTON** shows when the screen is locked or the machine slept. Just type the password; the first letter already counts. The screen does not lock by itself when left alone.
+- **Dark Hour:** from midnight to one everything turns green and messages are only counted.
+- **A new day** plays at the first unlock of the day; any key ends it.
+
+To see them now: `p3r-niri-session --midnight` and `p3r-niri-session --day-change`.
+
+## 9. Screens
+
+`Super+P` extends, mirrors, or uses only one screen. Others stand to the right of the laptop; to change that, add an `output` block to `~/.config/p3r-desktop/niri.kdl`:
+
+```kdl
+output "HDMI-A-1" {
+    scale 1.25
+    position x=-2560 y=0
+}
+```
+
+| Shape | Menu, bar and mail |
+|---|---|
+| 16:9 | As in the game |
+| 16:10, 3:2, 5:4 | Everything is there; the coloured planes go on above and below |
+| 21:9 | Everything stands in the middle and the planes go on to both sides; parts of Makoto the game keeps out of the picture come into view |
+| Upright | Works, with a small menu in the middle; on the lock screen half of Makoto is outside |
+
+Checked with pictures at 1280×1024, 1366×768, 1920×1080, 1920×1200, 2256×1504, 3440×1440 and 1080×1920.
+
+## 10. Graphics cards
+
+The menu takes an Intel card, then AMD, then NVIDIA. On a machine with two cards the economical one draws and the NVIDIA card can sleep.
+
+| Machine | Card used | How far it was tried |
+|---|---|---|
+| Intel + NVIDIA | Intel | In daily use on one laptop |
+| Intel only | Intel | The same |
+| NVIDIA only | NVIDIA | The menu drawn on an RTX 3050 looks the same as on Intel; nobody has used the whole session on an NVIDIA-only machine |
+| AMD only | AMD | The menu runs without an error through AMD's Linux driver on seven simulated generations, RX 400 to RX 7000; no real card has shown a picture yet |
+| AMD + NVIDIA | AMD | Not tried on a real machine |
+| Virtual machine, no card | Software, by choice | Menu and desktop run, slowly |
+
+`p3r-daemon gpu` names the card in use. To choose another, write `intel`, `amd`, `nvidia` or `software` into a file and log in again:
+
+```bash
+echo nvidia > ~/.config/p3r-desktop/gpu
+```
+
+Do that when the screen hangs on the NVIDIA card and the menu stutters or does not show. Games and heavy programs still run on NVIDIA with `prime-run`.
+
+## 11. Make it yours
+
+All files are in `~/.config/p3r-desktop/`, and none is required.
+
+| File | For |
+|---|---|
+| `niri.kdl` | Your own keys, window rules and screen places |
+| `startup.sh` (executable) | Programs to start at login |
+| `keybindings.json` | Keys inside the menu, see [keybindings.md](keybindings.md) |
+| `quests.json` | Tasks: `[{"title": "Buy medicine", "detail": "Aohige Pharmacy", "done": false}]` |
+| `calendar.json` | Notes in the calendar: `[{"date": "2026-12-31", "title": "Visit the shrine"}]` |
+| `gpu` | The graphics card, section 10 |
+
+If the menu is too much for the machine, set Motion to Balanced or Reduced in **Config › Display**.
+
+## 12. Update and remove
+
+```bash
+scripts/setup.sh --update              # get the new version, then log out and in
+scripts/setup.sh --check               # see what is missing
+sudo scripts/uninstall-session.sh      # remove it; other desktops stay as they are
+```
+
+## 13. When something is wrong
+
+| What happens | What to do |
+|---|---|
+| The menu does not open | `p3r-daemon gpu` tells whether a card can be used; the log is `~/.local/state/p3r-desktop/daemon.log` |
+| The bar or the wallpaper is gone | The log is `~/.local/state/p3r-desktop/shell.log`; log out and in |
+| Stuck on the lock screen | `Ctrl+Alt+F3`, log in there, `systemctl reboot`. Unsaved work is lost |
+| The login screen is broken | `Ctrl+Alt+F3`, delete `/etc/sddm.conf.d/40-p3r-login.conf` and `20-p3r-sddm.conf`, then `sudo systemctl restart sddm` |
+| `startup.sh` breaks the session | Choose **P3R Desktop (Niri — Safe Mode)**, there after `sudo scripts/install-session.sh --with-safe-mode` |
+| Pictures are missing in the bar or the mail | Run `python3 scripts/build-hud.py` again, or bring a new asset file in with `setup.sh --assets` |

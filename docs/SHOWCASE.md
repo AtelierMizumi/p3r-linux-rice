@@ -15,8 +15,10 @@
 | **From five in the evening** the moon stands in the window | **From six in the morning** the cherry tree does |
 | ![Dark Hour](screenshots/2026-12-dark-hour.jpg) | ![Lock screen](screenshots/2026-12-lock.jpg) |
 | **Dark Hour,** from midnight to one | **Lock.** Any key opens the password |
-| ![Terminal and a message](screenshots/2026-12-busy.jpg) | ![Camp Menu](screenshots/2026-12-menu.jpg) |
-| **Terminal and messages** in the game's boxes | **Camp Menu,** on Super+Space |
+| ![A message over a terminal](screenshots/2026-12-busy.jpg) | ![The mail screen with two messages](screenshots/2026-12-mail.jpg) |
+| **A message** arrives as a row of the game's mail | **Mail,** on Super+N |
+| ![Camp Menu](screenshots/2026-12-menu.jpg) | |
+| **Camp Menu,** on Super+Space | |
 
 | Menu | |
 |---|---|

@@ -6,7 +6,7 @@ Desktop Linux có giao diện và chuyển động như Camp Menu của *Persona
 
 [Xem video đầy đủ](docs/videos/showcase.mp4) (1080p, không tiếng)
 
-[English](README.md) · [Phím tắt](docs/keybindings.md) · [Chơi thử bản web của menu](https://p3r-menu.minhthuan.dev/)
+[English](README.md) · [Hướng dẫn sử dụng](docs/HUONG-DAN.md) · [Phím tắt](docs/keybindings.md) · [Chơi thử bản web của menu](https://p3r-menu.minhthuan.dev/)
 
 > Dự án fan không chính thức. Repo **không chứa asset của game**: bạn tự trích từ bản game mình sở hữu.
 

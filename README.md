@@ -6,7 +6,7 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 
 [Watch the whole tour](docs/videos/showcase.mp4) (1080p, no sound)
 
-[Install](#install) · [Keybindings](docs/keybindings.md) · [Tiếng Việt](README.vi.md) · Just want to see the menu? [Play the web version](https://p3r-menu.minhthuan.dev/)
+[Install](#install) · [User guide](docs/GUIDE.md) · [Keybindings](docs/keybindings.md) · [Tiếng Việt](README.vi.md) · Just want to see the menu? [Play the web version](https://p3r-menu.minhthuan.dev/)
 
 > [!NOTE]
 > Unofficial fan project, not affiliated with ATLUS, SEGA or Microsoft. The repository contains **no game assets**: you extract them from your own copy of the game.
@@ -18,6 +18,8 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 | **By day.** From six to five the cherry tree stands outside | **Lock.** The same scene; any key opens the password |
 | ![Login screen in the style of the game's Load screen: every session is a save slot](docs/screenshots/2026-12-login.jpg) | ![The app launcher with Makoto upside down beside the list](docs/screenshots/2026-12-skill.jpg) |
 | **Login.** Sessions are the save slots of the Load screen | **Skill.** Starts apps; just type to search |
+| ![Messages in the style of the game's TODAY'S MAIL screen](docs/screenshots/2026-12-mail.jpg) | ![The Camp Menu over the desktop](docs/screenshots/2026-12-menu.jpg) |
+| **Mail.** Notifications, on Super+N | **Camp Menu.** On Super+Space |
 | ![Sound, displays and Bluetooth on the Equip page](docs/screenshots/2026-12-equip.jpg) | ![Calendar with the moon phases and appointments](docs/screenshots/2026-12-calendar.jpg) |
 | **Equip.** Sound, displays and Bluetooth | **Calendar.** Appointments and moon phases |
 | ![System menu with lock, sleep, log out, restart and shut down](docs/screenshots/2026-12-system.jpg) | ![Config screen with audio, display, network, power and input](docs/screenshots/2026-12-config.jpg) |
@@ -33,7 +35,7 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 
 ## Status
 
-The menu, launcher, settings and session work in a nested niri, where the tests run. SDDM, Limine and the full session are installed by you with `sudo`. It is used daily on one laptop with Intel Iris Xe graphics. The daemon also picks AMD and NVIDIA cards, but nobody has tried it on one yet: `P3R_GPU=intel`, `amd`, `nvidia` or `software` overrides the choice. Containers have no login screen, so a real login has only been done on CachyOS. Known gaps are listed in [`data/unknown.json`](data/unknown.json).
+The menu, launcher, settings and session work in a nested niri, where the tests run. SDDM, Limine and the full session are installed by you with `sudo`. It is used daily on one laptop with Intel Iris Xe graphics. It also runs on AMD and NVIDIA cards and on screens of other shapes; the [guide](docs/GUIDE.md#10-graphics-cards) says how far each was tried. Containers have no login screen, so a real login has only been done on CachyOS. Known gaps are listed in [`data/unknown.json`](data/unknown.json).
 
 ## Install
 

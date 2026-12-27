@@ -1,0 +1,175 @@
+# Hướng dẫn sử dụng
+
+[English](GUIDE.md) · [README](../README.vi.md) · [Danh sách phím đầy đủ](keybindings.md)
+
+`Super` là phím có biểu tượng Windows. Quên phím nào cứ bấm **`Super+/`**: trang SHORTCUTS hiện ra ngay trên màn hình.
+
+## 1. Đăng nhập
+
+Màn đăng nhập là trang Load của game, mỗi phiên làm việc là một ô lưu.
+
+| Phím | Việc |
+|---|---|
+| Gõ chữ | Vào thẳng ô mật khẩu |
+| `↑` `↓` | Chọn phiên, chọn **P3R Desktop (Niri)** |
+| `Enter` | Đăng nhập |
+| `F10` | Ngủ, khởi động lại, tắt máy |
+| `F2` | Đổi người dùng, khi máy có nhiều người |
+
+## 2. Năm phím cần nhớ
+
+| Phím | Việc |
+|---|---|
+| `Super+Space` | Mở menu |
+| `Super+D` | Tìm và mở ứng dụng: gõ tên rồi `Enter` |
+| `Super+Enter` | Mở terminal |
+| `Super+Q` | Đóng cửa sổ |
+| `Super+Escape` | Khóa màn hình |
+
+## 3. Menu
+
+Trong menu: phím mũi tên để đi, `Enter` để chọn, `Tab` để sang trang bên, `Escape` để lùi. Gõ chữ ở menu gốc là tìm kiếm ngay.
+
+| Mục | Dùng để | Mở thẳng |
+|---|---|---|
+| **Skill** | Mở ứng dụng, tìm cửa sổ | `Super+D` |
+| **Item** | Lịch sử clipboard, file gần đây | `Super+Shift+V` |
+| **Equip** | Âm lượng, loa/tai nghe, màn hình, Bluetooth | `Super+S` |
+| **Persona** | Các cửa sổ và workspace đang mở | |
+| **Stats** | CPU, RAM, pin, nhiệt độ, chế độ nguồn | |
+| **Quest** | Việc cần làm, dịch vụ, gói cập nhật | |
+| **Social Link** | Wi-Fi và VPN | |
+| **Calendar** | Lịch, việc trong ngày, pha trăng | |
+| **System** | Khóa, ngủ, đăng xuất, khởi động lại, tắt máy | |
+| **Config** | Độ sáng, mạng, nguồn, bộ gõ, mức chuyển động | `Super+Alt+S` |
+
+Ở **Equip**: `←` `→` chỉnh âm lượng, `Space` tắt tiếng, `Enter` chọn loa.
+
+## 4. Cửa sổ và workspace
+
+Cửa sổ xếp thành cột trên một dải ngang dài; workspace là các tầng, hiện ở góc trái (`1F`, `2F`…).
+
+| Phím | Việc |
+|---|---|
+| `Super+←` `→` | Sang cửa sổ bên cạnh |
+| `Super+Shift+←` `→` | Dời cửa sổ |
+| `Super+1` … `9` | Tới tầng 1 … 9 |
+| `Super+Shift+1` … `9` | Đưa cửa sổ sang tầng đó |
+| `Super+R`, `Super+-` `=` | Đổi độ rộng |
+| `Super+F`, `Super+Shift+F` | Phóng rộng, toàn màn hình |
+| `Super+V` | Cho cửa sổ nổi |
+| `Super+Tab` | Nhìn toàn cảnh |
+| `Super+Shift+S` | Chụp một vùng màn hình |
+
+## 5. Thanh trên cùng
+
+Khi không có cửa sổ, thanh lui đi, chỉ còn số tầng và ngày.
+
+- **Số tầng:** bấm để chuyển tầng.
+- **Phong bì có số:** tin chưa đọc.
+- **EN / VI / JA:** bộ gõ đang dùng, bấm để đổi.
+- **Hai bảng số:** trên là CPU và pin, dưới là RAM và âm lượng. Số đỏ là đang nguy: CPU hoặc RAM từ 90%, pin dưới 20% mà chưa cắm sạc. `MAX` là pin đầy. Lăn chuột trên `VOL` để chỉnh âm lượng.
+- **Ngày và mặt trăng:** bấm để mở lịch. Mặt trăng là pha trăng thật của hôm nay.
+
+## 6. Tin nhắn
+
+Tin mới trượt ra như một dòng trong màn MAIL của game. Người gửi tô xanh ngọc, ứng dụng tô xanh nhạt, tin khẩn tô đỏ và ở lại tới khi bạn đóng. Bấm chuột trái để mở, chuột phải để bỏ.
+
+| Phím | Việc |
+|---|---|
+| `Super+N` | Mở hộp thư |
+| `Enter`, `Del`, `Shift+Del` | Mở, đóng, đóng hết |
+| `M` hoặc `Super+Shift+N` | Im lặng: chỉ đếm, không hiện ra |
+
+## 7. Gõ tiếng Việt và tiếng Nhật
+
+Cần Fcitx5 với Unikey (hoặc Lotus) và Mozc (hoặc Anthy).
+
+| Phím | Việc |
+|---|---|
+| `Super+BackSpace` | Đổi lần lượt Anh, Việt, Nhật |
+| `Super+Alt+Space` | Sang thẳng tiếng Việt |
+| `Super+Shift+Space` | Sang thẳng tiếng Nhật |
+
+## 8. Khóa, nửa đêm và ngày mới
+
+- **PRESS ANY BUTTON:** hiện khi khóa hoặc khi máy ngủ. Gõ thẳng mật khẩu, chữ đầu tiên đã được tính. Máy không tự khóa khi để yên.
+- **Dark Hour:** từ 0 đến 1 giờ sáng mọi thứ chuyển xanh lá, tin nhắn chỉ được đếm.
+- **Đổi ngày:** chạy ở lần mở khóa đầu tiên của ngày mới; bấm phím bất kỳ để bỏ qua.
+
+Muốn xem ngay: `p3r-niri-session --midnight` và `p3r-niri-session --day-change`.
+
+## 9. Màn hình
+
+`Super+P` chọn mở rộng, nhân đôi, chỉ laptop hay chỉ màn ngoài. Màn ngoài nằm bên phải laptop; muốn khác thì thêm khối `output` vào `~/.config/p3r-desktop/niri.kdl`:
+
+```kdl
+output "HDMI-A-1" {
+    scale 1.25
+    position x=-2560 y=0
+}
+```
+
+| Tỉ lệ | Menu, thanh trên, hộp thư |
+|---|---|
+| 16:9 | Đúng như game |
+| 16:10, 3:2, 5:4 | Đủ nội dung, các mảng màu kéo dài lên trên và xuống dưới |
+| 21:9 | Đủ nội dung ở giữa, các mảng màu kéo dài sang hai bên; thấy thêm phần thân Makoto mà game giấu ngoài khung |
+| Màn dọc | Dùng được, menu nhỏ và nằm giữa; ở màn khóa Makoto lệch ra ngoài một nửa |
+
+Đã thử bằng ảnh chụp ở 1280×1024, 1366×768, 1920×1080, 1920×1200, 2256×1504, 3440×1440 và 1080×1920.
+
+## 10. Card đồ họa
+
+Menu tự chọn card theo thứ tự Intel, AMD, NVIDIA. Máy có hai card thì card tiết kiệm điện được dùng, card NVIDIA được ngủ.
+
+| Máy | Card được dùng | Đã thử |
+|---|---|---|
+| Intel + NVIDIA | Intel | Dùng hằng ngày trên một laptop |
+| Chỉ Intel | Intel | Như trên |
+| Chỉ NVIDIA | NVIDIA | Menu vẽ trên RTX 3050 giống hệt Intel; chưa có ai dùng cả phiên trên máy chỉ có NVIDIA |
+| Chỉ AMD | AMD | Menu chạy không lỗi qua driver AMD của Linux trên bảy đời card giả lập, từ RX 400 đến RX 7000; chưa có card thật nào hiện hình |
+| AMD + NVIDIA | AMD | Chưa thử trên máy thật |
+| Máy ảo, không có card | Phần mềm, phải tự chọn | Menu và desktop chạy được, chậm |
+
+Xem đang dùng card nào: `p3r-daemon gpu`. Muốn chọn khác, ghi một từ `intel`, `amd`, `nvidia` hoặc `software` vào file rồi đăng nhập lại:
+
+```bash
+echo nvidia > ~/.config/p3r-desktop/gpu
+```
+
+Nên đổi khi màn hình cắm vào card NVIDIA mà menu giật hoặc không hiện. Game và ứng dụng nặng vẫn chạy trên NVIDIA bằng `prime-run`.
+
+## 11. Tùy chỉnh
+
+Mọi file nằm trong `~/.config/p3r-desktop/`, không file nào bắt buộc.
+
+| File | Để |
+|---|---|
+| `niri.kdl` | Phím, luật cửa sổ, vị trí màn hình của riêng bạn |
+| `startup.sh` (chạy được) | Ứng dụng mở cùng lúc đăng nhập |
+| `keybindings.json` | Phím bên trong menu, xem [keybindings.md](keybindings.md) |
+| `quests.json` | Việc cần làm: `[{"title": "Mua thuốc", "detail": "Hiệu Aohige", "done": false}]` |
+| `calendar.json` | Ghi chú trong lịch: `[{"date": "2026-12-31", "title": "Đi chùa"}]` |
+| `gpu` | Card đồ họa, mục 10 |
+
+Menu chạy tốn máy hoặc nóng: vào **Config › Display**, đổi Motion sang Balanced hoặc Reduced.
+
+## 12. Cập nhật và gỡ
+
+```bash
+scripts/setup.sh --update              # lấy bản mới, rồi đăng xuất và đăng nhập lại
+scripts/setup.sh --check               # xem còn thiếu gì
+sudo scripts/uninstall-session.sh      # gỡ, không đụng tới desktop khác
+```
+
+## 13. Khi có lỗi
+
+| Gặp | Làm |
+|---|---|
+| Menu không mở | `p3r-daemon gpu` cho biết card có dùng được không; nhật ký ở `~/.local/state/p3r-desktop/daemon.log` |
+| Thanh trên hoặc hình nền biến mất | Nhật ký ở `~/.local/state/p3r-desktop/shell.log`; đăng xuất rồi vào lại |
+| Kẹt ở màn khóa | `Ctrl+Alt+F3`, đăng nhập bằng chữ, `systemctl reboot`. Việc chưa lưu sẽ mất |
+| Màn đăng nhập hỏng | `Ctrl+Alt+F3`, xóa `/etc/sddm.conf.d/40-p3r-login.conf` và `20-p3r-sddm.conf`, rồi `sudo systemctl restart sddm` |
+| `startup.sh` làm hỏng phiên | Chọn **P3R Desktop (Niri — Safe Mode)**, có sau `sudo scripts/install-session.sh --with-safe-mode` |
+| Chữ cái vuông thay cho hình | Chạy lại `python3 scripts/build-hud.py`, hoặc nạp file asset mới bằng `setup.sh --assets` |
