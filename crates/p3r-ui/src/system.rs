@@ -383,9 +383,9 @@ pub fn system_scene(state: &SystemState, data: &SystemData, params: &SystemParam
         data.plg.polygon(name).ok_or_else(|| SceneError::MissingPolygon(name.to_string()))?;
         a.under.push(Piece::Plg { name, pos, scale: 1.0, angle: 0.0, tint });
     }
-    // The white plane of the game ends inside a 16:9 screen when it does not swing in.
-    a.under.insert(first + 2, Piece::Plate(slab("white_left", [0.0, 0.0, 340.0, 1080.0], 0.0, WHITE)));
-    a.under.insert(first + 3, Piece::Plate(slab("white_floor", [0.0, 1100.0, 1920.0, 10.0], 0.0, WHITE)));
+    // The white plane of the game ends inside a 16:9 screen when it does not swing in; on other shapes it has to go on.
+    a.under.insert(first + 2, Piece::Plate(slab("white_left", [-3000.0, -2400.0, 3340.0, 5880.0], 0.0, WHITE)));
+    a.under.insert(first + 3, Piece::Plate(slab("white_floor", [-3000.0, 1079.0, 7920.0, 2400.0], 0.0, WHITE)));
 
     a.shapes.extend(day_number(data, params)?);
 

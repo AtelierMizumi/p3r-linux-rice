@@ -77,12 +77,70 @@ pub fn identified_bindings() -> RootBindings {
     ])
 }
 
-/// Canvas to output mapping: fit to height, centred horizontally (`daemon.output_fit`, resolved in M5).
-/// Returns the viewport `[x, y, w, h]` in output pixels; the backdrop still covers `[0..out.0, 0..out.1]`.
+/// Canvas to output mapping: the whole canvas, as large as it fits, in the middle (`daemon.output_fit`).
+/// Returns the viewport `[x, y, w, h]` in output pixels; the backdrop still covers `[0..out.0, 0..out.1]`, and planes that
+/// end at the rim of the canvas go on to the rim of the screen (`reach_the_rim`).
 pub fn fit_viewport(out: (u32, u32)) -> [f32; 4] {
-    let s = out.1 as f32 / CANVAS[1];
-    let (w, h) = (CANVAS[0] * s, out.1 as f32);
-    [(out.0 as f32 - w) / 2.0, 0.0, w, h]
+    let s = (out.0 as f32 / CANVAS[0]).min(out.1 as f32 / CANVAS[1]);
+    let (w, h) = (CANVAS[0] * s, CANVAS[1] * s);
+    [(out.0 as f32 - w) / 2.0, (out.1 as f32 - h) / 2.0, w, h]
+}
+
+/// On a screen that is not 16:9 a plane cut off at the rim of the canvas goes on along its own edges to the rim of the
+/// screen. Only plain polygons, whose corners stand in order; everything else keeps its place.
+fn reach_the_rim(shape: &SceneItem, viewport: [f32; 4]) -> Vec<[f32; 2]> {
+    let mut pos: Vec<[f32; 2]> = shape.vertices.iter().map(|v| v.pos).collect();
+    let n = pos.len();
+    let s = viewport[2] / CANVAS[0];
+    let fan = (3..=48).contains(&n) && shape.indices.len() == 3 * (n - 2) && shape.indices.chunks_exact(3).enumerate().all(|(i, t)| t == [0, i as u32 + 1, i as u32 + 2]);
+    if s <= 0.0 || n < 3 {
+        return pos;
+    }
+    if !fan {
+        // The disc of the System page and its rim end a little above the canvas and to the right of it; there they go on
+        // straight.
+        if ["camp_plg:blue", "camp_plg:white"].contains(&shape.name.as_str()) {
+            let up = -viewport[1] / s;
+            let top = pos.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+            pos.iter_mut().filter(|p| top > up && p[1] - top < 6.0).for_each(|p| p[1] = up);
+            let side = CANVAS[0] + viewport[0] / s;
+            let right = pos.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+            pos.iter_mut().filter(|p| right < side && right - p[0] < 6.0).for_each(|p| p[0] = side);
+        }
+        return pos;
+    }
+    for axis in [0, 1] {
+        let room = viewport[axis] / s;
+        if room < 0.5 {
+            continue;
+        }
+        let from = pos.clone();
+        for (low, rim) in [(true, 0.0), (false, CANVAS[axis])] {
+            // A leaning bar has one corner at the rim and the other a few pixels off: both belong to its end.
+            let touches = from.iter().any(|p| (p[axis] - rim).abs() < 8.0 && if low { p[axis] <= rim + 0.01 } else { p[axis] >= rim - 0.01 });
+            let slack = if touches && n == 4 { 12.0 } else { 0.01 };
+            let out = |p: [f32; 2]| if low { p[axis] <= rim + slack } else { p[axis] >= rim - slack };
+            let goal = if low { rim - room } else { rim + room };
+            for i in (0..n).filter(|i| out(from[*i])) {
+                let v = from[i];
+                let (a, b) = (from[(i + n - 1) % n], from[(i + 1) % n]);
+                if (low && v[axis] <= goal) || (!low && v[axis] >= goal) {
+                    continue; // it is there already
+                }
+                let other = 1 - axis;
+                pos[i][axis] = goal;
+                match (out(a), out(b)) {
+                    (true, true) => {}
+                    (false, false) => pos[i] = v, // a tip that only touches the rim
+                    (a_out, _) => {
+                        let inner = if a_out { b } else { a };
+                        pos[i][other] = v[other] + (v[other] - inner[other]) * (goal - v[axis]) / (v[axis] - inner[axis]);
+                    }
+                }
+            }
+        }
+    }
+    pos
 }
 
 /// Converts a captured `SnapshotImage` into a shareable `Arc<Texture>` (avoids per-frame pixel clones).
@@ -148,7 +206,8 @@ fn shape_to_item_stencil(
     viewport: [f32; 4],
     stencil: StencilMode,
 ) -> UiItem {
-    let mut vertices: Vec<UiVertex> = shape.vertices.iter().map(|v| UiVertex { pos: to_output(v.pos, viewport), uv: v.uv, rgba: v.rgba }).collect();
+    let corners = reach_the_rim(shape, viewport);
+    let mut vertices: Vec<UiVertex> = shape.vertices.iter().zip(corners).map(|(v, p)| UiVertex { pos: to_output(p, viewport), uv: v.uv, rgba: v.rgba }).collect();
     snap_upright(&mut vertices);
     UiItem {
         vertices,
@@ -1365,6 +1424,26 @@ mod tests {
         assert_eq!(ids.len(), n);
     }
 
+
+    #[test]
+    fn planes_go_on_to_the_rim_of_a_screen_of_another_shape() {
+        use p3r_ui::art::poly;
+        let at = |pts: &[[f32; 2]], out| {
+            let vp = fit_viewport(out);
+            let s = vp[2] / CANVAS[0];
+            reach_the_rim(&poly("p", pts, [0; 4]), vp).iter().map(|p| to_output(*p, vp)).map(|[x, y]| [(x / s).round(), (y / s).round()]).collect::<Vec<_>>()
+        };
+        // A corner plane at the lower right on 21:9: the slope goes on, 760 to the right for every 1000 down.
+        let wide = at(&[[1920.0, 500.0], [1920.0, 1080.0], [1340.0, 1080.0]], (2560, 1080));
+        assert_eq!(wide, vec![[2560.0, 180.0], [2560.0, 1080.0], [1660.0, 1080.0]]);
+        // On 16:10 the same plane reaches the lower rim, and its upright side stays at the right one.
+        let tall = at(&[[1920.0, 500.0], [1920.0, 1080.0], [1340.0, 1080.0]], (1920, 1200));
+        assert_eq!(tall, vec![[1920.0, 560.0], [1920.0, 1200.0], [1280.0, 1200.0]]);
+        // A plane in the middle, and any plane on 16:9, stays as it is.
+        let inside = [[100.0, 100.0], [300.0, 100.0], [300.0, 200.0]];
+        assert_eq!(at(&inside, (2560, 1080))[0], [420.0, 100.0]);
+        assert_eq!(at(&[[0.0, 0.0], [300.0, 0.0], [0.0, 200.0]], (1920, 1080)), vec![[0.0, 0.0], [300.0, 0.0], [0.0, 200.0]]);
+    }
 
     #[test]
     fn the_glass_flies_in_and_then_floats_in_pieces() {

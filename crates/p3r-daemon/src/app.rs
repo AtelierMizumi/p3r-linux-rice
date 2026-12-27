@@ -1293,22 +1293,10 @@ mod tests {
         assert_eq!(fit_viewport((1920, 1080)), [0.0, 0.0, 1920.0, 1080.0]);
         let wide = fit_viewport((2560, 1080));
         assert_eq!(wide, [320.0, 0.0, 1920.0, 1080.0]);
-        let tall = fit_viewport((1920, 1200));
-        assert!(
-            (tall[0] - (-106.666_664)).abs() < 1e-2
-                && tall[1] == 0.0
-                && (tall[2] - 2133.333_3).abs() < 1e-2
-                && tall[3] == 1200.0,
-            "{tall:?}"
-        );
-        let small = fit_viewport((942, 1010));
-        assert!(
-            (small[0] - (-426.777_77)).abs() < 1e-2
-                && small[1] == 0.0
-                && (small[2] - 1795.555_5).abs() < 1e-2
-                && small[3] == 1010.0,
-            "{small:?}"
-        );
+        // Nothing is ever cut off: 16:10, 3:2 and upright screens get room above and below.
+        assert_eq!(fit_viewport((1920, 1200)), [0.0, 60.0, 1920.0, 1080.0]);
+        let upright = fit_viewport((1080, 1920));
+        assert!(upright[0] == 0.0 && upright[2] == 1080.0 && (upright[1] * 2.0 + upright[3] - 1920.0).abs() < 1e-2, "{upright:?}");
     }
 
     #[test]
@@ -1325,10 +1313,7 @@ mod tests {
                 (b[0] - (vp[0] + vp[2])).abs() < 1e-2 && (b[1] - (vp[1] + vp[3])).abs() < 1e-2,
                 "{out:?}: {b:?} vs {vp:?}"
             );
-            assert!(
-                (vp[3] - out.1 as f32).abs() < 1e-3
-                    && ((vp[0] + vp[2] / 2.0) - out.0 as f32 / 2.0).abs() < 1e-2
-            );
+            assert!(vp[0] >= 0.0 && vp[1] >= 0.0 && ((vp[0] + vp[2] / 2.0) - out.0 as f32 / 2.0).abs() < 1e-2);
         }
     }
 

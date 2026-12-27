@@ -295,7 +295,9 @@ impl HeroCamera {
 
     pub fn proj_matrix(&self, extent: (u32, u32)) -> Mat4 {
         let aspect = (extent.0.max(1) as f32) / (extent.1.max(1) as f32);
-        let fov_y = 2.0 * ((self.fov_h_deg.to_radians() * 0.5).tan() / aspect).atan();
+        // The angle is that of a 16:9 picture. Such a picture, as large as it fits, stands in the middle of the screen with
+        // the menu drawn on it: on a wider screen he must not grow, on a narrower one not shrink away from it.
+        let fov_y = 2.0 * ((self.fov_h_deg.to_radians() * 0.5).tan() / aspect.min(16.0 / 9.0)).atan();
         Mat4::perspective_rh(fov_y, aspect, 0.05, 50.0)
     }
 }
@@ -1789,6 +1791,19 @@ impl Drop for HeroPass<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn he_keeps_his_size_on_a_screen_of_another_shape() {
+        let cam = HeroCamera::default();
+        // Pixels a point 1 to the side and 1 up lies from the middle, for a menu 1080 high or 1920 wide.
+        let at = |w: u32, h: u32| {
+            let p = cam.proj_matrix((w, h)).project_point3(glam::Vec3::new(1.0, 1.0, -8.0));
+            [(p.x * w as f32 / 2.0).round(), (p.y * h as f32 / 2.0).round()]
+        };
+        assert_eq!(at(1920, 1080), at(2560, 1080));
+        assert_eq!(at(1920, 1080), at(1920, 1200));
+        assert_eq!(at(1920, 1080), at(1920, 2400));
+    }
 
     #[test]
     fn two_samples_only_where_the_card_has_them() {
