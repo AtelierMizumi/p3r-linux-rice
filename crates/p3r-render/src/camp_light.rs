@@ -93,8 +93,6 @@ pub struct ShardLayer {
 pub struct ShardRow {
     /// `ScaleGradient_Holo`.
     pub gradient: f32,
-    /// Phase of the colour, measured on the footage where it shows the screen.
-    pub color: f32,
     /// MaskTexA..D; a scale of 0 leaves one out.
     pub layers: [ShardLayer; 4],
 }
@@ -107,73 +105,73 @@ const fn l(su: f32, sv: f32, eu: f32, ev: f32, r0: f32, r1: f32, scale: f32) -> 
 #[rustfmt::skip]
 pub mod shard_rows {
     use super::{l, ShardRow};
-    pub const TOP: ShardRow = ShardRow { gradient: 1.32, color: 0.12, layers: [
+    pub const TOP: ShardRow = ShardRow { gradient: 1.32, layers: [
         l(0.43, 0.046, 0.480181, -0.066665, 1.366063, 1.366063, 0.638096),
         l(0.73, -0.07, 0.790477, -0.142856, 0.685719, 0.685719, 0.791542),
         l(0.284286, 0.26, 0.361901, 0.180954, 2.010696, 2.010696, -0.400304),
         l(0.22, 0.58, 0.27619, 0.421227, -0.057142, -0.057142, 0.791596),
     ] };
-    pub const SKILL: ShardRow = ShardRow { gradient: 0.98, color: 0.5, layers: [
+    pub const SKILL: ShardRow = ShardRow { gradient: 0.98, layers: [
         l(0.48, 0.37, 0.5, 0.35, 0.0, 0.0, 0.4),
         l(0.09, 0.64, 0.1, 0.6, 0.0, 0.0, 0.5),
         l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         l(-0.342857, -0.333334, -0.27619, -0.428571, -1.484353, -1.484353, 0.8),
     ] };
-    pub const ITEM: ShardRow = ShardRow { gradient: 1.0, color: 0.12, layers: [
+    pub const ITEM: ShardRow = ShardRow { gradient: 1.0, layers: [
         l(0.95, 0.25, 0.883865, 0.194516, -1.781991, -1.781991, 0.699181),
         l(-0.766037, -0.422657, -0.766037, -0.422657, -1.623981, -1.623981, 0.42024),
         l(-0.23, -0.23, -0.304218, -0.276188, -0.657143, -0.657143, 0.557145),
         l(0.0, 0.39, -0.028573, 0.361905, -0.47619, -0.47619, 0.542857),
     ] };
-    pub const EQUIP: ShardRow = ShardRow { gradient: 2.0, color: 0.12, layers: [
+    pub const EQUIP: ShardRow = ShardRow { gradient: 2.0, layers: [
         l(-0.5, -0.3, -0.523806, -0.409526, 0.066667, 0.066667, 1.04446),
         l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         l(-0.580862, -0.1, -0.580862, -0.142853, 1.989011, 1.989011, 0.514285),
         l(-0.047619, -0.53, -0.047619, -0.561907, -0.730364, -0.730364, 0.752381),
     ] };
-    pub const PERSONA: ShardRow = ShardRow { gradient: 4.0, color: 0.12, layers: [
+    pub const PERSONA: ShardRow = ShardRow { gradient: 4.0, layers: [
         l(-0.88306, 0.42, -0.88306, 0.380955, 0.304762, 0.304762, 0.494628),
         l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         l(-0.656328, 0.36, -0.656328, 0.29524, 0.104761, 0.104761, 0.6),
         l(0.072033, -0.24, 0.072033, -0.257144, 1.099426, 1.099426, 0.627577),
     ] };
-    pub const STATUS: ShardRow = ShardRow { gradient: 1.6, color: 0.24, layers: [
+    pub const STATUS: ShardRow = ShardRow { gradient: 1.6, layers: [
         l(-0.01, -0.45, 0.047619, -0.504763, 0.64762, 0.64762, 0.518165),
         l(-1.0, 0.0, -0.838096, -0.009525, 0.533334, 0.533334, 0.490474),
         l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         l(-0.6, -0.28, -0.552382, -0.333334, -1.001243, -1.001243, 0.666666),
     ] };
-    pub const QUEST: ShardRow = ShardRow { gradient: 1.8, color: 0.22, layers: [
+    pub const QUEST: ShardRow = ShardRow { gradient: 1.8, layers: [
         l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         l(-0.742857, 0.12, -0.742857, 0.047618, -1.418432, -1.418432, 0.4),
         l(-0.38, -0.342857, -0.399194, -0.395, -0.961274, -0.961274, 0.7),
     ] };
-    pub const COMMU: ShardRow = ShardRow { gradient: 2.0, color: 0.12, layers: [
+    pub const COMMU: ShardRow = ShardRow { gradient: 2.0, layers: [
         l(0.24, -0.142857, 0.2, -0.142857, 3.812147, 3.812147, 0.414286),
         l(0.88, 0.452407, 0.798914, 0.452407, 0.87619, 0.87619, 0.523809),
         l(-0.12, -0.485714, -0.171428, -0.485714, -0.171429, -0.171429, 0.609525),
         l(-0.65, -0.333334, -0.685715, -0.333334, -1.898682, -1.898682, 0.6),
     ] };
-    pub const CALENDAR: ShardRow = ShardRow { gradient: 0.05, color: 0.12, layers: [
+    pub const CALENDAR: ShardRow = ShardRow { gradient: 0.05, layers: [
         l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         l(-0.5, -0.1, -0.676191, -0.17143, -0.009524, -0.009524, 0.459029),
         l(0.02, -0.4, -0.038095, -0.457142, -0.095238, -0.095238, 0.576193),
         l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
     ] };
-    pub const SYSTEM: ShardRow = ShardRow { gradient: 2.232485, color: 0.051, layers: [
+    pub const SYSTEM: ShardRow = ShardRow { gradient: 2.232485, layers: [
         l(0.02, -0.17, -0.016996, -0.209523, 0.50476, 0.50476, 0.471428),
         l(0.62, -0.1, 0.5619, -0.152379, 0.838098, 0.838098, 0.371428),
         l(0.36, -0.5, 0.333333, -0.523811, -0.019048, -0.019048, 0.77619),
         l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
     ] };
-    pub const CONFIG: ShardRow = ShardRow { gradient: 1.0, color: 0.12, layers: [
+    pub const CONFIG: ShardRow = ShardRow { gradient: 1.0, layers: [
         l(-0.809523, 0.438095, -0.780952, 0.380952, 0.228571, 0.228571, 0.490476),
         l(0.72381, -0.190476, 0.771429, -0.247619, 0.751472, 0.751472, 0.461905),
         l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         l(-0.552381, 0.219047, -0.514286, 0.123809, 0.257143, 0.26, 1.0),
     ] };
-    pub const TUTORIAL: ShardRow = ShardRow { gradient: 0.4, color: 0.5, layers: [
+    pub const TUTORIAL: ShardRow = ShardRow { gradient: 0.4, layers: [
         l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         l(0.644219, 0.333333, 0.691838, 0.247619, 0.485715, 0.485715, 0.6),
         l(-0.75353, -0.628572, -0.715435, -0.657143, 1.633209, 1.633209, 0.6),
@@ -183,6 +181,9 @@ pub mod shard_rows {
 
 /// `CRV_UI_CampHologram_00` in the colour atlas.
 const SHARD_CURVE_ROW: f32 = 10.0;
+/// Where the colour curve starts at the left edge of the screen, the same on every page: fitted to 108 pieces of glass on
+/// eleven pages of footage 4d6x1CIgLSc.
+const SHARD_PHASE: f32 = 0.0775;
 /// Strips the screen is cut into, so that the colour can run across.
 const SHARD_STRIPS: usize = 48;
 
@@ -220,7 +221,7 @@ pub fn shard_strip(row: &ShardRow, layer: usize, curve: &Texture, rate: f32, dri
     let mut out = Vec::with_capacity((SHARD_STRIPS + 1) * 2);
     for i in 0..=SHARD_STRIPS {
         let u = i as f32 / SHARD_STRIPS as f32;
-        let grad = sample(curve, (u - 1.0 + row.color * 2.0) * row.gradient, (SHARD_CURVE_ROW + 0.5) / curve.height as f32);
+        let grad = sample(curve, u * row.gradient + SHARD_PHASE, (SHARD_CURVE_ROW + 0.5) / curve.height as f32);
         // Hard light with blend b: frame * (1 - |2b - 1|) + max(2b - 1, 0).
         let d = [0, 1, 2].map(|ch| grad[3] * (grad[ch] - 0.5) * 2.0);
         for v in [0.0, 1.0] {

@@ -890,7 +890,8 @@ impl CampLight {
         Ok(Self { water, masks, curve })
     }
 
-    /// The glass of `screen`, `seconds` after it opened, to be drawn before Makoto: it never tints his skin or hair. It
+    /// The glass of `screen`, `seconds` after it opened, to be drawn over Makoto and below the lists: in the
+    /// game it lies on his hair and ribbon, and all but vanishes on white. It
     /// flies in during the 16 frames of `DT_CampParamHolog` after a wait of 3 (30 fps) and then floats, unless `still`.
     pub fn shard_items(&self, screen: Screen, seconds: f32, still: bool, viewport: [f32; 4]) -> Vec<UiItem> {
         let t = if still { 1.0 } else { ((seconds * 30.0 - 3.0) / 16.0).clamp(0.0, 1.0) };

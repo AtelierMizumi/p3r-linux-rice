@@ -309,11 +309,49 @@ impl Word<'_> {
         mesh(name, self.triangles().iter().map(|t| t.as_slice()), rgba)
     }
 
+    /// The word seen through moving water: soft edges `blur` wide, lines that waver, and patches where the light takes it
+    /// away. Built of small triangles, several faint copies on top of each other.
+    pub fn under_water(&self, name: impl Into<String>, rgba: Rgba, seconds: f32, blur: f32) -> SceneItem {
+        const COPIES: usize = 6;
+        let each = 1.0 - (1.0 - rgba[3] as f32 / 255.0).powf(1.0 / COPIES as f32);
+        let mut small = Vec::new();
+        for t in self.triangles() {
+            split(t, 18.0, &mut small);
+        }
+        let mut vertices = Vec::with_capacity(small.len() * 3 * COPIES);
+        for k in 0..COPIES {
+            let (s, c) = (k as f32 / COPIES as f32 * std::f32::consts::TAU).sin_cos();
+            vertices.extend(small.iter().flatten().map(|p| {
+                let (x, y) = (p[0], p[1]);
+                let sway = 2.5 * (y / 17.0 + seconds * 2.1).sin();
+                // Slow blobs some 90 wide; where they peak the word is gone.
+                let light = (x / 31.0 + seconds * 0.7).sin() + (y / 23.0 - seconds * 0.5).sin() + ((x + y) / 47.0 + seconds * 0.9).sin();
+                let there = 1.0 - ((light - 1.45) / 0.5).clamp(0.0, 1.0);
+                SceneVertex { pos: [x + sway + blur * c, y + blur * s], uv: [0.0, 0.0], rgba: [rgba[0], rgba[1], rgba[2], (255.0 * each * there).round() as u8] }
+            }));
+        }
+        SceneItem { name: name.into(), indices: (0..vertices.len() as u32).collect(), vertices }
+    }
+
     /// The part of the word that lies on a convex plane.
     pub fn shape_on(&self, name: impl Into<String>, plane: &[[f32; 2]], rgba: Rgba) -> SceneItem {
         let parts: Vec<_> = self.triangles().iter().map(|t| clip(t, plane)).collect();
         mesh(name, parts.iter().map(|p| p.as_slice()), rgba)
     }
+}
+
+/// Halves the longest side until none is longer than `most`.
+fn split(t: [[f32; 2]; 3], most: f32, out: &mut Vec<[[f32; 2]; 3]>) {
+    let side = |i: usize| (t[i][0] - t[(i + 1) % 3][0]).hypot(t[i][1] - t[(i + 1) % 3][1]);
+    let i = (0..3).max_by(|a, b| side(*a).total_cmp(&side(*b))).unwrap_or(0);
+    if side(i) <= most {
+        out.push(t);
+        return;
+    }
+    let (a, b, c) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
+    let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    split([a, m, c], most, out);
+    split([m, b, c], most, out);
 }
 
 fn letters_of(text: &str) -> impl Iterator<Item = &'static Letter> + '_ {

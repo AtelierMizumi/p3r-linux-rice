@@ -342,23 +342,25 @@ fn day_number(data: &SystemData, params: &SystemParams) -> Result<Vec<SceneItem>
     }).collect()
 }
 
-/// The words of the Root menu sink through the water behind everything, one after the other, without end.
-/// `SystemTopInTopMenuFrame1` is 1200 frames for the way down, `RotFrame` 400 for a swing; places from footage 7200 to 7456.
+/// The words of the Root menu sink through the water behind everything, once, two and two, as in footage 7130 to 8100.
+/// `SystemTopInTopMenuFrame1` is 1200 frames for the way down, `RotFrame` 400 for a swing.
 fn sinking_words(elapsed: f32) -> Vec<SceneItem> {
-    const WORDS: [(&str, f32, f32); 9] = [
-        ("CALENDAR", 765.0, 24.0), ("SYSTEM", 735.0, 4.0), ("QUEST", 732.0, -20.0), ("SOCIAL LINK", 800.0, 6.0), ("STATS", 760.0, -8.0),
-        ("EQUIP", 900.0, -24.0), ("PERSONA", 745.0, 14.0), ("ITEM", 850.0, -12.0), ("SKILL", 730.0, 18.0),
+    // Text, place across, start above the first word, lean.
+    const WORDS: [(&str, f32, f32, f32); 9] = [
+        ("CALENDAR", 772.0, 0.0, 29.0), ("SYSTEM", 742.0, 102.0, 3.0), ("QUEST", 735.0, 330.0, -20.0), ("SOCIAL LINK", 800.0, 455.0, 11.0),
+        ("EQUIP", 905.0, 700.0, -24.0), ("STATS", 790.0, 750.0, -8.0), ("PERSONA", 745.0, 960.0, 14.0), ("ITEM", 850.0, 1130.0, -12.0), ("SKILL", 730.0, 1220.0, 18.0),
     ];
-    const GAP: f32 = 155.0;
     const SPEED: f32 = 114.0; // canvas pixels a second
-    let round = GAP * 11.0;
-    WORDS.iter().enumerate().map(|(i, (text, x, lean))| {
+    WORDS.iter().enumerate().map(|(i, (text, x, behind, lean))| {
         let phase = i as f32 * 2.4;
-        // Each waits above the screen for its turn; the first is just out of sight when the screen opens.
-        let gone = elapsed * SPEED - i as f32 * GAP;
-        let y = if gone < 0.0 { gone } else { gone.rem_euclid(round) } - 80.0;
+        let y = elapsed * SPEED - behind - 80.0;
         let swing = ((elapsed / 6.7 * std::f32::consts::TAU) + phase).sin();
-        Word { text, centre: [x + 14.0 * swing, y], cap: [46.0, 46.0], angle: lean + 7.0 * swing }.shape(format!("sinking:{text}"), [0, 4, 48, 190])
+        let word = Word { text, centre: [x + 14.0 * swing, y], cap: [46.0, 46.0], angle: lean + 5.0 * swing };
+        if y < -60.0 || y > 1140.0 {
+            // Still a shape, so that what comes after it keeps its place in the list.
+            return SceneItem { name: format!("sinking:{text}"), vertices: Vec::new(), indices: Vec::new() };
+        }
+        word.under_water(format!("sinking:{text}"), [0, 4, 48, 215], elapsed + phase, 1.6 + 2.4 * (y / 1080.0).clamp(0.0, 1.0))
     }).collect()
 }
 

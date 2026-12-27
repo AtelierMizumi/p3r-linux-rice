@@ -336,7 +336,6 @@ fn run() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         let mut over = Vec::new();
         let specs = build(&hero_pass, clip, clip_t, &cam, &mut items, &mut over)?;
-        items.extend(camp_light.shard_items(screen, 2.0, false, vp));
         push_m7_hero(
             &backdrop_pass,
             &mut hero_pass,
@@ -353,6 +352,7 @@ fn run() -> Result<(), String> {
             &mut items,
         )
         .map_err(|e| e.to_string())?;
+        items.extend(camp_light.shard_items(screen, 2.0, false, vp));
         items.extend(over);
         if let Some(specs) = specs {
             let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
@@ -695,7 +695,6 @@ fn run() -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
         items.extend(pre_hero);
-        items.extend(camp_light.shard_items(Screen::Root, bg_time, false, vp));
         push_m7_hero(
             &backdrop_pass,
             &mut hero_pass,
@@ -712,6 +711,7 @@ fn run() -> Result<(), String> {
             &mut items,
         )
         .map_err(|e| e.to_string())?;
+        items.extend(camp_light.shard_items(Screen::Root, bg_time, false, vp));
         items.extend(post_hero);
         let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
         items.extend(text_item);

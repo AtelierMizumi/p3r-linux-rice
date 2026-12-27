@@ -998,7 +998,6 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 vp,
                             )?;
                             items.extend(pre_hero);
-                            items.extend(glass);
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
@@ -1014,6 +1013,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 mask_tex,
                                 &mut items,
                             )?;
+                            items.extend(glass);
                             items.extend(post_hero);
                             Some(root_specs)
                         }
@@ -1034,7 +1034,6 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             let (clock, _) = ctl.skill_time(now);
                             let l = build_skill_items(sk, &skill_data, &data.plg, &sheet, &icons.sheet, clock, banner, &white, vp)?;
                             items.extend(l.under);
-                            items.extend(glass);
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
@@ -1050,6 +1049,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 mask_tex,
                                 &mut items,
                             )?;
+                            items.extend(glass);
                             items.extend(l.over);
                             Some(l.specs)
                         }
@@ -1073,7 +1073,6 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 }
                             };
                             items.extend(l.under);
-                            items.extend(glass);
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
@@ -1089,6 +1088,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 mask_tex,
                                 &mut items,
                             )?;
+                            items.extend(glass);
                             items.extend(l.over);
                             Some(l.specs)
                         }

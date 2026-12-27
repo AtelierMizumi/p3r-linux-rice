@@ -86,3 +86,21 @@ fn a_piece_at_the_edge_of_its_mask_does_not_run_on_forever() {
         assert_eq!(m.rgba8[i * 4] > 0, inside, "pixel {i}");
     }
 }
+
+#[test]
+fn the_glass_has_the_colours_of_the_footage() {
+    let dir = PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/p3r-desktop/pack-dev");
+    let base = "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve";
+    let Some(curve) = Pack::open(&dir).ok().and_then(|p| Texture::from_png_and_meta(&p.read(&format!("{base}.png")).ok()?, &p.read(&format!("{base}.tex.json")).ok()?).ok()) else {
+        assert!(std::env::var("P3R_REQUIRE_ASSETS").as_deref() != Ok("1"), "colour curve missing from the pack");
+        return;
+    };
+    // Over navy (12, 31, 91) at 0.72 of the width, frame 9000 of the Equip page: (227, 39, 97). It was blue here once.
+    let red = &shard_strip(&shard_rows::EQUIP, 0, &curve, 1.0, 0.0).unwrap()[(0.72 * 48.0) as usize * 2];
+    let over = |base: [f32; 3]| [0, 1, 2].map(|i| (base[i] * (1.0 - red.absorb[i]) + red.light[i]) * 255.0);
+    let got = over([12.0 / 255.0, 31.0 / 255.0, 91.0 / 255.0]);
+    assert!(got[0] > 200.0 && got[1] < 80.0 && got[2] < 140.0, "{got:?}");
+    // The Item page, frame 700: orange and red pieces in the middle, none of them blue.
+    let item = &shard_strip(&shard_rows::ITEM, 0, &curve, 1.0, 0.0).unwrap()[(0.55 * 48.0) as usize * 2];
+    assert!(item.light[0] > 0.5 && item.light[2] < item.light[0], "{:?}", item.light);
+}
