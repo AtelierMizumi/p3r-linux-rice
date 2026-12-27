@@ -569,6 +569,29 @@ else
   bad "p3r-niri-session --shell isolates Quickshell GPU vendor and passes wallpaper"
 fi
 
+# Graphics cards and PAM services of other machines
+machine_env() { # VENDORS PAM_DIRS
+  rm -rf "$W/drm" "$W/qs.env"; local i=0 v
+  for v in $1; do mkdir -p "$W/drm/card$i/device"; echo "$v" > "$W/drm/card$i/device/vendor"; i=$((i + 1)); done
+  P3R_DRM_DIR="$W/drm" P3R_PAM_DIRS="$2" P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" \
+    XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" \
+    env -u VK_DRIVER_FILES -u __EGL_VENDOR_LIBRARY_FILENAMES "$SESSION_SCRIPT" --shell >/dev/null 2>&1
+}
+mkdir -p "$W/pam-arch" "$W/pam-deb" "$W/pam-none"
+: > "$W/pam-arch/system-auth"; : > "$W/pam-deb/common-auth"
+if machine_env 0x10de "$W/pam-deb $W/pam-none" && ! grep -q "50_mesa\|^VK_DRIVER_FILES" "$W/qs.env" \
+  && grep -qx "P3R_PAM_CONFIG=common-auth" "$W/qs.env" && grep -qx "P3R_PAM_DIR=$W/pam-deb" "$W/qs.env"; then
+  pass "p3r-niri-session --shell keeps NVIDIA's own driver on an NVIDIA machine and finds common-auth"
+else
+  bad "p3r-niri-session --shell keeps NVIDIA's own driver on an NVIDIA machine and finds common-auth"
+fi
+if machine_env "0x1002" "$W/pam-none $W/pam-arch" && ! grep -q "^VK_DRIVER_FILES" "$W/qs.env" \
+  && grep -qx "P3R_PAM_CONFIG=system-auth" "$W/qs.env"; then
+  pass "p3r-niri-session --shell asks for no Intel driver on an AMD machine and finds system-auth"
+else
+  bad "p3r-niri-session --shell asks for no Intel driver on an AMD machine and finds system-auth"
+fi
+
 # What stands on the desktop: a picture given to the installer, else the title scene, else the wallpaper Mizu remembers.
 mkdir -p "$W/cache/mizu/state" "$W/share-wp" "$W/data-wp/p3r-desktop/title"
 : > "$W/mine.jpg"; : > "$W/data-wp/p3r-desktop/title/title.json"

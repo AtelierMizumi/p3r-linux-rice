@@ -26,6 +26,43 @@ impl Policy {
     pub fn intel_igpu() -> Policy {
         Policy { vendor_id: 0x8086, min_api: (1, 3) }
     }
+
+    /// The card the desktop draws on. `P3R_GPU` (intel, amd, nvidia or software) decides if it is set, otherwise the
+    /// hardware does: an Intel card before an AMD one before an NVIDIA one, so a hybrid laptop's NVIDIA card can sleep.
+    pub fn for_this_machine() -> Policy {
+        let asked = std::env::var("P3R_GPU").unwrap_or_default();
+        Policy { vendor_id: vendor_named(&asked).unwrap_or_else(|| preferred_vendor(&drm_vendors("/sys/class/drm".as_ref()))), min_api: (1, 3) }
+    }
+}
+
+const INTEL: u32 = 0x8086;
+const AMD: u32 = 0x1002;
+const NVIDIA: u32 = 0x10de;
+/// `VK_VENDOR_ID_MESA`: lavapipe, which draws on the processor.
+const SOFTWARE: u32 = 0x10005;
+
+fn vendor_named(name: &str) -> Option<u32> {
+    match name {
+        "intel" => Some(INTEL),
+        "amd" => Some(AMD),
+        "nvidia" => Some(NVIDIA),
+        "software" => Some(SOFTWARE),
+        _ => None,
+    }
+}
+
+/// Intel when nothing is known, so that the error names the card this was made for.
+fn preferred_vendor(present: &[u32]) -> u32 {
+    [INTEL, AMD, NVIDIA].into_iter().find(|v| present.contains(v)).unwrap_or(INTEL)
+}
+
+/// PCI vendors of the graphics cards, read without opening any of them.
+fn drm_vendors(dir: &std::path::Path) -> Vec<u32> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.flatten()
+        .filter_map(|e| std::fs::read_to_string(e.path().join("device/vendor")).ok())
+        .filter_map(|v| u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -94,8 +131,11 @@ static ICD_RESULT: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock
 /// the caller already chose drivers (their choice, their responsibility). A missing driver file is an error, and
 /// the error is remembered: every later call fails the same way instead of letting the loader scan all drivers.
 pub(crate) fn restrict_loader_to(policy: Policy) -> Result<(), RenderError> {
-    let prefix = match policy.vendor_id {
-        0x8086 => "intel_icd",
+    let prefixes: &[&str] = match policy.vendor_id {
+        INTEL => &["intel_icd"],
+        AMD => &["radeon_icd"],
+        NVIDIA => &["nvidia_icd", "nouveau_icd"],
+        SOFTWARE => &["lvp_icd"],
         _ => return Ok(()),
     };
     if std::env::var_os("VK_DRIVER_FILES").is_some() || std::env::var_os("VK_ICD_FILENAMES").is_some() {
@@ -103,9 +143,10 @@ pub(crate) fn restrict_loader_to(policy: Policy) -> Result<(), RenderError> {
     }
     ICD_RESULT
         .get_or_init(|| {
-            let files = find_icd_files(prefix, &icd_dirs());
+            let dirs = icd_dirs();
+            let files = prefixes.iter().map(|p| find_icd_files(p, &dirs)).find(|f| !f.is_empty()).unwrap_or_default();
             if files.is_empty() {
-                return Err(format!("no Vulkan driver file {prefix}*.json found for vendor 0x{:04x}; refusing to enumerate other GPUs", policy.vendor_id));
+                return Err(format!("no Vulkan driver file {}*.json found for vendor 0x{:04x}; refusing to enumerate other GPUs", prefixes[0], policy.vendor_id));
             }
             let joined = std::env::join_paths(&files).expect("paths without ':'");
             // Once per process, before the first Vulkan call (edition 2021: a plain call).
@@ -153,6 +194,30 @@ pub fn enumerate() -> Result<Vec<DeviceInfo>, RenderError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_card_is_intel_before_amd_before_nvidia() {
+        assert_eq!(preferred_vendor(&[NVIDIA, INTEL]), INTEL);
+        assert_eq!(preferred_vendor(&[NVIDIA, AMD]), AMD);
+        assert_eq!(preferred_vendor(&[NVIDIA]), NVIDIA);
+        assert_eq!(preferred_vendor(&[]), INTEL);
+        assert_eq!((vendor_named("amd"), vendor_named("software"), vendor_named("")), (Some(AMD), Some(SOFTWARE), None));
+    }
+
+    #[test]
+    fn cards_are_read_from_their_vendor_files() {
+        let d = tempfile::tempdir().unwrap();
+        for (card, vendor) in [("card0", Some("0x1002\n")), ("card0-DP-1", None), ("card1", Some("0x10de\n"))] {
+            std::fs::create_dir_all(d.path().join(card).join("device")).unwrap();
+            if let Some(v) = vendor {
+                std::fs::write(d.path().join(card).join("device/vendor"), v).unwrap();
+            }
+        }
+        let mut got = drm_vendors(d.path());
+        got.sort_unstable();
+        assert_eq!(got, [AMD, NVIDIA]);
+        assert!(drm_vendors("/nonexistent".as_ref()).is_empty());
+    }
 
     #[test]
     fn icd_files_are_matched_by_prefix_and_extension_in_directory_order() {

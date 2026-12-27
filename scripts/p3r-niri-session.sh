@@ -119,6 +119,24 @@ find_intel_icd() {
   fi
 }
 
+# PCI vendors of the graphics cards, one per line.
+gpu_vendors() { cat "${P3R_DRM_DIR:-/sys/class/drm}"/card*/device/vendor 2>/dev/null | sort -u; }
+
+# "DIR NAME" of the PAM service that checks a password: its name differs between distributions.
+find_pam_service() {
+  local -a dirs=()
+  read -r -a dirs <<< "${P3R_PAM_DIRS:-/etc/pam.d /usr/lib/pam.d}"
+  local name dir
+  for name in system-auth common-auth; do
+    for dir in "${dirs[@]}"; do
+      if [[ -f "$dir/$name" ]]; then
+        echo "$dir $name"
+        return 0
+      fi
+    done
+  done
+}
+
 state_log_dir() {
   local d="${XDG_STATE_HOME:-$HOME/.local/state}/p3r-desktop"
   mkdir -p "$d"
@@ -245,8 +263,16 @@ startup_init() {
   # The shell shows notifications itself. mako speaks only where there is no shell, or after it gave up (run_shell).
   shell_available || start_mako
 
-  if [[ "${P3R_SKIP_POLKIT:-0}" != "1" && -x "/usr/lib/polkit-kde-authentication-agent-1" ]]; then
-    /usr/lib/polkit-kde-authentication-agent-1 >>"$state_dir/polkit.log" 2>&1 &
+  if [[ "${P3R_SKIP_POLKIT:-0}" != "1" ]]; then
+    local agent
+    for agent in /usr/lib/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1 \
+      /usr/libexec/kf6/polkit-kde-authentication-agent-1 /usr/lib/*/libexec/polkit-kde-authentication-agent-1 \
+      /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1; do
+      if [[ -x "$agent" ]]; then
+        "$agent" >>"$state_dir/polkit.log" 2>&1 &
+        break
+      fi
+    done
   fi
 
   if [[ "${P3R_SKIP_CLIPHIST:-0}" != "1" ]] && command -v wl-paste >/dev/null 2>&1 && command -v cliphist >/dev/null 2>&1; then
@@ -316,11 +342,18 @@ run_shell() {
   if [[ -z "${P3R_DAY_DIR:-}" && -f "$day/day.json" ]]; then
     env_args+=("P3R_DAY_DIR=$day")
   fi
-  if [[ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" ]]; then
+  local vendors pam_service
+  vendors="$(gpu_vendors)"
+  # Mesa draws the shell, except where the only card is NVIDIA's.
+  if [[ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" && "$vendors" != "0x10de" ]]; then
     env_args+=("__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json")
   fi
-  if [[ -n "$intel_icd" ]]; then
+  if [[ -n "$intel_icd" && "$vendors" == *0x8086* ]]; then
     env_args+=("VK_DRIVER_FILES=$intel_icd")
+  fi
+  pam_service="$(find_pam_service)"
+  if [[ -n "$pam_service" ]]; then
+    env_args+=("P3R_PAM_DIR=${pam_service% *}" "P3R_PAM_CONFIG=${pam_service#* }")
   fi
 
   local backoff=1

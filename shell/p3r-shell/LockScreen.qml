@@ -95,7 +95,9 @@ Item {
 
     PamContext {
         id: pam
-        config: "system-auth"
+        // Named otherwise on Debian and openSUSE; the session script looks for it. A wrong name is a lock nobody opens.
+        config: Quickshell.env("P3R_PAM_CONFIG") || "system-auth"
+        configDirectory: Quickshell.env("P3R_PAM_DIR") || "/etc/pam.d"
         user: Quickshell.env("USER") || ""
 
         onResponseRequiredChanged: {

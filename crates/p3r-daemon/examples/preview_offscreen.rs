@@ -193,7 +193,7 @@ fn run() -> Result<(), String> {
             .collect();
     let mut fonts = FontSet::load(font_bytes?).map_err(|e| e.to_string())?;
 
-    let renderer = Renderer::new(Policy::intel_igpu()).map_err(|e| e.to_string())?;
+    let renderer = Renderer::new(Policy::for_this_machine()).map_err(|e| e.to_string())?;
 
     let backdrop = synthetic_backdrop();
     let white = Arc::new(Texture {

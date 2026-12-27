@@ -441,7 +441,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
 
     let mut wl = Wl::connect()?;
     // SAFETY: the display pointer belongs to `wl`, which outlives the renderer (declared later, dropped first).
-    let renderer = unsafe { Renderer::new_for_present(Policy::intel_igpu(), wl.display_ptr()) }
+    let renderer = unsafe { Renderer::new_for_present(Policy::for_this_machine(), wl.display_ptr()) }
         .map_err(|e| AppError::Render(e.to_string()))?;
     let mut backdrop_pass = BackdropPass::new(&renderer, stage.backdrop_textures())
         .map_err(|e| AppError::Render(e.to_string()))?;
