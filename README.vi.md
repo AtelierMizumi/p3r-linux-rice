@@ -41,10 +41,12 @@ File này chứa một phần của game: chỉ giữ cho riêng bạn.
 | Distro | Tình trạng |
 |---|---|
 | Arch, CachyOS và họ hàng | Đã thử từ container trắng; dùng hằng ngày trên CachyOS |
-| Fedora | @FEDORAVI@ |
-| openSUSE Tumbleweed | Kho không có `quickshell`: cài nó trước rồi chạy setup |
+| Fedora | Đã thử từ container trắng (Fedora 45), menu và desktop vẽ được ở đó dù không có card đồ họa |
+| openSUSE Tumbleweed | Đã thử từ container trắng, theo cùng cách |
 | Debian testing, Ubuntu | Kho không có `niri`: cài nó trước rồi chạy setup |
 | Khác | Tự cài các chương trình rồi dùng `--no-packages` |
+
+Container không có màn hình đăng nhập, nên việc đăng nhập thật mới chỉ thử trên CachyOS.
 
 - **Cập nhật:** `scripts/setup.sh --update`, rồi đăng xuất và đăng nhập lại.
 - **Gỡ:** `sudo scripts/uninstall-session.sh`.

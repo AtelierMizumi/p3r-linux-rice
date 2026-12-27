@@ -33,7 +33,7 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 
 ## Status
 
-The menu, launcher, settings and session work in a nested niri, where the tests run. SDDM, Limine and the full session are installed by you with `sudo`. It is used daily on one laptop with Intel Iris Xe graphics. The daemon also picks AMD and NVIDIA cards, but nobody has tried it on one yet: `P3R_GPU=intel`, `amd`, `nvidia` or `software` overrides the choice. Known gaps are listed in [`data/unknown.json`](data/unknown.json).
+The menu, launcher, settings and session work in a nested niri, where the tests run. SDDM, Limine and the full session are installed by you with `sudo`. It is used daily on one laptop with Intel Iris Xe graphics. The daemon also picks AMD and NVIDIA cards, but nobody has tried it on one yet: `P3R_GPU=intel`, `amd`, `nvidia` or `software` overrides the choice. Containers have no login screen, so a real login has only been done on CachyOS. Known gaps are listed in [`data/unknown.json`](data/unknown.json).
 
 ## Install
 
@@ -60,8 +60,8 @@ The file holds parts of the game: keep it to yourself.
 | Distribution | State |
 |---|---|
 | Arch, CachyOS and other relatives | Tested from an empty container; used daily on CachyOS |
-| Fedora | @FEDORA@ |
-| openSUSE Tumbleweed | `quickshell` is not in its repositories: install it first, then run the setup |
+| Fedora | Tested from an empty container (Fedora 45), menu and desktop drawn there without a graphics card |
+| openSUSE Tumbleweed | Tested from an empty container, the same way |
 | Debian testing, Ubuntu | `niri` is not in the repositories: install it first, then run the setup |
 | Others | Install the programs yourself and use `--no-packages` |
 

@@ -24,6 +24,8 @@
 *.awb
 *.acb
 *.mp4
+# Recorded from the running desktop.
+!docs/videos/showcase.mp4
 *.mkv
 
 # Build & tool caches
