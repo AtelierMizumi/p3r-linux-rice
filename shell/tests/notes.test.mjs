@@ -82,6 +82,12 @@ test("pictures come from this computer only", () => {
     assert.equal(N.localPicture(bad), "", String(bad));
 });
 
+test("a face sent along is told from the sign of a program", () => {
+  for (const face of ["image://qsimage/1/2", "file:///home/me/.cache/chat/avatar.png", "/tmp/face.jpg"]) assert.equal(N.isPhoto(face), true, face);
+  for (const sign of ["", undefined, "firefox", "image://icon/firefox", "/usr/share/icons/hicolor/48x48/apps/firefox.png", "file:///usr/share/pixmaps/x.png", "/opt/app/icon.svg", "http://x/y.png"])
+    assert.equal(N.isPhoto(sign), false, String(sign));
+});
+
 test("an update that turns urgent speaks, even when quiet or already folded", () => {
   let s = N.fold(N.accept(N.empty(), note(1), false));
   s = N.accept(s, note(1, { body: "5 %", urgent: true }), true);

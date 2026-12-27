@@ -120,6 +120,7 @@ ShellRoot {
     }
 
     NoteLog {
+        art: Quickshell.env("P3R_HUD_DIR") || ""
         theme: theme
         notes: notes
         output: root.focusedOutput

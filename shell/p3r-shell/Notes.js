@@ -125,3 +125,9 @@ function localPicture(source) {
         return "file://" + s.split("/").map(encodeURIComponent).join("/");
     return "";
 }
+
+/** Whether the picture that came with a message shows a person or a thing, and not the sign of the program that sent it. */
+function isPhoto(image) {
+    const at = localPicture(image);
+    return at !== "" && !/\/(icons|pixmaps)\/|\.svgz?$/i.test(at) && !/^image:\/\/icon\//.test(at);
+}

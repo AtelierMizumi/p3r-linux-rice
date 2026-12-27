@@ -12,6 +12,7 @@ Item {
     property bool darkHourNow: false
     readonly property bool quiet: quietByHand || darkHourNow
     property bool logOpen: false
+    property int fresh: 0 // how many of the newest were unread when the log was opened
     property int beat: 140
 
     property var state: Notes.empty()
@@ -34,6 +35,8 @@ Item {
     }
 
     function toggleLog() {
+        if (!logOpen)
+            fresh = state.unread;
         logOpen = !logOpen;
         if (logOpen)
             apply(Notes.read(state));
@@ -74,6 +77,7 @@ Item {
             title: Notes.plain(n.summary),
             body: Notes.plain(n.body),
             icon: Notes.localPicture(n.image) || Quickshell.iconPath(n.appIcon || n.desktopEntry || "", true),
+            photo: Notes.isPhoto(n.image),
             urgent: n.urgency === NotificationUrgency.Critical,
             time: new Date()
         }, quiet || logOpen));

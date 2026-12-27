@@ -133,6 +133,8 @@ function memPercent(text) {
 function vitalState(kind, value, charging) {
     if (kind === "battery")
         return value <= 20 && !charging ? "danger" : "ok";
+    if (kind === "sound")
+        return "ok"; // loud is no danger to the machine
     return value >= 90 ? "danger" : "ok";
 }
 
