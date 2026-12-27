@@ -9,7 +9,7 @@ use p3r_data::{
 use crate::icon_sheet::IconSheet;
 use crate::sheet::Sheet;
 use p3r_render::text::{Align, TextSpec};
-use p3r_render::camp_light::{bake_water_light, shard_mask, shard_rows, shard_strip, ShardRow, WATER_LIGHT_FRAMES};
+use p3r_render::camp_light::{bake_water_light, shard_mask, shard_quad, shard_rows, ShardRow, WATER_LIGHT_FRAMES};
 use p3r_render::{
     BackdropParams, BackdropPass, BackdropTextures, Blend, HeroAssets, HeroBlitParams, HeroCamera,
     HeroPass, StencilMode, UiItem, UiVertex, FLAT_U,
@@ -926,7 +926,26 @@ fn load_clip(pack: &Pack, path: &str) -> Result<Clip, AppError> {
 pub struct CampLight {
     pub water: Texture,
     masks: [Arc<Texture>; 4],
-    curve: Texture,
+}
+
+/// Where the glass goes between the layers of a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlassPlace {
+    /// Straight on the water.
+    BehindEverything,
+    /// On the white planes and the title, under Makoto: it never tints his skin, ribbon or cord.
+    BehindMakoto,
+    /// On him too, below the lists. White swallows it there.
+    OverMakoto,
+}
+
+/// The order of p3r-menu.minhthuan.dev, which the owner holds to be right.
+pub fn glass_place(screen: Screen) -> GlassPlace {
+    match screen {
+        Screen::Root => GlassPlace::BehindMakoto,
+        Screen::Camp(CampScreenKind::Persona) => GlassPlace::BehindEverything,
+        _ => GlassPlace::OverMakoto,
+    }
 }
 
 impl CampLight {
@@ -945,34 +964,24 @@ impl CampLight {
         let water = bake_water_light(&layer('a')?, &layer('b')?).map_err(|e| AppError::Render(e.to_string()))?;
         let mask = |m: char| load_tex(pack, &format!("Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_{m}_00_Alp"));
         let curve = load_tex(pack, "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve")?;
-        let masks = [mask('A')?, mask('B')?, mask('C')?, mask('D')?].map(|m| Arc::new(shard_mask(&m)));
-        Ok(Self { water, masks, curve })
+        let glass = |m: char| shard_mask(&mask(m)?, &curve).map(Arc::new).map_err(|e| AppError::Render(e.to_string()));
+        Ok(Self { water, masks: [glass('A')?, glass('B')?, glass('C')?, glass('D')?] })
     }
 
-    /// The glass of `screen`, `seconds` after it opened, to be drawn over Makoto and below the lists: in the
-    /// game it lies on his hair and ribbon, and all but vanishes on white. It
-    /// flies in during the 16 frames of `DT_CampParamHolog` after a wait of 3 (30 fps) and then floats, unless `still`.
+    /// The glass of `screen`, `seconds` after it opened, for the layer `glass_place` names. It flies in during the 16 frames
+    /// of `DT_CampParamHolog` after a wait of 3 (30 fps) and then stands still; with `still` it is there from the start.
     pub fn shard_items(&self, screen: Screen, seconds: f32, still: bool, viewport: [f32; 4]) -> Vec<UiItem> {
         let t = if still { 1.0 } else { ((seconds * 30.0 - 3.0) / 16.0).clamp(0.0, 1.0) };
-        if t == 0.0 {
-            return Vec::new();
-        }
         let rate = 1.0 - (1.0 - t) * (1.0 - t);
-        let drift = if still { 0.0 } else { (seconds - 19.0 / 30.0).max(0.0) };
         let row = shard_row(screen);
         let [x, y, w, h] = viewport;
         let mut out = Vec::new();
         for (i, mask) in self.masks.iter().enumerate() {
-            let Some(strip) = shard_strip(row, i, &self.curve, rate, drift) else { continue };
-            let indices: Vec<u32> = (0..strip.len() as u32 / 2 - 1).flat_map(|k| [0, 1, 2, 2, 1, 3].map(|n| k * 2 + n)).collect();
-            for blend in [Blend::Absorb, Blend::Additive] {
-                let vertices = strip.iter().map(|v| {
-                    let c = if blend == Blend::Absorb { v.absorb } else { v.light }.map(|c| (c * rate * 255.0).round().min(255.0) as u8);
-                    UiVertex { pos: [x + v.at[0] * w, y + v.at[1] * h], uv: v.uv, rgba: [c[0], c[1], c[2], 255] }
-                });
+            let Some(quad) = shard_quad(row, i, rate) else { continue };
+            for blend in [Blend::GlassShade, Blend::GlassLight] {
                 out.push(UiItem {
-                    vertices: vertices.collect(),
-                    indices: indices.clone(),
+                    vertices: quad.iter().map(|v| UiVertex { pos: [x + v.at[0] * w, y + v.at[1] * h], uv: v.uv, rgba: v.curve }).collect(),
+                    indices: vec![0, 1, 2, 2, 1, 3],
                     texture: Arc::clone(mask),
                     texture_id: Some(SHARD_MASK_ID + i as u64),
                     blend,
@@ -1464,23 +1473,38 @@ mod tests {
     }
 
     #[test]
-    fn the_glass_flies_in_and_then_floats_in_pieces() {
-        let tex = || Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
-        let curve = Texture { width: 1, height: 16, srgb: false, rgba8: vec![255; 64] };
-        let l = CampLight { water: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, masks: [tex(), tex(), tex(), tex()], curve };
+    fn the_glass_flies_in_and_then_stands_still() {
+        let mask = || Texture { width: 64, height: 4, srgb: false, rgba8: vec![255; 64 * 4 * 4] };
+        let curve = Texture { width: 64, height: 64, srgb: false, rgba8: vec![255; 64 * 64 * 4] };
+        let tex = || Arc::new(shard_mask(&mask(), &curve).unwrap());
+        let l = CampLight { water: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, masks: [tex(), tex(), tex(), tex()] };
         let vp = [0.0, 0.0, 1920.0, 1080.0];
         let at = |s: f32| l.shard_items(Screen::Root, s, false, vp);
-        assert!(at(0.05).is_empty());
-        assert_eq!(at(1.0).len(), 8, "four masks, each takes light away and adds some");
-        assert_eq!((at(1.0)[0].blend, at(1.0)[1].blend), (Blend::Absorb, Blend::Additive));
-        // Later the pieces have moved, each by a way of its own.
-        let way = |i: usize| at(4.0)[i].vertices[0].uv[0] - at(1.0)[i].vertices[0].uv[0];
-        assert!(way(0).abs() > 1e-4 && (way(0) - way(2)).abs() > 1e-4);
-        // Without motion they stand still, there from the start.
+        assert_eq!(at(0.0).len(), 8, "four masks, each takes light away and adds some, there from the first frame");
+        assert_eq!((at(1.0)[0].blend, at(1.0)[1].blend), (Blend::GlassShade, Blend::GlassLight));
+        let place = |s: f32| at(s).iter().map(|i| i.vertices.iter().map(|v| (v.pos, v.uv, v.rgba)).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_ne!(place(0.0), place(0.3));
+        // Footage 4d6x1CIgLSc, frames 1000 to 9120 of the Equip page: no piece moves by a pixel.
+        assert_eq!(place(19.0 / 30.0), place(60.0));
+        // Without motion they are in place from the start.
         let still = |s: f32| l.shard_items(Screen::Root, s, true, vp)[0].vertices[0].uv;
-        assert_eq!(still(0.0), still(9.0));
+        assert_eq!(still(0.0), at(60.0)[0].vertices[0].uv);
         // Equip leaves mask B out.
         assert_eq!(l.shard_items(Screen::Camp(CampScreenKind::Equip), 1.0, false, vp).len(), 6);
+    }
+
+    #[test]
+    fn the_glass_lies_where_the_web_menu_has_it() {
+        // Under him on the title page, so that it never tints his ribbon, cord or skin; behind the white planes and the
+        // title too on Persona; over him, below the lists, elsewhere.
+        assert_eq!(glass_place(Screen::Root), GlassPlace::BehindMakoto);
+        assert_eq!(glass_place(Screen::Camp(CampScreenKind::Persona)), GlassPlace::BehindEverything);
+        for s in [Screen::Skill, Screen::System, Screen::Config, Screen::Shortcuts] {
+            assert_eq!(glass_place(s), GlassPlace::OverMakoto);
+        }
+        for k in CampScreenKind::ALL.into_iter().filter(|k| *k != CampScreenKind::Persona) {
+            assert_eq!(glass_place(Screen::Camp(k)), GlassPlace::OverMakoto, "{k:?}");
+        }
     }
     use p3r_data::{AnimType, CampParamSystem, Plg, SystemSlot, TriangularCursor, UiLayout};
 

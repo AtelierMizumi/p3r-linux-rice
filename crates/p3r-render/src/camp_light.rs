@@ -1,6 +1,6 @@
 //! Two ingredients of the Camp menu, prepared once on the CPU so that drawing them costs a texture read:
 //! the sunlight on the water (`UIM_UI_Camp_Top_WaterLight_a/b_00..29`, a flipbook of flat shapes) and the glass shards
-//! that float behind Makoto (`MB_UI_P_Hologram`).
+//! (`MB_UI_P_Hologram`).
 use crate::RenderError;
 use p3r_data::{Texture, Uim};
 
@@ -81,8 +81,8 @@ pub fn bake_water_light(a: &[Uim], b: &[Uim]) -> Result<Texture, RenderError> {
     Ok(Texture { width: w as u32, height: h as u32, srgb: false, rgba8 })
 }
 
-/// `MB_UI_P_Hologram`, the glass on every Camp screen: up to four masks, each flying to a place of its own. Hard light of
-/// a colour that runs across the screen, given as two items: the frame loses `absorb` and gains `light`.
+/// `MB_UI_P_Hologram`, the glass on every Camp screen: up to four masks, each flying to a place of its own and staying
+/// there. Hard light of a colour that runs across the screen; `shaders/glass.frag` has the rule.
 pub struct ShardLayer {
     pub start: [f32; 2],
     pub end: [f32; 2],
@@ -180,67 +180,54 @@ pub mod shard_rows {
 }
 
 /// `CRV_UI_CampHologram_00` in the colour atlas.
-const SHARD_CURVE_ROW: f32 = 10.0;
-/// Where the colour curve starts at the left edge of the screen, the same on every page: fitted to 108 pieces of glass on
-/// eleven pages of footage 4d6x1CIgLSc.
-const SHARD_PHASE: f32 = 0.0775;
-/// Strips the screen is cut into, so that the colour can run across.
-const SHARD_STRIPS: usize = 48;
+const SHARD_CURVE_ROW: u32 = 10;
+/// Colours in that row, `CURVE` in `shaders/glass.frag`.
+const SHARD_CURVE_COLOURS: u32 = 64;
 
-/// One corner of a strip: place (0 to 1), mask coordinate, what the frame loses and gains (0 to 1).
+/// One corner of the glass: place on the page (0 to 1), mask coordinate, and place on the colour curve as the vertex
+/// colour carries it: a number from 0 to 8 in 16 bits, high byte first.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShardVertex {
     pub at: [f32; 2],
     pub uv: [f32; 2],
-    pub absorb: [f32; 3],
-    pub light: [f32; 3],
+    pub curve: [u8; 4],
 }
 
-fn sample(t: &Texture, u: f32, v: f32) -> [f32; 4] {
-    let (w, h) = (t.width as i32, t.height as i32);
-    let (x, y) = (u * w as f32 - 0.5, v * h as f32 - 0.5);
-    let at = |x: i32| {
-        let i = (((y.round() as i32).clamp(0, h - 1) * w + x.rem_euclid(w)) * 4) as usize;
-        [0, 1, 2, 3].map(|c| t.rgba8[i + c] as f32 / 255.0)
-    };
-    let (a, b, f) = (at(x.floor() as i32), at(x.floor() as i32 + 1), x - x.floor());
-    [0, 1, 2, 3].map(|i| a[i] * (1.0 - f) + b[i] * f)
-}
-
-/// The strips of mask `layer` for `row`, top and bottom corner in turn, or `None` where the row leaves it out.
-/// `rate` runs from 0 to 1 while the glass flies in. After that `drift` seconds let every piece float a little by itself.
-pub fn shard_strip(row: &ShardRow, layer: usize, curve: &Texture, rate: f32, drift: f32) -> Option<Vec<ShardVertex>> {
+/// The page-sized quad of mask `layer` for `row` (upper left, lower left, upper right, lower right), or `None` where the
+/// row leaves it out. `rate` runs from 0 to 1 while the glass flies in; at 1 it stands still, as in the footage.
+pub fn shard_quad(row: &ShardRow, layer: usize, rate: f32) -> Option<[ShardVertex; 4]> {
     let l = &row.layers[layer];
     if l.scale == 0.0 {
         return None;
     }
-    let mix = |a: [f32; 2]| a[0] + (a[1] - a[0]) * rate;
-    let wave = |period: f32, phase: f32| (drift * std::f32::consts::TAU / period + phase).sin() - phase.sin();
-    let k = layer as f32;
-    let shift = [mix([l.start[0], l.end[0]]) + 0.009 * wave(11.0 + 2.3 * k, k * 1.7), mix([l.start[1], l.end[1]]) + 0.014 * wave(8.0 + 1.9 * k, k * 2.6)];
-    let (s, c) = ((mix(l.turn) + 0.004 * wave(14.0 + 3.1 * k, k)) * std::f32::consts::TAU).sin_cos();
-    let mut out = Vec::with_capacity((SHARD_STRIPS + 1) * 2);
-    for i in 0..=SHARD_STRIPS {
-        let u = i as f32 / SHARD_STRIPS as f32;
-        let grad = sample(curve, u * row.gradient + SHARD_PHASE, (SHARD_CURVE_ROW + 0.5) / curve.height as f32);
-        // Hard light with blend b: frame * (1 - |2b - 1|) + max(2b - 1, 0).
-        let d = [0, 1, 2].map(|ch| grad[3] * (grad[ch] - 0.5) * 2.0);
-        for v in [0.0, 1.0] {
-            let (px, py) = (u * 16.0 / 9.0 - 8.0 / 9.0 + shift[0], v - 0.5 + shift[1]);
-            let place = |r: f32| (r + 0.5) / l.scale + 0.5 - 0.5 / l.scale;
-            out.push(ShardVertex { at: [u, v], uv: [place(px * c - py * s), place(px * s + py * c)], absorb: d.map(f32::abs), light: d.map(|x| x.max(0.0)) });
-        }
-    }
-    Some(out)
+    let mix = |a: f32, b: f32| a + (b - a) * rate;
+    let shift = [mix(l.start[0], l.end[0]), mix(l.start[1], l.end[1])];
+    let (s, c) = (mix(l.turn[0], l.turn[1]) * std::f32::consts::TAU).sin_cos();
+    let place = |r: f32| (r + 0.5) / l.scale + 0.5 - 0.5 / l.scale;
+    Some([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]].map(|[u, v]: [f32; 2]| {
+        let (px, py) = (u * 16.0 / 9.0 - 8.0 / 9.0 + shift[0], v - 0.5 + shift[1]);
+        // The game starts the curve at (u - 1 + 2 * offset) * gradient; on the footage that is a whole turn everywhere.
+        let [hi, lo] = ((u * row.gradient / 8.0 * 65535.0).round() as u16).to_be_bytes();
+        ShardVertex { at: [u, v], uv: [place(px * c - py * s), place(px * s + py * c)], curve: [hi, lo, 0, 255] }
+    }))
 }
 
-/// The mask as the blend needs it: its square, in every channel. The outermost pixels are emptied, because the sampler
-/// repeats them without end and a piece that touches the edge would become a beam across the screen.
-pub fn shard_mask(mask: &Texture) -> Texture {
+/// What the shader reads: the mask, an empty row, and the colours of the glass as the last row. The outermost pixels of the
+/// mask are emptied, so that a piece that touches the edge ends there.
+pub fn shard_mask(mask: &Texture, curve: &Texture) -> Result<Texture, RenderError> {
     let (w, h) = (mask.width as usize, mask.height as usize);
-    let rgba8 = mask.rgba8.chunks_exact(4).enumerate().flat_map(|(i, p)| {
+    if curve.width != SHARD_CURVE_COLOURS || curve.height <= SHARD_CURVE_ROW || mask.width < SHARD_CURVE_COLOURS {
+        return Err(RenderError::ShaderInvalid(format!("glass: mask {w}x{h}, colour curve {}x{}", curve.width, curve.height)));
+    }
+    let mut rgba8: Vec<u8> = mask.rgba8.chunks_exact(4).enumerate().flat_map(|(i, p)| {
         let edge = i % w == 0 || i % w == w - 1 || i / w == 0 || i / w == h - 1;
-        let m = if edge { 0 } else { (p[0] as u32 * p[0] as u32 / 255) as u8 };
-        [m, m, m, 255]
+        [if edge { 0 } else { p[0] }, 0, 0, 255]
     }).collect();
-    Texture { width: mask.width, height: mask.height, srgb: false, rgba8 }
+    rgba8.resize(w * (h + 1) * 4, 0);
+    let row = (SHARD_CURVE_ROW * curve.width * 4) as usize;
+    rgba8.extend((0..w).flat_map(|x| {
+        let i = row + x % curve.width as usize * 4;
+        curve.rgba8[i..i + 4].to_vec()
+    }));
+    Ok(Texture { width: mask.width, height: mask.height + 2, srgb: false, rgba8 })
 }

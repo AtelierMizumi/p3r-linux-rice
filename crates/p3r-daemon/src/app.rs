@@ -10,7 +10,7 @@ use crate::pointer::{
 };
 pub use crate::screens::{
     backdrop_item, backdrop_item_cached, build_camp_items, build_config_items, build_root_hud,
-    build_root_items, build_root_scrim, build_root_vfx_layers, build_shortcuts_items, CampLight,
+    build_root_items, build_root_scrim, build_root_vfx_layers, build_shortcuts_items, glass_place, CampLight, GlassPlace,
     build_skill_items, build_system_items, fit_viewport, icon_px, ICONS_ID_BASE, hero_style, load_sheet, identified_bindings,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, project_raised_hand, push_m7_backdrop,
     push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, snapshot_texture, text_specs, water_surface,
@@ -972,7 +972,11 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     )?;
                     let banner = ctl.banner(now);
                     let still = ctl.policy.motion_mode() == MotionMode::Reduced;
-                    let glass = camp_light.as_ref().map(|l| l.shard_items(ctl.screen, hero_elapsed, still, vp)).unwrap_or_default();
+                    let mut glass = camp_light.as_ref().map(|l| l.shard_items(ctl.screen, hero_elapsed, still, vp)).unwrap_or_default();
+                    let place = glass_place(ctl.screen);
+                    if place == GlassPlace::BehindEverything {
+                        items.append(&mut glass);
+                    }
                     let specs = match ctl.screen {
                         Screen::Root => {
                             let root_clock = if ctl.policy.motion_mode() == MotionMode::Reduced {
@@ -1000,6 +1004,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 vp,
                             )?;
                             items.extend(pre_hero);
+                            if place == GlassPlace::BehindMakoto {
+                                items.append(&mut glass);
+                            }
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
@@ -1036,6 +1043,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             let (clock, _) = ctl.skill_time(now);
                             let l = build_skill_items(sk, &skill_data, &data.plg, &sheet, &icons.sheet, clock, banner, &white, vp)?;
                             items.extend(l.under);
+                            if place == GlassPlace::BehindMakoto {
+                                items.append(&mut glass);
+                            }
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
@@ -1075,6 +1085,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 }
                             };
                             items.extend(l.under);
+                            if place == GlassPlace::BehindMakoto {
+                                items.append(&mut glass);
+                            }
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,

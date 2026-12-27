@@ -1,7 +1,9 @@
 //! The light on the water and the glass shards of the Camp menu, baked from the game's own shapes.
 use p3r_data::{Pack, Texture, Uim};
-use p3r_render::camp_light::{bake_water_light, shard_mask, shard_rows, shard_strip, water_light_frame, LIGHT_TILE, WATER_LIGHT_FRAMES};
+use p3r_render::camp_light::{bake_water_light, shard_mask, shard_quad, shard_rows, water_light_frame, ShardRow, LIGHT_TILE, WATER_LIGHT_FRAMES};
+use p3r_render::{Blend, Policy, RenderedImage, Renderer, StencilMode, UiItem, UiVertex};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn square(x0: f32, y0: f32, x1: f32, y1: f32) -> Uim {
     let v = |x: f32, y: f32| format!(r#"{{"x":{x:.1},"y":{y:.1}}}"#);
@@ -35,72 +37,89 @@ fn a_shape_lands_where_the_game_table_puts_it() {
     assert_eq!((t.width % LIGHT_TILE.0, t.height % LIGHT_TILE.1), (0, 0));
 }
 
-#[test]
-fn shards_float_over_the_black_date_and_leave_the_menu_alone() {
+/// The four masks with the colour curve, as the menu draws them.
+fn glass() -> Option<[Arc<Texture>; 4]> {
     let dir = PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/p3r-desktop/pack-dev");
     let base = "Xrd777/UI/Camp/Material";
     let tex = |p: &Pack, s: &str| Texture::from_png_and_meta(&p.read(&format!("{base}/{s}.png")).ok()?, &p.read(&format!("{base}/{s}.tex.json")).ok()?).ok();
     let loaded = Pack::open(&dir).ok().and_then(|p| {
-        let m = |l: char| tex(&p, &format!("Textures/Hologram/T_UI_HologramMask_{l}_00_Alp"));
-        Some(([m('A')?, m('B')?, m('C')?, m('D')?], tex(&p, "CA_UI_CampColorCurve")?))
+        let curve = tex(&p, "CA_UI_CampColorCurve")?;
+        let m = |l: char| Some(Arc::new(shard_mask(&tex(&p, &format!("Textures/Hologram/T_UI_HologramMask_{l}_00_Alp"))?, &curve).unwrap()));
+        Some([m('A')?, m('B')?, m('C')?, m('D')?])
     });
-    let Some((masks, curve)) = loaded else {
-        assert!(std::env::var("P3R_REQUIRE_ASSETS").as_deref() != Ok("1"), "shard assets missing from the pack");
-        return;
-    };
-    // What the four masks of the Root row do to the picture, in steps of 8 canvas pixels.
-    let strips: Vec<_> = (0..4).filter_map(|i| shard_strip(&shard_rows::TOP, i, &curve, 1.0, 0.0).map(|v| (v, &masks[i]))).collect();
-    assert_eq!(strips.len(), 4);
-    let (mut date, mut menu) = ((0, 0), (0, 0));
-    let (mut r, mut g, mut n) = (0.0, 0.0, 0);
-    for y in (0..1080).step_by(8) {
-        for x in (0..1200).step_by(8) {
-            let (u, v) = (x as f32 / 1920.0, y as f32 / 1080.0);
-            let mut hit = false;
-            for (strip, mask) in &strips {
-                let k = (u * 48.0) as usize * 2;
-                let (a, b, c) = (&strip[k], &strip[k + 1], &strip[k + 2]);
-                let f = u * 48.0 - (k / 2) as f32;
-                let uv = [0, 1].map(|i| a.uv[i] + (b.uv[i] - a.uv[i]) * v + (c.uv[i] - a.uv[i]) * f);
-                let px = |t: f32, n: u32| ((t * n as f32) as i32).clamp(0, n as i32 - 1) as usize;
-                let m = mask.rgba8[(px(uv[1], mask.height) * mask.width as usize + px(uv[0], mask.width)) * 4] as f32 / 255.0;
-                hit |= a.absorb.iter().any(|c| c * m * m > 0.1);
-                if a.light[0] * m * m > 0.16 { r += a.light[0]; g += a.light[1]; n += 1; }
-            }
-            if x < 500 { date.0 += hit as i32; date.1 += 1; }
-            if x >= 800 { menu.0 += hit as i32; menu.1 += 1; }
-        }
-    }
-    let (date, menu) = (date.0 as f32 / date.1 as f32, menu.0 as f32 / menu.1 as f32);
-    assert!(date > 0.01 && date < 0.4, "date {date}");
-    assert!(menu < date, "menu {menu} date {date}");
-    // On black only the light part shows, and it is purple or crimson: almost no green.
-    assert!(n > 5 && g * 3.0 < r, "red {r} green {g} of {n}");
+    assert!(loaded.is_some() || std::env::var("P3R_REQUIRE_ASSETS").as_deref() != Ok("1"), "shard assets missing from the pack");
+    loaded
 }
 
-#[test]
-fn a_piece_at_the_edge_of_its_mask_does_not_run_on_forever() {
-    let m = shard_mask(&Texture { width: 4, height: 4, srgb: false, rgba8: vec![255; 64] });
-    for i in 0..16 {
-        let inside = (1..3).contains(&(i % 4)) && (1..3).contains(&(i / 4));
-        assert_eq!(m.rgba8[i * 4] > 0, inside, "pixel {i}");
+/// The glass of `row` at rest on a page of one colour (0 to 255), 1280x720 like the footage.
+fn page(r: &Renderer, masks: &[Arc<Texture>; 4], row: &ShardRow, ground: [f32; 3]) -> RenderedImage {
+    let mut items = Vec::new();
+    for (i, mask) in masks.iter().enumerate() {
+        let Some(quad) = shard_quad(row, i, 1.0) else { continue };
+        for blend in [Blend::GlassShade, Blend::GlassLight] {
+            let vertices = quad.iter().map(|v| UiVertex { pos: [v.at[0] * 1280.0, v.at[1] * 720.0], uv: v.uv, rgba: v.curve }).collect();
+            items.push(UiItem { vertices, indices: vec![0, 1, 2, 2, 1, 3], texture: Arc::clone(mask), texture_id: None, blend, stencil: StencilMode::None });
+        }
+    }
+    let [a, b, c] = ground.map(|c| c / 255.0);
+    r.draw_ui(1280, 720, [a, b, c, 1.0], &items).unwrap()
+}
+
+fn pixel(img: &RenderedImage, x: u32, y: u32) -> [f32; 3] {
+    let i = ((y * img.width + x) * 4) as usize;
+    [0, 1, 2].map(|c| img.rgba[i + c] * 255.0)
+}
+
+fn gpu() -> Option<Renderer> {
+    match Renderer::new(Policy::intel_igpu()) {
+        Ok(r) => Some(r),
+        Err(e) => {
+            assert!(std::env::var("P3R_REQUIRE_GPU").as_deref() != Ok("1"), "P3R_REQUIRE_GPU=1 but no GPU: {e}");
+            None
+        }
     }
 }
 
 #[test]
 fn the_glass_has_the_colours_of_the_footage() {
-    let dir = PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/p3r-desktop/pack-dev");
-    let base = "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve";
-    let Some(curve) = Pack::open(&dir).ok().and_then(|p| Texture::from_png_and_meta(&p.read(&format!("{base}.png")).ok()?, &p.read(&format!("{base}.tex.json")).ok()?).ok()) else {
-        assert!(std::env::var("P3R_REQUIRE_ASSETS").as_deref() != Ok("1"), "colour curve missing from the pack");
-        return;
-    };
-    // Over navy (12, 31, 91) at 0.72 of the width, frame 9000 of the Equip page: (227, 39, 97). It was blue here once.
-    let red = &shard_strip(&shard_rows::EQUIP, 0, &curve, 1.0, 0.0).unwrap()[(0.72 * 48.0) as usize * 2];
-    let over = |base: [f32; 3]| [0, 1, 2].map(|i| (base[i] * (1.0 - red.absorb[i]) + red.light[i]) * 255.0);
-    let got = over([12.0 / 255.0, 31.0 / 255.0, 91.0 / 255.0]);
-    assert!(got[0] > 200.0 && got[1] < 80.0 && got[2] < 140.0, "{got:?}");
-    // The Item page, frame 700: orange and red pieces in the middle, none of them blue.
-    let item = &shard_strip(&shard_rows::ITEM, 0, &curve, 1.0, 0.0).unwrap()[(0.55 * 48.0) as usize * 2];
-    assert!(item.light[0] > 0.5 && item.light[2] < item.light[0], "{:?}", item.light);
+    let (Some(r), Some(masks)) = (gpu(), glass()) else { return };
+    // Page, its ground, a place, and what frame 9060, 8045 or 7610 of footage 4d6x1CIgLSc shows there. The orange piece of
+    // Equip was a flat red here, the one of Config too dark, when the colour did not follow the strength of the glass.
+    for (row, ground, (x, y), want) in [
+        (&shard_rows::EQUIP, [12.0, 31.0, 91.0], (973, 432), [228.0, 117.0, 79.0]),
+        (&shard_rows::CONFIG, [21.0, 30.0, 74.0], (744, 108), [94.0, 59.0, 72.0]),
+        (&shard_rows::TUTORIAL, [0.0, 2.0, 29.0], (1084, 536), [197.0, 8.0, 40.0]),
+    ] {
+        let got = pixel(&page(&r, &masks, row, ground), x, y);
+        assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 10.0), "at {x},{y}: {got:?}, the game has {want:?}");
+    }
+}
+
+#[test]
+fn the_glass_is_lost_on_white_and_leaves_most_of_the_page_alone() {
+    let (Some(r), Some(masks)) = (gpu(), glass()) else { return };
+    // On black it glows red or purple; on white the red of the same piece cannot be seen, because light has nothing to add.
+    let row = &shard_rows::TUTORIAL;
+    let (dark, light) = (page(&r, &masks, row, [0.0; 3]), page(&r, &masks, row, [255.0; 3]));
+    assert!(pixel(&dark, 1084, 536)[0] > 180.0);
+    assert!(pixel(&light, 1084, 536)[0] > 253.0);
+    for row in [&shard_rows::TOP, &shard_rows::EQUIP, &shard_rows::CALENDAR, &shard_rows::TUTORIAL] {
+        let img = page(&r, &masks, row, [128.0; 3]);
+        let touched = (0..720).step_by(4).flat_map(|y| (0..1280).step_by(4).map(move |x| (x, y))).filter(|&(x, y)| pixel(&img, x, y).iter().any(|c| (c - 128.0).abs() > 8.0)).count();
+        let share = touched as f32 / (180.0 * 320.0);
+        assert!(share > 0.005 && share < 0.06, "{share}");
+    }
+}
+
+#[test]
+fn a_piece_at_the_edge_of_its_mask_does_not_run_on_forever() {
+    let white = |w, h| Texture { width: w, height: h, srgb: false, rgba8: vec![255; (w * h * 4) as usize] };
+    let m = shard_mask(&white(64, 4), &white(64, 64)).unwrap();
+    assert_eq!((m.width, m.height), (64, 6), "the mask, an empty row and the curve");
+    for i in 0..64 * 5 {
+        let inside = (1..63).contains(&(i % 64)) && (1..3).contains(&(i / 64));
+        assert_eq!(m.rgba8[i * 4] > 0, inside, "pixel {i}");
+    }
+    assert!(m.rgba8[64 * 5 * 4..].iter().all(|b| *b == 255));
+    assert!(shard_mask(&white(64, 4), &white(32, 64)).is_err(), "the shader counts on 64 colours");
 }

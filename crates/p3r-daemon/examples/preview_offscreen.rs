@@ -18,7 +18,7 @@ use p3r_daemon::screens::{
     backdrop_item, build_camp_items, build_config_items, build_shortcuts_items, build_root_hud, build_root_items,
     build_root_vfx_layers, build_skill_items, build_system_items, fit_viewport, hero_style, load_sheet,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, push_m7_backdrop,
-    push_m7_hero, snapshot_texture, water_surface, CampLight, CampStageAssets, RootVfxAssets,
+    push_m7_hero, snapshot_texture, water_surface, glass_place, CampLight, GlassPlace, CampStageAssets, RootVfxAssets,
 };
 use p3r_daemon::snapshot::SnapshotImage;
 use p3r_daemon::wipe::{Wipe, WipeKind};
@@ -334,8 +334,15 @@ fn run() -> Result<(), String> {
         let mut items = Vec::new();
         push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(screen), &mut items)
             .map_err(|e| e.to_string())?;
+        let mut glass = camp_light.shard_items(screen, 2.0, false, vp);
+        if glass_place(screen) == GlassPlace::BehindEverything {
+            items.append(&mut glass);
+        }
         let mut over = Vec::new();
         let specs = build(&hero_pass, clip, clip_t, &cam, &mut items, &mut over)?;
+        if glass_place(screen) == GlassPlace::BehindMakoto {
+            items.append(&mut glass);
+        }
         push_m7_hero(
             &backdrop_pass,
             &mut hero_pass,
@@ -352,7 +359,7 @@ fn run() -> Result<(), String> {
             &mut items,
         )
         .map_err(|e| e.to_string())?;
-        items.extend(camp_light.shard_items(screen, 2.0, false, vp));
+        items.extend(glass);
         items.extend(over);
         if let Some(specs) = specs {
             let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
@@ -695,6 +702,7 @@ fn run() -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
         items.extend(pre_hero);
+        items.extend(camp_light.shard_items(Screen::Root, bg_time, false, vp));
         push_m7_hero(
             &backdrop_pass,
             &mut hero_pass,
@@ -711,7 +719,6 @@ fn run() -> Result<(), String> {
             &mut items,
         )
         .map_err(|e| e.to_string())?;
-        items.extend(camp_light.shard_items(Screen::Root, bg_time, false, vp));
         items.extend(post_hero);
         let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
         items.extend(text_item);

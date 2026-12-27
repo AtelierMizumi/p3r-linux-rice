@@ -15,6 +15,7 @@ const UI_NAMESPACE: u64 = 1 << 63;
 const _: () = assert!(std::mem::size_of::<UiVertex>() == 20);
 const VERT: &[u8] = include_bytes!("../shaders/ui.vert.spv");
 const FRAG: &[u8] = include_bytes!("../shaders/ui.frag.spv");
+const GLASS: &[u8] = include_bytes!("../shaders/glass.frag.spv");
 
 /// Copied to the vertex buffer as it is: 20 bytes, no padding.
 #[repr(C)]
@@ -35,6 +36,9 @@ pub enum Blend {
     Additive,
     /// `dst * (1 - src)`: takes the colour of the source away, whatever its alpha.
     Absorb,
+    /// The glass of the Camp pages in two passes, drawn by `shaders/glass.frag`: first `dst * (1 - src)`, then `src + dst`.
+    GlassShade,
+    GlassLight,
     /// Leaves nothing, not even coverage: what is behind the surface shows.
     Erase,
 }
@@ -69,6 +73,7 @@ pub struct UiItem {
 pub(crate) struct UiPipelineCache {
     vsm: vk::ShaderModule,
     fsm: vk::ShaderModule,
+    glass: vk::ShaderModule,
     set_layout: vk::DescriptorSetLayout,
     layout: vk::PipelineLayout,
     sampler: vk::Sampler,
@@ -89,6 +94,16 @@ impl UiPipelineCache {
                 return Err(err);
             }
         };
+        let glass = match module(GLASS) {
+            Ok(m) => m,
+            Err(err) => {
+                unsafe {
+                    d.destroy_shader_module(fsm, None);
+                    d.destroy_shader_module(vsm, None);
+                }
+                return Err(err);
+            }
+        };
         let bind = [vk::DescriptorSetLayoutBinding::default()
             .binding(0)
             .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
@@ -100,6 +115,7 @@ impl UiPipelineCache {
             Ok(l) => l,
             Err(err) => {
                 unsafe {
+                    d.destroy_shader_module(glass, None);
                     d.destroy_shader_module(fsm, None);
                     d.destroy_shader_module(vsm, None);
                 }
@@ -115,6 +131,7 @@ impl UiPipelineCache {
             Err(err) => {
                 unsafe {
                     d.destroy_descriptor_set_layout(set_layout, None);
+                    d.destroy_shader_module(glass, None);
                     d.destroy_shader_module(fsm, None);
                     d.destroy_shader_module(vsm, None);
                 }
@@ -140,13 +157,14 @@ impl UiPipelineCache {
                 unsafe {
                     d.destroy_pipeline_layout(layout, None);
                     d.destroy_descriptor_set_layout(set_layout, None);
+                    d.destroy_shader_module(glass, None);
                     d.destroy_shader_module(fsm, None);
                     d.destroy_shader_module(vsm, None);
                 }
                 return Err(e(err));
             }
         };
-        Ok(Self { vsm, fsm, set_layout, layout, sampler, pipelines: HashMap::new() })
+        Ok(Self { vsm, fsm, glass, set_layout, layout, sampler, pipelines: HashMap::new() })
     }
 
     fn pipeline_for(
@@ -166,12 +184,20 @@ impl UiPipelineCache {
             Blend::Alpha => (vk::BlendFactor::SRC_ALPHA, vk::BlendFactor::ONE_MINUS_SRC_ALPHA),
             Blend::Premultiplied => (vk::BlendFactor::ONE, vk::BlendFactor::ONE_MINUS_SRC_ALPHA),
             Blend::Additive => (vk::BlendFactor::SRC_ALPHA, vk::BlendFactor::ONE),
-            Blend::Absorb => (vk::BlendFactor::ZERO, vk::BlendFactor::ONE_MINUS_SRC_COLOR),
+            Blend::Absorb | Blend::GlassShade => (vk::BlendFactor::ZERO, vk::BlendFactor::ONE_MINUS_SRC_COLOR),
+            Blend::GlassLight => (vk::BlendFactor::ONE, vk::BlendFactor::ONE),
             Blend::Erase => (vk::BlendFactor::ZERO, vk::BlendFactor::ZERO),
         };
+        let adds_light = vk::Bool32::from(blend == Blend::GlassLight).to_ne_bytes();
+        let entries = [vk::SpecializationMapEntry::default().constant_id(0).offset(0).size(4)];
+        let which = vk::SpecializationInfo::default().map_entries(&entries).data(&adds_light);
+        let mut frag = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(self.fsm).name(c"main");
+        if matches!(blend, Blend::GlassShade | Blend::GlassLight) {
+            frag = frag.module(self.glass).specialization_info(&which);
+        }
         let stages = [
             vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(self.vsm).name(c"main"),
-            vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(self.fsm).name(c"main"),
+            frag,
         ];
         let binding = [vk::VertexInputBindingDescription::default().binding(0).stride(20).input_rate(vk::VertexInputRate::VERTEX)];
         let attrs = [
@@ -230,7 +256,7 @@ impl UiPipelineCache {
             .front(stencil_op)
             .back(stencil_op);
         // Coverage adds up the same way for every mode except light and shade, which cover nothing.
-        let (src_a, dst_a) = if matches!(blend, Blend::Additive | Blend::Absorb) {
+        let (src_a, dst_a) = if matches!(blend, Blend::Additive | Blend::Absorb | Blend::GlassShade | Blend::GlassLight) {
             (vk::BlendFactor::ZERO, vk::BlendFactor::ONE)
         } else if blend == Blend::Erase {
             (vk::BlendFactor::ZERO, vk::BlendFactor::ZERO)
@@ -271,6 +297,7 @@ impl UiPipelineCache {
             d.destroy_sampler(self.sampler, None);
             d.destroy_pipeline_layout(self.layout, None);
             d.destroy_descriptor_set_layout(self.set_layout, None);
+            d.destroy_shader_module(self.glass, None);
             d.destroy_shader_module(self.fsm, None);
             d.destroy_shader_module(self.vsm, None);
         }
