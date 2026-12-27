@@ -465,7 +465,7 @@ impl Controller {
         self.screen = Screen::System;
         self.policy.clear_animation();
         if self.policy.motion_mode() != MotionMode::Reduced {
-            self.policy.animate_until(now + Duration::from_secs_f32(crate::screens::SYSTEM_FALL));
+            self.policy.animate_until(now + Duration::from_secs_f32(p3r_ui::system::WORDS_SINK.max(crate::screens::SYSTEM_FALL)));
         }
         self.policy.mark_dirty();
         self.policy.mark_activity(now);

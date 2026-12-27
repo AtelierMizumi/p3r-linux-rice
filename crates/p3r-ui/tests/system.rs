@@ -481,7 +481,7 @@ fn the_words_of_the_root_menu_sink_behind_everything() {
     assert!(calendar(0.2) < 0.0, "above the screen at first");
     assert!((calendar(4.0) - calendar(3.0) - 114.0).abs() < 8.0, "slowly, as in the game");
     // Every word goes down once; after that the water is empty, and drawing them costs nothing.
-    let sc = system_scene(&SystemState::new(), &data, &SystemParams { elapsed: 40.0, ..params() }).unwrap();
+    let sc = system_scene(&SystemState::new(), &data, &SystemParams { elapsed: p3r_ui::system::WORDS_SINK, ..params() }).unwrap();
     let words = sc.under.iter().filter_map(|p| if let Piece::Shape(s) = p { s.name.starts_with("sinking:").then_some(s.indices.len()) } else { None });
     assert_eq!(words.collect::<Vec<_>>(), vec![0; 9]);
 }

@@ -1233,7 +1233,8 @@ impl CampStageAssets {
         let start_dur = match screen {
             Screen::Root => self.top_start.duration,
             Screen::Skill => self.skill_start.duration,
-            Screen::System => SYSTEM_FALL,
+            // At rest in the same pose, three sways later: by then the sinking words are gone, so none stands still.
+            Screen::System => SYSTEM_FALL + 4.0 * std::f32::consts::TAU / 1.3,
             Screen::Config | Screen::Shortcuts => self.config_start.duration,
             Screen::Camp(CampScreenKind::Item | CampScreenKind::Equip) => self.item_start.duration,
             Screen::Camp(CampScreenKind::Persona) => self.skill_start.duration,

@@ -328,6 +328,10 @@ fn makoto_reaches_his_place_on_system_before_the_menu_may_rest() {
     let nearly = t0 + fall - Duration::from_millis(100);
     assert!(c.policy.wants_frame(nearly), "still sinking");
     c.policy.after_present(t0 + fall);
-    assert!(!c.policy.wants_frame(t0 + fall + Duration::from_secs(1)), "then it rests");
+    // The words behind him are still on their way down: resting now would leave them standing in the water.
+    assert!(c.policy.wants_frame(t0 + fall + Duration::from_secs(1)), "the words still sink");
+    let empty = t0 + Duration::from_secs_f32(p3r_ui::system::WORDS_SINK);
+    c.policy.after_present(empty);
+    assert!(!c.policy.wants_frame(empty + Duration::from_secs(1)), "then it rests");
     assert!(!open(MotionMode::Reduced).policy.wants_frame(t0 + Duration::from_secs(1)));
 }

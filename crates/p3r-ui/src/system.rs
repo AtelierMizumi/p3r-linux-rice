@@ -342,6 +342,9 @@ fn day_number(data: &SystemData, params: &SystemParams) -> Result<Vec<SceneItem>
     }).collect()
 }
 
+/// Seconds until the last of the sinking words has left the screen.
+pub const WORDS_SINK: f32 = 21.5;
+
 /// The words of the Root menu sink through the water behind everything, once, two and two, as in footage 7130 to 8100.
 /// `SystemTopInTopMenuFrame1` is 1200 frames for the way down, `RotFrame` 400 for a swing.
 fn sinking_words(elapsed: f32) -> Vec<SceneItem> {
