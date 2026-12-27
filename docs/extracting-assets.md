@@ -57,6 +57,13 @@ joined from its three pictures, sky, clouds, moon and its shadows, digits and wo
 Without the folder `Super+Tab` opens niri's overview. The places of the clouds are the game's own (`DT_DungeonTransferTable`); the
 moon, the tower and the alarm mark were measured on footage.
 
+## Personas and the tarot card
+
+`scripts/build-soul.py` puts twelve Personas and the card Makoto holds on Social Link into `~/.local/share/p3r-desktop/soul`
+(about 40 MB). No key is needed. The places, turns and words of the Personas are the game's own (`PersonaListLayoutDataAsset`,
+`DT_CampParamPersona`); their light was measured on footage. A program keeps its Persona: which one follows from its name.
+Without the folder both pages show Makoto alone.
+
 ## The login screen
 
 `scripts/build-login.py` puts the art of the Load-style login screen into `~/.local/share/p3r-desktop/login`: two atlases, the

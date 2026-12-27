@@ -45,6 +45,9 @@ Arrow keys move, `Enter` chooses, `Tab` goes to the next page, `Escape` goes bac
 
 On **Equip**, `←` `→` change the volume, `Space` mutes, `Enter` chooses the output.
 
+On **Persona**, a Persona stands for the program of the chosen window, or the one in front on the chosen workspace. A program
+always gets the same one; there are twelve, so two programs may share.
+
 ## 4. Windows and workspaces
 
 Windows stand as columns on one long strip; workspaces are floors, shown at the left end of the bar (`1F`, `2F`…).

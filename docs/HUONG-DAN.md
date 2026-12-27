@@ -45,6 +45,9 @@ Trong menu: phím mũi tên để đi, `Enter` để chọn, `Tab` để sang tr
 
 Ở **Equip**: `←` `→` chỉnh âm lượng, `Space` tắt tiếng, `Enter` chọn loa.
 
+Ở **Persona**: mỗi chương trình có một Persona đại diện, hiện theo cửa sổ đang chọn, hoặc theo cửa sổ đứng trước của workspace
+đang chọn. Một chương trình luôn gặp đúng một Persona; chỉ có 12 con nên hai chương trình có thể trùng nhau.
+
 ## 4. Cửa sổ và workspace
 
 Cửa sổ xếp thành cột trên một dải ngang dài; workspace là các tầng, hiện ở góc trái (`1F`, `2F`…).
