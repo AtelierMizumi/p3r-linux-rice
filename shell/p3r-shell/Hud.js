@@ -151,7 +151,7 @@ function imeLabel(name) {
 var DATE_SHRINK = 0.42;
 var DATE_LIFT = 36;
 
-/** Upper edge and size of the word behind the date: the game's own at 0, whole inside the strip at 1. */
+/** Upper edge, height and width of the word behind the date: the game's own at 0, whole inside the strip at 1. */
 function wordPlace(tuck) {
-    return [-2 + 45 * tuck, 1 - 0.2 * tuck];
+    return [-2 + 45 * tuck, 1 - 0.2 * tuck, 1];
 }

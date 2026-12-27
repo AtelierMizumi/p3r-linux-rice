@@ -24,7 +24,10 @@ test("the word behind the date stands whole inside the strip", () => {
   const [y, size] = H.wordPlace(1);
   const top = (y - H.DATE_LIFT) * k, bottom = (y + tall * size - H.DATE_LIFT) * k;
   assert.ok(top >= 2 && bottom <= strip - 2, `${top} to ${bottom}`);
-  assert.deepEqual(Array.from(H.wordPlace(0)), [-2, 1], "the game's own place on the bare desktop");
+  assert.deepEqual(Array.from(H.wordPlace(0)), [-2, 1, 1], "the game's own place on the bare desktop");
+  // In the game the word reaches from left of the date to the edge of the screen. Made lower for the strip it keeps
+  // that width: narrower it hides its first letter behind the date and looks pushed to the right.
+  assert.equal(H.wordPlace(1)[2], 1);
 });
 
 test("periods of the day", () => {
