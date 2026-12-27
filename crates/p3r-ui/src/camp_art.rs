@@ -400,9 +400,10 @@ fn workspace_map(a: &mut Art, s: &PersonaSnapshot, window: Option<u64>, workspac
         let current = first + i == focus;
         let c = if current { WHITE } else { CARD_CYAN };
         let name = ws.name.clone().unwrap_or_else(|| "Workspace".into());
-        a.text("map_name", format!("{} {name}", ws.idx), [x0, y, width, 28.0], 22.0, c);
+        // Behind the name as well: a white Persona may stand there.
+        a.shapes.push(slab("map_floor", [x0, y, width, H + 30.0], 12.0, [4, 8, 62, if current { 235 } else { 200 }]));
+        a.text("map_name", format!("{} {name}", ws.idx), [x0 + 14.0, y, width - 14.0, 28.0], 22.0, c);
         let y = y + 30.0;
-        a.shapes.push(slab("map_floor", [x0, y, width, H], 8.0, [4, 8, 62, if current { 225 } else { 150 }]));
         // Column number, then the windows in it from top to bottom. Floating ones stand at the end, each on its own.
         let mut columns: std::collections::BTreeMap<(u32, u64), Vec<&NiriWindow>> = Default::default();
         for w in s.windows.iter().filter(|w| w.workspace_id == Some(ws.id)) {
@@ -597,8 +598,13 @@ fn commu(state: &CampState, a: &mut Art) {
         a.shapes.push(slab(if sel { "focus" } else { "card" }, [x, y, w, h], 23.0, if sel { WHITE } else { CARD_NAVY }));
         a.shapes.push(slab("card_bar", [x + 36.0, y + 82.0, 530.0, 46.0], 0.0, if sel { BLACK } else { CARD_CYAN }));
         let c = if sel { BLACK } else { CARD_CYAN };
-        a.sprite(sprite::CARD, [x + 52.0, y + 46.0], 0.95, c);
-        a.text("card_centre", r.left.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), [x + 22.0, y + 22.0, 60.0, 46.0], 34.0, if sel { WHITE } else { INK });
+        let on_card = if sel { WHITE } else { CARD_CYAN };
+        a.sprite(sprite::CARD_EDGE, [x + 52.0, y + 46.0], 1.0, on_card);
+        a.sprite(sprite::CARD, [x + 52.0, y + 46.0], 1.0, if sel { BLACK } else { CARD_NAVY });
+        match l.first + slot {
+            n @ 0..=20 => a.sprite(sprite::ARCANA0 + n, [x + 52.0, y + 47.0], 1.0, on_card),
+            _ => a.text("card_centre", r.left.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), [x + 22.0, y + 22.0, 60.0, 46.0], 34.0, on_card),
+        }
         left_text(a, r.left.clone(), [x + 104.0, y + 12.0, 270.0, 64.0], 38.0, c, sel);
         a.text("card_sub_centre", &r.right, [x + 46.0, y + 82.0, 510.0, 46.0], 29.0, if sel { WHITE } else { INK });
         match r.tag.parse::<usize>() {

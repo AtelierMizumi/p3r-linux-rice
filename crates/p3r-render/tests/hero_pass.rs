@@ -250,3 +250,51 @@ fn the_face_stays_in_the_glass_while_his_hand_moves() {
         .count();
     assert!(bare < 200, "{bare} bare pixels in the glass while the hand is moving");
 }
+
+fn soul(name: &str) -> Option<Vec<u8>> {
+    std::fs::read(PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/p3r-desktop/soul").join(name)).ok()
+}
+
+fn soul_picture(name: &str) -> Option<Texture> {
+    let png = soul(name)?;
+    let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    let meta = format!(r#"{{"width":{},"height":{},"srgb":true}}"#, side(16), side(20));
+    Some(Texture::from_png_and_meta(&png, meta.as_bytes()).unwrap())
+}
+
+#[test]
+fn the_card_is_in_his_hand_only_when_asked_and_a_persona_takes_his_place_until_it_goes() {
+    use p3r_data::SkinnedMesh;
+    let Some((pack, r)) = setup() else { return };
+    let Some(card) = soul("card.glb") else { return };
+    let clip = |n: &str| Clip::from_glb(&soul(n).unwrap()).unwrap();
+    let mut makoto = HeroAssets::load(&pack).unwrap();
+    makoto.add_card(SkinnedMesh::from_glb(&card).unwrap(), soul_picture("card.png").unwrap(), [clip("card-start.glb"), clip("card-loop.glb")]);
+    let table = CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap()).unwrap();
+    let pose = Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0014_BASE_CommuLoop.glb").unwrap()).unwrap();
+    let mut pass = HeroPass::new(&r, &makoto).unwrap();
+    let shot = |pass: &mut HeroPass<'_>, who: &HeroAssets, clip: &Clip, cam: &HeroCamera| {
+        let id = pass.render(who, Some(clip), 0.5, cam, None, None, &HeroBlitParams::default(), (320, 180)).unwrap();
+        let (vertices, indices) = quad(320.0, 180.0);
+        let texture = Arc::new(Texture { width: 320, height: 180, srgb: false, rgba8: vec![] });
+        r.draw_ui(320, 180, [0.0, 0.0, 0.0, 1.0], &[UiItem { vertices, indices, texture_id: Some(id), texture, blend: Blend::Alpha, stencil: StencilMode::None }]).unwrap().rgba
+    };
+    let differ = |a: &[f32], b: &[f32]| a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a, b)| (0..3).any(|i| (a[i] - b[i]).abs() > 0.02)).count();
+
+    let mut cam = HeroCamera::from_camp_row(table.row("Commu").unwrap(), "Commu");
+    let without = shot(&mut pass, &makoto, &pose, &cam);
+    cam.card = Some(3.0);
+    let with = shot(&mut pass, &makoto, &pose, &cam);
+    assert!(differ(&without, &with) > 10, "no card");
+    cam.card = None;
+    assert_eq!(differ(&without, &shot(&mut pass, &makoto, &pose, &cam)), 0, "the card stays");
+
+    let guest = HeroAssets::persona(SkinnedMesh::from_glb(&soul("0106.glb").unwrap()).unwrap(), soul_picture("0106.png").unwrap());
+    let idle = clip("0106-idle.glb");
+    let far = HeroCamera { fov_h_deg: 70.0, chara_pos: glam::Vec3::new(0.0, -1.0, -4.0), chara_rot_deg: [0.0; 3], contour: None, ..Default::default() };
+    pass.set_guest(Some(&guest)).unwrap();
+    let frost = shot(&mut pass, &guest, &idle, &far);
+    assert!(frost.chunks_exact(4).filter(|p| p[0] + p[1] + p[2] > 0.02).count() > 300, "nobody came");
+    pass.set_guest(None).unwrap();
+    assert_eq!(differ(&without, &shot(&mut pass, &makoto, &pose, &cam)), 0, "he is not as he was");
+}

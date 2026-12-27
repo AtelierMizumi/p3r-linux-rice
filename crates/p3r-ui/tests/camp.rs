@@ -109,6 +109,7 @@ fn sample_persona() -> PersonaSnapshot {
             is_active: true,
             is_focused: true,
             window_count: 1,
+            front: None,
         }],
     }
 }
@@ -456,7 +457,7 @@ fn window(id: u64, ws: u64, place: Option<(u16, u16)>) -> NiriWindow {
 }
 
 fn workspace(id: u64) -> NiriWorkspace {
-    NiriWorkspace { id, idx: id as u8, name: None, output: None, is_active: id == 1, is_focused: id == 1, window_count: 0 }
+    NiriWorkspace { id, idx: id as u8, name: None, output: None, is_active: id == 1, is_focused: id == 1, window_count: 0, front: None }
 }
 
 /// The seven screens holding `n` of everything.

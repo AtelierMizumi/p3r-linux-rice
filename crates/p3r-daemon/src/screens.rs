@@ -1127,6 +1127,13 @@ impl CampStageAssets {
         })
     }
 
+    /// Puts the tarot card in his hand on Social Link. Before the 3D pass is made.
+    pub fn give_card(&mut self, soul: &crate::soul::Soul) -> Result<(), AppError> {
+        let (mesh, picture, clips) = soul.card()?;
+        self.hero.add_card(mesh, picture, clips);
+        Ok(())
+    }
+
     pub fn backdrop_textures(&self) -> BackdropTextures<'_> {
         BackdropTextures {
             wave_warp_0: &self.wave_warp_0,
@@ -1234,6 +1241,9 @@ impl CampStageAssets {
             // The game shows the Persona itself here. Makoto stands in its place, to the right of the list.
             cam.chara_pos.x += PERSONA_STAND[0];
             cam.chara_pos.y += PERSONA_STAND[1];
+        }
+        if screen == Screen::Camp(CampScreenKind::Commu) && self.own_pose(screen).is_some() {
+            cam.card = Some(elapsed_in_screen);
         }
         (clip, t, cam, look, mask_id, mask_tex)
     }

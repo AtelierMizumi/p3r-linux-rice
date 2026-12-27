@@ -62,6 +62,8 @@ pub mod sprite {
     pub const DOT: usize = 296;
     pub const DOT_RING: usize = 297;
     pub const CARD: usize = 750;
+    /// Whole and a little larger: the edge of the other.
+    pub const CARD_EDGE: usize = 751;
     pub const RANK: usize = 780;
     /// Rank digits 1..=10.
     pub const RANK1: usize = 781;
@@ -80,6 +82,8 @@ pub mod sprite {
     pub const MOON_FIRST: usize = 1208;
     /// Day numbers 1..=31.
     pub const DAY1: usize = 1211;
+    /// The arcana in Roman numerals, 0..=20. The one after them is XX once more.
+    pub const ARCANA0: usize = 725;
     pub const TRIANGLE: usize = 1243;
     pub const NOTE_DOT: usize = 1245;
     pub const TODAY: usize = 1246;
@@ -88,11 +92,12 @@ pub mod sprite {
 
     pub fn all() -> Vec<usize> {
         let mut v = vec![
-            STREAK_ACROSS, STREAK_UP, STREAK_LONG, INFO, SLASH, NEW, DOT, DOT_RING, CARD, RANK, LIST, SOCIAL_LINK, COL_NO,
+            STREAK_ACROSS, STREAK_UP, STREAK_LONG, INFO, SLASH, NEW, DOT, DOT_RING, CARD, CARD_EDGE, RANK, LIST, SOCIAL_LINK, COL_NO,
             COL_QUEST, COL_NAME, COL_STATUS, BOX, MOON_FULL, MOON_NEW, MOON_LAST, MOON_FIRST, TRIANGLE, NOTE_DOT, TODAY, CALENDAR,
         ];
         v.extend(DIGIT0..DIGIT0 + 10);
         v.extend(RANK1..RANK1 + 10);
+        v.extend(ARCANA0..ARCANA0 + 21);
         v.extend(MONTH1..MONTH1 + 12);
         v.extend(DAY1..DAY1 + 31);
         v.extend(SUNDAY..SUNDAY + 7);

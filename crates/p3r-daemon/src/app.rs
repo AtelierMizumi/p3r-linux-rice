@@ -18,6 +18,7 @@ pub use crate::screens::{
 };
 use crate::search::extras;
 use crate::snapshot::SnapshotImage;
+use crate::soul::{program_of, Guests, Soul, Turn};
 use crate::icon_sheet::Icons;
 use crate::wallpaper::Wallpapers;
 use crate::surface::{Surface, SurfaceError, Wl};
@@ -427,7 +428,15 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let param = CampParamSkill::from_json(&read(&format!("{CAMP}/Param/DT_CampParamSkill.json"))?)
         .map_err(|e| AppError::Pack(e.to_string()))?;
     let mut skill_data = SkillData { crosshair: placeholder_crosshair(&param), param };
-    let stage = CampStageAssets::load(&pack)?;
+    let mut stage = CampStageAssets::load(&pack)?;
+    let soul = match Soul::open(&cfg.pack.with_file_name("soul")).and_then(|s| stage.give_card(&s).map(|()| s)) {
+        Ok(s) => Some(Arc::new(s)),
+        Err(e) => {
+            eprintln!("p3r-daemon: no Personas and no tarot card, run scripts/build-soul.py: {e}");
+            None
+        }
+    };
+    let mut guests = Guests::new(soul);
     let root_vfx = RootVfxAssets::load(&pack)?;
     let font_bytes: Result<Vec<Vec<u8>>, AppError> = ["Amrys-Medium", "FOT-SkipPro-E", "Font_FOT-SkipStd-E"]
         .iter()
@@ -930,6 +939,15 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             renderer.forget_ui_texture(ICONS_ID_BASE + old);
             ctl.policy.mark_dirty();
         }
+        let on_page = ctl.is_visible() && ctl.screen == Screen::Camp(CampScreenKind::Persona);
+        if guests.turn(on_page, ctl.camp.as_ref().and_then(program_of), now) == Turn::Other {
+            hero_pass.set_guest(guests.assets()).map_err(|e| AppError::Render(e.to_string()))?;
+            guests.old_words().for_each(|id| renderer.forget_ui_texture(id));
+            if let Some(t) = guests.moving_until() {
+                ctl.policy.animate_until(t);
+            }
+            ctl.policy.mark_dirty();
+        }
         if let Some(w) = wipe {
             if now >= w.end() {
                 wipe = None;
@@ -1088,21 +1106,25 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             if place == GlassPlace::BehindMakoto {
                                 items.append(&mut glass);
                             }
-                            push_m7_hero(
-                                &backdrop_pass,
-                                &mut hero_pass,
-                                &stage,
-                                &white,
-                                out,
-                                hero_style(ctl.screen),
-                                clip,
-                                clip_t,
-                                &hero_cam,
-                                hero_look,
-                                mask_id,
-                                mask_tex,
-                                &mut items,
-                            )?;
+                            if guests.takes_the_stage() {
+                                guests.draw(&mut hero_pass, &white, out, now, still, &mut items)?;
+                            } else {
+                                push_m7_hero(
+                                    &backdrop_pass,
+                                    &mut hero_pass,
+                                    &stage,
+                                    &white,
+                                    out,
+                                    hero_style(ctl.screen),
+                                    clip,
+                                    clip_t,
+                                    &hero_cam,
+                                    hero_look,
+                                    mask_id,
+                                    mask_tex,
+                                    &mut items,
+                                )?;
+                            }
                             items.extend(glass);
                             items.extend(l.over);
                             Some(l.specs)
@@ -1215,7 +1237,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             None
         };
         // Nothing else wakes the loop when the pictures are ready.
-        let icons_wake = icons.is_waiting().then_some(Duration::from_millis(30));
+        let icons_wake = (icons.is_waiting() || guests.is_waiting()).then_some(Duration::from_millis(30));
         let job_wake = job.is_some().then_some(Duration::from_millis(100));
         let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(icons_wake, job_wake));
         wl.wait(Some(listener.as_raw_fd()), timeout)?;

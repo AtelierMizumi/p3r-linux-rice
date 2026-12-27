@@ -52,11 +52,23 @@ enum ShaderMode {
     CaRtOp,
     CaFiOp,
     CaEyOp,
+    /// The tarot card: its picture without any light on it.
+    Card,
+    /// A Persona in its own colours.
+    Persona,
 }
+
+/// Names the tarot card and the Personas get for their one material.
+const CARD_MATERIAL: &str = "Soul_Card";
+const PERSONA_MATERIAL: &str = "Soul_Persona";
 
 impl ShaderMode {
     fn from_material_name(name: &str, inst: &MaterialInstance) -> Self {
-        if name.contains("OlOp") {
+        if name == CARD_MATERIAL {
+            Self::Card
+        } else if name == PERSONA_MATERIAL {
+            Self::Persona
+        } else if name.contains("OlOp") {
             Self::CaFiOp
         } else if name.contains("CaEyOp") || name.contains("EyBaMk") {
             Self::CaEyOp
@@ -74,7 +86,9 @@ impl ShaderMode {
             Self::CaBaOp => 0.0,
             Self::CaRtOp => 1.0,
             Self::CaFiOp => 2.0,
-            Self::CaEyOp => 3.0,
+            Self::CaEyOp => 3.0, // 4 is the broken glass of Status
+            Self::Card => 5.0,
+            Self::Persona => 6.0,
         }
     }
 }
@@ -88,6 +102,8 @@ pub struct HeroMeshAsset {
     pub name: String,
     pub mesh: SkinnedMesh,
     pub sections: Vec<HeroSectionAsset>,
+    /// How it enters and how it goes on, for the card, which moves by itself. The other parts move with Makoto.
+    pub own_clips: Option<[Clip; 2]>,
 }
 
 pub struct HeroAssets {
@@ -95,6 +111,20 @@ pub struct HeroAssets {
     pub materials: BTreeMap<String, MaterialInstance>,
     pub textures: BTreeMap<String, Texture>,
     pub outline_material: Option<MaterialInstance>,
+}
+
+/// One picture for the whole mesh.
+fn painted(name: &str, material: &str, mesh: SkinnedMesh, own_clips: Option<[Clip; 2]>) -> (HeroMeshAsset, MaterialInstance) {
+    let sections = vec![HeroSectionAsset { material: material.into(), indices: mesh.indices.clone() }];
+    let inst = MaterialInstance {
+        name: material.into(),
+        parent: String::new(),
+        scalars: BTreeMap::new(),
+        colors: BTreeMap::new(),
+        textures: [("ColorTex".to_string(), material.to_string())].into(),
+        shading_model: None,
+    };
+    (HeroMeshAsset { name: name.into(), mesh, sections, own_clips }, inst)
 }
 
 fn find_tex(pack: &Pack, name: &str) -> Result<Option<Texture>, RenderError> {
@@ -132,6 +162,25 @@ fn visible_section_indices(mesh: &SkinnedMesh, first: u32, count: u32) -> Vec<u3
 }
 
 impl HeroAssets {
+    /// A Persona, to stand on the stage alone.
+    pub fn persona(mesh: SkinnedMesh, skin: Texture) -> Self {
+        let (mesh, material) = painted("persona", PERSONA_MATERIAL, mesh, None);
+        Self {
+            meshes: vec![mesh],
+            materials: [(PERSONA_MATERIAL.to_string(), material)].into(),
+            textures: [(PERSONA_MATERIAL.to_string(), skin)].into(),
+            outline_material: None,
+        }
+    }
+
+    /// Puts the tarot card in his hand. It is drawn where [`HeroCamera::card`] asks for it.
+    pub fn add_card(&mut self, mesh: SkinnedMesh, picture: Texture, clips: [Clip; 2]) {
+        let (mesh, material) = painted("card", CARD_MATERIAL, mesh, Some(clips));
+        self.meshes.push(mesh);
+        self.materials.insert(CARD_MATERIAL.into(), material);
+        self.textures.insert(CARD_MATERIAL.into(), picture);
+    }
+
     /// Loads Makoto (`PC0051`) meshes (`C002`, `F000`, `H000`), Camp material instances, and textures.
     pub fn load(pack: &Pack) -> Result<Self, RenderError> {
         let mut meshes = Vec::with_capacity(3);
@@ -177,6 +226,7 @@ impl HeroAssets {
                 name: part.to_string(),
                 mesh,
                 sections,
+                own_clips: None,
             });
         }
 
@@ -234,6 +284,8 @@ pub struct HeroCamera {
     pub contour: Option<OutlineParams>,
     /// The Status screen, where the broken glass shows a face.
     pub glass_face: bool,
+    /// Seconds since the tarot card came up, where he holds one.
+    pub card: Option<f32>,
 }
 
 impl Default for HeroCamera {
@@ -247,6 +299,7 @@ impl Default for HeroCamera {
             light_offset_view: camp_light_offset("Top"),
             contour: camp_contour("Top"),
             glass_face: false,
+            card: None,
         }
     }
 }
@@ -270,6 +323,7 @@ impl HeroCamera {
             light_offset_view: camp_light_offset(screen),
             contour: camp_contour(screen),
             glass_face: screen == "Status",
+            card: None,
         }
     }
 
@@ -497,6 +551,28 @@ struct GpuMesh {
     set0: vk::DescriptorSet,
     bone_count: usize,
     sections: Vec<GpuSection>,
+    own_clips: bool,
+}
+
+/// Everything of one character on the GPU.
+struct Figure {
+    pool: vk::DescriptorPool,
+    textures: Vec<OwnedImage>,
+    materials: Vec<GpuMaterial>,
+    meshes: Vec<GpuMesh>,
+    outline: Option<OutlineParams>,
+    bound_backdrop_view: Option<vk::ImageView>,
+}
+
+/// What every [`Figure`] is hung on.
+struct Rig {
+    set0_layout: vk::DescriptorSetLayout,
+    set1_layout: vk::DescriptorSetLayout,
+    clamp_sampler: vk::Sampler,
+    repeat_sampler: vk::Sampler,
+    white: vk::ImageView,
+    backdrop: vk::ImageView,
+    frame_ubo: vk::Buffer,
 }
 
 struct GpuMaterial {
@@ -538,11 +614,9 @@ pub struct HeroPass<'r> {
     fallback_backdrop: OwnedImage,
     empty_mask: OwnedImage,
     hero_mask: Option<(u64, OwnedImage)>,
-    textures: Vec<OwnedImage>,
-    materials: Vec<GpuMaterial>,
-    meshes: Vec<GpuMesh>,
-    outline: Option<OutlineParams>,
-    bound_backdrop_view: Option<vk::ImageView>,
+    makoto: Option<Figure>,
+    /// Stands in his place while there is one.
+    guest: Option<Figure>,
     samples: vk::SampleCountFlags,
     supersample: Option<f32>,
     rt_hero_msaa: Option<OwnedImage>,
@@ -590,6 +664,306 @@ fn hero_samples(screen: vk::SampleCountFlags, offered: vk::SampleCountFlags) -> 
         screen
     } else {
         vk::SampleCountFlags::TYPE_2
+    }
+}
+
+impl Figure {
+    fn new(r: &Renderer, rig: &Rig, assets: &HeroAssets) -> Result<Self, RenderError> {
+        let d = &r.device;
+        // Upload named textures once cleanly (sRGB for colour maps).
+        let mut tex_map: HashMap<String, usize> = HashMap::new();
+        let mut textures = Vec::new();
+        for (name, tex) in &assets.textures {
+            let gpu_img = upload_texture_2d(r, tex, tex.srgb)?;
+            tex_map.insert(name.clone(), textures.len());
+            textures.push(gpu_img);
+        }
+
+        // Build per-material UBO metadata.
+        let mat_count = assets.materials.len().max(1);
+        let mesh_count = assets.meshes.len().max(1);
+        let max_sets = (mesh_count + mat_count) as u32;
+        let pool_sizes = [
+            vk::DescriptorPoolSize::default()
+                .ty(vk::DescriptorType::UNIFORM_BUFFER)
+                .descriptor_count(mesh_count as u32 + mat_count as u32),
+            vk::DescriptorPoolSize::default()
+                .ty(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(mesh_count as u32),
+            vk::DescriptorPoolSize::default()
+                .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(mesh_count as u32 + mat_count as u32 * 2),
+        ];
+        let pool = unsafe {
+            d.create_descriptor_pool(
+                &vk::DescriptorPoolCreateInfo::default()
+                    .max_sets(max_sets)
+                    .pool_sizes(&pool_sizes),
+                None,
+            )
+        }
+        .map_err(vk_err)?;
+
+        let glass_face = GLASS_FACE.to_string();
+        // Prepare descriptor sets and UBOs for all unique materials.
+        let mut mat_index: HashMap<String, usize> = HashMap::new();
+        let mut materials = Vec::new();
+        for (mat_name, inst) in &assets.materials {
+            let layouts = [rig.set1_layout];
+            let set1 = unsafe {
+                d.allocate_descriptor_sets(
+                    &vk::DescriptorSetAllocateInfo::default()
+                        .descriptor_pool(pool)
+                        .set_layouts(&layouts),
+                )
+            }
+            .map_err(vk_err)?[0];
+            let ubo = OwnedBuffer::create_host_visible(
+                r,
+                vk::BufferUsageFlags::UNIFORM_BUFFER,
+                std::mem::size_of::<MaterialUbo>(),
+            )?;
+
+            let mode = ShaderMode::from_material_name(mat_name, inst);
+            let c_name = color_tex_name_for(mat_name, inst);
+            let color_view = c_name
+                .as_deref()
+                .and_then(|n| tex_map.get(n))
+                .map(|&i| textures[i].view)
+                .unwrap_or(rig.white);
+            let has_color = if c_name.as_deref().and_then(|n| tex_map.get(n)).is_some() {
+                1.0
+            } else {
+                0.0
+            };
+
+            let glass = mat_name.contains(GLASS_MATERIAL) && tex_map.contains_key(GLASS_FACE);
+            let s_name = if glass { Some(&glass_face) } else { inst.textures.get("ShadowColorTex") };
+            let shadow_view = s_name
+                .and_then(|n| tex_map.get(n))
+                .map(|&i| textures[i].view)
+                .unwrap_or(rig.white);
+            let has_shadow = if s_name.and_then(|n| tex_map.get(n)).is_some() {
+                1.0
+            } else {
+                0.0
+            };
+
+            let c_info = [vk::DescriptorImageInfo::default()
+                .sampler(rig.repeat_sampler)
+                .image_view(color_view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            let s_info = [vk::DescriptorImageInfo::default()
+                .sampler(rig.repeat_sampler)
+                .image_view(shadow_view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            let b_info = [vk::DescriptorBufferInfo::default()
+                .buffer(ubo.buffer)
+                .offset(0)
+                .range(std::mem::size_of::<MaterialUbo>() as u64)];
+            let writes = [
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set1)
+                    .dst_binding(0)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(&c_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set1)
+                    .dst_binding(1)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(&s_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set1)
+                    .dst_binding(2)
+                    .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                    .buffer_info(&b_info),
+            ];
+            unsafe { d.update_descriptor_sets(&writes, &[]) };
+
+            let light = inst.colors.get("LightColor").copied().unwrap_or([1.0; 4]);
+            let shadow = inst
+                .colors
+                .get("ShadowColor")
+                .copied()
+                .unwrap_or([0.62, 0.72, 0.90, 1.0]);
+            let fill = inst
+                .colors
+                .get("FillColor")
+                .copied()
+                .unwrap_or([0.05, 0.08, 0.16, 0.0]);
+            let desat = inst
+                .scalars
+                .get("ShadowColorDesaturation")
+                .copied()
+                .unwrap_or(0.0);
+            let paint = inst
+                .scalars
+                .get("PaintIntensity_TS")
+                .copied()
+                .unwrap_or(0.0);
+            let threshold = inst
+                .scalars
+                .get("ToonThreshold_TS")
+                .copied()
+                .unwrap_or(0.0);
+
+            let scalar = |name: &str, base: f32| inst.scalars.get(name).copied().unwrap_or(base);
+            let shadow2 = inst.colors.get("Shadow2Color").copied().unwrap_or(shadow);
+
+            mat_index.insert(mat_name.clone(), materials.len());
+            materials.push(GpuMaterial {
+                ubo,
+                set1,
+                base: MaterialUboData {
+                    light_color: [light[0], light[1], light[2], paint],
+                    shadow_color: [shadow[0], shadow[1], shadow[2], desat],
+                    fill_color: fill,
+                    shadow2_color: [shadow2[0], shadow2[1], shadow2[2], scalar("BaseSoftness_TS", 0.1)],
+                    toon: [
+                        threshold,
+                        scalar("ToonSoftness_TS", 0.1),
+                        scalar("Toon2Softness_TS", 0.1),
+                        scalar("ToonDarkness_TS", 0.0),
+                    ],
+                    mode,
+                    has_color_tex: has_color,
+                    has_shadow_tex: has_shadow,
+                    glass,
+                },
+            });
+        }
+
+        // Upload mesh vertex/index buffers and allocate bone SSBOs + set0 descriptor sets.
+        let mut meshes = Vec::with_capacity(assets.meshes.len());
+        for ma in &assets.meshes {
+            let m = &ma.mesh;
+            let lines = if ma.sections.iter().any(|s| is_outline_material(&s.material)) {
+                outline_weights(&m.colors, m.positions.len())?
+            } else {
+                vec![0.0; m.positions.len()]
+            };
+            let verts: Vec<HeroVertex> = (0..m.positions.len())
+                .map(|i| HeroVertex {
+                    pos: m.positions[i],
+                    normal: m.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
+                    uv: m.uv0.get(i).copied().unwrap_or([0.0, 0.0]),
+                    joints: m.joints.get(i).map(|j| [j[0] as u32, j[1] as u32, j[2] as u32, j[3] as u32]).unwrap_or([0; 4]),
+                    weights: m.weights.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 0.0]),
+                    line: lines[i],
+                })
+                .collect();
+            let vbuf = OwnedBuffer::create_host_visible(
+                r,
+                vk::BufferUsageFlags::VERTEX_BUFFER,
+                std::mem::size_of_val(verts.as_slice()),
+            )?;
+            vbuf.write_bytes(d, slice_bytes(&verts))?;
+
+            if m.bones.len() > MAX_BONES_PER_MESH {
+                return Err(RenderError::Vulkan(format!(
+                    "hero mesh '{}' has {} bones (max {MAX_BONES_PER_MESH})",
+                    ma.name,
+                    m.bones.len()
+                )));
+            }
+            let bone_slots = m.bones.len().max(1);
+            let bones_ssbo = OwnedBuffer::create_host_visible(
+                r,
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+                bone_slots * std::mem::size_of::<Mat4>(),
+            )?;
+
+            let layouts = [rig.set0_layout];
+            let set0 = unsafe {
+                d.allocate_descriptor_sets(
+                    &vk::DescriptorSetAllocateInfo::default()
+                        .descriptor_pool(pool)
+                        .set_layouts(&layouts),
+                )
+            }
+            .map_err(vk_err)?[0];
+
+            let f_info = [vk::DescriptorBufferInfo::default()
+                .buffer(rig.frame_ubo)
+                .offset(0)
+                .range(std::mem::size_of::<FrameUbo>() as u64)];
+            let b_info = [vk::DescriptorBufferInfo::default()
+                .buffer(bones_ssbo.buffer)
+                .offset(0)
+                .range((bone_slots * std::mem::size_of::<Mat4>()) as u64)];
+            let bg_info = [vk::DescriptorImageInfo::default()
+                .sampler(rig.clamp_sampler)
+                .image_view(rig.backdrop)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            let writes = [
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set0)
+                    .dst_binding(0)
+                    .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                    .buffer_info(&f_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set0)
+                    .dst_binding(1)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .buffer_info(&b_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set0)
+                    .dst_binding(2)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(&bg_info),
+            ];
+            unsafe { d.update_descriptor_sets(&writes, &[]) };
+
+            let mut sections = Vec::with_capacity(ma.sections.len());
+            for s in &ma.sections {
+                let Some(&mat_idx) = mat_index.get(&s.material) else { continue };
+                let ibuf = OwnedBuffer::create_host_visible(
+                    r,
+                    vk::BufferUsageFlags::INDEX_BUFFER,
+                    std::mem::size_of_val(s.indices.as_slice()),
+                )?;
+                ibuf.write_bytes(d, slice_bytes(&s.indices))?;
+                let is_outline = is_outline_material(&s.material);
+                sections.push(GpuSection {
+                    ibuf,
+                    index_count: s.indices.len() as u32,
+                    mat_idx,
+                    is_outline,
+                });
+            }
+
+            meshes.push(GpuMesh {
+                vbuf,
+                bones_ssbo,
+                set0,
+                bone_count: m.bones.len(),
+                sections,
+                own_clips: ma.own_clips.is_some(),
+            });
+        }
+
+        // No outline material in the pack: no outline is drawn (never invented values).
+        let outline = assets.outline_material.as_ref().map(outline_params).transpose()?;
+
+        Ok(Self { pool, textures, materials, meshes, outline, bound_backdrop_view: None })
+    }
+
+    /// The GPU must be done with it.
+    fn destroy(mut self, d: &ash::Device) {
+        for mut t in self.textures.drain(..) {
+            t.destroy(d);
+        }
+        for mut m in self.materials.drain(..) {
+            m.ubo.destroy(d);
+        }
+        for mut m in self.meshes.drain(..) {
+            m.vbuf.destroy(d);
+            m.bones_ssbo.destroy(d);
+            for mut s in m.sections.drain(..) {
+                s.ibuf.destroy(d);
+            }
+        }
+        unsafe { d.destroy_descriptor_pool(self.pool, None) };
     }
 }
 
@@ -925,282 +1299,14 @@ impl<'r> HeroPass<'r> {
             d.destroy_shader_module(toon_vs, None);
         }
 
-        // Upload named textures once cleanly (sRGB for colour maps).
-        let mut tex_map: HashMap<String, usize> = HashMap::new();
-        let mut textures = Vec::new();
-        for (name, tex) in &assets.textures {
-            let gpu_img = upload_texture_2d(r, tex, tex.srgb)?;
-            tex_map.insert(name.clone(), textures.len());
-            textures.push(gpu_img);
-        }
-
-        // Build per-material UBO metadata.
-        let mat_count = assets.materials.len().max(1);
-        let mesh_count = assets.meshes.len().max(1);
-        let max_sets = (mesh_count + mat_count + 2) as u32;
-        let pool_sizes = [
-            vk::DescriptorPoolSize::default()
-                .ty(vk::DescriptorType::UNIFORM_BUFFER)
-                .descriptor_count(mesh_count as u32 + mat_count as u32 + 2),
-            vk::DescriptorPoolSize::default()
-                .ty(vk::DescriptorType::STORAGE_BUFFER)
-                .descriptor_count(mesh_count as u32 + 1),
-            vk::DescriptorPoolSize::default()
-                .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(mesh_count as u32 + mat_count as u32 * 2 + 4),
-        ];
-        let pool = unsafe {
-            d.create_descriptor_pool(
-                &vk::DescriptorPoolCreateInfo::default()
-                    .max_sets(max_sets)
-                    .pool_sizes(&pool_sizes),
-                None,
-            )
-        }
-        .map_err(vk_err)?;
-
         let frame_ubo = OwnedBuffer::create_host_visible(
             r,
             vk::BufferUsageFlags::UNIFORM_BUFFER,
             std::mem::size_of::<FrameUbo>(),
         )?;
 
-        let glass_face = GLASS_FACE.to_string();
-        // Prepare descriptor sets and UBOs for all unique materials.
-        let mut mat_index: HashMap<String, usize> = HashMap::new();
-        let mut materials = Vec::new();
-        for (mat_name, inst) in &assets.materials {
-            let layouts = [set1_layout];
-            let set1 = unsafe {
-                d.allocate_descriptor_sets(
-                    &vk::DescriptorSetAllocateInfo::default()
-                        .descriptor_pool(pool)
-                        .set_layouts(&layouts),
-                )
-            }
-            .map_err(vk_err)?[0];
-            let ubo = OwnedBuffer::create_host_visible(
-                r,
-                vk::BufferUsageFlags::UNIFORM_BUFFER,
-                std::mem::size_of::<MaterialUbo>(),
-            )?;
-
-            let mode = ShaderMode::from_material_name(mat_name, inst);
-            let c_name = color_tex_name_for(mat_name, inst);
-            let color_view = c_name
-                .as_deref()
-                .and_then(|n| tex_map.get(n))
-                .map(|&i| textures[i].view)
-                .unwrap_or(white_tex.view);
-            let has_color = if c_name.as_deref().and_then(|n| tex_map.get(n)).is_some() {
-                1.0
-            } else {
-                0.0
-            };
-
-            let glass = mat_name.contains(GLASS_MATERIAL) && tex_map.contains_key(GLASS_FACE);
-            let s_name = if glass { Some(&glass_face) } else { inst.textures.get("ShadowColorTex") };
-            let shadow_view = s_name
-                .and_then(|n| tex_map.get(n))
-                .map(|&i| textures[i].view)
-                .unwrap_or(white_tex.view);
-            let has_shadow = if s_name.and_then(|n| tex_map.get(n)).is_some() {
-                1.0
-            } else {
-                0.0
-            };
-
-            let c_info = [vk::DescriptorImageInfo::default()
-                .sampler(repeat_sampler)
-                .image_view(color_view)
-                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-            let s_info = [vk::DescriptorImageInfo::default()
-                .sampler(repeat_sampler)
-                .image_view(shadow_view)
-                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-            let b_info = [vk::DescriptorBufferInfo::default()
-                .buffer(ubo.buffer)
-                .offset(0)
-                .range(std::mem::size_of::<MaterialUbo>() as u64)];
-            let writes = [
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set1)
-                    .dst_binding(0)
-                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                    .image_info(&c_info),
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set1)
-                    .dst_binding(1)
-                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                    .image_info(&s_info),
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set1)
-                    .dst_binding(2)
-                    .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
-                    .buffer_info(&b_info),
-            ];
-            unsafe { d.update_descriptor_sets(&writes, &[]) };
-
-            let light = inst.colors.get("LightColor").copied().unwrap_or([1.0; 4]);
-            let shadow = inst
-                .colors
-                .get("ShadowColor")
-                .copied()
-                .unwrap_or([0.62, 0.72, 0.90, 1.0]);
-            let fill = inst
-                .colors
-                .get("FillColor")
-                .copied()
-                .unwrap_or([0.05, 0.08, 0.16, 0.0]);
-            let desat = inst
-                .scalars
-                .get("ShadowColorDesaturation")
-                .copied()
-                .unwrap_or(0.0);
-            let paint = inst
-                .scalars
-                .get("PaintIntensity_TS")
-                .copied()
-                .unwrap_or(0.0);
-            let threshold = inst
-                .scalars
-                .get("ToonThreshold_TS")
-                .copied()
-                .unwrap_or(0.0);
-
-            let scalar = |name: &str, base: f32| inst.scalars.get(name).copied().unwrap_or(base);
-            let shadow2 = inst.colors.get("Shadow2Color").copied().unwrap_or(shadow);
-
-            mat_index.insert(mat_name.clone(), materials.len());
-            materials.push(GpuMaterial {
-                ubo,
-                set1,
-                base: MaterialUboData {
-                    light_color: [light[0], light[1], light[2], paint],
-                    shadow_color: [shadow[0], shadow[1], shadow[2], desat],
-                    fill_color: fill,
-                    shadow2_color: [shadow2[0], shadow2[1], shadow2[2], scalar("BaseSoftness_TS", 0.1)],
-                    toon: [
-                        threshold,
-                        scalar("ToonSoftness_TS", 0.1),
-                        scalar("Toon2Softness_TS", 0.1),
-                        scalar("ToonDarkness_TS", 0.0),
-                    ],
-                    mode,
-                    has_color_tex: has_color,
-                    has_shadow_tex: has_shadow,
-                    glass,
-                },
-            });
-        }
-
-        // Upload mesh vertex/index buffers and allocate bone SSBOs + set0 descriptor sets.
-        let mut meshes = Vec::with_capacity(assets.meshes.len());
-        for ma in &assets.meshes {
-            let m = &ma.mesh;
-            let lines = if ma.sections.iter().any(|s| is_outline_material(&s.material)) {
-                outline_weights(&m.colors, m.positions.len())?
-            } else {
-                vec![0.0; m.positions.len()]
-            };
-            let verts: Vec<HeroVertex> = (0..m.positions.len())
-                .map(|i| HeroVertex {
-                    pos: m.positions[i],
-                    normal: m.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
-                    uv: m.uv0.get(i).copied().unwrap_or([0.0, 0.0]),
-                    joints: m.joints.get(i).map(|j| [j[0] as u32, j[1] as u32, j[2] as u32, j[3] as u32]).unwrap_or([0; 4]),
-                    weights: m.weights.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 0.0]),
-                    line: lines[i],
-                })
-                .collect();
-            let vbuf = OwnedBuffer::create_host_visible(
-                r,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
-                std::mem::size_of_val(verts.as_slice()),
-            )?;
-            vbuf.write_bytes(d, slice_bytes(&verts))?;
-
-            if m.bones.len() > MAX_BONES_PER_MESH {
-                return Err(RenderError::Vulkan(format!(
-                    "hero mesh '{}' has {} bones (max {MAX_BONES_PER_MESH})",
-                    ma.name,
-                    m.bones.len()
-                )));
-            }
-            let bone_slots = m.bones.len().max(1);
-            let bones_ssbo = OwnedBuffer::create_host_visible(
-                r,
-                vk::BufferUsageFlags::STORAGE_BUFFER,
-                bone_slots * std::mem::size_of::<Mat4>(),
-            )?;
-
-            let layouts = [set0_layout];
-            let set0 = unsafe {
-                d.allocate_descriptor_sets(
-                    &vk::DescriptorSetAllocateInfo::default()
-                        .descriptor_pool(pool)
-                        .set_layouts(&layouts),
-                )
-            }
-            .map_err(vk_err)?[0];
-
-            let f_info = [vk::DescriptorBufferInfo::default()
-                .buffer(frame_ubo.buffer)
-                .offset(0)
-                .range(std::mem::size_of::<FrameUbo>() as u64)];
-            let b_info = [vk::DescriptorBufferInfo::default()
-                .buffer(bones_ssbo.buffer)
-                .offset(0)
-                .range((bone_slots * std::mem::size_of::<Mat4>()) as u64)];
-            let bg_info = [vk::DescriptorImageInfo::default()
-                .sampler(clamp_sampler)
-                .image_view(fallback_backdrop.view)
-                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-            let writes = [
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set0)
-                    .dst_binding(0)
-                    .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
-                    .buffer_info(&f_info),
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set0)
-                    .dst_binding(1)
-                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-                    .buffer_info(&b_info),
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set0)
-                    .dst_binding(2)
-                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                    .image_info(&bg_info),
-            ];
-            unsafe { d.update_descriptor_sets(&writes, &[]) };
-
-            let mut sections = Vec::with_capacity(ma.sections.len());
-            for s in &ma.sections {
-                let Some(&mat_idx) = mat_index.get(&s.material) else { continue };
-                let ibuf = OwnedBuffer::create_host_visible(
-                    r,
-                    vk::BufferUsageFlags::INDEX_BUFFER,
-                    std::mem::size_of_val(s.indices.as_slice()),
-                )?;
-                ibuf.write_bytes(d, slice_bytes(&s.indices))?;
-                let is_outline = is_outline_material(&s.material);
-                sections.push(GpuSection {
-                    ibuf,
-                    index_count: s.indices.len() as u32,
-                    mat_idx,
-                    is_outline,
-                });
-            }
-
-            meshes.push(GpuMesh {
-                vbuf,
-                bones_ssbo,
-                set0,
-                bone_count: m.bones.len(),
-                sections,
-            });
-        }
+        let pool_sizes = [vk::DescriptorPoolSize::default().ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).descriptor_count(2)];
+        let pool = unsafe { d.create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(1).pool_sizes(&pool_sizes), None) }.map_err(vk_err)?;
 
         let blit_layouts = [blit_set_layout];
         let blit_set = unsafe {
@@ -1212,10 +1318,7 @@ impl<'r> HeroPass<'r> {
         }
         .map_err(vk_err)?[0];
 
-        // No outline material in the pack: no outline is drawn (never invented values).
-        let outline = assets.outline_material.as_ref().map(outline_params).transpose()?;
-
-        Ok(Self {
+        let mut pass = Self {
             r,
             clamp_sampler,
             repeat_sampler,
@@ -1235,18 +1338,39 @@ impl<'r> HeroPass<'r> {
             fallback_backdrop,
             empty_mask,
             hero_mask: None,
-            textures,
-            materials,
-            meshes,
-            outline,
-            bound_backdrop_view: None,
+            makoto: None,
+            guest: None,
             samples,
             supersample: None,
             rt_hero_msaa: None,
             rt_hero_depth: None,
             rt_hero_resolved: None,
             rt_hero_final: None,
-        })
+        };
+        pass.makoto = Some(Figure::new(r, &pass.rig(), assets)?);
+        Ok(pass)
+    }
+
+    fn rig(&self) -> Rig {
+        Rig {
+            set0_layout: self.set0_layout,
+            set1_layout: self.set1_layout,
+            clamp_sampler: self.clamp_sampler,
+            repeat_sampler: self.repeat_sampler,
+            white: self.white_tex.view,
+            backdrop: self.fallback_backdrop.view,
+            frame_ubo: self.frame_ubo.buffer,
+        }
+    }
+
+    /// Lets someone else stand in Makoto's place, or him again with `None`. `render` then wants the assets of that one.
+    pub fn set_guest(&mut self, assets: Option<&HeroAssets>) -> Result<(), RenderError> {
+        if let Some(old) = self.guest.take() {
+            unsafe { self.r.device.device_wait_idle() }.map_err(vk_err)?;
+            old.destroy(&self.r.device);
+        }
+        self.guest = assets.map(|a| Figure::new(self.r, &self.rig(), a)).transpose()?;
+        Ok(())
     }
 
     /// How many times larger than the screen he is drawn before averaging, 1 to 2. Chosen by size when not set.
@@ -1359,9 +1483,21 @@ impl<'r> HeroPass<'r> {
         };
         self.frame_ubo.write_bytes(d, bytes_of(&frame))?;
 
-        // 2. Update skinning SSBOs for C002, F000, H000.
-        for (mi, gm) in self.meshes.iter().enumerate() {
-            let pose = pose_at(&assets.meshes[mi].mesh, clip, t);
+        let guest = self.guest.is_some();
+        let Some(figure) = self.guest.as_mut().or(self.makoto.as_mut()) else { return Err(data_err("nobody on the stage")) };
+        if figure.meshes.len() != assets.meshes.len() {
+            return Err(data_err(if guest { "the guest is somebody else" } else { "these are not his parts" }));
+        }
+
+        // 2. Update the bones of every part.
+        for (gm, ma) in figure.meshes.iter().zip(&assets.meshes) {
+            let (clip, t) = match (&ma.own_clips, camera.card) {
+                (Some([start, _]), Some(t)) if t < start.duration => (Some(start), t),
+                (Some([start, on]), Some(t)) => (Some(on), on.looped(t - start.duration)),
+                (Some(_), None) => continue,
+                (None, _) => (clip, t),
+            };
+            let pose = pose_at(&ma.mesh, clip, t);
             let mut mats = vec![Mat4::IDENTITY.to_cols_array_2d(); gm.bone_count.clamp(1, MAX_BONES_PER_MESH)];
             for (bi, m) in pose.skin.iter().take(mats.len()).enumerate() {
                 mats[bi] = m.to_cols_array_2d();
@@ -1371,12 +1507,12 @@ impl<'r> HeroPass<'r> {
 
         // 3. Rebind backdrop view into set0 binding 2 if changed.
         let bg_view = backdrop_view.unwrap_or(self.fallback_backdrop.view);
-        if self.bound_backdrop_view != Some(bg_view) {
+        if figure.bound_backdrop_view != Some(bg_view) {
             let bg_info = [vk::DescriptorImageInfo::default()
                 .sampler(self.clamp_sampler)
                 .image_view(bg_view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-            let writes: Vec<_> = self
+            let writes: Vec<_> = figure
                 .meshes
                 .iter()
                 .map(|gm| {
@@ -1388,7 +1524,7 @@ impl<'r> HeroPass<'r> {
                 })
                 .collect();
             unsafe { d.update_descriptor_sets(&writes, &[]) };
-            self.bound_backdrop_view = Some(bg_view);
+            figure.bound_backdrop_view = Some(bg_view);
         }
 
         // 4. Update per-material LookAdjust parameters.
@@ -1397,7 +1533,7 @@ impl<'r> HeroPass<'r> {
         let grad_b = look.map_or([0.04, 0.16, 0.60], |l| [l.gradation_color_b[0], l.gradation_color_b[1], l.gradation_color_b[2]]);
         let grad_off = look.map_or(0.0, |l| l.gradation_off);
         let rim = look.map_or([0.12, 0.65, 1.0], |l| [l.rim_light_color[0], l.rim_light_color[1], l.rim_light_color[2]]);
-        for mat in &self.materials {
+        for mat in &figure.materials {
             let b = &mat.base;
             let ubo = MaterialUbo {
                 light_color: b.light_color,
@@ -1461,7 +1597,9 @@ impl<'r> HeroPass<'r> {
             mask_strength,
             silhouette: blit.silhouette,
         };
-        let outline_push = self.outline.map(|p| OutlinePush::new(camera.contour.unwrap_or(p), camera.fov_h_deg));
+        let outline_push = figure.outline.map(|p| OutlinePush::new(camera.contour.unwrap_or(p), camera.fov_h_deg));
+        let figure = &*figure;
+        let shown = |m: &&GpuMesh| !m.own_clips || camera.card.is_some();
         let use_msaa = self.samples != vk::SampleCountFlags::TYPE_1;
 
         submit_one_shot(self.r, |cb| {
@@ -1565,13 +1703,13 @@ impl<'r> HeroPass<'r> {
 
                 // Draw Toon surfaces.
                 d.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.toon_pipe);
-                for gm in &self.meshes {
+                for gm in figure.meshes.iter().filter(shown) {
                     d.cmd_bind_vertex_buffers(cb, 0, &[gm.vbuf.buffer], &[0]);
                     for sec in &gm.sections {
                         if sec.is_outline {
                             continue;
                         }
-                        let sets = [gm.set0, self.materials[sec.mat_idx].set1];
+                        let sets = [gm.set0, figure.materials[sec.mat_idx].set1];
                         d.cmd_bind_descriptor_sets(
                             cb,
                             vk::PipelineBindPoint::GRAPHICS,
@@ -1595,7 +1733,7 @@ impl<'r> HeroPass<'r> {
                         0,
                         bytes_of(outline_push),
                     );
-                    for gm in &self.meshes {
+                    for gm in &figure.meshes {
                         let sets = [gm.set0];
                         d.cmd_bind_descriptor_sets(
                             cb,
@@ -1758,18 +1896,8 @@ impl Drop for HeroPass<'_> {
             self.empty_mask.destroy(d);
             self.fallback_backdrop.destroy(d);
             self.white_tex.destroy(d);
-            for mut t in self.textures.drain(..) {
-                t.destroy(d);
-            }
-            for mut m in self.materials.drain(..) {
-                m.ubo.destroy(d);
-            }
-            for mut m in self.meshes.drain(..) {
-                m.vbuf.destroy(d);
-                m.bones_ssbo.destroy(d);
-                for mut s in m.sections.drain(..) {
-                    s.ibuf.destroy(d);
-                }
+            for f in [self.makoto.take(), self.guest.take()].into_iter().flatten() {
+                f.destroy(d);
             }
             self.frame_ubo.destroy(d);
             d.destroy_descriptor_pool(self.pool, None);

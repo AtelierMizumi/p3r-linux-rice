@@ -6,6 +6,7 @@ pub mod ime;
 pub mod repeat;
 pub mod audio;
 pub mod snapshot;
+pub mod soul;
 pub mod surface;
 pub mod policy;
 pub mod search;

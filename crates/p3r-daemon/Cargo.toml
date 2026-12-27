@@ -12,6 +12,7 @@ p3r-actions = { path = "../p3r-actions" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+glam.workspace = true
 smithay-client-toolkit = "0.21"
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }

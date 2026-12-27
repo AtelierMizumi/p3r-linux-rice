@@ -610,12 +610,22 @@ pub struct NiriWorkspace {
     pub is_active: bool,
     pub is_focused: bool,
     pub window_count: usize,
+    /// The window in front there.
+    pub front: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PersonaSnapshot {
     pub windows: Vec<NiriWindow>,
     pub workspaces: Vec<NiriWorkspace>,
+}
+
+impl PersonaSnapshot {
+    /// The window that stands for a workspace: the one in front there, or any while niri has not said which.
+    pub fn front_window(&self, workspace: &NiriWorkspace) -> Option<&NiriWindow> {
+        let mut here = self.windows.iter().filter(|w| w.workspace_id == Some(workspace.id));
+        here.clone().find(|w| Some(w.id) == workspace.front).or_else(|| here.next())
+    }
 }
 
 pub fn parse_niri_windows(json: &str) -> Result<Vec<NiriWindow>, ActionError> {
@@ -702,6 +712,7 @@ pub fn parse_niri_workspaces(
             is_active,
             is_focused,
             window_count,
+            front: item.get("active_window_id").and_then(Value::as_u64),
         });
     }
     wss.sort_by_key(|w| (w.output.clone(), w.idx));

@@ -21,7 +21,8 @@ layout(set = 1, binding = 2) uniform MaterialUbo {
     vec4 toon;          // x = ToonThreshold_TS, y = ToonSoftness_TS, z = Toon2Softness_TS, w = ToonDarkness_TS
     vec4 rim_and_bg;    // rgb = RimLightColor, w = has_backdrop (>0.5)
     vec4 grad_a;        // rgb = GradationColorA, w = grad_off (>0.5)
-    vec4 grad_b;        // rgb = GradationColorB, w = mode (0=CaBaOp, 1=CaRtOp, 2=CaFiOp, 3=CaEyOp)
+    vec4 grad_b;        // rgb = GradationColorB, w = mode (0=CaBaOp, 1=CaRtOp, 2=CaFiOp, 3=CaEyOp,
+                        // 4 = broken glass, 5 = tarot card, 6 = Persona)
     vec4 sphere_color;  // rgba = SphereColor
     vec4 sphere_params; // xy = SpherePos, z = SphereRadius, w = SphereHardness
     vec4 extra;         // x = has_color_tex, y = has_shadow_tex, z = cel_step_edge, w = silhouette_bg_luma
@@ -69,12 +70,30 @@ void main() {
     // 4: Status only. The game paints the protagonist's other face into the broken glass under his hand at run time.
     // The picture is laid on the polygon itself, so it follows the hand. The two rows were fitted to where the game's
     // frame has it (1:1 at 1080p, turned 3.7 degrees). The picture sits in the shadow slot.
-    if (mode > 3.5) {
+    if (mode > 3.5 && mode < 4.5) {
         vec3 p = vec3(v_local_pos.x, v_local_pos.z, 1.0);
         vec2 q = vec2(dot(p, vec3(-4.097, 5.889, 0.387)), dot(p, vec3(10.647, 8.195, 0.513)));
         // The game shows this picture darker than it is stored: its skin (209,217,243) reads (159,175,224) on screen
         // and its grey hair black, which is the stored colour taken to linear light once more.
         out_color = vec4(srgb_to_linear(texture(u_shadow_tex, clamp(q, 0.0, 1.0)).rgb), 1.0);
+        return;
+    }
+
+    // 5: the back of the tarot card, as dark as the game shows it (fitted to the footage).
+    if (mode > 4.5 && mode < 5.5) {
+        out_color = vec4(clamp(pow(tex_sample.rgb, vec3(1.5)) * vec3(1.4, 1.5, 1.6), 0.0, 1.0), 1.0);
+        return;
+    }
+
+    // 6: a Persona on its page. Measured in the footage as light on the colours of its texture: a cool light from the front
+    // and above, a blue shade under it, and a second light behind the left shoulder in the HiLightColor of
+    // PersonaListLayoutDataAsset, which only catches the edge.
+    if (mode > 5.5) {
+        vec3 n = normalize(mat3(u_frame.view) * v_world_norm);
+        float front = smoothstep(0.42, 0.66, dot(n, normalize(vec3(-0.35, 0.60, 0.72))));
+        float behind = smoothstep(0.42, 0.62, dot(n, normalize(vec3(-0.70, 0.66, -0.28))));
+        vec3 col = tex_sample.rgb * mix(vec3(0.32, 0.30, 0.64), vec3(1.50, 1.65, 2.20), front);
+        out_color = vec4(clamp(col + vec3(0.8, 1.3, 2.0) * 0.50 * behind, 0.0, 1.0), 1.0);
         return;
     }
 

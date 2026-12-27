@@ -638,6 +638,7 @@ dependencies = [
 name = "p3r-daemon"
 version = "0.1.0"
 dependencies = [
+ "glam",
  "memmap2",
  "p3r-actions",
  "p3r-data",

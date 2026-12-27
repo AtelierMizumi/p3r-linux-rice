@@ -562,8 +562,8 @@ fn run() -> Result<(), String> {
                     NiriWindow { id: 106, title: "Documents".into(), app_id: "org.kde.dolphin".into(), workspace_id: Some(2), is_focused: false, place: Some((6, 1)), size: (952, 1008) },
                 ],
                 workspaces: vec![
-                    NiriWorkspace { id: 1, idx: 1, name: Some("Code".into()), output: Some("eDP-1".into()), is_active: true, is_focused: true, window_count: 2 },
-                    NiriWorkspace { id: 2, idx: 2, name: Some("Telemetry".into()), output: Some("eDP-1".into()), is_active: false, is_focused: false, window_count: 1 },
+                    NiriWorkspace { id: 1, idx: 1, name: Some("Code".into()), output: Some("eDP-1".into()), is_active: true, is_focused: true, window_count: 2, front: None },
+                    NiriWorkspace { id: 2, idx: 2, name: Some("Telemetry".into()), output: Some("eDP-1".into()), is_active: false, is_focused: false, window_count: 1, front: None },
                 ],
             }),
             "m10-persona.png",
