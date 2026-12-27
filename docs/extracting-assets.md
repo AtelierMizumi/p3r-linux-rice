@@ -50,6 +50,13 @@ real password: `scripts/off-screen.sh -- scripts/test-lock.sh out/lock`.
 key is needed. It plays at the first unlock of a new day over an empty desktop. Try it with `p3r-niri-session --day-change`.
 The date last shown is in `~/.local/state/p3r-desktop/day-shown`.
 
+## The floors of Tartarus
+
+`scripts/build-space.py` puts the screen for choosing a floor into `~/.local/share/p3r-desktop/space` in a few seconds: the tower
+joined from its three pictures, sky, clouds, moon and its shadows, digits and words. No key is needed; it needs Pillow and numpy.
+Without the folder `Super+Tab` opens niri's overview. The places of the clouds are the game's own (`DT_DungeonTransferTable`); the
+moon, the tower and the alarm mark were measured on footage.
+
 ## The login screen
 
 `scripts/build-login.py` puts the art of the Load-style login screen into `~/.local/share/p3r-desktop/login`: two atlases, the

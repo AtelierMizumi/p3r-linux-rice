@@ -99,7 +99,7 @@ Nested niri Mod key = Alt (real SDDM session Mod key = Super):
   Alt+S               Sound, Bluetooth, brightness
   Alt+N / Alt+Shift+N Messages / Quiet
   Alt+Return / Alt+T  Open P3R-themed Kitty terminal
-  Alt+O / Alt+Tab     Toggle Workspace Overview
+  Alt+Tab / Alt+O     Floors of Tartarus / Workspace Overview
   Alt+Shift+/         Show Hotkey Overlay
   Alt+Shift+E         Quit nested preview
 ==============================================

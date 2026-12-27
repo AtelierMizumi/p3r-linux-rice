@@ -58,8 +58,14 @@ Cửa sổ xếp thành cột trên một dải ngang dài; workspace là các t
 | `Super+R`, `Super+-` `=` | Đổi độ rộng |
 | `Super+F`, `Super+Shift+F` | Phóng rộng, toàn màn hình |
 | `Super+V` | Cho cửa sổ nổi |
-| `Super+Tab` | Nhìn toàn cảnh |
+| `Super+Tab` | Chọn tầng trên tháp (xem dưới) |
+| `Super+O` | Nhìn mọi cửa sổ cùng lúc, kéo thả được |
 | `Super+Shift+S` | Chụp một vùng màn hình |
+
+**Tháp (`Super+Tab`):** mỗi workspace là một tầng, tầng cao nằm trên, kèm tên chương trình đang đứng trước. Mỗi màn hình là một
+block riêng, có vạch ngăn ở giữa. `↑` `↓` chọn tầng, `←` `→` chọn cửa sổ trong tầng, `Enter` để đi, `Esc` hoặc `Super+Tab` để
+đóng; bấm chuột vào một tầng là đi luôn. Hình người nhỏ là tầng bạn đang đứng, huy hiệu đỏ và dấu `!` là có cửa sổ đang gọi bạn.
+Mặt trăng mang đúng pha trăng hôm nay.
 
 ## 5. Thanh trên cùng
 

@@ -18,7 +18,8 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 | `Super+N` | Messages: arrows to choose, `Enter` opens, `Del` closes, `Shift+Del` closes all, `M` quiet (`--notes`) |
 | `Super+Shift+N` | Quiet: messages are only counted (`--quiet`) |
 | `Super+Return` / `Super+T` | Open P3R-themed Kitty terminal (`p3r-kitty.conf`) |
-| `Super+O` / `Super+Tab` | Toggle Niri workspace overview |
+| `Super+Tab` | The floors of Tartarus: up/down a floor, left/right a window on it, `Enter` goes there, `Esc` closes (`--space`) |
+| `Super+O` | Toggle Niri workspace overview |
 | `Super+Q` / `Super+F` / `Super+V` | Close window / Maximize column / Toggle floating |
 | `Super+Arrows` / `Super+Shift+Arrows` | Focus / Move window column |
 | `Super+Shift+H` / `Super+Shift+L` | Move column left / right |

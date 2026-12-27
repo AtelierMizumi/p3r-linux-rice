@@ -24,6 +24,8 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 | **Equip.** Sound, displays and Bluetooth | **Calendar.** Appointments and moon phases |
 | ![System menu with lock, sleep, log out, restart and shut down](docs/screenshots/2026-12-system.jpg) | ![Config screen with audio, display, network, power and input](docs/screenshots/2026-12-config.jpg) |
 | **System.** Power actions ask before they run | **Config.** Audio, display, network, power and input |
+| ![Choosing a workspace as a floor of Tartarus, with a window that calls](docs/screenshots/2026-12-space.jpg) | ![The top floor of the tower in front of the moon](docs/screenshots/2026-12-space-top.jpg) |
+| **Floors.** Every workspace is a floor of Tartarus, on Super+Tab | **The top floor.** The view climbs the tower with you |
 
 ## What you get
 

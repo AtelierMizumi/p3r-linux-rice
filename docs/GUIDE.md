@@ -58,8 +58,14 @@ Windows stand as columns on one long strip; workspaces are floors, shown at the 
 | `Super+R`, `Super+-` `=` | Change the width |
 | `Super+F`, `Super+Shift+F` | Maximize, full screen |
 | `Super+V` | Float the window |
-| `Super+Tab` | See everything at once |
+| `Super+Tab` | Choose a floor of the tower (below) |
+| `Super+O` | See all windows at once, and drag them |
 | `Super+Shift+S` | Picture of a part of the screen |
+
+**The tower (`Super+Tab`):** every workspace is a floor, the highest on top, with the program in front on it. Each screen is a block
+of its own, with a line between them. `↑` `↓` choose a floor, `←` `→` a window on it, `Enter` goes there, `Esc` or `Super+Tab`
+closes; a click on a floor goes there at once. The small figure marks where you are, the red badge and the `!` a window that calls
+for you. The moon has today's real phase.
 
 ## 5. The bar
 
