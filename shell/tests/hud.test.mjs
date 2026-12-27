@@ -141,3 +141,14 @@ test("a program has the name its menu entry gives it, or the best its id has", (
   assert.equal(H.programName({ app_id: null, title: null }, ""), "");
   assert.equal(H.programName(null, ""), "", "an empty floor is only a number");
 });
+
+test("the names of the other floors share what the readings leave free", () => {
+  assert.equal(H.floorRoom(2000, 300, 2), 170, "never wider than a name needs to be");
+  assert.equal(H.floorRoom(1000, 300, 4), 145);
+  assert.equal(H.floorRoom(700, 300, 4), 0, "too narrow for a name: only the number");
+  assert.equal(H.floorRoom(1000, 300, 0), 170);
+  for (const n of [1, 2, 4, 8]) for (let end = 300; end < 2400; end += 50) {
+    const room = H.floorRoom(end, 300, n);
+    assert.ok(room === 0 || 300 + n * (room + 30) <= end, `${n} floors, ${end}`);
+  }
+});

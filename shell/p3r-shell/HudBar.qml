@@ -67,6 +67,10 @@ Variants {
                 .sort((a, b) => a.idx - b.idx);
         }
 
+        property real plateWidth: 0
+        // Up to the readings, less the 90 units of the unread messages. A bare desktop moves the readings, not the names.
+        readonly property real nameRoom: Hud.floorRoom(right.x + right.shift - 90, plateWidth, floors.length - 1)
+
         // A floor is called after the program in front on it. Names given to workspaces in niri's file are for its rules.
         function floorName(ws) {
             const front = Hud.frontWindow(ws, hud.windows);
@@ -103,8 +107,10 @@ Variants {
                         readonly property bool first: index === 0
                         readonly property bool plated: here && hud.art !== ""
                         readonly property bool drawn: here && !plated
-                        width: plated ? plate.width : here ? num.implicitWidth + title.width + 62 : small.implicitWidth + 30
+                        readonly property real frontWidth: plated ? plate.width : num.implicitWidth + title.width + 62
+                        width: here ? frontWidth : small.width + 30
                         height: 64
+                        Binding { target: bar; property: "plateWidth"; value: floor.frontWidth; when: floor.here; restoreMode: Binding.RestoreNone }
 
                         // "Thebel 16F" as in the game's dungeon: the digits stand over the plate's upper edge.
                         Rectangle {
@@ -184,7 +190,9 @@ Variants {
                             style: bar.tuck < 0.5 ? Text.Raised : Text.Normal
                             styleColor: "#c0000014"
                             textFormat: Text.PlainText
-                            text: floor.modelData.idx + "F" + (floor.name ? " " + (floor.name.length > 14 ? floor.name.slice(0, 13) + "…" : floor.name) : "")
+                            width: bar.nameRoom > 0 ? Math.min(implicitWidth, bar.nameRoom) : implicitWidth
+                            elide: Text.ElideRight
+                            text: floor.modelData.idx + "F" + (floor.name && bar.nameRoom > 0 ? " " + floor.name : "")
                             font.family: hud.theme.mainFont
                             font.pixelSize: 18
                             font.weight: Font.Medium
@@ -265,7 +273,8 @@ Variants {
             Row {
                 id: right
                 anchors.right: date.left
-                anchors.rightMargin: 2 + (hud.art === "" ? 0 : 230 * (1 - bar.tuck))
+                readonly property real shift: hud.art === "" ? 0 : 230 * (1 - bar.tuck)
+                anchors.rightMargin: 2 + shift
                 // On a bare desktop only what is in danger stays.
                 readonly property real away: -72 * (1 - bar.tuck)
                 height: 64

@@ -70,6 +70,13 @@ function frontWindow(workspace, windows) {
     return here.find(w => w.id === workspace.active_window_id) || here[0] || null;
 }
 
+/** Width for "2F Name" on each of the `others` floors next to the `plate` of this one, when the bar is free up to `end`.
+    0 stands for the number alone. The 30 are the gap `HudBar.qml` puts around a floor. */
+function floorRoom(end, plate, others) {
+    const room = Math.min(170, Math.floor((end - plate) / Math.max(1, others)) - 30);
+    return room < 80 ? 0 : room;
+}
+
 /** What to call the program of `win`: the name in its menu entry, else the title of a nameless game, else its id made
     readable ("com.discord.libdiscord" is Discord). */
 function programName(win, entryName) {
