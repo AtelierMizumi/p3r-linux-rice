@@ -286,7 +286,7 @@ ShellRoot {
                         root.workspaces = ev.WorkspacesChanged.workspaces;
                         const front = root.workspaces.find(w => w.is_focused);
                         root.focusedOutput = front && front.output || "";
-                    } else if (ev.WorkspaceActivated || ev.WindowFocusChanged || ev.WindowsChanged || ev.WindowOpenedOrChanged || ev.WindowClosed || ev.WorkspaceUrgencyChanged) {
+                    } else if (ev.WorkspaceActivated || ev.WorkspaceActiveWindowChanged || ev.WindowFocusChanged || ev.WindowsChanged || ev.WindowOpenedOrChanged || ev.WindowClosed || ev.WorkspaceUrgencyChanged) {
                         root.refreshNiriState();
                     }
                 } catch (e) {}

@@ -67,15 +67,12 @@ Variants {
                 .sort((a, b) => a.idx - b.idx);
         }
 
-        // What a floor holds: its own name, or the program in front on it.
+        // A floor is called after the program in front on it. Names given to workspaces in niri's file are for its rules.
         function floorName(ws) {
-            if (ws.name)
-                return ws.name;
-            const w = hud.windows.find(w => w.id === ws.active_window_id) || hud.windows.find(w => w.workspace_id === ws.id);
-            if (!w)
-                return "";
-            const last = (w.app_id || "").split(".").pop().replace(/[-_]/g, " ");
-            return last.charAt(0).toUpperCase() + last.slice(1);
+            const front = Hud.frontWindow(ws, hud.windows);
+            // The menu entries are read in the background; asking for their number names the floors anew when they are there.
+            const entry = front && front.app_id && DesktopEntries.applications.values.length > 0 ? DesktopEntries.heuristicLookup(front.app_id) : null;
+            return Hud.programName(front, entry ? entry.name : "");
         }
 
         Item {

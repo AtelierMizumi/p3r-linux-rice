@@ -65,7 +65,7 @@ Windows stand as columns on one long strip; workspaces are floors, shown at the 
 
 Without windows the bar steps back and only the floor and the date stay.
 
-- **Floors:** click one to go there.
+- **Floors:** each carries the name of the program in front on it (an empty one only its number); click one to go there.
 - **Envelope with a number:** unread messages.
 - **EN / VI / JA:** the typing language; click to change it.
 - **Two panels:** CPU and battery above, memory and volume below. A red number is a warning: CPU or memory from 90 %, battery at 20 % or less without a charger. `MAX` is a full battery. Turn the wheel over `VOL` for the volume.

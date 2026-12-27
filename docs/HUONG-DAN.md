@@ -65,7 +65,7 @@ Cửa sổ xếp thành cột trên một dải ngang dài; workspace là các t
 
 Khi không có cửa sổ, thanh lui đi, chỉ còn số tầng và ngày.
 
-- **Số tầng:** bấm để chuyển tầng.
+- **Số tầng:** mang tên chương trình của cửa sổ đang đứng trước ở tầng đó, tầng trống chỉ có số; bấm để chuyển tầng.
 - **Phong bì có số:** tin chưa đọc.
 - **EN / VI / JA:** bộ gõ đang dùng, bấm để đổi.
 - **Hai bảng số:** trên là CPU và pin, dưới là RAM và âm lượng. Số đỏ là đang nguy: CPU hoặc RAM từ 90%, pin dưới 20% mà chưa cắm sạc. `MAX` là pin đầy. Lăn chuột trên `VOL` để chỉnh âm lượng.

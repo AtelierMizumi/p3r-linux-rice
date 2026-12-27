@@ -117,3 +117,27 @@ test("floor numbers use the game's digits", () => {
   assert.ok(one.x === 0 && six.x > 0 && six.x < 100, "set close together");
   assert.equal(H.floorDigits(3).length, 1);
 });
+
+test("a floor is called after the window in front on it, never after its own name", () => {
+  const windows = [{ id: 7, workspace_id: 3, app_id: "com.anthropic.Claude" }, { id: 6, workspace_id: 3, app_id: "antigravity-app" }, { id: 9, workspace_id: 4, app_id: "kitty" }];
+  const games = { id: 3, name: "games", active_window_id: 7 };
+  assert.equal(H.frontWindow(games, windows).id, 7);
+  assert.equal(H.frontWindow({ ...games, active_window_id: 6 }, windows).id, 6);
+  assert.equal(H.frontWindow({ ...games, active_window_id: null }, windows).id, 7, "niri has not named one yet: any window there");
+  assert.equal(H.frontWindow({ id: 3, name: "games", active_window_id: 9 }, windows).id, 7, "a window that has moved to another floor");
+  assert.equal(H.frontWindow({ id: 5, name: "steam", active_window_id: null }, windows), null);
+});
+
+test("a program has the name its menu entry gives it, or the best its id has", () => {
+  assert.equal(H.programName({ app_id: "zen" }, "Zen Browser"), "Zen Browser");
+  assert.equal(H.programName({ app_id: "com.discord.libdiscord" }, ""), "Discord");
+  assert.equal(H.programName({ app_id: "com.anthropic.Claude" }, ""), "Claude");
+  assert.equal(H.programName({ app_id: "antigravity-app" }, ""), "Antigravity");
+  assert.equal(H.programName({ app_id: "org.kde.dolphin" }, ""), "Dolphin");
+  assert.equal(H.programName({ app_id: "zalux-r" }, ""), "Zalux r");
+  assert.equal(H.programName({ app_id: "steam_app_620", title: "Portal 2" }, ""), "Portal 2", "a game of Steam has a number for an id");
+  assert.equal(H.programName({ app_id: "", title: "Portal 2" }, ""), "Portal 2");
+  assert.equal(H.programName({ app_id: "steam_app_620", title: "" }, ""), "Steam app 620");
+  assert.equal(H.programName({ app_id: null, title: null }, ""), "");
+  assert.equal(H.programName(null, ""), "", "an empty floor is only a number");
+});

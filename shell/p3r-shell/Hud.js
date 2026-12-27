@@ -64,6 +64,31 @@ function outputEmpty(workspaces, windows, output) {
     return !!shown && !windows.some(w => w.workspace_id === shown.id);
 }
 
+/** The window that stands for a floor: the one in front there, or any while niri has not said which. */
+function frontWindow(workspace, windows) {
+    const here = windows.filter(w => w.workspace_id === workspace.id);
+    return here.find(w => w.id === workspace.active_window_id) || here[0] || null;
+}
+
+/** What to call the program of `win`: the name in its menu entry, else the title of a nameless game, else its id made
+    readable ("com.discord.libdiscord" is Discord). */
+function programName(win, entryName) {
+    if (!win)
+        return "";
+    if (entryName)
+        return entryName;
+    const id = win.app_id || "";
+    if (win.title && (id === "" || /^steam_app_\d+$/.test(id)))
+        return win.title;
+    const parts = id.split(".");
+    let last = parts.pop();
+    const maker = parts.pop();
+    if (maker && last.toLowerCase() === "lib" + maker.toLowerCase())
+        last = maker;
+    last = last.replace(/[-_]app$/, "").replace(/[-_]/g, " ");
+    return last.charAt(0).toUpperCase() + last.slice(1);
+}
+
 /** The game's names for the parts of a day, as in its pictures. Lessons only on working days. */
 function partOfDay(date, darkHour) {
     const h = date.getHours();
