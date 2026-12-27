@@ -72,11 +72,9 @@ Variants {
         readonly property real nameRoom: Hud.floorRoom(right.x + right.shift - 90, plateWidth, floors.length - 1)
 
         // A floor is called after the program in front on it. Names given to workspaces in niri's file are for its rules.
+        Programs { id: programs }
         function floorName(ws) {
-            const front = Hud.frontWindow(ws, hud.windows);
-            // The menu entries are read in the background; asking for their number names the floors anew when they are there.
-            const entry = front && front.app_id && DesktopEntries.applications.values.length > 0 ? DesktopEntries.heuristicLookup(front.app_id) : null;
-            return Hud.programName(front, entry ? entry.name : "");
+            return programs.nameOf(Hud.frontWindow(ws, hud.windows));
         }
 
         Item {

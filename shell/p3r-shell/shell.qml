@@ -153,6 +153,20 @@ ShellRoot {
         onChosen: mode => Quickshell.execDetached([root.sessionBin, "--display", mode])
     }
 
+    SpaceScreen {
+        id: space
+        art: Quickshell.env("P3R_SPACE_DIR") || ""
+        workspaces: root.workspaces
+        windows: root.windows
+        focusedOutput: root.focusedOutput
+        nowDate: root.nowDate
+        locked: lockScreen.locked
+        onOpened: {
+            notes.logOpen = false;
+            displayMenu.open = false;
+        }
+    }
+
     OsdOverlay {
         id: osd
         theme: theme
@@ -423,14 +437,19 @@ ShellRoot {
                         dayChange.rehearse();
                     } else if (cmd === "day-ready") {
                         dayChange.ready(clientSock);
+                    } else if (cmd === "space") {
+                        space.toggle();
                     } else if (cmd === "notes") {
+                        space.open = false;
                         notes.toggleLog();
                     } else if (cmd === "notes-close") {
                         notes.logOpen = false;
+                        space.open = false;
                     } else if (cmd === "quiet") {
                         notes.quietByHand = !notes.quietByHand;
                     } else if (cmd.startsWith("display")) {
                         notes.logOpen = false;
+                        space.open = false;
                         displayMenu.press(cmd.split(" ")[1] || "extend");
                     } else if (cmd === "osd-ime") {
                         root.pendingImeOsd = true;
