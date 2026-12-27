@@ -120,7 +120,7 @@ find_intel_icd() {
 }
 
 # PCI vendors of the graphics cards, one per line.
-gpu_vendors() { cat "${P3R_DRM_DIR:-/sys/class/drm}"/card*/device/vendor 2>/dev/null | sort -u; }
+gpu_vendors() { cat "${P3R_DRM_DIR:-/sys/class/drm}"/card*/device/vendor 2>/dev/null | sort -u || true; }
 
 # "DIR NAME" of the PAM service that checks a password: its name differs between distributions.
 find_pam_service() {

@@ -592,6 +592,12 @@ else
   bad "p3r-niri-session --shell asks for no Intel driver on an AMD machine and finds system-auth"
 fi
 
+if machine_env "" "$W/pam-none" && [[ -s "$W/qs.env" ]]; then
+  pass "p3r-niri-session --shell starts, lock included, where no card can be read and no PAM service is found"
+else
+  bad "p3r-niri-session --shell starts, lock included, where no card can be read and no PAM service is found"
+fi
+
 # What stands on the desktop: a picture given to the installer, else the title scene, else the wallpaper Mizu remembers.
 mkdir -p "$W/cache/mizu/state" "$W/share-wp" "$W/data-wp/p3r-desktop/title"
 : > "$W/mine.jpg"; : > "$W/data-wp/p3r-desktop/title/title.json"
