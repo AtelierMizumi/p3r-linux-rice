@@ -592,6 +592,20 @@ else
   bad "p3r-niri-session --shell asks for no Intel driver on an AMD machine and finds system-auth"
 fi
 
+H="$W/hud-data/p3r-desktop/hud"; mkdir -p "$H"; echo '{}' > "$H/hud.json"
+if XDG_DATA_HOME="$W/hud-data" machine_env "0x8086" "$W/pam-arch" && ! grep -q "^P3R_HUD_DIR=" "$W/qs.env" \
+  && : > "$H/mail-chip.png" && XDG_DATA_HOME="$W/hud-data" machine_env "0x8086" "$W/pam-arch" && grep -qx "P3R_HUD_DIR=$H" "$W/qs.env"; then
+  pass "p3r-niri-session --shell leaves out pictures of the bar that are from an older version"
+else
+  bad "p3r-niri-session --shell leaves out pictures of the bar that are from an older version"
+fi
+mkdir -p "$W/gpu-config/p3r-desktop"; echo nvidia > "$W/gpu-config/p3r-desktop/gpu"
+if XDG_CONFIG_HOME="$W/gpu-config" machine_env "0x8086 0x10de" "$W/pam-arch" && grep -qx "P3R_GPU=nvidia" "$W/qs.env" && ! grep -q "50_mesa\|^VK_DRIVER_FILES" "$W/qs.env" \
+  && { echo 'nvidia; rm -rf x' > "$W/gpu-config/p3r-desktop/gpu"; XDG_CONFIG_HOME="$W/gpu-config" machine_env "0x8086 0x10de" "$W/pam-arch"; } && ! grep -q "^P3R_GPU=" "$W/qs.env" && grep -q "50_mesa" "$W/qs.env"; then
+  pass "p3r-niri-session takes the card named in ~/.config/p3r-desktop/gpu, and nothing else from that file"
+else
+  bad "p3r-niri-session takes the card named in ~/.config/p3r-desktop/gpu, and nothing else from that file"
+fi
 if machine_env "" "$W/pam-none" && [[ -s "$W/qs.env" ]]; then
   pass "p3r-niri-session --shell starts, lock included, where no card can be read and no PAM service is found"
 else
@@ -697,6 +711,7 @@ else
 fi
 mkdir -p "$W/data/p3r-desktop/hud"
 : > "$W/data/p3r-desktop/hud/hud.json"
+: > "$W/data/p3r-desktop/hud/mail-chip.png"
 if notify_shell && grep -qx "P3R_HUD_DIR=$W/data/p3r-desktop/hud" "$W/qs.env"; then
   pass "p3r-niri-session --shell hands the shell the HUD art"
 else

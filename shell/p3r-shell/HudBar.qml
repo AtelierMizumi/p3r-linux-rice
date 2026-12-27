@@ -415,7 +415,8 @@ Variants {
                 darkHour: hud.darkHour
                 tuck: bar.tuck
                 stripHeight: hud.stripHeight
-                moving: hud.mayMove
+                // In the strip the water rests: with windows open the bar costs nothing.
+                moving: hud.mayMove && bar.tuck < 1
                 onClicked: hud.open("calendar")
             }
         }

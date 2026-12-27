@@ -30,7 +30,7 @@ needed. Run it once after converting, and again after a change to the script. Tr
 
 ## The HUD's art
 
-`scripts/build-hud.py` cuts the date display, moons, words, water and floor digits into
+`scripts/build-hud.py` cuts the date display, moons, words, water, floor digits, mail screen and party figures into
 `~/.local/share/p3r-desktop/hud`. No key is needed; it needs Pillow. The shell reads the folder at its next start. Without
 it the bar keeps its drawn date.
 

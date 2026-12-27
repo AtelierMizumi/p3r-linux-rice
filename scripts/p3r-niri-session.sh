@@ -11,6 +11,16 @@ if [[ ":$PATH:" != *":/usr/local/bin:"* ]]; then
   export PATH="/usr/local/bin:$PATH"
 fi
 
+# The card the owner chose for the menu and the shell; one word in a file, so that it holds at every login.
+if [[ -z "${P3R_GPU:-}" && -r "${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/gpu" ]]; then
+  chosen_gpu=""
+  IFS= read -r chosen_gpu < "${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/gpu" || true
+  case "$chosen_gpu" in
+    intel | amd | nvidia | software) export P3R_GPU="$chosen_gpu" ;;
+    *) echo "p3r-niri-session: ~/.config/p3r-desktop/gpu should say intel, amd, nvidia or software" >&2 ;;
+  esac
+fi
+
 find_daemon_bin() {
   if [[ -n "${P3R_DAEMON_BIN:-}" ]]; then
     echo "$P3R_DAEMON_BIN"
@@ -119,8 +129,15 @@ find_intel_icd() {
   fi
 }
 
-# PCI vendors of the graphics cards, one per line.
-gpu_vendors() { cat "${P3R_DRM_DIR:-/sys/class/drm}"/card*/device/vendor 2>/dev/null | sort -u || true; }
+# PCI vendors of the graphics cards the shell may use, one per line.
+gpu_vendors() {
+  case "${P3R_GPU:-}" in
+    intel) echo 0x8086; return ;;
+    amd) echo 0x1002; return ;;
+    nvidia) echo 0x10de; return ;;
+  esac
+  cat "${P3R_DRM_DIR:-/sys/class/drm}"/card*/device/vendor 2>/dev/null | sort -u || true
+}
 
 # "DIR NAME" of the PAM service that checks a password: its name differs between distributions.
 find_pam_service() {
@@ -332,7 +349,12 @@ run_shell() {
   fi
   local hud="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/hud"
   if [[ -z "${P3R_HUD_DIR:-}" && -f "$hud/hud.json" ]]; then
-    env_args+=("P3R_HUD_DIR=$hud")
+    # Cut before the mail screen existed: half of the bar would be missing. The drawn bar stands in.
+    if [[ -f "$hud/mail-chip.png" ]]; then
+      env_args+=("P3R_HUD_DIR=$hud")
+    else
+      echo "p3r-niri-session: the pictures in $hud are from an older version; run scripts/build-hud.py" >&2
+    fi
   fi
   local title="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/title"
   if [[ -z "${P3R_TITLE_DIR:-}" && -f "$title/title.json" ]]; then
