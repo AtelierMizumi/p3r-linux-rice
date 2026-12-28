@@ -17,6 +17,7 @@ fn ok_snapshot() -> SettingsSnapshot {
         display: Ok(DisplayState {
             brightness_pct: Some(80),
             outputs: vec!["eDP-1 (1920x1080)".into()],
+            ..Default::default()
         }),
         network: Ok(NetworkState {
             wifi_enabled: Some(true),
@@ -393,7 +394,7 @@ fn a_group_that_cannot_be_read_says_why() {
 #[test]
 fn many_outputs_and_long_names_stay_above_the_floor() {
     let mut snap = ok_snapshot();
-    snap.display = Ok(p3r_actions::settings::DisplayState { brightness_pct: None, outputs: (0..12).map(|i| format!("HDMI-A-{i} with a very long name of the monitor (3840x2160)")).collect() });
+    snap.display = Ok(p3r_actions::settings::DisplayState { brightness_pct: None, outputs: (0..12).map(|i| format!("HDMI-A-{i} with a very long name of the monitor (3840x2160)")).collect(), ..Default::default() });
     let mut st = ConfigState::open_group(snap, ConfigGroup::Display);
     st.apply(ConfigEvent::Confirm);
     let sc = config_scene(&st, &config_data(true, true)).unwrap();

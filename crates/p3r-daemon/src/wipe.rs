@@ -1,25 +1,39 @@
-//! Drops of water that open one screen onto the next, as the Camp menu of the game does.
+//! The water that opens one screen onto the next, with the game's own shapes.
 //!
-//! Read off footage `4d6x1CIgLSc` at 60 fps. Into a screen (frames 584 to 608): blue runs over the old screen from
-//! the left behind a wavy edge, and one uneven drop grows beside the chosen word, slowly first. Back to Root (797 to
-//! 812): two drops, on Makoto's face and at the top right. Opening (138 to 162): foam over the world.
-//! The times are a little shorter than the game's: this menu is opened many times a day.
-use p3r_data::Texture;
+//! - **Opening:** ten pictures of foam (`SPR_UI_Camp` 140 to 149) over five masks (`In_Mask_00` to `In_Mask_04` of
+//!   `PLG_UI_Camp`). Inside the mask is the menu, outside it the world.
+//! - **Into a page:** `Wipe_In_Mask_A` grows with the old picture in it, larger and blue; `Wipe_In_Mask_B` grows in
+//!   that with the new page. Both turn as they grow.
+//! - **Back:** two plain circles, on Makoto's face and at the top right.
+//! - **Closing** is in no footage. It uses the circles of the way back: that is the game's way of leaving.
+//!
+//! Times, places and sizes were fitted to footage `4d6x1CIgLSc` on 2026-12-28 (opening: frames 138 to 171; into:
+//! 251, 587 and 857; back: 500 and 797), see `docs/superpowers/specs/2026-12-22-look-and-motion-design.md`.
+use p3r_data::{Plg, Spr, Texture};
 use p3r_render::{Blend, StencilMode, UiItem, UiVertex};
 use std::f32::consts::TAU;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::app::AppError;
 use crate::policy::Screen;
+use crate::screens::{RootVfxAssets, CANVAS};
 
 /// Marks what the drops have opened. The screens themselves use small numbers.
 pub const WIPE_STENCIL: u32 = 200;
-const POINTS: u32 = 96;
-const FOAM: [u8; 4] = [169, 240, 255, 255];
-const FOAM_PALE: [u8; 4] = [206, 247, 255, 255];
-const FOAM_DEEP: [u8; 4] = [64, 196, 250, 255];
-/// White becomes the blue of the game's wash, dark stays dark.
+const FPS: f32 = 60.0;
+/// First frame of each foam picture. The second one is never seen in the footage, which drops frames there; it stands
+/// halfway between its neighbours.
+const FOAM_AT: [f32; 10] = [0.0, 0.5, 1.0, 4.0, 5.0, 6.0, 10.0, 14.0, 20.0, 25.0];
+/// Multiplied with the old picture: white becomes this blue, red becomes black.
 const WASH: [u8; 4] = [0, 110, 255, 255];
+/// How much larger the old picture is in the blue, about the middle of the screen.
+const WASH_ZOOM: f32 = 1.4;
+/// Where both drops of `Into` grow, on the canvas of the game.
+const DROP: [f32; 2] = [623.0, 420.0];
+/// Centre and final radius of the circles of `Back`.
+const CIRCLES: [([f32; 2], f32); 2] = [([437.0, 1004.0], 1200.0), ([1396.0, 92.0], 1650.0)];
+const POINTS: u32 = 96;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WipeKind {
@@ -42,31 +56,48 @@ impl WipeKind {
     }
 
     pub fn duration(self) -> Duration {
-        Duration::from_millis(match self {
-            WipeKind::Open => 420,
-            WipeKind::Close => 260,
-            WipeKind::Into => 330,
-            WipeKind::Back => 270,
+        Duration::from_secs_f32(self.frames() / FPS)
+    }
+
+    fn frames(self) -> f32 {
+        match self {
+            WipeKind::Open => 34.0,
+            WipeKind::Into => 24.0,
+            WipeKind::Back | WipeKind::Close => 16.0,
+        }
+    }
+}
+
+/// One picture of the foam: the sheet, its number in the renderer and `U0, V0, U1, V1`.
+#[derive(Debug, Clone)]
+pub struct Foam {
+    pub texture: Arc<Texture>,
+    pub id: u64,
+    pub uv: [f32; 4],
+}
+
+/// The shapes of the game.
+#[derive(Debug, Clone)]
+pub struct WipeArt {
+    /// What the first five pictures of foam have opened, on the canvas.
+    masks: Vec<Mesh>,
+    wash: Mesh,
+    page: Mesh,
+    foam: Vec<Foam>,
+}
+
+impl WipeArt {
+    pub fn load(plg: &Plg, spr: &Spr, vfx: &RootVfxAssets) -> Result<WipeArt, AppError> {
+        let mesh = |name: &str| -> Result<Mesh, AppError> {
+            let p = plg.polygon(name).ok_or_else(|| AppError::Pack(format!("PLG_UI_Camp has no {name}")))?;
+            Ok((p.vertices.iter().map(|v| [v[0], v[1]]).collect(), p.indices.clone()))
+        };
+        Ok(WipeArt {
+            masks: (0..5).map(|i| mesh(&format!("In_Mask_{i:02}"))).collect::<Result<_, _>>()?,
+            wash: mesh("Wipe_In_Mask_A")?,
+            page: mesh("Wipe_In_Mask_B")?,
+            foam: (0..FOAM_AT.len()).map(|i| vfx.foam(spr, i)).collect::<Result<_, _>>()?,
         })
-    }
-
-    /// How far a drop reaches at the end, in distances to its farthest corner. Two drops share the way.
-    fn reach(self) -> f32 {
-        match self {
-            WipeKind::Back => 0.8,
-            WipeKind::Open | WipeKind::Close => 0.95,
-            WipeKind::Into => 1.25,
-        }
-    }
-
-    /// Centre in shares of the output, and the share of the time after which the drop appears.
-    fn drops(self) -> &'static [([f32; 2], f32)] {
-        match self {
-            WipeKind::Open => &[([0.56, 0.34], 0.0), ([0.24, 0.66], 0.16), ([0.86, 0.74], 0.24)],
-            WipeKind::Close => &[([0.5, 0.5], 0.0), ([0.16, 0.24], 0.12), ([0.84, 0.8], 0.12)],
-            WipeKind::Into => &[([0.32, 0.4], 0.2)],
-            WipeKind::Back => &[([0.18, 0.84], 0.0), ([0.72, 0.18], 0.0)],
-        }
     }
 }
 
@@ -85,184 +116,136 @@ impl Wipe {
         self.start + self.kind.duration()
     }
 
-    /// 0 at the start, 1 when nothing of the old picture is left.
-    pub fn progress(&self, now: Instant) -> f32 {
-        (now.saturating_duration_since(self.start).as_secs_f32() / self.kind.duration().as_secs_f32()).min(1.0)
-    }
-
     /// Drawn after the picture that stays. `old` is the kept frame for `Into` and `Back`; opening and closing cut
     /// through to the desktop instead.
-    pub fn items(&self, now: Instant, out: (u32, u32), white: &Arc<Texture>, old: Option<u64>) -> Vec<UiItem> {
-        let p = self.progress(now);
+    pub fn items(&self, now: Instant, out: (u32, u32), art: &WipeArt, white: &Arc<Texture>, old: Option<u64>) -> Vec<UiItem> {
+        if now >= self.end() {
+            return Vec::new();
+        }
+        let frame = now.saturating_duration_since(self.start).as_secs_f32() * FPS;
         let size = [out.0 as f32, out.1 as f32];
-        let holes: Vec<Vec<[f32; 2]>> = self.kind.drops().iter().enumerate().filter_map(|(i, d)| drop_outline(*d, self.kind.reach(), i, p, size)).collect();
-        let solid = |mesh: Mesh, rgba, blend, stencil| UiItem {
-            vertices: mesh.0.into_iter().map(|pos| UiVertex { pos, uv: [0.5, 0.5], rgba }).collect(),
+        let flat = |mesh: Mesh, blend, stencil| UiItem {
+            vertices: mesh.0.into_iter().map(|pos| UiVertex { pos, uv: [0.5, 0.5], rgba: [0; 4] }).collect(),
             indices: mesh.1,
             texture: white.clone(),
             texture_id: None,
             blend,
             stencil,
         };
+        let opened = |mesh: Mesh| flat(mesh, Blend::Alpha, StencilMode::WriteRef(WIPE_STENCIL));
         let outside = StencilMode::TestNotEqual(WIPE_STENCIL);
-        let mut items: Vec<UiItem> = holes.iter().map(|h| solid(fan(h), [0; 4], Blend::Alpha, StencilMode::WriteRef(WIPE_STENCIL))).collect();
+        // The old picture, `zoom` times larger about the middle, where nothing is opened yet.
+        let kept = |id: u64, mesh: Mesh, zoom: f32, rgba| UiItem {
+            vertices: mesh
+                .0
+                .into_iter()
+                .map(|pos| UiVertex { pos, uv: [0, 1].map(|i| (pos[i] / size[i] - 0.5) / zoom + 0.5), rgba })
+                .collect(),
+            indices: mesh.1,
+            texture: white.clone(),
+            texture_id: Some(id),
+            blend: Blend::Alpha,
+            stencil: outside,
+        };
         match self.kind {
             WipeKind::Open => {
-                items.push(solid(rect(size), [0; 4], Blend::Erase, outside));
-                items.extend(self.foam(p, size).into_iter().map(|(m, c)| solid(m, c, Blend::Alpha, outside)));
-                items.extend(self.columns(p, size).into_iter().map(|(m, c)| solid(m, c, Blend::Alpha, StencilMode::None)));
+                let shown = foam_at(frame);
+                let mut items = Vec::new();
+                if let Some(mask) = art.masks.get(shown) {
+                    items.push(opened(placed(mask, |p| [p[0] / CANVAS[0] * size[0], p[1] / CANVAS[1] * size[1]])));
+                    items.push(flat(rect(size), Blend::Erase, outside));
+                }
+                if let Some(f) = art.foam.get(shown) {
+                    let [u0, v0, u1, v1] = f.uv;
+                    let (pos, indices) = rect(size);
+                    items.push(UiItem {
+                        vertices: pos.into_iter().zip([[u0, v0], [u1, v0], [u1, v1], [u0, v1]]).map(|(pos, uv)| UiVertex { pos, uv, rgba: [255; 4] }).collect(),
+                        indices,
+                        texture: f.texture.clone(),
+                        texture_id: Some(f.id),
+                        blend: Blend::Alpha,
+                        stencil: StencilMode::None,
+                    });
+                }
+                items
             }
-            WipeKind::Close => {
-                items.extend(self.foam(p, size).into_iter().map(|(m, c)| solid(m, c, Blend::Alpha, outside)));
-                items.extend(holes.iter().map(|h| solid(fan(h), [0; 4], Blend::Erase, StencilMode::None)));
-            }
-            WipeKind::Into | WipeKind::Back => {
+            WipeKind::Close => circles(frame, size).into_iter().map(|c| flat(c, Blend::Erase, StencilMode::None)).collect(),
+            WipeKind::Back => {
                 let Some(id) = old else { return Vec::new() };
-                let kept = |mesh: Mesh, rgba| UiItem {
-                    vertices: mesh.0.into_iter().map(|pos| UiVertex { pos, uv: [pos[0] / size[0], pos[1] / size[1]], rgba }).collect(),
-                    indices: mesh.1,
-                    texture: white.clone(),
-                    texture_id: Some(id),
-                    blend: Blend::Alpha,
-                    stencil: outside,
-                };
-                items.push(kept(rect(size), [255; 4]));
-                if self.kind == WipeKind::Into {
-                    items.push(kept(wash(p, size), WASH));
-                }
+                let mut items: Vec<UiItem> = circles(frame, size).into_iter().map(opened).collect();
+                items.push(kept(id, rect(size), 1.0, [255; 4]));
+                items
+            }
+            WipeKind::Into => {
+                let Some(id) = old else { return Vec::new() };
+                vec![
+                    opened(drop(&art.page, page_scale(frame), size)),
+                    kept(id, rect(size), 1.0, [255; 4]),
+                    kept(id, drop(&art.wash, wash_scale(frame), size), WASH_ZOOM, WASH),
+                ]
             }
         }
-        items
-    }
-
-    /// Ragged foam around the drops, and splashes thrown ahead of it.
-    fn foam(&self, p: f32, size: [f32; 2]) -> Vec<(Mesh, [u8; 4])> {
-        let mut out = Vec::new();
-        let drops = self.kind.drops();
-        for (width, colour) in [(1.0, FOAM_DEEP), (0.72, FOAM)] {
-            for (i, d) in drops.iter().enumerate() {
-                let Some(r) = drop_radius(*d, self.kind.reach(), p, size) else { continue };
-                let c = [d.0[0] * size[0], d.0[1] * size[1]];
-                out.push((fan(&foam_outline(c, r, width, i as f32 * 2.7 + p)), colour));
-            }
-        }
-        for (i, d) in drops.iter().enumerate() {
-            let Some(r) = drop_radius(*d, self.kind.reach(), p, size) else { continue };
-            for k in 0..14 {
-                let seed = (i * 14 + k) as f32;
-                let turn = seed * 2.399 + i as f32;
-                let away = r * (1.35 + 0.55 * (seed * 1.7).sin().abs()) + size[1] * 0.03;
-                let at = [d.0[0] * size[0] + turn.cos() * away, d.0[1] * size[1] + turn.sin() * away];
-                // Most are small, a few are not.
-                let radius = size[1] * (0.006 + 0.034 * (seed * 2.3).cos().abs().powi(3)) * (1.0 - p).sqrt();
-                out.push((fan(&outline(at, radius, seed, 0.25)), if k % 3 == 0 { FOAM_DEEP } else { FOAM }));
-            }
-        }
-        out
-    }
-
-    /// Water that pours down over the opened menu and thins out.
-    fn columns(&self, p: f32, [w, h]: [f32; 2]) -> Vec<(Mesh, [u8; 4])> {
-        const ROWS: u32 = 40;
-        // Place, width and lean in shares of the width, and how early each one falls.
-        [(0.36, 0.05, 0.05, 0.0), (0.5, 0.075, -0.02, 0.06), (0.63, 0.035, -0.07, 0.02), (0.74, 0.06, -0.1, 0.1)]
-            .iter()
-            .enumerate()
-            .filter_map(|(n, &(x, wide, lean, late))| {
-                let t = ((p - 0.12 - late) / (0.88 - late)).max(0.0);
-                let thin = 1.0 - t;
-                if t <= 0.0 || thin <= 0.0 {
-                    return None;
-                }
-                let tip = (t * 2.6).min(1.15);
-                let mut v = Vec::new();
-                for i in 0..=ROWS {
-                    let y = i as f32 / ROWS as f32;
-                    let s = n as f32 * 2.1;
-                    let middle = x + lean * y * tip + 0.006 * (y * 9.0 + s).sin();
-                    let body = (1.0 - y).powf(0.55) * (1.0 + 0.35 * (y * 13.0 + s + p * 5.0).sin() * (y * 5.0 + s).cos());
-                    let half = 0.5 * wide * thin.powf(0.7) * body;
-                    v.push([(middle - half) * w, y * tip * h]);
-                    v.push([(middle + half) * w, y * tip * h]);
-                }
-                Some(((v, strip(ROWS)), if n % 2 == 0 { FOAM } else { FOAM_PALE }))
-            })
-            .collect()
     }
 }
 
 type Mesh = (Vec<[f32; 2]>, Vec<u32>);
 
-/// Slow, then fast.
-fn drop_radius((centre, delay): ([f32; 2], f32), reach: f32, p: f32, size: [f32; 2]) -> Option<f32> {
-    let t = (p - delay) / (1.0 - delay);
-    if t <= 0.0 {
-        return None;
-    }
-    let far = |i: usize| centre[i].max(1.0 - centre[i]) * size[i];
-    Some(far(0).hypot(far(1)) * reach * t.powf(1.8))
+fn foam_at(frame: f32) -> usize {
+    FOAM_AT.iter().rposition(|at| frame >= *at).unwrap_or(0)
 }
 
-fn drop_outline(drop: ([f32; 2], f32), reach: f32, index: usize, p: f32, size: [f32; 2]) -> Option<Vec<[f32; 2]>> {
-    let r = drop_radius(drop, reach, p, size)?;
-    Some(outline([drop.0[0] * size[0], drop.0[1] * size[1]], r, index as f32 * 1.9 + p * 2.0, 0.07))
+/// Fast, then slower.
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(2)
 }
 
-/// A circle that is not quite one. The waves add up to at most `wave` of the radius.
-fn outline(c: [f32; 2], r: f32, phase: f32, wave: f32) -> Vec<[f32; 2]> {
-    (0..POINTS)
-        .map(|i| {
-            let a = TAU * i as f32 / POINTS as f32;
-            let k = r * (1.0 + wave * (0.5 * (2.0 * a + phase).sin() + 0.3 * (3.0 * a - 1.3 * phase).sin() + 0.2 * (5.0 * a + 2.1 * phase).sin()));
-            [c[0] + a.cos() * k, c[1] + a.sin() * k]
+/// Size of the blue drop: within 0.05 of the footage at every frame that shows its edge.
+fn wash_scale(frame: f32) -> f32 {
+    2.6 * ease_out((frame + 0.2) / 20.0)
+}
+
+/// Size of the drop with the new page. It starts four frames later, slowly.
+fn page_scale(frame: f32) -> f32 {
+    let t = (frame - 4.0).max(0.0);
+    0.05 * t + 0.00027 * t.powi(3)
+}
+
+/// How much larger than the canvas something round has to be to cover this output too.
+fn cover(size: [f32; 2]) -> f32 {
+    (size[0] / CANVAS[0]).max(size[1] / CANVAS[1])
+}
+
+/// A mask of the game about its own origin, turning as it grows; upright at its own size.
+fn drop(mesh: &Mesh, scale: f32, size: [f32; 2]) -> Mesh {
+    let (sin, cos) = (0.755 * (scale - 1.0)).sin_cos();
+    let k = scale * cover(size);
+    let at = [DROP[0] / CANVAS[0] * size[0], DROP[1] / CANVAS[1] * size[1]];
+    placed(mesh, |[x, y]| [at[0] + k * (x * cos - y * sin), at[1] + k * (x * sin + y * cos)])
+}
+
+fn circles(frame: f32, size: [f32; 2]) -> Vec<Mesh> {
+    // Eleven steps of about three frames; the page is there before they are over.
+    let grown = ease_out((1.0 + (frame - 1.0) / 3.1) / 11.0);
+    CIRCLES
+        .iter()
+        .map(|(c, r)| {
+            let r = r * grown * cover(size);
+            let mut v = vec![[c[0] / CANVAS[0] * size[0], c[1] / CANVAS[1] * size[1]]];
+            v.extend((0..POINTS).map(|i| {
+                let (sin, cos) = (TAU * i as f32 / POINTS as f32).sin_cos();
+                [v[0][0] + cos * r, v[0][1] + sin * r]
+            }).collect::<Vec<_>>());
+            (v, (0..POINTS).flat_map(|i| [0, 1 + i, 1 + (i + 1) % POINTS]).collect())
         })
         .collect()
 }
 
-/// Round lobes of uneven size: thin in places, thick in others.
-fn foam_outline(c: [f32; 2], r: f32, width: f32, phase: f32) -> Vec<[f32; 2]> {
-    const FINE: u32 = POINTS * 3;
-    (0..FINE)
-        .map(|i| {
-            let a = TAU * i as f32 / FINE as f32;
-            let thick = 0.5 + 0.5 * (2.0 * a + phase).sin() * (3.0 * a - phase).cos();
-            let lobes = 0.55 * (4.5 * a + phase).sin().abs() + 0.3 * (9.0 * a - 2.0 * phase).sin().abs() + 0.15 * (17.0 * a).sin().abs();
-            let k = r * (1.05 + width * (0.06 + 0.42 * thick * lobes));
-            [c[0] + a.cos() * k, c[1] + a.sin() * k]
-        })
-        .collect()
-}
-
-/// Every outline here is seen whole from the mean of its points.
-fn fan(o: &[[f32; 2]]) -> Mesh {
-    let n = o.len() as u32;
-    let sum = o.iter().fold([0.0, 0.0], |s, p| [s[0] + p[0], s[1] + p[1]]);
-    let mut v = vec![[sum[0] / n as f32, sum[1] / n as f32]];
-    v.extend_from_slice(o);
-    (v, (0..n).flat_map(|i| [0, 1 + i, 1 + (i + 1) % n]).collect())
+fn placed(mesh: &Mesh, f: impl Fn([f32; 2]) -> [f32; 2]) -> Mesh {
+    (mesh.0.iter().map(|p| f(*p)).collect(), mesh.1.clone())
 }
 
 fn rect([w, h]: [f32; 2]) -> Mesh {
     (vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]], vec![0, 1, 2, 0, 2, 3])
-}
-
-/// The blue that runs in from the left; it has passed the right side at 60 % of the time.
-fn wash(p: f32, [w, h]: [f32; 2]) -> Mesh {
-    const ROWS: u32 = 48;
-    let edge = w * (1.3 * (p / 0.6).min(1.0) - 0.15);
-    let mut v = Vec::new();
-    for i in 0..=ROWS {
-        let y = i as f32 / ROWS as f32;
-        let x = edge + w * 0.05 * ((y * 5.0 + p * 6.0).sin() + 0.5 * (y * 11.0 - p * 9.0).sin());
-        v.push([0.0, y * h]);
-        v.push([x.max(0.0), y * h]);
-    }
-    (v, strip(ROWS))
-}
-
-/// Triangles between a left and a right point per row.
-fn strip(rows: u32) -> Vec<u32> {
-    (0..rows).flat_map(|i| { let k = i * 2; [k, k + 1, k + 2, k + 1, k + 3, k + 2] }).collect()
 }
 
 #[cfg(test)]
@@ -285,33 +268,92 @@ mod tests {
     }
 
     #[test]
-    fn deeper_is_one_drop_and_back_is_two() {
+    fn deeper_and_back_open_differently() {
         let equip = Screen::Camp(CampScreenKind::Equip);
         assert_eq!(WipeKind::between(Screen::Root, equip), WipeKind::Into);
         assert_eq!(WipeKind::between(Screen::System, Screen::Config), WipeKind::Into);
         assert_eq!(WipeKind::between(equip, Screen::Root), WipeKind::Back);
         assert_eq!(WipeKind::between(Screen::Config, Screen::System), WipeKind::Back);
-        assert_eq!((WipeKind::Into.drops().len(), WipeKind::Back.drops().len()), (1, 2));
+            }
+
+    /// Round stand-ins for the shapes of the game: discs for the drops, wider and wider bands for the masks.
+    fn art() -> WipeArt {
+        let disc: Mesh = {
+            let mut v = vec![[0.0, 0.0]];
+            v.extend((0..64).map(|i| (TAU * i as f32 / 64.0).sin_cos()).map(|(s, c)| [c * 600.0, s * 600.0]));
+            (v, (0..64).flat_map(|i| [0, 1 + i, 1 + (i + 1) % 64]).collect())
+        };
+        WipeArt {
+            masks: (1..=5).map(|i| rect([CANVAS[0] * i as f32 / 6.0, CANVAS[1]])).collect(),
+            wash: disc.clone(),
+            page: disc,
+            foam: (0..10).map(|i| Foam { texture: Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }), id: 700 + i, uv: [0.0, 0.0, 1.0, 1.0] }).collect(),
+        }
     }
 
     #[test]
-    fn drops_only_grow_and_cover_the_whole_screen_at_the_end() {
+    fn the_foam_follows_the_footage() {
+        // Frames after the first foam (138 in the footage) and the picture seen there, counted from sprite 140.
+        for (frame, picture) in [(0, 0), (1, 2), (3, 2), (4, 3), (5, 4), (6, 5), (9, 5), (10, 6), (13, 6), (14, 7), (19, 7), (20, 8), (24, 8)] {
+            assert_eq!(foam_at(frame as f32), picture, "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn the_drops_grow_as_in_the_footage() {
+        // Fitted sizes at frames after the choice, from three page changes.
+        for (frame, seen) in [(2.0, 0.54), (3.0, 0.80), (4.0, 0.98), (5.0, 1.20), (6.0, 1.38), (7.0, 1.52), (8.0, 1.67), (9.0, 1.82), (11.0, 2.08), (12.0, 2.20)] {
+            assert!((wash_scale(frame) - seen).abs() < 0.08, "blue at {frame}: {} for {seen}", wash_scale(frame));
+        }
+        for (frame, seen) in [(6.0, 0.10), (8.0, 0.22), (9.0, 0.30), (11.0, 0.46), (13.0, 0.66), (15.0, 0.92), (17.0, 1.26), (19.0, 1.62)] {
+            assert!((page_scale(frame) - seen).abs() < 0.08, "page at {frame}: {} for {seen}", page_scale(frame));
+        }
+        // Radius of the left circle on the way back.
+        for (frame, seen) in [(1.0, 210.0), (4.0, 390.0), (7.0, 560.0), (10.0, 710.0), (13.5, 840.0)] {
+            let c = &circles(frame, CANVAS)[0].0;
+            assert!(((c[1][0] - c[0][0]) - seen).abs() < 25.0, "circle at {frame}: {} for {seen}", c[1][0] - c[0][0]);
+        }
+    }
+
+    #[test]
+    fn nothing_is_drawn_once_a_wipe_is_over() {
+        let t0 = Instant::now();
+        for kind in KINDS {
+            let w = Wipe::new(kind, t0);
+            assert!(w.items(w.end(), OUT, &art(), &white(), Some(1)).is_empty(), "{kind:?}");
+        }
+    }
+
+    /// With the real shapes: hardly anything of the old picture is left to vanish at the end, on any screen.
+    #[test]
+    fn the_shapes_of_the_game_open_the_whole_screen() {
+        // Other tests point HOME elsewhere for a moment.
+        let _alone = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let pack = std::env::var_os("P3R_PACK").map_or(home.join(".local/share/p3r-desktop/pack-dev"), Into::into);
+        let Ok(pack) = p3r_data::Pack::open(&pack) else {
+            assert!(std::env::var_os("P3R_REQUIRE_ASSETS").is_none(), "no assets");
+            return;
+        };
+        let dir = "Xrd777/UI/Camp/Root";
+        let plg = Plg::from_json(&pack.read(&format!("{dir}/Plg/PLG_UI_Camp.json")).unwrap()).unwrap();
+        let spr = Spr::from_json(&pack.read(&format!("{dir}/Texture/SPR_UI_Camp.json")).unwrap()).unwrap();
+        let art = WipeArt::load(&plg, &spr, &RootVfxAssets::load(&pack).unwrap()).unwrap();
+        assert_eq!((art.masks.len(), art.foam.len()), (5, 10));
+        let holds = |m: &Mesh, p: [f32; 2]| m.1.chunks(3).any(|t| {
+            let [a, b, c] = [0, 1, 2].map(|i| m.0[t[i] as usize]);
+            let side = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+            let s = [side(a, b), side(b, c), side(c, a)];
+            s.iter().all(|x| *x >= 0.0) || s.iter().all(|x| *x <= 0.0)
+        });
         for size in [[1920.0, 1080.0], [1200.0, 1920.0], [3440.0, 1440.0]] {
-            for kind in KINDS {
-                let d = kind.drops()[0];
-                let radii: Vec<f32> = (0..=20).map(|i| drop_radius(d, kind.reach(), i as f32 / 20.0, size).unwrap_or(0.0)).collect();
-                assert!(radii.windows(2).all(|w| w[1] >= w[0]), "{kind:?}");
-                // Centre and the smallest distance of each finished outline from it.
-                let done: Vec<([f32; 2], f32)> = kind.drops().iter().enumerate().map(|(i, d)| {
-                    let c = [d.0[0] * size[0], d.0[1] * size[1]];
-                    (c, drop_outline(*d, kind.reach(), i, 1.0, size).unwrap().iter().map(|p| (p[0] - c[0]).hypot(p[1] - c[1])).fold(f32::MAX, f32::min))
-                }).collect();
-                for i in 0..=20 {
-                    for j in 0..=20 {
-                        let at = [size[0] * i as f32 / 20.0, size[1] * j as f32 / 20.0];
-                        assert!(done.iter().any(|(c, r)| (at[0] - c[0]).hypot(at[1] - c[1]) < *r), "{kind:?} {size:?} {at:?}");
-                    }
-                }
+            for (kind, shapes) in [
+                (WipeKind::Into, vec![drop(&art.page, page_scale(WipeKind::Into.frames()), size)]),
+                (WipeKind::Back, circles(WipeKind::Back.frames(), size)),
+            ] {
+                let points: Vec<[f32; 2]> = (0..=20).flat_map(|i| (0..=20).map(move |j| [size[0] * i as f32 / 20.0, size[1] * j as f32 / 20.0])).collect();
+                let open = points.iter().filter(|p| shapes.iter().any(|m| holds(m, **p))).count() as f32 / points.len() as f32;
+                assert!(open > 0.95, "{kind:?} {size:?}: {open}");
             }
         }
     }
@@ -335,16 +377,18 @@ mod tests {
         };
         let share_clear = |kind: WipeKind, p: f32| {
             let mut items = vec![screen.clone()];
-            items.extend(Wipe::new(kind, t0).items(t0 + kind.duration().mul_f32(p), OUT, &white(), None));
+            items.extend(Wipe::new(kind, t0).items(t0 + kind.duration().mul_f32(p), OUT, &art(), &white(), None));
             let img = r.draw_ui(OUT.0, OUT.1, [0.0, 0.0, 0.0, 1.0], &items).unwrap();
             img.rgba.chunks(4).filter(|c| c[3] < 0.5).count() as f32 / (OUT.0 * OUT.1) as f32
         };
-        assert!(share_clear(WipeKind::Open, 0.0) > 0.999, "nothing of the menu yet");
-        assert!((0.1..0.9).contains(&share_clear(WipeKind::Open, 0.4)));
+        // The masks are over after 6 of the 34 frames; the foam runs on over the menu.
+        let open: Vec<f32> = [0.0, 2.0, 4.5, 5.5].iter().map(|f| share_clear(WipeKind::Open, f / 34.0)).collect();
+        assert!(open[0] > 0.8 && open.windows(2).all(|w| w[1] < w[0]), "{open:?}");
+        assert_eq!(share_clear(WipeKind::Open, 6.5 / 34.0), 0.0);
         assert_eq!(share_clear(WipeKind::Open, 1.0), 0.0, "all of the menu");
-        assert_eq!(share_clear(WipeKind::Close, 0.0), 0.0);
+        assert!(share_clear(WipeKind::Close, 0.0) < 0.1);
         assert!((0.1..0.9).contains(&share_clear(WipeKind::Close, 0.5)));
-        assert_eq!(share_clear(WipeKind::Close, 1.0), 1.0);
+        assert!(share_clear(WipeKind::Close, 0.99) > 0.95);
     }
 
     #[test]
@@ -367,12 +411,12 @@ mod tests {
         for kind in [WipeKind::Into, WipeKind::Back] {
             let green = |p: f32| {
                 let mut items = vec![full([0, 255, 0, 255])];
-                items.extend(Wipe::new(kind, t0).items(t0 + kind.duration().mul_f32(p), OUT, &white(), Some(kept.id())));
+                items.extend(Wipe::new(kind, t0).items(t0 + kind.duration().mul_f32(p), OUT, &art(), &white(), Some(kept.id())));
                 let img = r.draw_ui(OUT.0, OUT.1, [0.0, 0.0, 0.0, 1.0], &items).unwrap();
                 assert!(img.rgba.chunks(4).all(|c| c[3] > 0.99), "{kind:?}: no hole to the desktop");
                 img.rgba.chunks(4).filter(|c| c[1] > 0.9).count() as f32 / (OUT.0 * OUT.1) as f32
             };
-            assert_eq!(green(0.0), 0.0, "{kind:?}");
+            assert!(green(0.0) < 0.1, "{kind:?}");
             assert!((0.05..0.95).contains(&green(0.6)), "{kind:?}");
             assert_eq!(green(1.0), 1.0, "{kind:?}");
         }

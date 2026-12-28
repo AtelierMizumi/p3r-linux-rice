@@ -77,13 +77,14 @@ needed_packages() {
   esac
 }
 
-# The desktop works without these: typing Vietnamese and Japanese, the file manager in the terminal, more glyphs.
+# The desktop works without these: typing Vietnamese and Japanese, the file manager in the terminal, more glyphs,
+# the brightness of monitors, the night light.
 extra_packages() {
   case "$1" in
-    arch) echo "fcitx5 fcitx5-unikey fcitx5-mozc fcitx5-gtk fcitx5-qt yazi noto-fonts-cjk adwaita-fonts upower power-profiles-daemon polkit-kde-agent" ;;
-    fedora) echo "fcitx5 fcitx5-unikey fcitx5-mozc google-noto-sans-cjk-fonts adwaita-sans-fonts upower polkit-kde" ;;
-    suse) echo "fcitx5 fcitx5-unikey fcitx5-mozc yazi google-noto-sans-cjk-fonts adwaita-fonts upower power-profiles-daemon polkit-kde-agent-6" ;;
-    debian) echo "fcitx5 fcitx5-unikey fcitx5-mozc fonts-noto-cjk fonts-adwaita upower power-profiles-daemon polkit-kde-agent-1" ;;
+    arch) echo "fcitx5 fcitx5-unikey fcitx5-mozc fcitx5-gtk fcitx5-qt yazi noto-fonts-cjk adwaita-fonts upower power-profiles-daemon polkit-kde-agent ddcutil wlsunset" ;;
+    fedora) echo "fcitx5 fcitx5-unikey fcitx5-mozc google-noto-sans-cjk-fonts adwaita-sans-fonts upower polkit-kde ddcutil wlsunset" ;;
+    suse) echo "fcitx5 fcitx5-unikey fcitx5-mozc yazi google-noto-sans-cjk-fonts adwaita-fonts upower power-profiles-daemon polkit-kde-agent-6 ddcutil wlsunset" ;;
+    debian) echo "fcitx5 fcitx5-unikey fcitx5-mozc fonts-noto-cjk fonts-adwaita upower power-profiles-daemon polkit-kde-agent-1 ddcutil wlsunset" ;;
   esac
 }
 
@@ -190,7 +191,7 @@ check() {
   echo "distribution: ${family:-not known, install the programs yourself and use --no-packages}"
   absent="$(missing_programs cargo git python3 niri quickshell)"
   if [[ -n "$absent" ]]; then echo "missing, needed: $absent"; gap=1; else echo "programs: all needed ones are there"; fi
-  absent="$(missing_programs sddm kitty wl-copy cliphist brightnessctl nmcli bluetoothctl wpctl fcitx5 notify-send yazi xwayland-satellite)"
+  absent="$(missing_programs sddm kitty wl-copy cliphist brightnessctl nmcli bluetoothctl wpctl fcitx5 notify-send yazi ddcutil wlsunset xwayland-satellite)"
   [[ -z "$absent" ]] || echo "missing, optional: $absent"
   if [[ -d "$DATA/pack-dev" ]]; then echo "assets: $DATA"; else echo "assets: none, see docs/install-assets.md"; gap=1; fi
   if have p3r-daemon; then p3r-daemon gpu || gap=1; else echo "desktop: not installed yet"; gap=1; fi

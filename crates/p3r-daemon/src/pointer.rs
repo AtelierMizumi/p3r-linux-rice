@@ -238,7 +238,7 @@ mod tests {
     fn stub_snapshot() -> SettingsSnapshot {
         SettingsSnapshot {
             audio: Ok(AudioState { volume_pct: 50, muted: false, sink_name: "Stub".into() }),
-            display: Ok(DisplayState { brightness_pct: Some(50), outputs: vec![] }),
+            display: Ok(DisplayState { brightness_pct: Some(50), outputs: vec![], ..Default::default() }),
             network: Ok(NetworkState { wifi_enabled: Some(true), active_connections: vec![] }),
             power: Ok(PowerState { profile: Some("balanced".into()), choices: vec![], battery_summary: None }),
             input: Ok(InputState { ime_status: "inactive".into(), keyboard_layout: "US".into() }),

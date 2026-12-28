@@ -19,6 +19,45 @@ test("the typing language is named, Japanese is not called Vietnamese", () => {
     ["EN", "VI", "VI", "JA", "JA", "PIN", "EN"]);
 });
 
+test("the typing card lists the languages of the group in use, in the owner's order", () => {
+  const profile = `[Groups/0]
+# Group Name
+Name=Default
+Default Layout=us
+DefaultIM=lotus
+
+[Groups/0/Items/0]
+Name=keyboard-us
+Layout=
+
+[Groups/0/Items/1]
+Name=lotus
+
+[Groups/0/Items/2]
+Name=anthy
+
+[Groups/1]
+Name=Other
+
+[Groups/1/Items/0]
+Name=mozc
+
+[GroupOrder]
+0=Default
+`;
+  const list = (text, now) => Array.from(H.imeItems(text, now));
+  assert.deepEqual(list(profile, "lotus"), ["keyboard-us", "lotus", "anthy"]);
+  assert.deepEqual(list(profile, "mozc"), ["mozc"]);
+  assert.deepEqual(list(profile, "pinyin"), ["pinyin"], "never shows a list without the language in use");
+  assert.deepEqual(list("", "lotus"), ["lotus"]);
+  assert.deepEqual(list(undefined, ""), ["keyboard-us"]);
+});
+
+test("a typing language is written in its own words", () => {
+  assert.deepEqual(["keyboard-us", "lotus", "anthy", "pinyin"].map(n => H.imeName(n)),
+    ["English", "Tiếng Việt", "日本語", "pinyin"]);
+});
+
 test("the word behind the date stands whole inside the strip", () => {
   const tall = 103, k = 1 - H.DATE_SHRINK, strip = 56; // the tallest word picture, from its first row
   const [y, size] = H.wordPlace(1);

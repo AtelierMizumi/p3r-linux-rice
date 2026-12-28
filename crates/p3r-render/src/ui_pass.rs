@@ -17,6 +17,48 @@ const VERT: &[u8] = include_bytes!("../shaders/ui.vert.spv");
 const FRAG: &[u8] = include_bytes!("../shaders/ui.frag.spv");
 const GLASS: &[u8] = include_bytes!("../shaders/glass.frag.spv");
 
+/// Mapped memory for the corners and indices of a UI pass, kept from frame to frame.
+pub(crate) struct UiStream {
+    buffer: vk::Buffer,
+    memory: vk::DeviceMemory,
+    at: *mut u8,
+    size: u64,
+}
+
+impl UiStream {
+    fn create(r: &Renderer, size: u64) -> Result<UiStream, RenderError> {
+        let d = &r.device;
+        let usage = vk::BufferUsageFlags::VERTEX_BUFFER | vk::BufferUsageFlags::INDEX_BUFFER;
+        let buffer = unsafe { d.create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage), None) }.map_err(e)?;
+        let mut stream = UiStream { buffer, memory: vk::DeviceMemory::null(), at: std::ptr::null_mut(), size };
+        let made = (|| {
+            let req = unsafe { d.get_buffer_memory_requirements(buffer) };
+            let mt = r.memory_type(req.memory_type_bits, vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)?;
+            unsafe {
+                stream.memory = d.allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(mt), None).map_err(e)?;
+                d.bind_buffer_memory(buffer, stream.memory, 0).map_err(e)?;
+                stream.at = d.map_memory(stream.memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()).map_err(e)? as *mut u8;
+            }
+            Ok(())
+        })();
+        match made {
+            Ok(()) => Ok(stream),
+            Err(err) => {
+                stream.destroy(d);
+                Err(err)
+            }
+        }
+    }
+
+    pub(crate) fn destroy(self, d: &ash::Device) {
+        // Freeing the memory also ends its mapping.
+        unsafe {
+            d.destroy_buffer(self.buffer, None);
+            d.free_memory(self.memory, None);
+        }
+    }
+}
+
 /// Copied to the vertex buffer as it is: 20 bytes, no padding.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -468,6 +510,36 @@ impl Renderer {
         r.map(|_| ())
     }
 
+    /// Puts the corners and then the indices of all items into the one buffer that every UI pass uses, and says where the
+    /// indices begin. New memory in each frame cost more than drawing what was in it. Every pass waits for its fence, so
+    /// nothing reads the buffer any more when the next one writes it.
+    fn fill_stream(&self, items: &[UiItem]) -> Result<Option<(vk::Buffer, u64)>, RenderError> {
+        let drawn = || items.iter().filter(|i| !i.indices.is_empty());
+        let corners: usize = drawn().map(|i| std::mem::size_of_val(i.vertices.as_slice())).sum();
+        let order: usize = drawn().map(|i| std::mem::size_of_val(i.indices.as_slice())).sum();
+        let need = (corners + order) as u64;
+        if need == 0 {
+            return Ok(None);
+        }
+        let mut cache = self.resources.borrow_mut();
+        if cache.ui_stream.as_ref().is_none_or(|s| s.size < need) {
+            if let Some(old) = cache.ui_stream.take() {
+                old.destroy(&self.device);
+            }
+            cache.ui_stream = Some(UiStream::create(self, need.next_power_of_two().max(1 << 16))?);
+        }
+        let stream = cache.ui_stream.as_ref().expect("made above");
+        let (mut v, mut i) = (0, corners);
+        for item in drawn() {
+            for (bytes, at) in [(slice_bytes(&item.vertices), &mut v), (slice_bytes(&item.indices), &mut i)] {
+                // SAFETY: the two ranges were summed from the same items and fit in `size`, which is mapped whole.
+                unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), stream.at.add(*at), bytes.len()) };
+                *at += bytes.len();
+            }
+        }
+        Ok(Some((stream.buffer, corners as u64)))
+    }
+
     fn draw_ui_inner(&self, sc: &mut Scope, width: u32, height: u32, clear: [f32; 4], items: &[UiItem], sink: &Sink) -> Result<Option<RenderedImage>, RenderError> {
         use vk::ImageLayout as L;
         let d = &self.device;
@@ -570,8 +642,8 @@ impl Renderer {
         struct Prepared {
             blend: Blend,
             stencil: StencilMode,
-            vbuf: vk::Buffer,
-            ibuf: vk::Buffer,
+            first_vertex: i32,
+            first_index: u32,
             index_count: u32,
             set: vk::DescriptorSet,
             texture_image: vk::Image,
@@ -584,9 +656,13 @@ impl Renderer {
         sc.pools.push(pool);
         let mut prepared: Vec<Prepared> = Vec::new();
         let mut pending: Vec<((u64, bool), CachedTexture)> = Vec::new();
-        for it in items.iter().filter(|i| !i.indices.is_empty()) {
-            let vbuf = self.host_buffer(sc, vk::BufferUsageFlags::VERTEX_BUFFER, slice_bytes(&it.vertices))?;
-            let ibuf = self.host_buffer(sc, vk::BufferUsageFlags::INDEX_BUFFER, slice_bytes(&it.indices))?;
+        let drawn = || items.iter().filter(|i| !i.indices.is_empty());
+        let stream = self.fill_stream(items)?;
+        let (mut next_vertex, mut next_index) = (0i32, 0u32);
+        for it in drawn() {
+            let (first_vertex, first_index) = (next_vertex, next_index);
+            next_vertex += it.vertices.len() as i32;
+            next_index += it.indices.len() as u32;
             let t = &it.texture;
             let key = it.texture_id.map(|id| (UI_NAMESPACE | id, false));
             let ext_view = it
@@ -645,8 +721,8 @@ impl Renderer {
             prepared.push(Prepared {
                 blend: it.blend,
                 stencil: it.stencil,
-                vbuf,
-                ibuf,
+                first_vertex,
+                first_index,
                 index_count: it.indices.len() as u32,
                 set,
                 texture_image: timg,
@@ -779,13 +855,15 @@ impl Renderer {
                 d.cmd_set_viewport(cb, 0, &[vk::Viewport { x: vp[0], y: vp[1], width: vp[2], height: vp[3], min_depth: 0.0, max_depth: 1.0 }]);
                 d.cmd_set_scissor(cb, 0, &[vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width, height } }]);
                 d.cmd_push_constants(cb, layout, vk::ShaderStageFlags::VERTEX, 0, &canvas_bytes);
+                if let Some((buffer, indices_at)) = stream {
+                    d.cmd_bind_vertex_buffers(cb, 0, &[buffer], &[0]);
+                    d.cmd_bind_index_buffer(cb, buffer, indices_at, vk::IndexType::UINT32);
+                }
                 for p in &prepared {
                     let pipe = pipelines.iter().find(|(k, _)| *k == (p.blend, p.stencil)).expect("pipeline per used blend/stencil").1;
                     d.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, pipe);
                     d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::GRAPHICS, layout, 0, &[p.set], &[]);
-                    d.cmd_bind_vertex_buffers(cb, 0, &[p.vbuf], &[0]);
-                    d.cmd_bind_index_buffer(cb, p.ibuf, 0, vk::IndexType::UINT32);
-                    d.cmd_draw_indexed(cb, p.index_count, 1, 0, 0, 0);
+                    d.cmd_draw_indexed(cb, p.index_count, 1, p.first_index, p.first_vertex, 0);
                 }
                 d.cmd_end_rendering(cb);
             }
@@ -873,6 +951,31 @@ mod tests {
         let img = r.draw_ui(4, 4, [0.0; 4], &[item(tex(0))]).unwrap();
         assert_eq!(r.resources.borrow().textures.len(), 1, "uploaded afresh after being forgotten");
         assert!(img.rgba[0..3].iter().all(|c| *c == 0.0), "the new bytes are used, not the freed texture");
+    }
+
+    #[test]
+    fn a_later_pass_with_more_corners_leaves_nothing_of_the_one_before() {
+        let r = match Renderer::new(Policy::intel_igpu()) {
+            Ok(r) => r,
+            Err(e) => {
+                assert!(std::env::var("P3R_REQUIRE_GPU").as_deref() != Ok("1"), "no gpu: {e}");
+                return;
+            }
+        };
+        let white = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
+        let square = |x: f32, rgba| {
+            let v = |x: f32, y: f32| UiVertex { pos: [x, y], uv: [0.0, 0.0], rgba };
+            UiItem { vertices: vec![v(x, 0.0), v(x + 4.0, 0.0), v(x, 8.0), v(x + 4.0, 8.0)], indices: vec![0, 1, 2, 2, 1, 3], texture: Arc::clone(&white), texture_id: Some(1), blend: Blend::Alpha, stencil: StencilMode::None }
+        };
+        let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+        let two = [square(0.0, red), square(4.0, blue)];
+        let small = r.draw_ui(8, 8, [0.0; 4], &two).unwrap();
+        // Enough to outgrow the first buffer, all under the two squares.
+        let many: Vec<UiItem> = (0..2000).map(|_| square(0.0, blue)).chain(two.clone()).collect();
+        assert_eq!(r.draw_ui(8, 8, [0.0; 4], &many).unwrap().rgba, small.rgba);
+        assert_eq!(r.draw_ui(8, 8, [0.0; 4], &two).unwrap().rgba, small.rgba);
+        assert_eq!(&small.rgba[..3], &[1.0, 0.0, 0.0]);
+        assert_eq!(&small.rgba[7 * 4..7 * 4 + 3], &[0.0, 0.0, 1.0]);
     }
 
     #[test]

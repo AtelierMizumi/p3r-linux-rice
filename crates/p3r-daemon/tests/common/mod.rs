@@ -136,6 +136,8 @@ impl Daemon {
         cmd.args(["run", "--stats-file"])
             .arg(&stats)
             .env("XDG_RUNTIME_DIR", runtime.path())
+            // The owner's kept screens and settings are not for a test to read or write.
+            .env("XDG_CONFIG_HOME", runtime.path().join("config"))
             .env("P3R_NO_AUDIO", "1")
             .env("P3R_APPS_DIR", apps_dir)
             .env("P3R_RECENTS", recents);

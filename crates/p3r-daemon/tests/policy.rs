@@ -178,7 +178,7 @@ fn policy_motion_budget_full_balanced_reduced_and_hidden_zero() {
     let far = t0 + Duration::from_secs(60);
     assert!(p.wants_frame(far), "Full keeps animating while visible");
     p.after_present(far);
-    assert_eq!(p.next_wake(far), Some(MIN_FRAME_INTERVAL));
+    assert!(p.next_wake(far).is_some_and(|w| w > BALANCED_IDLE_INTERVAL / 3 && w <= MIN_FRAME_INTERVAL), "Full keeps the rate of the screen");
 
     // 3. Reduced: immediately rests after present when clean and no transition deadline.
     p.set_motion_mode(MotionMode::Reduced);
@@ -200,7 +200,7 @@ fn deep_link_commands_show_switch_and_toggle_targets() {
     };
     let snap = SettingsSnapshot {
         audio: Ok(AudioState { volume_pct: 50, muted: false, sink_name: "Stub".into() }),
-        display: Ok(DisplayState { brightness_pct: Some(50), outputs: vec![] }),
+        display: Ok(DisplayState { brightness_pct: Some(50), outputs: vec![], ..Default::default() }),
         network: Ok(NetworkState { wifi_enabled: Some(true), active_connections: vec![] }),
         power: Ok(PowerState { profile: Some("balanced".into()), choices: vec![], battery_summary: None }),
         input: Ok(InputState { ime_status: "inactive".into(), keyboard_layout: "US".into() }),
@@ -442,4 +442,94 @@ fn every_direct_screen_goes_back_to_work() {
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Config)), Action::OpenConfig(None));
     c.open_config(None, settings(), t);
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide);
+}
+
+/// Drawing takes its share of the frame, it is not added to it: measured from the end of a frame, 10 ms of drawing made
+/// 27 ms frames, and those miss every second refresh of a 60 Hz screen.
+#[test]
+fn time_spent_drawing_counts_towards_the_frame() {
+    let ms = |n| Duration::from_millis(n);
+    let mut p = FramePolicy::default();
+    p.set_motion_mode(p3r_ui::MotionMode::Full);
+    let t0 = Instant::now();
+    p.show_at(t0);
+    p.after_frame(t0, t0 + ms(10), ms(10));
+    let wait = p.next_wake(t0 + ms(10)).unwrap();
+    assert!(wait <= ms(7), "the next frame begins one refresh after this one began, not after it ended: {wait:?}");
+    // Drawing longer than a refresh leaves nothing to wait for.
+    p.after_frame(t0, t0 + ms(20), ms(10));
+    assert_eq!(p.next_wake(t0 + ms(20)), Some(Duration::ZERO));
+}
+
+#[test]
+fn frames_follow_the_refresh_rate_of_the_screen() {
+    let us = Duration::from_micros;
+    let next = |mhz: Option<i32>, work: Duration| {
+        let mut p = FramePolicy::default();
+        p.set_motion_mode(p3r_ui::MotionMode::Full);
+        p.set_refresh(mhz);
+        let t0 = Instant::now();
+        p.show_at(t0);
+        p.after_frame(t0, t0, work);
+        p.next_wake(t0).unwrap()
+    };
+    let quick = us(2_000);
+    let near = |got: Duration, hz: f64| {
+        let want = 1.0 / hz;
+        // A little early, never late: the swapchain waits for the screen, a timer that is late misses it.
+        assert!(got.as_secs_f64() <= want && got.as_secs_f64() > want * 0.85, "{hz} Hz: {got:?}");
+    };
+    near(next(Some(60_000), quick), 60.0);
+    near(next(Some(119_982), quick), 120.0);
+    near(next(Some(144_000), quick), 144.0);
+    for unknown in [None, Some(0), Some(-1)] {
+        near(next(unknown, quick), 60.0);
+    }
+    // 10 ms of work does not fit in 7: every second refresh, evenly, instead of now one and now two.
+    near(next(Some(144_000), us(10_000)), 72.0);
+    // A busy machine must not turn 60 into 30.
+    near(next(Some(60_000), us(18_000)), 60.0);
+    near(next(Some(59_940), us(40_000)), 59.94);
+    near(next(Some(119_982), us(30_000)), 59.99);
+    // One slow frame among quick ones (a page being read) does not halve the rate.
+    let mut p = FramePolicy::default();
+    p.set_motion_mode(p3r_ui::MotionMode::Full);
+    p.set_refresh(Some(144_000));
+    let mut t = Instant::now();
+    p.show_at(t);
+    for work in [quick, quick, quick, us(40_000), quick] {
+        p.after_frame(t, t, work);
+        t += us(10_000);
+    }
+    p.after_frame(t, t, quick);
+    near(p.next_wake(t).unwrap(), 144.0);
+}
+
+#[test]
+fn while_a_screen_mode_waits_for_an_answer_a_held_key_and_the_mouse_do_nothing() {
+    use p3r_actions::camp::EquipSnapshot;
+    use p3r_actions::settings::DisplayState;
+    let snap = EquipSnapshot {
+        audio: Err("none".into()),
+        sinks: vec![],
+        display: Ok(DisplayState { brightness_pct: Some(50), ..Default::default() }),
+        bluetooth: vec![],
+    };
+    let mut camp = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(snap), MotionMode::Full);
+    camp.apply(p3r_ui::CampEvent::SelectTab(1));
+    let mut c = Controller::default();
+    let now = Instant::now();
+    c.shown();
+    c.open_camp(camp, now);
+    assert!(c.takes_repeats());
+    c.hover_camp(Some(CampHit::Row(1)), now);
+    assert!(!c.take_cues().is_empty());
+
+    c.camp.as_mut().unwrap().set_trial(Some(15));
+    assert!(!c.takes_repeats());
+    c.hover_camp(Some(CampHit::Row(0)), now);
+    assert!(c.take_cues().is_empty());
+    assert_eq!(c.click_camp(CampHit::Row(0), now), Action::None, "a click elsewhere is not an answer");
+    assert_eq!(c.camp.as_ref().unwrap().selected(), 1);
+    assert_eq!(c.key_at(Some(Intent::Confirm), now), Action::RunCamp(p3r_ui::CampCommand::KeepScreen));
 }

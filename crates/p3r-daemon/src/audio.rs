@@ -389,6 +389,7 @@ mod tests {
             display: Ok(DisplayState {
                 brightness_pct: Some(80),
                 outputs: vec!["eDP-1".into()],
+                ..Default::default()
             }),
             network: Ok(NetworkState {
                 wifi_enabled: Some(true),

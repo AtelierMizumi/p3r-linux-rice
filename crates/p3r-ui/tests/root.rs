@@ -214,7 +214,9 @@ fn root_vfx_scene_steady_emits_pre_hero_wedge_title_top_num_and_dual_color_selec
             assert_eq!(lbl.rgba, [0, 0, 0, 255]);
             assert!((lbl.scale - 1.0).abs() < 1e-4);
         } else {
-            assert_eq!(lbl.rgba, [117, 230, 255, 255]);
+            // Three tones, as the footage shows them with SYSTEM chosen: the words are not one colour.
+            let (a, b) = ([104, 251, 252, 255], [107, 229, 253, 255]);
+            assert_eq!(lbl.rgba, [a, b, b, a, b, b, a, b][i], "{:?}", lbl.entry);
         }
     }
     assert_eq!(spec.selected_red_label.entry, RootEntry::System);
@@ -222,13 +224,12 @@ fn root_vfx_scene_steady_emits_pre_hero_wedge_title_top_num_and_dual_color_selec
     assert_eq!(spec.selected_red_label.rgba, [252, 0, 0, 255]);
     assert!(spec.red_cursor.is_some());
     assert!(spec.white_cursor.is_some());
-    assert_eq!(spec.suiteki_sprite_index, None);
     assert!(!spec.badge_shapes.is_empty());
     assert!(spec.texts.iter().any(|t| t.text.contains("THU 12/03")));
 }
 
 #[test]
-fn root_vfx_scene_initial_enter_staggers_items_and_emits_suiteki() {
+fn root_vfx_scene_initial_enter_staggers_items() {
     let (data, param_top, cursor_anim) = vfx_fixture();
     let status = RootStatusText {
         primary: "THU 12/03  05:20".into(),
@@ -236,14 +237,12 @@ fn root_vfx_scene_initial_enter_staggers_items_and_emits_suiteki() {
     };
     let clock = RootAnimClock {
         is_initial_enter: true,
-        elapsed_enter_sec: 3.0 / 60.0, // frame 3: siroIta mid-slide, item 0 ahead of item 8, cursors waiting, suiteki active
+        elapsed_enter_sec: 3.0 / 60.0, // frame 3: siroIta mid-slide, cursors waiting
         elapsed_select_sec: 3.0 / 60.0,
     };
     let spec = root_vfx_scene(&data, &param_top, &cursor_anim, RootEntry::Skill, &clock, &status, None).unwrap();
 
-    assert!(spec.suiteki_sprite_index.is_some());
     assert!(spec.pre_hero_shapes.iter().all(|s| s.indices.is_empty()), "no white before Makoto comes down");
-    // Item 0 (wait=0) has progressed further toward its steady X than Item 8 (wait=16, still at -50 offset).
     let steady = root_vfx_scene(
         &data,
         &param_top,
@@ -256,9 +255,25 @@ fn root_vfx_scene_initial_enter_staggers_items_and_emits_suiteki() {
     .unwrap();
     // When desktop_hint is None (e.g. error banner active), neither hint nor bottom controls should be emitted.
     assert!(steady.guide.is_empty(), "the banner takes the place of the guide");
-    let dx0 = spec.base_labels[0].center[0] - steady.base_labels[0].center[0];
-    let dx8 = spec.base_labels[8].center[0] - steady.base_labels[8].center[0];
-    assert!(dx0 > dx8, "expected dx0 ({dx0}) > dx8 ({dx8})");
+    // Footage 4d6x1CIgLSc, frames 138 to 173: SYSTEM shows first, SKILL last, and all are whole at frame 35.
+    let alpha = |frame: f32| -> Vec<u8> {
+        let clock = RootAnimClock { is_initial_enter: true, elapsed_enter_sec: frame / 60.0, elapsed_select_sec: frame / 60.0 };
+        let s = root_vfx_scene(&data, &param_top, &cursor_anim, RootEntry::Skill, &clock, &status, None).unwrap();
+        s.base_labels.iter().map(|l| l.rgba[3]).collect()
+    };
+    let near = |got: u8, want: f32| assert!((got as f32 / 255.0 - want).abs() < 0.11, "{} is not near {want}", got as f32 / 255.0);
+    assert_eq!(alpha(2.0)[..8], [0; 8]);
+    assert!(alpha(20.0).windows(2).all(|w| w[0] < w[1]), "the lower the word, the further it is");
+    near(alpha(25.0)[5], 0.64); // QUEST
+    near(alpha(19.0)[6], 0.43); // SOCIAL LINK
+    near(alpha(20.0)[2], 0.33); // EQUIP
+    assert_eq!(alpha(35.0), [255; 9]);
+    // Both parts of the cursor come at frame 28.
+    for (frame, there) in [(27.0, false), (29.0, true)] {
+        let clock = RootAnimClock { is_initial_enter: true, elapsed_enter_sec: frame / 60.0, elapsed_select_sec: frame / 60.0 };
+        let s = root_vfx_scene(&data, &param_top, &cursor_anim, RootEntry::Skill, &clock, &status, None).unwrap();
+        assert_eq!((s.white_cursor.is_some(), s.red_cursor.is_some()), (there, there), "frame {frame}");
+    }
     // At frame 3, red cursor (wait=28) and white cursor (wait=20) are still hidden.
     assert!(spec.red_cursor.is_none());
     assert!(spec.white_cursor.is_none());

@@ -204,6 +204,26 @@ fn newest_files(dirs: &[PathBuf]) -> Vec<RecentFile> {
     collected.into_iter().take(40).map(|(_, f)| f).collect()
 }
 
+/// True when only the autofs trap covers `path`, by `/proc/self/mountinfo`: a look at the path would then make systemd
+/// mount the drive, and wait for the device timeout when the drive is unplugged.
+fn waits_for_a_mount(path: &Path, mountinfo: &str) -> bool {
+    mountinfo
+        .lines()
+        .filter_map(|l| {
+            let (mount, fs) = l.split_once(" - ")?;
+            let point = mount.split(' ').nth(4)?.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\");
+            path.starts_with(&point).then(|| (Path::new(&point).components().count(), fs.starts_with("autofs ")))
+        })
+        // The deepest mount point holds the path; of several mounts on it, `max_by_key` keeps the last, which is on top.
+        .max_by_key(|(depth, _)| *depth)
+        .is_some_and(|(_, autofs)| autofs)
+}
+
+/// The files that are there. Files on a drive that is not mounted are left out without a look at them.
+pub fn reachable_files(files: Vec<RecentFile>, mountinfo: &str, mut exists: impl FnMut(&Path) -> bool) -> Vec<RecentFile> {
+    files.into_iter().filter(|f| !waits_for_a_mount(Path::new(&f.path), mountinfo) && exists(Path::new(&f.path))).collect()
+}
+
 pub fn read_items(
     runner: &dyn CmdRunner,
     xbel_path: Option<&Path>,
@@ -229,10 +249,8 @@ pub fn read_items(
     let mut recent_files = Vec::new();
     if let Some(xp) = xbel_path {
         if let Ok(xml) = std::fs::read_to_string(xp) {
-            recent_files = parse_recently_used_xbel(&xml)
-                .into_iter()
-                .filter(|f| Path::new(&f.path).exists())
-                .collect();
+            let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+            recent_files = reachable_files(parse_recently_used_xbel(&xml), &mountinfo, Path::exists);
         }
     }
     if recent_files.is_empty() {

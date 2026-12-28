@@ -1,9 +1,10 @@
 //! How the seven Camp sub-screens look. State and keys are in `camp.rs`.
 
 use crate::art::*;
-use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState};
+use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 use crate::root::SceneError;
 use p3r_actions::camp::{days_in_month, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot};
+use p3r_actions::displays::Mode;
 use p3r_data::Plg;
 
 const MUTED: Rgba = [150, 154, 167, 255];
@@ -42,6 +43,55 @@ fn bluetooth_row(b: &BluetoothDevice, busy: Option<&CampCommand>) -> Row {
     row(&b.name, doing.map_or(value, str::to_string), if b.connected { "E" } else { "" }, b.connected, format!("{} {}", if doing.is_some() { "You can go on using the menu." } else { info }, b.mac))
 }
 
+/// 1.25 is written so, 1.5 without a useless nought.
+fn scale_label(hundredths: u32) -> String {
+    format!("{}x", hundredths as f32 / 100.0)
+}
+
+fn display_row(state: &CampState, s: &p3r_actions::camp::EquipSnapshot, which: DisplayRow) -> Row {
+    let screen = state.chosen_screen();
+    let name = screen.map_or("", |s| s.label.as_str());
+    let wish = state.wished();
+    let level = |p: Option<u8>| p.map_or_else(|| "Fixed".to_string(), |p| format!("{p}%"));
+    // What was chosen but not applied stands in the colour of what is not in use.
+    let choice = |label: &str, now: Option<String>, wished: Option<String>, what: &str| {
+        let changed = now != wished;
+        let info = match (state.trial(), changed) {
+            (Some(n), _) => format!("Is the picture good? Enter keeps it. Without an answer the old one comes back in {n} s."),
+            (None, true) => format!("Enter tries it on {name}. Now it is {}.", now.unwrap_or_default()),
+            (None, false) => format!("{what} of {name}. Left and Right choose, Enter tries it."),
+        };
+        row(label, wished.unwrap_or_default(), "", !changed, info)
+    };
+    match which {
+        DisplayRow::Overall => {
+            let many = s.display.as_ref().is_ok_and(|d| d.screens.iter().filter(|s| s.level.is_some()).count() > 1);
+            let (value, info) = match &s.display {
+                Ok(d) if many => (level(d.brightness_pct), "Left and Right dim all screens by the same share, so they stay as far apart as you set them.".to_string()),
+                Ok(d) => (level(d.brightness_pct), "Left and Right change it by 5%.".to_string()),
+                Err(e) => ("n/a".to_string(), e.clone()),
+            };
+            row(if state.display_rows().contains(&DisplayRow::Screen) { "All screens" } else { "Brightness" }, value, "", true, info)
+        }
+        DisplayRow::Screen => row("Screen", name, "", true, "The next lines are about this screen. Left and Right go to another one."),
+        DisplayRow::Brightness => {
+            let pct = screen.and_then(|s| s.percent());
+            row("Brightness", level(pct), "", true, if pct.is_some() { format!("Of {name} alone. Left and Right change it by 5%.") } else { format!("{name} takes no brightness commands. It needs ddcutil, and DDC/CI switched on in the monitor's own menu.") })
+        }
+        DisplayRow::Rate => choice("Refresh rate", screen.and_then(|s| s.mode).map(|m| m.rate_label()), wish.and_then(|w| w.0).map(|m| m.rate_label()), "The refresh rate"),
+        DisplayRow::Size => {
+            let label = |m: Mode| format!("{}x{}", m.width, m.height);
+            choice("Resolution", screen.and_then(|s| s.mode).map(label), wish.and_then(|w| w.0).map(label), "The resolution")
+        }
+        DisplayRow::Scale => choice("Scaling", screen.map(|s| scale_label(s.scale)), wish.map(|w| scale_label(w.1)), "The size of text and windows"),
+        DisplayRow::Night => {
+            let n = s.display.as_ref().map(|d| d.night).unwrap_or_default();
+            row("Night light", if n.on { format!("{} K", n.kelvin) } else { "Off".into() }, "", n.on, format!("Warm light for the evening. Enter switches it, Left and Right set the warmth: {} K, lower is warmer.", n.kelvin))
+        }
+        DisplayRow::Motion => row("Motion", state.motion_mode().label().split(" (").next().unwrap_or_default(), "", true, "How much the menu moves. Enter switches it."),
+    }
+}
+
 fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
     match (state.snapshot(), state.tab()) {
         (CampSnapshot::Item(s), 0) => (
@@ -75,24 +125,7 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
             v.push(row("Menu sounds", value, "", false, "How loud this menu and its messages are. Left and Right change it, Space turns it off."));
             (v, "No sound devices")
         }
-        (CampSnapshot::Equip(s), 1) => {
-            let bright = match &s.display {
-                Ok(d) => d.brightness_pct.map(|p| format!("{p}%")).unwrap_or_else(|| "Fixed".into()),
-                Err(_) => "n/a".into(),
-            };
-            let note = match &s.display {
-                Ok(_) => "Left and Right change it by 5%.".to_string(),
-                Err(e) => e.clone(),
-            };
-            let mut v = vec![
-                row("Brightness", bright, "", true, note),
-                row("Motion", state.motion_mode().label().split(" (").next().unwrap_or_default(), "", true, "How much the menu moves. Enter switches it."),
-            ];
-            if let Ok(d) = &s.display {
-                v.extend(d.outputs.iter().map(|o| row(o, "On", "", false, "A connected screen.")));
-            }
-            (v, "No screens")
-        }
+        (CampSnapshot::Equip(s), 1) => (state.display_rows().into_iter().map(|r| display_row(state, s, r)).collect(), "No screens"),
         (CampSnapshot::Equip(_), _) => {
             let mut v: Vec<Row> = state.bluetooth_rows().iter().map(|b| bluetooth_row(b, state.busy())).collect();
             let looking = state.busy() == Some(&CampCommand::SearchBluetooth);
@@ -291,8 +324,15 @@ fn equip(state: &CampState, a: &mut Art) {
             Err(_) => ("No sound".into(), String::new()),
         },
         (CampSnapshot::Equip(s), 1) => (
-            s.display.as_ref().ok().and_then(|d| d.outputs.first().cloned()).unwrap_or_else(|| "Screen".into()),
-            s.display.as_ref().ok().and_then(|d| d.brightness_pct).map(|p| format!("{p}%")).unwrap_or_default(),
+            match state.chosen_screen() {
+                Some(c) => c.mode.map_or(c.label.clone(), |m| format!("{}, {}x{}, {}", c.label, m.width, m.height, m.rate_label())),
+                None => s.display.as_ref().ok().and_then(|d| d.outputs.first().cloned()).unwrap_or_else(|| "Screen".into()),
+            },
+            match (state.trial(), state.chosen_screen()) {
+                (Some(n), _) => format!("Keep? {n} s"),
+                (_, Some(c)) => c.percent().map(|p| format!("{p}%")).unwrap_or_default(),
+                _ => s.display.as_ref().ok().and_then(|d| d.brightness_pct).map(|p| format!("{p}%")).unwrap_or_default(),
+            },
         ),
         (CampSnapshot::Equip(s), _) => s.bluetooth.iter().find(|b| b.connected).map(|b| (b.name.clone(), "Connected".into())).unwrap_or(("Nothing connected".into(), String::new())),
         _ => Default::default(),
@@ -329,7 +369,12 @@ fn equip(state: &CampState, a: &mut Art) {
     a.info(l.info(), [196.0, 826.0], 480.0, 3, CYAN);
     let keys: &[(&str, &str)] = match state.tab() {
         0 => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Volume"), ("Space", "Mute"), ("Enter", "Choose"), ("Esc", "Back")],
-        1 => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Esc", "Back")],
+        1 if state.trial().is_some() => &[("Enter", "Keep"), ("Esc", "Go back")],
+        1 => match state.display_rows().get(state.selected()) {
+            Some(DisplayRow::Rate | DisplayRow::Size | DisplayRow::Scale) => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Enter", "Try"), ("Esc", "Back")],
+            Some(DisplayRow::Night | DisplayRow::Motion) => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Enter", "Switch"), ("Esc", "Back")],
+            _ => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Esc", "Back")],
+        },
         _ => {
             let rows = state.bluetooth_rows();
             let does = match rows.get(state.selected()) {
@@ -342,7 +387,7 @@ fn equip(state: &CampState, a: &mut Art) {
             return;
         }
     };
-    a.guide("What will you equip?", keys);
+    a.guide(if state.trial().is_some() { "Do you want to keep this picture?" } else { "What will you equip?" }, keys);
 }
 
 fn persona(state: &CampState, a: &mut Art) {

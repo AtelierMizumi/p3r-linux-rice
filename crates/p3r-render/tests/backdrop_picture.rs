@@ -56,9 +56,30 @@ fn dark_and_bright_pictures_show_equally_strong() {
     let (Some(a), Some(b)) = (water(&bars(0.02, 0.14), 1.0), water(&bars(0.80, 0.98), 1.0)) else { return };
     let far = a.iter().zip(&b).map(|(a, b)| (a[2] - b[2]).abs()).fold(0.0, f32::max);
     assert!(far < 0.03, "{far}");
-    let row = &a[(H as usize - 40) * W as usize..][..W as usize];
-    let (lo, hi) = row.iter().fold((1f32, 0f32), |(l, h), p| (l.min(p[2]), h.max(p[2])));
-    assert!(hi > lo * 1.4, "the picture must be seen: {lo} to {hi}");
+    let spread = a.iter().zip(water(&picture(|_, _| 0.5), 1.0).unwrap()).map(|(a, p)| (a[1] - p[1]).abs()).fold(0.0, f32::max);
+    assert!(spread > 0.1, "the picture must be seen: {spread}");
+}
+
+/// Footage 4d6x1CIgLSc: the classroom before the menu opens (frame 136) against the water over it (frames 200 to 560),
+/// where neither light nor words lie. The game knows three tones; it changes them at 0.14 and 0.36 of linear red.
+#[test]
+fn a_picture_with_all_tones_gets_the_colours_of_the_game() {
+    // Three broad stripes, each value just beside a threshold (stored 0.41 and 0.64), and black and white in the picture.
+    let level = [0.30, 0.36, 0.46, 0.60, 0.70, 0.95];
+    let Some(a) = water(&picture(|x, _| level[(x / 80) as usize]), 1.0) else { return };
+    // Height of 720, then the dark, the middle and the bright tone.
+    for (y, tones) in [
+        (228, [[23, 114, 204], [25, 119, 227], [50, 140, 230]]),
+        (324, [[15, 87, 186], [18, 89, 204], [37, 108, 208]]),
+        (492, [[7, 54, 178], [9, 58, 197], [19, 67, 197]]),
+        (540, [[5, 46, 176], [7, 48, 192], [15, 57, 194]]),
+    ] {
+        for (stripe, _) in level.iter().enumerate() {
+            let got = a[(y * H / 720 * W) as usize + stripe * 80 + 40];
+            let want = tones[stripe / 2];
+            assert!((0..3).all(|c| (got[c] * 255.0 - want[c] as f32).abs() < 7.0), "y {y} stripe {stripe}: {:?}, not {want:?}", got.map(|v| (v * 255.0).round()));
+        }
+    }
 }
 
 #[test]
@@ -87,7 +108,10 @@ fn behind_lists_the_picture_never_makes_text_harder_to_read() {
 #[test]
 fn the_range_follows_the_picture() {
     let r = tone_range(&bars(0.2, 0.6));
-    assert!((r.low - 0.2).abs() < 0.01 && (r.high - 0.6).abs() < 0.01 && (r.mean - 0.5).abs() < 0.05, "{r:?}");
+    assert!((r.low - 0.2).abs() < 0.01 && (r.high - 0.6).abs() < 0.01, "{r:?}");
+    // A picture that has all three tones of the game is left as it is.
+    let whole = tone_range(&picture(|x, _| [0.2, 0.5, 0.8][(x / 160) as usize]));
+    assert_eq!((whole.low, whole.high), (0.0, 1.0));
     let flat = tone_range(&picture(|_, _| 0.3));
     assert!((flat.high - flat.low - 0.12).abs() < 1e-4);
 }

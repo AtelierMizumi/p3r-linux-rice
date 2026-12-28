@@ -94,9 +94,6 @@ pub const ROOT_CRISP_SPRITES: [(RootEntry, usize); 9] = [
     (RootEntry::System, 23),
 ];
 
-/// Water droplet entry splash (`suiteki`) sprite range (`140..=149`) across `T_UI_Camp_03/04/05_texture`.
-pub const ROOT_SUITEKI_START: usize = 140;
-pub const ROOT_SUITEKI_FRAMES: usize = 10;
 
 /// Which polygon of `PLG_UI_Camp` draws which entry's label. Not in the assets: an entry without a binding is
 /// reported by `root_scene` and not drawn.
@@ -226,7 +223,21 @@ pub fn root_scene(data: &RootData, params: &RootParams, bindings: &RootBindings,
 }
 
 const ROOT_MENU_ORIGIN: [f32; 2] = [898.0, 396.0];
-const ROOT_UNSELECTED_CYAN: [u8; 4] = [117, 230, 255, 255];
+/// The words that are not chosen, in the three tones of the game: rows are the chosen entry, columns the words, SKILL to
+/// SYSTEM ('-' is the chosen one). Most frequent colour of each word, footage 4d6x1CIgLSc, one frame per chosen entry.
+const ROOT_TONES: [&[u8; 9]; 9] =
+    [b"-CBACBAAC", b"A-BACBABC", b"AC-ACBAAC", b"ABB-CBABC", b"ABBA-BABC", b"ABBAC-ABC", b"ACBACB-BC", b"ABBACBA-C", b"ABBABBAB-"];
+/// While the menu opens the words come out of the water from the lowest up, each `menu_interval` frames after the one below
+/// it, and all are whole in this frame (footage frames 138 to 173, good to about a tenth).
+const ROOT_WORDS_WHOLE: f32 = 35.0;
+
+fn root_tone(selection: RootEntry, word: usize) -> [u8; 4] {
+    match ROOT_TONES[selection.slot_number() - 1][word] {
+        b'A' => [104, 251, 252, 255],
+        b'B' => [107, 229, 253, 255],
+        _ => [12, 201, 253, 255],
+    }
+}
 const ROOT_SELECTED_RED: [u8; 4] = [252, 0, 0, 255];
 const ROOT_CURSOR_PINK: [u8; 4] = [249, 45, 180, 255];
 const ROOT_BLACK: [u8; 4] = [0, 0, 0, 255];
@@ -251,7 +262,6 @@ const ROOT_EDGE: [(f32, f32, f32); 10] = [
     (31.0, 1090.0, 830.0),
     (36.0, 2700.0, 1140.0),
 ];
-const ROOT_SUITEKI_TOTAL_FRAMES: f32 = 20.0;
 const ROOT_FPS: f32 = 60.0;
 
 /// Ease-out curve matching `EOneAnimType::CurveUp2`.
@@ -395,7 +405,6 @@ pub struct RootVfxSpec {
     pub badge_shapes: Vec<SceneItem>,
     /// What the selected entry does, over the keys, at the lower right.
     pub guide: Vec<SceneItem>,
-    pub suiteki_sprite_index: Option<usize>,
     pub texts: Vec<TextRun>,
 }
 
@@ -508,7 +517,7 @@ fn cut_below(item: SceneItem, [left, right]: [f32; 2]) -> SceneItem {
 
 /// Builds the authentic M8 Root VFX scene: pre-hero white strip/wedge + TitleLogo_MAIN + Top_Num_0X,
 /// crisp 9 menu labels with dual-color black/red stencil cutout, animated cursors, status badge,
-/// `suiteki` droplet splash, and crisp HUD hints.
+/// and crisp HUD hints.
 pub fn root_vfx_scene(
     data: &RootData,
     param_top: &CampParamTop,
@@ -588,14 +597,16 @@ pub fn root_vfx_scene(
         pre_hero_shapes = pre_hero_shapes.into_iter().map(|s| cut_below(s, edge)).collect();
     }
 
+    // The table lets the white part start 8 frames before the red one; on the footage both are first seen in the same frame.
+    let cursor_wait = param_top.red_cursor_wait.max(param_top.white_cursor_wait);
     // Delay cursor-on text/wedge bounce until white cursor is visible during initial entrance.
     let active_select_frames = if clock.is_initial_enter {
-        let cursor_visible_frames = (elapsed_enter - param_top.white_cursor_wait as f32).max(0.0);
+        let cursor_visible_frames = (elapsed_enter - cursor_wait as f32).max(0.0);
         elapsed_select.min(cursor_visible_frames)
     } else {
         elapsed_select
     };
-    let text_scale = if clock.is_initial_enter && elapsed_enter < param_top.white_cursor_wait as f32 {
+    let text_scale = if clock.is_initial_enter && elapsed_enter < cursor_wait as f32 {
         1.0
     } else {
         cursor_anim.selected_text_scale(active_select_frames)
@@ -610,15 +621,17 @@ pub fn root_vfx_scene(
             .row(&row_name)
             .ok_or_else(|| SceneError::MissingRow(row_name))?;
         let item_t = if clock.is_initial_enter {
-            evaluate_anim_frames(
-                elapsed_enter,
-                param_top.menu_wait + (i as u32) * param_top.menu_interval,
-                param_top.menu_frame,
-            )
+            evaluate_anim_frames(elapsed_enter, param_top.menu_wait, param_top.menu_frame)
         } else {
             1.0
         };
         let dx = (1.0 - item_t) * param_top.in_menu_dist;
+        let alpha = if clock.is_initial_enter {
+            let from = (param_top.menu_wait + (RootEntry::ALL.len() - 1 - i) as u32 * param_top.menu_interval) as f32;
+            ((elapsed_enter - from) / (ROOT_WORDS_WHOLE - from).max(1.0)).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         let center = [ROOT_MENU_ORIGIN[0] + row.x + dx, ROOT_MENU_ORIGIN[1] + row.y];
         let is_selected = *entry == selection;
         let placement = RootSpritePlacement {
@@ -627,7 +640,10 @@ pub fn root_vfx_scene(
             center,
             scale: if is_selected { 1.0 * text_scale } else { row.scale },
             angle_deg: row.angle,
-            rgba: if is_selected { ROOT_BLACK } else { ROOT_UNSELECTED_CYAN },
+            rgba: {
+                let [r, g, b, _] = if is_selected { ROOT_BLACK } else { root_tone(selection, i) };
+                [r, g, b, (alpha * 255.0).round() as u8]
+            },
         };
         if is_selected {
             selected_placement = Some(RootSpritePlacement {
@@ -651,7 +667,7 @@ pub fn root_vfx_scene(
         (
             evaluate_anim_frames(
                 elapsed_enter,
-                param_top.white_cursor_wait,
+                cursor_wait,
                 param_top.white_cursor_frame,
             ),
             evaluate_anim_frames(
@@ -713,16 +729,6 @@ pub fn root_vfx_scene(
         ),
     ];
 
-    let suiteki_sprite_index = if clock.is_initial_enter && elapsed_enter < ROOT_SUITEKI_TOTAL_FRAMES {
-        let frame_offset = ((elapsed_enter / ROOT_SUITEKI_TOTAL_FRAMES)
-            * ROOT_SUITEKI_FRAMES as f32)
-            .floor()
-            .clamp(0.0, (ROOT_SUITEKI_FRAMES - 1) as f32) as usize;
-        Some(ROOT_SUITEKI_START + frame_offset)
-    } else {
-        None
-    };
-
     // As the wallet of the game stands there (footage frame 560): the figure in Amrys, a small slanted word under it.
     let texts = vec![TextRun {
         role: "root_badge_primary",
@@ -751,7 +757,6 @@ pub fn root_vfx_scene(
         selected_red_label,
         badge_shapes,
         guide: lower.shapes,
-        suiteki_sprite_index,
         texts,
     })
 }

@@ -1,4 +1,5 @@
 //! Desktop settings backends: audio, display, network, power profiles, and input.
+use crate::displays::{overall, Displays, Night, Screen};
 use crate::runner::{ActionError, CmdRunner};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -12,10 +13,13 @@ pub struct AudioState {
     pub sink_name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DisplayState {
+    /// All screens together: that of the brightest.
     pub brightness_pct: Option<u8>,
     pub outputs: Vec<String>,
+    pub screens: Vec<Screen>,
+    pub night: Night,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,16 +141,16 @@ pub fn toggle_mute(runner: &dyn CmdRunner) -> Result<(), ActionError> {
 }
 
 pub fn read_display(runner: &dyn CmdRunner) -> Result<DisplayState, ActionError> {
-    let brightness_pct = read_brightness_pct(runner)?;
+    let laptop = read_brightness_pct(runner)?;
     let out = runner.run("niri", &["msg", "--json", "outputs"])?;
     let outputs = parse_niri_outputs(&out.stdout)?;
-    Ok(DisplayState {
-        brightness_pct,
-        outputs,
-    })
+    let displays = Displays::from_env(runner);
+    let screens = displays.screens_of(&out.stdout, laptop)?;
+    let brightness_pct = overall(&screens).or(laptop);
+    Ok(DisplayState { brightness_pct, outputs, screens, night: displays.night() })
 }
 
-fn read_brightness_pct(runner: &dyn CmdRunner) -> Result<Option<u8>, ActionError> {
+pub(crate) fn read_brightness_pct(runner: &dyn CmdRunner) -> Result<Option<u8>, ActionError> {
     let cur_out = match runner.run("brightnessctl", &["get"]) {
         Ok(o) => o,
         Err(ActionError::Spawn { .. } | ActionError::Failed { .. }) => return Ok(None),
@@ -513,9 +517,9 @@ pub fn read_status_badge(sysfs_root: &Path, runner: &dyn CmdRunner) -> StatusBad
 /// Adaptive animation pacing budget for the overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MotionMode {
-    /// Continuous 60 fps while visible (`16_667` us).
+    /// Every refresh of the screen while visible, or every second one where drawing takes longer than a refresh.
     Full,
-    /// 60 fps for 2 s after input, 30 fps for 2.5 s more, then sleeps at 0 fps until input.
+    /// The rate of the screen for 1.5 s after input, 30 fps until 3 s, then sleeps at 0 fps until input.
     #[default]
     Balanced,
     /// Only draws on state change or transition deadlines; rests at 0 fps otherwise.
@@ -533,8 +537,8 @@ impl MotionMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Full => "Full (60 fps)",
-            Self::Balanced => "Balanced (Adaptive 60->30->0 fps)",
+            Self::Full => "Full (rate of the screen)",
+            Self::Balanced => "Balanced (rate of the screen, then 30, then 0 fps)",
             Self::Reduced => "Reduced (Event-driven 0 fps)",
         }
     }

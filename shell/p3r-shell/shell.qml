@@ -29,7 +29,8 @@ ShellRoot {
     property int brightnessPct: -1
     property int batteryPct: -1
     property string batteryStatus: ""
-    property string imeLabel: "EN"
+    property string imeEngine: ""
+    readonly property string imeLabel: Hud.imeLabel(imeEngine)
     property date nowDate: now()
     property bool pendingVolOsd: false
     property bool pendingBrightOsd: false
@@ -169,6 +170,19 @@ ShellRoot {
 
     OsdOverlay {
         id: osd
+        theme: theme
+        onOsdVisibleChanged: if (osdVisible) imeCard.hide()
+    }
+
+    // Plasma shares this file: it is only read.
+    FileView {
+        id: imeProfile
+        path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/fcitx5/profile"
+        blockLoading: true
+        printErrors: false
+    }
+    ImeCard {
+        id: imeCard
         theme: theme
     }
 
@@ -357,10 +371,12 @@ ShellRoot {
                 root.batteryPct = (!isNaN(batVal) && batVal >= 0) ? batVal : -1;
                 root.batteryStatus = parts[4].trim();
 
-                root.imeLabel = Hud.imeLabel(parts[5].trim());
+                root.imeEngine = parts[5].trim();
                 if (root.pendingImeOsd) {
                     root.pendingImeOsd = false;
-                    osd.trigger("TYPING", ({ EN: "English", VI: "Tiếng Việt", JA: "日本語" })[root.imeLabel] || root.imeLabel, 1, false);
+                    imeProfile.reload();
+                    osd.osdVisible = false; // both cards stand in the same place
+                    imeCard.show(Hud.imeItems(imeProfile.text(), root.imeEngine), root.imeEngine);
                 }
 
                 if (root.pendingVolOsd) {
@@ -459,6 +475,10 @@ ShellRoot {
                         root.pendingVolOsd = true;
                         statusPoll.running = false;
                         statusPoll.running = true;
+                    } else if (/^osd-bright \d+$/.test(cmd)) {
+                        // Of all screens together, as p3r-daemon set it.
+                        var pct = Math.min(100, parseInt(cmd.split(" ")[1], 10));
+                        osd.trigger("DISPLAY BRIGHTNESS", pct + "%", pct / 100.0, false);
                     } else if (cmd === "osd-bright") {
                         root.pendingBrightOsd = true;
                         statusPoll.running = false;

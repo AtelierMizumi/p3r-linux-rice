@@ -3,8 +3,8 @@ use p3r_actions::camp::{
     parse_df_bytes, parse_loadavg, parse_meminfo, parse_swap, item_folders, parse_niri_windows, parse_niri_workspaces,
     parse_nmcli_wifi_list, parse_os_release, parse_pacman_last_upgrade, parse_recently_used_xbel,
     parse_systemd_user_units, parse_uptime, parse_wpctl_sinks, read_calendar, read_commu,
-    read_equip, set_default_sink, set_sink_volume, toggle_sink_mute, read_items, read_persona, read_quests, read_status, save_quest_tasks,
-    shift_days, shift_month, weekday_mon0, CalendarDate, QuestTask,
+    read_equip, set_default_sink, reachable_files, set_sink_volume, toggle_sink_mute, read_items, read_persona, read_quests, read_status, save_quest_tasks,
+    shift_days, shift_month, weekday_mon0, CalendarDate, QuestTask, RecentFile,
 };
 use p3r_actions::runner::{ActionError, CmdOutput, CmdRunner};
 use std::collections::BTreeMap;
@@ -63,6 +63,27 @@ fn parses_cliphist_and_xbel_recent_files_cleanly() {
     assert_eq!(files[0].name, "report v2.txt");
     assert_eq!(files[0].path, "/home/u/Downloads/report v2.txt");
     assert_eq!(files[1].name, "old file.pdf");
+}
+
+#[test]
+fn recent_files_on_a_drive_that_is_not_mounted_are_never_touched() {
+    // The unplugged drive has only its autofs trap; the mounted ones have the real file system on top of theirs.
+    let mountinfo = "\
+24 1 0:22 / / rw shared:1 - btrfs /dev/dm-0 rw
+90 24 0:50 / /mnt/Gone rw shared:2 - autofs systemd-1 rw,direct
+91 24 0:51 / /mnt/Here rw shared:3 - autofs systemd-1 rw,direct
+92 91 8:1 / /mnt/Here rw shared:4 - fuseblk /dev/sda1 rw
+93 24 0:52 / /mnt/My\\040Disk rw - autofs systemd-1 rw,direct
+";
+    let file = |path: &str| RecentFile { name: String::new(), path: path.into(), folder: String::new() };
+    let paths = ["/home/u/a", "/mnt/Gone/b", "/mnt/Here/c", "/mnt/My Disk/d", "/mnt/Gone2/e", "/home/u/deleted"];
+    let mut touched = vec![];
+    let kept = reachable_files(paths.map(file).to_vec(), mountinfo, |p| {
+        touched.push(p.to_str().unwrap().to_string());
+        !p.ends_with("deleted")
+    });
+    assert_eq!(touched, ["/home/u/a", "/mnt/Here/c", "/mnt/Gone2/e", "/home/u/deleted"], "one look at an unplugged drive costs five seconds");
+    assert_eq!(kept.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["/home/u/a", "/mnt/Here/c", "/mnt/Gone2/e"]);
 }
 
 #[test]

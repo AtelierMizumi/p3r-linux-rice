@@ -277,6 +277,7 @@ struct State {
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
+    new_output: bool,
     shm: Shm,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     keys: Vec<(KeyPress, KeyMods)>,
@@ -471,7 +472,9 @@ impl OutputHandler for State {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.output_state
     }
-    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.new_output = true;
+    }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
 }
@@ -704,6 +707,7 @@ impl Wl {
             registry_state: RegistryState::new(&globals),
             seat_state: SeatState::new(&globals, &qh),
             output_state: OutputState::new(&globals, &qh),
+            new_output: false,
             shm,
             keyboard: None,
             keys: vec![],
@@ -764,6 +768,12 @@ impl Wl {
             .cloned()
             .or_else(|| self.choose_live_output().ok())?;
         self.state.output_state.info(&o).and_then(|i| i.logical_size)
+    }
+
+    /// Refresh rate of the output the overlay covers, in thousandths of a hertz.
+    pub fn refresh_mhz(&self) -> Option<i32> {
+        let info = self.state.output_state.info(self.active_output.as_ref().filter(|o| o.is_alive())?)?;
+        info.modes.iter().find(|m| m.current).map(|m| m.refresh_rate)
     }
 
     /// Name and pixel size of the output the overlay will open on.
@@ -921,6 +931,11 @@ impl Wl {
     }
 
     /// True once after the compositor closed the overlay (for example the output went away).
+    /// A screen was connected since the last call; true at the first one for those that were there already.
+    pub fn take_new_output(&mut self) -> bool {
+        std::mem::take(&mut self.state.new_output)
+    }
+
     pub fn take_closed(&mut self) -> bool {
         // The layer stays until the caller has released everything drawn on it (`hide`).
         let closed = std::mem::take(&mut self.state.closed);

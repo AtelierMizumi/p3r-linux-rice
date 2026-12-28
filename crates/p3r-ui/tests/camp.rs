@@ -7,7 +7,7 @@ use p3r_actions::camp::{
 use p3r_actions::settings::{AudioState, DisplayState, PowerState};
 use p3r_data::Plg;
 use p3r_ui::{
-    camp_scene, CampCommand, CampEvent, CampOutcome, CampScreenKind, CampSnapshot, CampState,
+    camp_scene, CampCommand, CampEvent, CampOutcome, CampScreenKind, CampSnapshot, CampState, DisplayRow,
     MotionMode, RootEntry,
 };
 
@@ -81,6 +81,7 @@ fn sample_equip() -> EquipSnapshot {
         display: Ok(DisplayState {
             brightness_pct: Some(70),
             outputs: vec!["eDP-1 (1920x1080)".into()],
+            ..Default::default()
         }),
         bluetooth: vec![BluetoothDevice {
             mac: "AA:BB:CC:11:22:33".into(),
@@ -635,4 +636,110 @@ fn a_full_day_keeps_the_chosen_line_in_sight() {
         assert!(mine.iter().all(|t| t.y >= 660.0 && t.y + t.h <= 920.0));
         st.apply(CampEvent::Down);
     }
+}
+
+/// Displays with a laptop at 80 % and a monitor at 40 %.
+fn two_screens() -> CampState {
+    use p3r_actions::displays::{Mode, Screen};
+    let mode = |width, height, mhz| Mode { width, height, mhz };
+    let screen = |name: &str, modes: Vec<Mode>, level| Screen {
+        name: name.into(),
+        label: name.into(),
+        id: format!("id {name}"),
+        mode: modes.first().copied(),
+        modes,
+        scale: 100,
+        pos: (0, 0),
+        width: 1920,
+        level: Some(level),
+    };
+    let mut snap = sample_equip();
+    snap.display = Ok(DisplayState {
+        brightness_pct: Some(80),
+        screens: vec![
+            screen("eDP-1", vec![mode(1920, 1080, 144_000), mode(1920, 1080, 60_000)], 80_000),
+            screen("HDMI-A-1", vec![mode(1920, 1080, 60_000), mode(1920, 1080, 119_982), mode(1280, 720, 60_000)], 40_000),
+        ],
+        ..Default::default()
+    });
+    let mut st = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(snap), MotionMode::Balanced);
+    st.apply(CampEvent::SelectTab(1));
+    st
+}
+
+fn on(st: &mut CampState, row: DisplayRow) {
+    let i = st.display_rows().iter().position(|r| *r == row).unwrap();
+    st.apply(CampEvent::SelectRow(i));
+}
+
+#[test]
+fn dimming_all_screens_keeps_their_shares() {
+    let mut st = two_screens();
+    assert_eq!(st.apply(CampEvent::Left), CampOutcome::Run(CampCommand::SetBrightness(75)));
+    for want in [70, 65, 60, 55, 50, 45, 40] {
+        assert_eq!(st.apply(CampEvent::Left), CampOutcome::Run(CampCommand::SetBrightness(want)), "a second press counts before the first has run");
+    }
+    let pct: Vec<_> = st.display().unwrap().screens.iter().map(|s| s.percent()).collect();
+    assert_eq!(pct, [Some(40), Some(20)]);
+    on(&mut st, DisplayRow::Screen);
+    st.apply(CampEvent::Right);
+    on(&mut st, DisplayRow::Brightness);
+    assert_eq!(st.apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetScreenBrightness { id: "id HDMI-A-1".into(), pct: 25 }));
+    assert_eq!(st.display().unwrap().brightness_pct, Some(40));
+}
+
+#[test]
+fn a_new_mode_is_chosen_with_the_arrows_tried_with_enter_and_kept_only_on_a_second_enter() {
+    let mut st = two_screens();
+    on(&mut st, DisplayRow::Screen);
+    st.apply(CampEvent::Right);
+    on(&mut st, DisplayRow::Rate);
+    assert_eq!(st.apply(CampEvent::Confirm), CampOutcome::None, "nothing chosen yet");
+    assert_eq!(st.apply(CampEvent::Right), CampOutcome::None, "an arrow alone changes no screen");
+    on(&mut st, DisplayRow::Scale);
+    st.apply(CampEvent::Right);
+    let CampOutcome::Run(CampCommand::TryScreen { name, mode, scale, .. }) = st.apply(CampEvent::Confirm) else { panic!() };
+    assert_eq!((name.as_str(), mode.unwrap().mhz, scale), ("HDMI-A-1", 119_982, 125));
+
+    st.set_trial(Some(15));
+    for ev in [CampEvent::Left, CampEvent::Down, CampEvent::NextTab, CampEvent::SelectRow(0), CampEvent::Refresh] {
+        assert_eq!(st.apply(ev), CampOutcome::None);
+    }
+    assert_eq!(st.tab(), 1);
+    assert_eq!(st.apply(CampEvent::Back), CampOutcome::Run(CampCommand::TakeBackScreen));
+    assert_eq!(st.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::KeepScreen));
+    st.set_trial(None);
+    assert!(!st.has_wish());
+    assert_eq!(st.apply(CampEvent::Back), CampOutcome::Back);
+}
+
+#[test]
+fn another_resolution_takes_a_rate_it_has() {
+    let mut st = two_screens();
+    on(&mut st, DisplayRow::Screen);
+    st.apply(CampEvent::Right);
+    on(&mut st, DisplayRow::Rate);
+    st.apply(CampEvent::Right);
+    on(&mut st, DisplayRow::Size);
+    st.apply(CampEvent::Left);
+    assert_eq!(st.wished().unwrap().0.unwrap().to_niri(), "1280x720@60.000");
+    // Another screen starts from what it shows, not from what was chosen for this one.
+    on(&mut st, DisplayRow::Screen);
+    st.apply(CampEvent::Left);
+    assert!(!st.has_wish());
+}
+
+#[test]
+fn enter_switches_the_night_light_and_the_arrows_set_its_warmth() {
+    use p3r_actions::displays::Night;
+    let mut st = two_screens();
+    on(&mut st, DisplayRow::Night);
+    let night = |on, kelvin| CampOutcome::Run(CampCommand::SetNight(Night { on, kelvin }));
+    assert_eq!(st.apply(CampEvent::Confirm), night(true, 4500));
+    assert_eq!(st.apply(CampEvent::Left), night(true, 4250));
+    assert_eq!(st.apply(CampEvent::Confirm), night(false, 4250));
+    for _ in 0..20 {
+        st.apply(CampEvent::Left);
+    }
+    assert_eq!(st.apply(CampEvent::Left), night(false, 2500));
 }

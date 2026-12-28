@@ -6,6 +6,9 @@ use crate::letters::{Letter, GUIDE_HALO, GUIDE_LETTERS, LETTERS};
 use crate::root::{mul, unpack, ColourOrder, SceneError, SceneItem, SceneVertex};
 use crate::skill::TextRun;
 use p3r_data::Plg;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 pub type Rgba = [u8; 4];
 pub const WHITE: Rgba = [255; 4];
@@ -319,23 +322,50 @@ impl Word<'_> {
     pub fn under_water(&self, name: impl Into<String>, rgba: Rgba, seconds: f32, blur: f32) -> SceneItem {
         const COPIES: usize = 6;
         let each = 1.0 - (1.0 - rgba[3] as f32 / 255.0).powf(1.0 / COPIES as f32);
-        let mut small = Vec::new();
-        for t in self.triangles() {
-            split(t, 18.0, &mut small);
-        }
-        let mut vertices = Vec::with_capacity(small.len() * 3 * COPIES);
+        let mesh = self.fine_mesh();
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        // The water moves a corner the same way in every triangle and every copy: worked out once.
+        let wet: Vec<([f32; 2], u8)> = mesh.0.iter().map(|&[px, py]| {
+            let (x, y) = (self.centre[0] + px * cos - py * sin, self.centre[1] + px * sin + py * cos);
+            let sway = 2.5 * (y / 17.0 + seconds * 2.1).sin();
+            // Slow blobs some 90 wide; where they peak the word is gone.
+            let light = (x / 31.0 + seconds * 0.7).sin() + (y / 23.0 - seconds * 0.5).sin() + ((x + y) / 47.0 + seconds * 0.9).sin();
+            let there = 1.0 - ((light - 1.45) / 0.5).clamp(0.0, 1.0);
+            ([x + sway, y], (255.0 * each * there).round() as u8)
+        }).collect();
+        let mut vertices = Vec::with_capacity(wet.len() * COPIES);
+        let mut indices = Vec::with_capacity(mesh.1.len() * COPIES);
         for k in 0..COPIES {
             let (s, c) = (k as f32 / COPIES as f32 * std::f32::consts::TAU).sin_cos();
-            vertices.extend(small.iter().flatten().map(|p| {
-                let (x, y) = (p[0], p[1]);
-                let sway = 2.5 * (y / 17.0 + seconds * 2.1).sin();
-                // Slow blobs some 90 wide; where they peak the word is gone.
-                let light = (x / 31.0 + seconds * 0.7).sin() + (y / 23.0 - seconds * 0.5).sin() + ((x + y) / 47.0 + seconds * 0.9).sin();
-                let there = 1.0 - ((light - 1.45) / 0.5).clamp(0.0, 1.0);
-                SceneVertex { pos: [x + sway + blur * c, y + blur * s], uv: [0.0, 0.0], rgba: [rgba[0], rgba[1], rgba[2], (255.0 * each * there).round() as u8] }
-            }));
+            let first = vertices.len() as u32;
+            vertices.extend(wet.iter().map(|(p, alpha)| SceneVertex { pos: [p[0] + blur * c, p[1] + blur * s], uv: [0.0, 0.0], rgba: [rgba[0], rgba[1], rgba[2], *alpha] }));
+            indices.extend(mesh.1.iter().map(|i| first + i));
         }
-        SceneItem { name: name.into(), indices: (0..vertices.len() as u32).collect(), vertices }
+        SceneItem { name: name.into(), vertices, indices }
+    }
+
+    /// The word in small triangles about its own middle, not turned, each corner once. Cut on first use and kept: it is
+    /// the same in every frame, and cutting it was most of what a frame of the System page cost.
+    fn fine_mesh(&self) -> Rc<FineMesh> {
+        thread_local!(static CUT: RefCell<HashMap<(String, [u32; 2]), Rc<FineMesh>>> = RefCell::default());
+        let key = (self.text.to_string(), self.cap.map(f32::to_bits));
+        CUT.with_borrow_mut(|cut| {
+            cut.entry(key).or_insert_with(|| {
+                let mut small = Vec::new();
+                for t in (Word { centre: [0.0; 2], angle: 0.0, ..*self }).triangles() {
+                    split(t, 18.0, &mut small);
+                }
+                let mut seen: HashMap<[u32; 2], u32> = HashMap::new();
+                let mut corners = Vec::new();
+                let indices = small.iter().flatten().map(|p| {
+                    *seen.entry(p.map(f32::to_bits)).or_insert_with(|| {
+                        corners.push(*p);
+                        corners.len() as u32 - 1
+                    })
+                }).collect();
+                Rc::new((corners, indices))
+            }).clone()
+        })
     }
 
     /// The part of the word that lies on a convex plane.
@@ -344,6 +374,9 @@ impl Word<'_> {
         mesh(name, parts.iter().map(|p| p.as_slice()), rgba)
     }
 }
+
+/// Corners, and three of them for each triangle.
+type FineMesh = (Vec<[f32; 2]>, Vec<u32>);
 
 /// Halves the longest side until none is longer than `most`.
 fn split(t: [[f32; 2]; 3], most: f32, out: &mut Vec<[[f32; 2]; 3]>) {
@@ -684,5 +717,26 @@ mod tests {
         let parts = halves.map(|h| w.shape_on("h", &h, WHITE));
         assert!((area(&parts[0]) + area(&parts[1]) - whole).abs() < whole * 1e-3);
         assert!(parts[0].vertices.iter().all(|v| v.pos[0] <= 10.01) && parts[1].vertices.iter().all(|v| v.pos[0] >= 9.99));
+    }
+}
+
+#[cfg(test)]
+mod water_tests {
+    use super::*;
+
+    #[test]
+    fn a_word_under_water_moves_without_being_cut_again() {
+        let word = |x: f32, angle| Word { text: "SKILL", centre: [x, 400.0], cap: [46.0, 46.0], angle };
+        let (a, b) = (word(700.0, 18.0).under_water("a", WHITE, 1.0, 2.0), word(730.0, 12.0).under_water("b", WHITE, 1.5, 2.0));
+        assert_eq!(a.indices, b.indices);
+        assert!(a.vertices.len() * 2 < a.indices.len(), "corners are shared: {} for {}", a.vertices.len(), a.indices.len());
+        assert!(a.indices.iter().all(|i| (*i as usize) < a.vertices.len()));
+        // It still covers the word it stands for, give or take the blur and the sway.
+        let span = |s: &SceneItem, i: usize| s.vertices.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v.pos[i]), h.max(v.pos[i])));
+        let plain = word(700.0, 18.0).shape("p", WHITE);
+        for i in [0, 1] {
+            let (w, p) = (span(&a, i), span(&plain, i));
+            assert!((w.0 - p.0).abs() < 5.0 && (w.1 - p.1).abs() < 5.0, "{w:?} {p:?}");
+        }
     }
 }

@@ -206,9 +206,13 @@ fn shape_to_item_stencil(
     viewport: [f32; 4],
     stencil: StencilMode,
 ) -> UiItem {
-    let corners = reach_the_rim(shape, viewport);
+    // The sinking words are twenty thousand corners each and always aslant: no edge of theirs is level.
+    let loose = shape.name.starts_with("sinking:");
+    let corners = if loose { shape.vertices.iter().map(|v| v.pos).collect() } else { reach_the_rim(shape, viewport) };
     let mut vertices: Vec<UiVertex> = shape.vertices.iter().zip(corners).map(|(v, p)| UiVertex { pos: to_output(p, viewport), uv: v.uv, rgba: v.rgba }).collect();
-    snap_upright(&mut vertices);
+    if !loose {
+        snap_upright(&mut vertices);
+    }
     UiItem {
         vertices,
         indices: shape.indices.clone(),
@@ -456,32 +460,6 @@ fn centered_sprite_item(
     }
 }
 
-fn top_left_sprite_item(
-    sprite: &Sprite,
-    top_left: [f32; 2],
-    scale_x: f32,
-    scale_y: f32,
-    rgba: [u8; 4],
-    tex: &Arc<Texture>,
-    tex_id: u64,
-    viewport: [f32; 4],
-) -> UiItem {
-    let w = sprite.width * scale_x;
-    let h = sprite.height * scale_y;
-    centered_sprite_item(
-        sprite,
-        [top_left[0] + w * 0.5, top_left[1] + h * 0.5],
-        scale_x,
-        scale_y,
-        0.0,
-        rgba,
-        StencilMode::None,
-        tex,
-        tex_id,
-        viewport,
-    )
-}
-
 fn require_sprite<'a>(spr: &'a Spr, idx: usize, expected_tex: &str, label: &str) -> Result<&'a Sprite, AppError> {
     let sprite = root_label_sprite(spr, idx)
         .ok_or_else(|| AppError::Render(format!("missing Root sprite {idx} ({label})")))?;
@@ -529,13 +507,16 @@ impl RootVfxAssets {
         })
     }
 
-    fn suiteki_target(&self, sprite_index: usize) -> Option<(&'static str, &Arc<Texture>, u64)> {
-        match sprite_index {
-            140..=143 => Some(("T_UI_Camp_03_texture", &self.tex03, ROOT_TEX03_ID)),
-            144..=147 => Some(("T_UI_Camp_04_texture", &self.tex04, ROOT_TEX04_ID)),
-            148..=149 => Some(("T_UI_Camp_05_texture", &self.tex05, ROOT_TEX05_ID)),
-            _ => None,
-        }
+    /// Picture `n` of the ten of the foam that opens the menu (`suiteki`, sprites 140 to 149).
+    pub fn foam(&self, spr: &Spr, n: usize) -> Result<crate::wipe::Foam, AppError> {
+        let index = 140 + n;
+        let (name, texture, id) = match n {
+            0..=3 => ("T_UI_Camp_03_texture", &self.tex03, ROOT_TEX03_ID),
+            4..=7 => ("T_UI_Camp_04_texture", &self.tex04, ROOT_TEX04_ID),
+            8..=9 => ("T_UI_Camp_05_texture", &self.tex05, ROOT_TEX05_ID),
+            _ => return Err(AppError::Render(format!("the foam has no picture {n}"))),
+        };
+        Ok(crate::wipe::Foam { texture: texture.clone(), id, uv: require_sprite(spr, index, name, "foam")?.uv })
     }
 }
 
@@ -644,24 +625,6 @@ pub fn build_root_vfx_layers(
     post_hero_items.extend(shapes_to_items(&spec.guide, white, viewport));
 
     maybe_push_banner_bg(&mut post_hero_items, banner, white, viewport);
-
-    // 6. Initial Camp-open water droplet (`suiteki`) splash overlay (`T_UI_Camp_03/04/05_texture`, `140..=149`).
-    if let Some(suiteki_idx) = spec.suiteki_sprite_index {
-        let (tex_name, tex_arc, tex_id) = assets.suiteki_target(suiteki_idx).ok_or_else(|| {
-            AppError::Render(format!("unexpected suiteki sprite index {suiteki_idx}"))
-        })?;
-        let suiteki_spr = require_sprite(spr, suiteki_idx, tex_name, "suiteki")?;
-        post_hero_items.push(top_left_sprite_item(
-            suiteki_spr,
-            [0.0, 0.0],
-            CANVAS[0] / suiteki_spr.width.max(1.0),
-            CANVAS[1] / suiteki_spr.height.max(1.0),
-            [255, 255, 255, 255],
-            tex_arc,
-            tex_id,
-            viewport,
-        ));
-    }
 
     let specs = text_specs(&spec.texts, viewport, None, banner);
     Ok((pre_hero_items, post_hero_items, specs))
@@ -1882,39 +1845,5 @@ mod tests {
             Some(ROOT_TEX03_ID | ROOT_TEX04_ID | ROOT_TEX05_ID)
         )));
         assert!(specs.iter().any(|s| s.text.contains("THU 12/03")));
-    }
-
-    #[test]
-    fn build_root_vfx_layers_draws_suiteki_only_during_initial_enter() {
-        let (data, spr, assets, white) = root_vfx_test_fixture();
-        let vp = fit_viewport((1920, 1080));
-        let status = p3r_ui::RootStatusText {
-            primary: "THU 12/03  05:20".into(),
-            secondary: "READY".into(),
-        };
-        let enter_clock = p3r_ui::RootAnimClock {
-            is_initial_enter: true,
-            elapsed_enter_sec: 0.1,
-            elapsed_select_sec: 0.1,
-        };
-        let (_, post_hero, _) = build_root_vfx_layers(
-            &data,
-            &spr,
-            &assets,
-            RootEntry::Skill,
-            &enter_clock,
-            &status,
-            None,
-            &white,
-            vp,
-        )
-        .unwrap();
-        assert_eq!(
-            post_hero
-                .iter()
-                .filter(|i| matches!(i.texture_id, Some(ROOT_TEX03_ID | ROOT_TEX04_ID | ROOT_TEX05_ID)))
-                .count(),
-            1
-        );
     }
 }

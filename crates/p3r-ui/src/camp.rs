@@ -7,7 +7,8 @@ use p3r_actions::camp::{
     CalendarSnapshot, ClipboardEntry, CommuSnapshot, EquipSnapshot, ItemSnapshot, PersonaSnapshot,
     QuestSnapshot, RecentFile, StatusSnapshot,
 };
-use p3r_actions::settings::MotionMode;
+use p3r_actions::displays::{percent, scale_levels, Mode, Night, Screen, KELVIN};
+use p3r_actions::settings::{DisplayState, MotionMode};
 use p3r_data::Plg;
 
 /// Where things that can be clicked are. Drawing, paging and hit testing all read these.
@@ -231,7 +232,14 @@ pub enum CampCommand {
     ToggleSinkMute(u32),
     /// How loud this menu itself is, in percent.
     SetMenuSound(u8),
+    /// Of all screens together, each by the same share.
     SetBrightness(u8),
+    SetScreenBrightness { id: String, pct: u8 },
+    /// Shows a screen this way until it is kept or taken back.
+    TryScreen { name: String, id: String, mode: Option<Mode>, scale: u32 },
+    KeepScreen,
+    TakeBackScreen,
+    SetNight(Night),
     SetMotionMode(MotionMode),
     SetBluetooth { mac: String, connect: bool },
     SearchBluetooth,
@@ -268,6 +276,20 @@ impl CampCommand {
     }
 }
 
+/// The lines of Equip, Displays. Those of one screen follow the line that names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayRow {
+    /// Brightness of all screens.
+    Overall,
+    Screen,
+    Brightness,
+    Rate,
+    Size,
+    Scale,
+    Night,
+    Motion,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CampOutcome {
     None,
@@ -293,6 +315,12 @@ pub struct CampState {
     menu_sound: u8,
     /// A search was made since the screen opened: devices that are only near are listed too.
     searched: bool,
+    /// The connector of the screen that Displays is about; the first one when it is gone.
+    screen: Option<String>,
+    /// What the arrows have chosen for that screen and Enter has not applied yet.
+    wish: Option<(Option<Mode>, u32)>,
+    /// A new mode is being shown: the seconds left to keep it.
+    trial: Option<u8>,
 }
 
 impl CampState {
@@ -315,6 +343,9 @@ impl CampState {
             busy: None,
             menu_sound: p3r_actions::settings::MENU_SOUND_DEFAULT,
             searched: false,
+            screen: None,
+            wish: None,
+            trial: None,
         }
     }
 
@@ -337,6 +368,147 @@ impl CampState {
     pub fn set_busy(&mut self, cmd: Option<CampCommand>) {
         self.searched |= cmd == Some(CampCommand::SearchBluetooth);
         self.busy = cmd;
+    }
+
+    pub fn display(&self) -> Option<&DisplayState> {
+        match &self.snapshot {
+            CampSnapshot::Equip(s) => s.display.as_ref().ok(),
+            _ => None,
+        }
+    }
+
+    /// A new reading of the screens alone; asking for sound and Bluetooth again takes too long for an arrow key.
+    pub fn set_display(&mut self, display: Result<DisplayState, String>) {
+        if let CampSnapshot::Equip(s) = &mut self.snapshot {
+            s.display = display;
+            self.clamp_cursor();
+        }
+    }
+
+    /// The seconds left to keep the mode being shown; `None` ends the question.
+    pub fn set_trial(&mut self, left: Option<u8>) {
+        if self.trial.is_some() != left.is_some() {
+            self.wish = None;
+        }
+        self.trial = left;
+    }
+
+    pub fn trial(&self) -> Option<u8> {
+        self.trial
+    }
+
+    pub fn display_rows(&self) -> Vec<DisplayRow> {
+        use DisplayRow::*;
+        let mut v = vec![Overall];
+        if let Some(d) = self.display().filter(|d| !d.screens.is_empty()) {
+            if d.screens.len() > 1 {
+                v.extend([Screen, Brightness]);
+            }
+            if self.chosen_screen().is_some_and(|s| !s.modes.is_empty()) {
+                v.extend([Rate, Size]);
+            }
+            v.extend([Scale, Night]);
+        }
+        v.push(Motion);
+        v
+    }
+
+    pub fn chosen_screen(&self) -> Option<&Screen> {
+        let d = self.display()?;
+        d.screens.iter().find(|s| Some(&s.name) == self.screen.as_ref()).or(d.screens.first())
+    }
+
+    /// The mode and scale the lines show: those chosen with the arrows, else those in use.
+    pub fn wished(&self) -> Option<(Option<Mode>, u32)> {
+        self.wish.or_else(|| self.chosen_screen().map(|s| (s.mode, s.scale)))
+    }
+
+    /// The arrows have chosen something that Enter has still to apply.
+    pub fn has_wish(&self) -> bool {
+        self.trial.is_none() && self.wish.is_some_and(|w| self.chosen_screen().is_some_and(|s| w != (s.mode, s.scale)))
+    }
+
+    fn key_displays(&mut self, ev: CampEvent) -> CampOutcome {
+        let Some(row) = self.display_rows().get(self.selected).copied() else { return CampOutcome::None };
+        let step: isize = match ev {
+            CampEvent::Left => -1,
+            CampEvent::Right => 1,
+            _ => 0,
+        };
+        // One place along the list, stopping at its ends.
+        fn along<T: Copy + PartialEq>(list: &[T], now: T, step: isize) -> T {
+            let i = list.iter().position(|x| *x == now).unwrap_or(0) as isize;
+            list.get((i + step).max(0) as usize).copied().unwrap_or(now)
+        }
+        let by = |p: u8| (p as isize + 5 * step).clamp(1, 100) as u8;
+        match row {
+            DisplayRow::Motion => match ev {
+                CampEvent::Left => CampOutcome::Run(CampCommand::SetMotionMode(self.motion_mode.next().next())),
+                CampEvent::Right | CampEvent::Confirm => CampOutcome::Run(CampCommand::SetMotionMode(self.motion_mode.next())),
+                _ => CampOutcome::None,
+            },
+            // Numbers change here at once: the next key press may come before the command has run.
+            DisplayRow::Overall if step != 0 => {
+                let CampSnapshot::Equip(p3r_actions::camp::EquipSnapshot { display: Ok(d), .. }) = &mut self.snapshot else { return CampOutcome::None };
+                let Some(to) = d.brightness_pct.map(by) else { return CampOutcome::None };
+                d.brightness_pct = Some(to);
+                let mut levels: Vec<u32> = d.screens.iter().filter_map(|s| s.level).collect();
+                scale_levels(&mut levels, to);
+                for (s, l) in d.screens.iter_mut().filter(|s| s.level.is_some()).zip(levels) {
+                    s.level = Some(l);
+                }
+                CampOutcome::Run(CampCommand::SetBrightness(to))
+            }
+            DisplayRow::Brightness if step != 0 => {
+                let Some(name) = self.chosen_screen().map(|s| s.name.clone()) else { return CampOutcome::None };
+                let CampSnapshot::Equip(p3r_actions::camp::EquipSnapshot { display: Ok(d), .. }) = &mut self.snapshot else { return CampOutcome::None };
+                let Some(s) = d.screens.iter_mut().find(|s| s.name == name) else { return CampOutcome::None };
+                let Some(pct) = s.level.map(|l| by(percent(l))) else { return CampOutcome::None };
+                s.level = Some(u32::from(pct) * 1000);
+                let id = s.id.clone();
+                d.brightness_pct = p3r_actions::displays::overall(&d.screens);
+                CampOutcome::Run(CampCommand::SetScreenBrightness { id, pct })
+            }
+            DisplayRow::Screen if step != 0 => {
+                let names: Vec<&str> = self.display().map(|d| d.screens.iter().map(|s| s.name.as_str()).collect()).unwrap_or_default();
+                let now = self.chosen_screen().map_or("", |s| s.name.as_str());
+                let next = along(&names, now, step).to_string();
+                if next != now {
+                    self.wish = None;
+                    self.screen = Some(next);
+                }
+                CampOutcome::None
+            }
+            DisplayRow::Rate | DisplayRow::Size | DisplayRow::Scale if step != 0 => {
+                let (Some(s), Some((mode, scale))) = (self.chosen_screen(), self.wished()) else { return CampOutcome::None };
+                let wish = match (row, mode) {
+                    (DisplayRow::Rate, Some(m)) => (Some(along(&s.rates(m.size()), m, step)), scale),
+                    (DisplayRow::Size, Some(m)) => {
+                        let size = along(&s.sizes(), m.size(), step);
+                        let scale = if s.scales(size).contains(&scale) { scale } else { 100 };
+                        (s.nearest(size, m.mhz).or(mode), scale)
+                    }
+                    (DisplayRow::Scale, _) => (mode, along(&s.scales(mode.map_or((s.width, 1080), |m| m.size())), scale, step)),
+                    _ => return CampOutcome::None,
+                };
+                self.wish = Some(wish);
+                CampOutcome::None
+            }
+            DisplayRow::Rate | DisplayRow::Size | DisplayRow::Scale if ev == CampEvent::Confirm && self.has_wish() => {
+                let (Some(s), Some((mode, scale))) = (self.chosen_screen(), self.wished()) else { return CampOutcome::None };
+                CampOutcome::Run(CampCommand::TryScreen { name: s.name.clone(), id: s.id.clone(), mode, scale })
+            }
+            DisplayRow::Night => {
+                let CampSnapshot::Equip(p3r_actions::camp::EquipSnapshot { display: Ok(d), .. }) = &mut self.snapshot else { return CampOutcome::None };
+                if ev == CampEvent::Confirm {
+                    d.night.on = !d.night.on;
+                } else {
+                    d.night.kelvin = (d.night.kelvin as isize + 250 * step).clamp(*KELVIN.start() as isize, *KELVIN.end() as isize) as u32;
+                }
+                CampOutcome::Run(CampCommand::SetNight(d.night))
+            }
+            _ => CampOutcome::None,
+        }
     }
 
     /// The Bluetooth devices listed on Equip, the owner's own first.
@@ -411,10 +583,7 @@ impl CampState {
             (CampScreenKind::Item, CampSnapshot::Item(s), 0) => s.clipboard.len(),
             (CampScreenKind::Item, CampSnapshot::Item(s), t) => files_of(s, t).len(),
             (CampScreenKind::Equip, CampSnapshot::Equip(s), 0) => 2 + s.sinks.len(),
-            (CampScreenKind::Equip, CampSnapshot::Equip(s), 1) => {
-                let outs = s.display.as_ref().map(|d| d.outputs.len()).unwrap_or(0);
-                2 + outs
-            }
+            (CampScreenKind::Equip, CampSnapshot::Equip(_), 1) => self.display_rows().len(),
             (CampScreenKind::Equip, CampSnapshot::Equip(_), _) => self.bluetooth_rows().len() + 1,
             (CampScreenKind::Persona, CampSnapshot::Persona(s), 0) => s.windows.len(),
             (CampScreenKind::Persona, CampSnapshot::Persona(s), _) => 1 + s.workspaces.len(),
@@ -479,6 +648,14 @@ impl CampState {
     }
 
     fn outcome(&mut self, ev: CampEvent) -> CampOutcome {
+        // Until the new mode is kept or taken back there is nothing else to do: whoever sees no picture presses anything.
+        if self.trial.is_some() {
+            return match ev {
+                CampEvent::Confirm => CampOutcome::Run(CampCommand::KeepScreen),
+                CampEvent::Back => CampOutcome::Run(CampCommand::TakeBackScreen),
+                _ => CampOutcome::None,
+            };
+        }
         if ev == CampEvent::Back {
             return if self.cal_line.take().is_some() { CampOutcome::None } else { CampOutcome::Back };
         }
@@ -632,6 +809,9 @@ impl CampState {
     }
 
     fn apply_action(&mut self, ev: CampEvent) -> CampOutcome {
+        if self.kind == CampScreenKind::Equip && self.tab == 1 {
+            return self.key_displays(ev);
+        }
         let step_tab = |st: &mut CampState, ev: CampEvent| {
             let n = st.tabs().len();
             if n > 1 {
@@ -695,33 +875,6 @@ impl CampState {
                             CampEvent::Right => to(sink.volume_pct.map(|v| v.saturating_add(5))),
                             _ => CampOutcome::None,
                         }
-                    }
-                }
-                1 => {
-                    if self.selected == 0 {
-                        match (&s.display, ev) {
-                            (Ok(d), CampEvent::Left) => d
-                                .brightness_pct
-                                .map(|b| CampOutcome::Run(CampCommand::SetBrightness(b.saturating_sub(5).clamp(1, 100))))
-                                .unwrap_or(CampOutcome::None),
-                            (Ok(d), CampEvent::Right) => d
-                                .brightness_pct
-                                .map(|b| CampOutcome::Run(CampCommand::SetBrightness(b.saturating_add(5).clamp(1, 100))))
-                                .unwrap_or(CampOutcome::None),
-                            _ => CampOutcome::None,
-                        }
-                    } else if self.selected == 1 {
-                        match ev {
-                            CampEvent::Left => {
-                                CampOutcome::Run(CampCommand::SetMotionMode(self.motion_mode.next().next()))
-                            }
-                            CampEvent::Right | CampEvent::Confirm => {
-                                CampOutcome::Run(CampCommand::SetMotionMode(self.motion_mode.next()))
-                            }
-                            _ => CampOutcome::None,
-                        }
-                    } else {
-                        CampOutcome::None
                     }
                 }
                 _ => {

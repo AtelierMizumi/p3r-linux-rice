@@ -181,6 +181,26 @@ function imeLabel(name) {
     return name.slice(0, 3).toUpperCase();
 }
 
+/** The language of an fcitx5 input method, in its own words. */
+function imeName(name) {
+    const label = imeLabel(name);
+    return { EN: "English", VI: "Tiếng Việt", JA: "日本語" }[label] || name;
+}
+
+/** The input methods next to `current` in fcitx5's profile, in the owner's order; `current` alone if it is in none. */
+function imeItems(profile, current) {
+    const now = current || "keyboard-us", groups = {};
+    let items = null;
+    for (const line of (profile || "").split("\n")) {
+        const head = /^\[(?:Groups\/(\d+)\/Items\/\d+)?/.exec(line);
+        if (head)
+            items = head[1] === undefined ? null : groups[head[1]] = groups[head[1]] || [];
+        else if (items && line.startsWith("Name="))
+            items.push(line.slice(5).trim());
+    }
+    return Object.values(groups).find(g => g.indexOf(now) !== -1) || [now];
+}
+
 // Inside the strip the date is this much smaller, and moved up this many units of the game's frame.
 var DATE_SHRINK = 0.42;
 var DATE_LIFT = 36;

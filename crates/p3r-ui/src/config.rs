@@ -421,7 +421,7 @@ fn settings(state: &ConfigState) -> (Vec<Setting>, Option<&str>) {
         },
         ConfigGroup::Display => match &s.display {
             Ok(d) => {
-                let mut v = vec![setting("Brightness", percent(d.brightness_pct), d.brightness_pct.map(|b| b as f32 / 100.0), "Of the built-in screen"), motion()];
+                let mut v = vec![setting("Brightness", percent(d.brightness_pct), d.brightness_pct.map(|b| b as f32 / 100.0), if d.screens.len() > 1 { "Of all screens, by the same share" } else { "Of the built-in screen" }), motion()];
                 v.extend(d.outputs.iter().take(layout::ROWS - 2).enumerate().map(|(i, o)| setting(if i == 0 { "Connected" } else { "" }, o, None, "")));
                 (v, None)
             }

@@ -28,23 +28,33 @@ void main() {
     vec2 warpUv = vec2(uv.x * aspect * 0.65, uv.y * 0.65) + vec2(p.time * 0.018, p.time * 0.012);
     float wx = texture(u_WaveWarp0, warpUv).r - 0.5;
     float wy = texture(u_WaveWarp1, warpUv * 1.13 - vec2(p.time * 0.014, 0.0)).r - 0.5;
-    vec2 refractedUv = clamp(uv + vec2(wx, wy) * 0.008, vec2(0.001), vec2(0.999));
+    // The picture only sways up and down, as on the footage. Distance, speed and waves are approximate.
+    float sway = texture(u_WaveWarp1, vec2(uv.x * aspect * 0.7 + p.time * 0.04, uv.y * 0.35)).r - 0.42;
+    vec2 refractedUv = clamp(uv + vec2(0.0, sway * 0.03), vec2(0.001), vec2(0.999));
 
-    // Depth of the water, measured on the Root footage every 40 lines: cyan at the surface, pure blue below.
-    vec3 sky = mix(vec3(0.227, 0.980, 0.992), vec3(0.235, 0.690, 0.990), smoothstep(0.0, 0.20, uv.y));
-    sky = mix(sky, vec3(0.160, 0.490, 0.870), smoothstep(0.16, 0.42, uv.y));
-    vec3 deep = mix(vec3(0.070, 0.350, 0.800), vec3(0.045, 0.265, 0.760), smoothstep(0.42, 0.62, uv.y));
-    deep = mix(deep, vec3(0.010, 0.095, 0.720), smoothstep(0.60, 0.95, uv.y));
-    vec3 water = mix(sky, deep, smoothstep(0.38, 0.52, uv.y));
+    // Colour of the middle tone every twelfth of the height: footage 4d6x1CIgLSc, frames 200 to 560, clear of light and words.
+    const vec3 DEPTH[13] = vec3[13](
+        vec3(27, 235, 252), vec3(29, 207, 250), vec3(31, 165, 249), vec3(29, 136, 238), vec3(25, 115, 224), vec3(20, 96, 208),
+        vec3(15, 82, 203), vec3(12, 69, 199), vec3(10, 59, 196), vec3(7, 48, 192), vec3(4, 36, 189), vec3(3, 27, 186), vec3(2, 20, 182));
+    float line = clamp(uv.y, 0.0, 0.9999) * 12.0;
+    vec3 water = mix(DEPTH[int(line)], DEPTH[int(line) + 1], fract(line)) / 255.0;
     vec3 below = mix(vec3(0.050, 0.290, 0.780), vec3(0.010, 0.095, 0.600), uv.y);
     below = mix(below, below * vec3(0.20, 0.22, 0.50), max(-p.surface, 0.0));
     water = mix(below, water, max(p.surface, 0.0));
-    // Below full strength the picture only darkens, so text over it reads at least as well as over plain water.
-    float gain = texture(u_Picture, refractedUv).r * 1.4;
-    gain = mix(1.0, p.picture < 1.0 ? min(gain / 1.14, 1.0) : gain, p.picture);
-    vec3 col = water * gain;
+    float tone = texture(u_Picture, refractedUv).r;
+    vec3 col;
+    if (p.picture < 1.0) {
+        // Behind lists the picture only darkens, so text over it reads at least as well as over plain water.
+        float shade = tone < 0.5 ? mix(0.68, 0.90, tone * 2.0) : mix(0.90, 1.0, tone * 2.0 - 1.0);
+        col = water * mix(1.0, shade, p.picture);
+    } else {
+        // What the dark and the bright tone differ by, measured in the same places.
+        vec3 dark = vec3(-3.0, -3.0, mix(-5.0, -18.0, smoothstep(0.15, 0.32, uv.y))) / 255.0;
+        vec3 bright = vec3(32.0, 38.0, 4.0) / 255.0 * mix(1.0, 0.13, uv.y);
+        col = water + (tone < 0.5 ? dark * (1.0 - tone * 2.0) : bright * (tone * 2.0 - 1.0));
+    }
 
-    // Upper water-surface caustic light bands (strongest in upper-right/top like 000543.png).
+    // Faint light bands near the surface: the game's texture, mixed by us (MM_UI_Camp_Wave is not rebuilt).
     vec2 cUv0 = vec2(uv.x * aspect * 0.9 + wx * 0.14 + p.time * 0.025, uv.y * 1.35 + wy * 0.14 - p.time * 0.018);
     vec2 cUv1 = vec2(uv.x * aspect * 0.55 - wy * 0.11 - p.time * 0.016, uv.y * 0.85 + wx * 0.11 + p.time * 0.012);
     float c0 = texture(u_Caustics, cUv0).r;

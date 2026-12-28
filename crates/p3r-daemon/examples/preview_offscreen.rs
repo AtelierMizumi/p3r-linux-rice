@@ -73,6 +73,7 @@ fn synthetic_settings() -> SettingsSnapshot {
         display: Ok(DisplayState {
             brightness_pct: Some(50),
             outputs: vec!["eDP-1 (1920x1080)".into()],
+            ..Default::default()
         }),
         network: Ok(NetworkState {
             wifi_enabled: Some(true),
@@ -545,7 +546,7 @@ fn run() -> Result<(), String> {
                     AudioSink { id: 48, name: "Built-in Speakers (Tiger Lake)".into(), volume_pct: Some(60), muted: false, is_default: true },
                     AudioSink { id: 61, name: "Sony WH-1000XM5 Bluetooth".into(), volume_pct: Some(75), muted: false, is_default: false },
                 ],
-                display: Ok(DisplayState { brightness_pct: Some(75), outputs: vec!["eDP-1 (1920x1080)".into()] }),
+                display: Ok(DisplayState { brightness_pct: Some(75), outputs: vec!["eDP-1 (1920x1080)".into()], ..Default::default() }),
                 bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: true, paired: true, battery: None }],
             }),
             "m10-equip.png",
@@ -672,6 +673,7 @@ fn run() -> Result<(), String> {
 
     // 10. M8 full 1920x1080 Root VFX renders (crisp T_UI_Camp_00 sprites, stencil cutout, Makoto depth sandwich, badge, suiteki)
     let root_vfx = RootVfxAssets::load(&pack).map_err(|e| e.to_string())?;
+    let wipe_art = p3r_daemon::wipe::WipeArt::load(&root_data.plg, &spr, &root_vfx).map_err(|e| e.to_string())?;
     let m8_status = RootStatusText {
         primary: "THU 12/03  05:25".into(),
         secondary: "BAT 100% (AC) · VOL 50%".into(),
@@ -733,7 +735,7 @@ fn run() -> Result<(), String> {
             let at = t0 + std::time::Duration::from_secs_f32(clock.elapsed_enter_sec);
             let wipe = Wipe::new(WipeKind::Open, t0);
             if at < wipe.end() {
-                items.extend(wipe.items(at, (OUT_W, OUT_H), &white, None));
+                items.extend(wipe.items(at, (OUT_W, OUT_H), &wipe_art, &white, None));
             }
         }
         let img = renderer

@@ -157,6 +157,11 @@ cat > "$W/session-stub-bin/fcitx5" <<'X'
 echo "$*" > "${FCITX_LOG:?}"
 exit 0
 X
+cat > "$W/session-stub-bin/systemctl" <<'X'
+#!/usr/bin/env bash
+[[ -z "${SYSTEMCTL_LOG:-}" ]] || echo "$*" >> "$SYSTEMCTL_LOG"
+exit 0
+X
 cat > "$W/user-startup-hook" <<'X'
 #!/usr/bin/env bash
 echo "hook-ran" > "${HOOK_RAN_LOG:?}"
@@ -167,12 +172,13 @@ echo "safe-term-ran" > "${SAFE_TERM_LOG:?}"
 X
 chmod +x "$W/session-stub-bin/"* "$W/user-startup-hook" "$W/safe-term"
 
-SAFE_ENV_LOG="$W/safe.env" SAFE_ARGS_LOG="$W/safe.args" P3R_NIRI_BIN="$W/session-stub-bin/niri" \
+# GTK_IM_MODULE comes in from /etc/environment, which Plasma shares. Under niri GTK must use the Wayland input method.
+GTK_IM_MODULE=fcitx SAFE_ENV_LOG="$W/safe.env" SAFE_ARGS_LOG="$W/safe.args" P3R_NIRI_BIN="$W/session-stub-bin/niri" \
   "$SESSION_SCRIPT" --safe >/dev/null 2>&1; rc=$?
 if [[ $rc -eq 0 ]] \
   && grep -q '^P3R_SAFE_MODE=1$' "$W/safe.env" \
   && grep -q '^P3R_NO_AUDIO=1$' "$W/safe.env" \
-  && grep -q '^GTK_IM_MODULE=fcitx$' "$W/safe.env" \
+  && ! grep -q '^GTK_IM_MODULE=' "$W/safe.env" \
   && grep -q '^QT_IM_MODULE=fcitx$' "$W/safe.env" \
   && grep -q '^XMODIFIERS=@im=fcitx$' "$W/safe.env"; then
   pass "p3r-niri-session --safe exports safe and IME env"
@@ -182,6 +188,7 @@ fi
 
 PATH="$W/session-stub-bin:$PATH" DBUS_SESSION_BUS_ADDRESS="unix:path=$W/dbus" \
   WAYLAND_DISPLAY="wayland-9" XDG_STATE_HOME="$W/state" \
+  GTK_IM_MODULE=fcitx SYSTEMCTL_LOG="$W/systemctl.log" \
   DBUS_SYNC_LOG="$W/dbus.log" FCT="" FCITX_LOG="$W/fcitx.log" \
   P3R_STARTUP_HOOK="$W/user-startup-hook" HOOK_RAN_LOG="$W/hook.log" \
   "$SESSION_SCRIPT" --startup-init >/dev/null 2>&1; rc=$?
@@ -190,6 +197,22 @@ if [[ $rc -eq 0 && -s "$W/dbus.log" && -s "$W/fcitx.log" && -s "$W/hook.log" ]];
   pass "p3r-niri-session --startup-init syncs env starts fcitx5 and runs user hook"
 else
   bad "p3r-niri-session --startup-init syncs env starts fcitx5 and runs user hook (rc=$rc)"
+fi
+
+# fcitx5 warns at every login when the variable is set, and systemd's autostart takes it from the user manager.
+if ! grep -q 'GTK_IM_MODULE' "$W/dbus.log" && grep -qx -- '--user set-environment GTK_IM_MODULE=' "$W/systemctl.log" \
+  && ! grep 'import-environment' "$W/systemctl.log" | grep -q 'GTK_IM_MODULE'; then
+  pass "p3r-niri-session --startup-init takes GTK_IM_MODULE out of the user manager"
+else
+  bad "p3r-niri-session --startup-init takes GTK_IM_MODULE out of the user manager"
+fi
+
+# systemd's autostart starts an fcitx5 of its own at the same login. With --replace the two overlap, niri takes the
+# input method away from both, and no text field gets one.
+if [[ -s "$W/fcitx.log" ]] && ! grep -q -- '--replace\|-r' "$W/fcitx.log"; then
+  pass "p3r-niri-session --startup-init never replaces an fcitx5 that is already running"
+else
+  bad "p3r-niri-session --startup-init never replaces an fcitx5 that is already running"
 fi
 
 PATH="$W/session-stub-bin:$PATH" P3R_SAFE_MODE=1 WAYLAND_DISPLAY="wayland-9" \
@@ -548,13 +571,38 @@ if PATH="$W/helper-bin:$PATH" XDG_RUNTIME_DIR="$W/no-sock" WPCTL_LOG="$W/wpctl.l
   && PATH="$W/helper-bin:$PATH" XDG_RUNTIME_DIR="$W/no-sock" WPCTL_LOG="$W/wpctl.log" BRT_LOG="$W/brt.log" \
   "$SESSION_SCRIPT" --vol mute >/dev/null 2>&1 \
   && PATH="$W/helper-bin:$PATH" XDG_RUNTIME_DIR="$W/no-sock" WPCTL_LOG="$W/wpctl.log" BRT_LOG="$W/brt.log" \
-  "$SESSION_SCRIPT" --bright +5% >/dev/null 2>&1 \
+  P3R_DAEMON_BIN=/nonexistent "$SESSION_SCRIPT" --bright +5% >/dev/null 2>&1 \
   && grep -q "set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+" "$W/wpctl.log" \
   && grep -q "set-mute @DEFAULT_AUDIO_SINK@ toggle" "$W/wpctl.log" \
   && grep -q "set 5%+" "$W/brt.log"; then
   pass "p3r-niri-session --vol and --bright dispatch wpctl and brightnessctl"
 else
   bad "p3r-niri-session --vol and --bright dispatch wpctl and brightnessctl"
+fi
+
+# The brightness keys go to p3r-daemon, which knows all screens; the shell is told the number it answers.
+mkdir -p "$W/rt-bright"
+cat > "$W/bright-daemon" <<'X'
+#!/usr/bin/env bash
+echo "$*" >> "${BRIGHT_LOG:?}"
+echo 45
+X
+chmod +x "$W/bright-daemon"
+python3 - "$W/rt-bright/p3r-shell.sock" "$W/bright.told" <<'PY' &
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1]); s.listen(1); s.settimeout(10)
+open(sys.argv[2], "wb").write(s.accept()[0].recv(100))
+PY
+listener=$!
+for _ in $(seq 50); do [[ -S "$W/rt-bright/p3r-shell.sock" ]] && break; sleep 0.1; done
+: > "$W/brt2.log"
+if PATH="$W/helper-bin:$PATH" P3R_DAEMON_BIN="$W/bright-daemon" BRIGHT_LOG="$W/bright.log" BRT_LOG="$W/brt2.log" \
+  XDG_RUNTIME_DIR="$W/rt-bright" "$SESSION_SCRIPT" --bright -5% && wait "$listener" \
+  && grep -qx 'bright -5%' "$W/bright.log" && grep -qx 'osd-bright 45' "$W/bright.told" && [[ ! -s "$W/brt2.log" ]]; then
+  pass "the brightness keys dim all screens through p3r-daemon and show its number"
+else
+  bad "the brightness keys dim all screens through p3r-daemon and show its number"
 fi
 
 # --shell restricts Quickshell to Mesa EGL + Intel ICD + P3R_WALLPAPER

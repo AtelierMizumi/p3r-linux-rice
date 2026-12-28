@@ -163,7 +163,8 @@ state_log_dir() {
 export_session_env() {
   export XDG_CURRENT_DESKTOP="niri"
   export XDG_SESSION_TYPE="wayland"
-  export GTK_IM_MODULE="${GTK_IM_MODULE:-fcitx}"
+  # GTK takes the input method from Wayland. /etc/environment may set this for other desktops; here fcitx5 warns of it.
+  unset GTK_IM_MODULE
   export QT_IM_MODULE="${QT_IM_MODULE:-fcitx}"
   export XMODIFIERS="${XMODIFIERS:-@im=fcitx}"
   export SDL_IM_MODULE="${SDL_IM_MODULE:-fcitx}"
@@ -247,7 +248,6 @@ startup_init() {
     NIRI_SOCKET
     XDG_CURRENT_DESKTOP
     XDG_SESSION_TYPE
-    GTK_IM_MODULE
     QT_IM_MODULE
     XMODIFIERS
     SDL_IM_MODULE
@@ -259,6 +259,8 @@ startup_init() {
     dbus-update-activation-environment --systemd "${sync_vars[@]}" >/dev/null 2>&1 || true
   fi
   if command -v systemctl >/dev/null 2>&1; then
+    # Empty, not unset: the user manager got the variable at its own start, and unset-environment leaves that one.
+    systemctl --user set-environment GTK_IM_MODULE= >/dev/null 2>&1 || true
     systemctl --user import-environment "${sync_vars[@]}" >/dev/null 2>&1 || true
   fi
 
@@ -274,7 +276,9 @@ startup_init() {
   fi
 
   if [[ "${P3R_SKIP_FCITX5:-0}" != "1" ]] && command -v fcitx5 >/dev/null 2>&1; then
-    fcitx5 -d --replace >/dev/null 2>&1 &
+    # Never --replace: systemd's autostart starts an fcitx5 at the same login. While the replaced one is still
+    # connected niri gives the input method to neither, and no text field gets one. Without it the later one leaves.
+    fcitx5 -d >/dev/null 2>&1 &
   fi
 
   # The shell shows notifications itself. mako speaks only where there is no shell, or after it gave up (run_shell).
@@ -611,13 +615,24 @@ adjust_volume() {
 adjust_brightness() {
   local op="${1:-}"
   case "$op" in
-    +5%) brightnessctl set 5%+ >/dev/null ;;
-    -5%) brightnessctl set 5%- >/dev/null ;;
+    +5% | -5%) ;;
     *)
       echo "usage: p3r-niri-session --bright [+5% | -5%]" >&2
       return 2
       ;;
   esac
+  # All screens, each by the same share. It says the number at once and goes on talking to the monitors.
+  local pct=""
+  "$(find_daemon_bin)" bright "$op" 2>/dev/null | {
+    if IFS= read -r pct && [[ "$pct" =~ ^[0-9]+$ ]]; then
+      send_shell_ipc "osd-bright $pct" || true
+      cat >/dev/null
+    else
+      exit 1
+    fi
+  } && return 0
+  # No daemon, or one that does not know how: the laptop's own screen.
+  if [[ "$op" == +5% ]]; then brightnessctl set 5%+ >/dev/null; else brightnessctl set 5%- >/dev/null; fi
   send_shell_ipc "osd-bright" || true
 }
 

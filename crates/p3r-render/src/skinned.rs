@@ -80,11 +80,15 @@ pub(crate) struct ResourceCache {
     pub(crate) external_views: std::collections::HashMap<u64, (vk::ImageView, (u32, u32))>,
     geometry: std::collections::HashMap<u64, CachedGeometry>,
     pub(crate) ui_pipeline: Option<crate::ui_pass::UiPipelineCache>,
+    pub(crate) ui_stream: Option<crate::ui_pass::UiStream>,
 }
 impl ResourceCache {
     pub(crate) fn destroy(&mut self, d: &ash::Device) {
         if let Some(mut ui) = self.ui_pipeline.take() {
             ui.destroy(d);
+        }
+        if let Some(stream) = self.ui_stream.take() {
+            stream.destroy(d);
         }
         unsafe {
             for (_, t) in self.textures.drain() {

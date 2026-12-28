@@ -2,6 +2,7 @@
 use crate::audio::{build_audio_player, CuePlayer};
 use crate::ime::ime_should_be_active;
 use crate::input::{KeyMap, KeyMapError};
+use crate::keeper::{Chore, Keeper};
 use crate::ipc::{socket_path, DeepLinkTarget, IpcError, Listener};
 use crate::policy::{Action, Controller, Screen};
 use crate::pointer::{
@@ -22,8 +23,7 @@ use crate::soul::{program_of, Guests, Soul, Turn};
 use crate::icon_sheet::Icons;
 use crate::wallpaper::Wallpapers;
 use crate::surface::{Surface, SurfaceError, Wl};
-use crate::policy::MIN_FRAME_INTERVAL;
-use crate::wipe::{Wipe, WipeKind};
+use crate::wipe::{Wipe, WipeArt, WipeKind};
 use p3r_actions::camp::{
     connect_wifi_ssid, copy_clipboard_entry, default_calendar_notes_path, default_quests_path,
     default_item_folders, default_recent_fallback_dirs, default_xbel_path, focus_niri_window, focus_niri_workspace,
@@ -32,12 +32,13 @@ use p3r_actions::camp::{
     read_status, pair_bluetooth, restart_user_service, search_bluetooth, set_bluetooth_connected, set_connection_active,
     set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
 };
+use p3r_actions::displays::{default_displays_path, Displays};
 use p3r_actions::desktop::{scan, xdg_app_dirs, App};
 use p3r_actions::recents::Recents;
 use p3r_actions::runner::{ActionError, CmdRunner, OsRunner};
 use p3r_actions::settings::{
     default_settings_path, load_menu_sound, load_motion_mode, save_menu_sound, read_all_settings, read_status_badge, save_motion_mode,
-    set_brightness, set_power_profile, set_volume, set_wifi, toggle_mute, MotionMode,
+    read_display, set_brightness, set_power_profile, set_volume, set_wifi, toggle_mute, MotionMode,
 };
 use p3r_actions::system::run_power_action;
 use p3r_data::{
@@ -281,9 +282,6 @@ fn execute_camp_command(
             }
             (save_menu_sound(settings_path, *pct), false, false)
         }
-        CampCommand::SetBrightness(pct) => {
-            (set_brightness(*pct, &OsRunner).map_err(|e| e.to_string()), false, false)
-        }
         CampCommand::SetMotionMode(mode) => {
             ctl.policy.set_motion_mode(*mode);
             if let Some(camp_state) = ctl.camp.as_mut() {
@@ -317,8 +315,26 @@ fn execute_camp_command(
             false,
         ),
         CampCommand::Refresh { .. } => (Ok(()), false, false),
+        // `Keeper::run` has taken these.
+        CampCommand::SetBrightness(_) | CampCommand::SetScreenBrightness { .. } | CampCommand::SetNight(_) | CampCommand::TryScreen { .. } | CampCommand::KeepScreen | CampCommand::TakeBackScreen => (Ok(()), false, false),
         slow => (run_slow(slow), false, false),
     }
+}
+
+/// Reads the screens again, where they are shown.
+fn refresh_displays(ctl: &mut Controller) {
+    if let Some(camp) = ctl.camp.as_mut().filter(|c| c.kind() == CampScreenKind::Equip) {
+        camp.set_display(read_display(&OsRunner).map_err(|e| e.to_string()));
+        ctl.policy.mark_dirty();
+    }
+}
+
+/// Runs a command about screens; false when it is about something else.
+fn keeper_runs(keeper: &mut Keeper, cmd: &CampCommand, ctl: &mut Controller) -> bool {
+    let Some(result) = keeper.run(cmd, &OsRunner, Instant::now()) else { return false };
+    refresh_displays(ctl);
+    let _ = ctl.finish_action(result, false, Instant::now());
+    true
 }
 
 fn write_stats(
@@ -354,6 +370,7 @@ fn write_stats(
         let v = serde_json::json!({
             "device": device,
             "frames_presented": frames,
+            "frame_work_ms": ctl.policy.frame_work().as_secs_f32() * 1000.0,
             "visible": ctl.is_visible(),
             "focus": focus,
             "fallback_chars": fallback,
@@ -438,6 +455,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     };
     let mut guests = Guests::new(soul);
     let root_vfx = RootVfxAssets::load(&pack)?;
+    let wipe_art = WipeArt::load(&data.plg, &spr, &root_vfx)?;
     let font_bytes: Result<Vec<Vec<u8>>, AppError> = ["Amrys-Medium", "FOT-SkipPro-E", "Font_FOT-SkipStd-E"]
         .iter()
         .map(|n| read(&format!("Xrd777/Font/{n}.otf")))
@@ -462,9 +480,14 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         let _ = light_tx.send(made);
     });
     let mut camp_light: Option<CampLight> = None;
+    let mut closing_drawn = Instant::now();
     // One slow command at a time, away from this loop: the menu has every key and must go on answering.
     let (job_tx, job_rx) = std::sync::mpsc::channel::<Done>();
     let mut job: Option<CampCommand> = None;
+    let mut keeper = Keeper::start(default_displays_path());
+    if Displays::from_env(&OsRunner).night().on {
+        keeper.ask(Chore::Night);
+    }
     let mut hero_pass = HeroPass::new(&renderer, &stage.hero)
         .map_err(|e| AppError::Render(e.to_string()))?;
     let device = renderer.device_info().name.clone();
@@ -505,6 +528,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     // The items of the last frame: the picture a wipe starts from. Their textures stay valid until the next draw.
     let mut last_items: Vec<UiItem> = Vec::new();
     let mut wipe: Option<Wipe> = None;
+    // Nothing of the wipe has been seen yet. The first picture of a page can take longer than half a wipe, so the clock
+    // runs from the moment that picture is on the screen.
+    let mut unseen = false;
     let mut kept: Option<KeptUi> = None;
     let mut kept_count = 0u64;
     // The menu is already closed for every key and command; only its picture is still going away.
@@ -545,6 +571,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             }
         }
         // Compositor events.
+        if wl.take_new_output() {
+            keeper.ask(Chore::Look);
+        }
         if wl.take_closed() {
             // Releases the Vulkan surface before the wl_surface it sits on goes away.
             unmap!();
@@ -568,6 +597,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             }
             if ctl.is_visible() {
                 for (k, mods) in wl.poll_repeats(now) {
+                    if !ctl.takes_repeats() {
+                        continue;
+                    }
                     let intent = keymap.intent_for(ctl.screen, &k, mods);
                     if ime_committed && matches!(intent, Some(crate::input::Intent::Text(_))) {
                         continue;
@@ -743,6 +775,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             }
                             kept = None;
                             wipe = (ctl.policy.motion_mode() != MotionMode::Reduced).then(|| Wipe::new(WipeKind::Open, Instant::now()));
+                            unseen = wipe.is_some();
                         }
                         Err(e) => eprintln!("p3r-daemon: cannot show: {e}"),
                     }
@@ -796,6 +829,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     sync_if_old(&mut ctl, &mut job, &job_tx);
                 }
                 Action::RunCamp(cmd) if cmd.is_slow() => start_job(cmd, &mut ctl, &mut job, &job_tx),
+                Action::RunCamp(cmd) if keeper_runs(&mut keeper, &cmd, &mut ctl) => {}
                 Action::RunCamp(cmd) => {
                     let kind = ctl.camp.as_ref().map(|c| c.kind());
                     let (res, hide_on_ok, rescan_wifi) =
@@ -832,8 +866,10 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         }
                         save_motion_mode(&settings_path, mode)
                     } else {
-                        let out_res = run_config_command(&cmd, &OsRunner, Path::new("/sys"))
-                            .map_err(|e| e.to_string());
+                        let out_res = match cmd {
+                            ConfigCommand::SetBrightness(pct) => keeper.run(&CampCommand::SetBrightness(pct), &OsRunner, Instant::now()).unwrap_or(Ok(())),
+                            _ => run_config_command(&cmd, &OsRunner, Path::new("/sys")).map_err(|e| e.to_string()),
+                        };
                         let snap = read_all_settings(&OsRunner, Path::new("/sys"));
                         if let Some(cfg_state) = ctl.config.as_mut() {
                             cfg_state.update_snapshot(snap);
@@ -880,6 +916,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     Ok(k) => {
                         kept = Some(k);
                         wipe = Some(Wipe::new(WipeKind::between(last_screen, ctl.screen), Instant::now()));
+                        unseen = true;
                     }
                     Err(e) => eprintln!("p3r-daemon: screen changes without a wipe: {e}"),
                 }
@@ -913,6 +950,30 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             root_selected_at = now;
         }
         ctl.expire(now);
+        while let Some(result) = keeper.poll() {
+            if let Err(e) = &result {
+                eprintln!("p3r-daemon: screens: {e}");
+            }
+            if ctl.is_visible() && ctl.camp.is_some() {
+                refresh_displays(&mut ctl);
+                if result.is_err() {
+                    let _ = ctl.finish_action(result, false, now);
+                    drain_cues(&mut ctl, audio.as_ref());
+                }
+            }
+        }
+        let trial = keeper.seconds_left(now);
+        if trial == Some(0) || trial.is_some() && !ctl.is_visible() {
+            if let Err(e) = keeper.take_back(&OsRunner) {
+                eprintln!("p3r-daemon: screens: {e}");
+            }
+            refresh_displays(&mut ctl);
+        }
+        let trial = keeper.seconds_left(now);
+        if let Some(camp) = ctl.camp.as_mut().filter(|c| c.trial() != trial) {
+            camp.set_trial(trial);
+            ctl.policy.mark_dirty();
+        }
         if let Ok(done) = job_rx.try_recv() {
             job = None;
             if let Some(camp) = ctl.camp.as_mut() {
@@ -948,6 +1009,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             }
             ctl.policy.mark_dirty();
         }
+        if let (true, Some(w)) = (unseen, wipe.as_mut()) {
+            w.start = now;
+            if w.kind == WipeKind::Open {
+                screen_entered_at = now;
+            }
+        }
         if let Some(w) = wipe {
             if now >= w.end() {
                 wipe = None;
@@ -956,6 +1023,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 ctl.policy.animate_until(w.end());
             }
         }
+        ctl.policy.set_refresh(wl.refresh_mhz());
         if ctl.policy.due(now) {
             if let (Some(t), Some((snap_id, snap_tex))) = (present.as_mut(), snapshot.as_ref()) {
                 let mut attempt = 0;
@@ -1151,7 +1219,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         }
                     }
                     if let Some(w) = &wipe {
-                        items.extend(w.items(now, out, &white, kept.as_ref().map(KeptUi::id)));
+                        items.extend(w.items(now, out, &wipe_art, &white, kept.as_ref().map(KeptUi::id)));
                     }
                     let r = t.draw_and_present(
                         [out.0 as f32, out.1 as f32],
@@ -1178,9 +1246,15 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         }
                         frames_total += 1;
                         let done = Instant::now();
+                        if let (true, Some(w)) = (std::mem::take(&mut unseen), wipe.as_mut()) {
+                            w.start = done;
+                            if w.kind == WipeKind::Open {
+                                screen_entered_at = done;
+                            }
+                        }
                         // The deadline test uses the time the scene was built: a banner whose deadline passed while
                         // this frame was being drawn still needs the frame that erases it.
-                        ctl.policy.after_present_at(now, done);
+                        ctl.policy.after_frame(now, done, done.saturating_duration_since(now).saturating_sub(t.waited));
                         if scrolling {
                             // Measured from the end of the frame: a slow present must not let the deadline lapse.
                             ctl.policy.animate_until(done + Duration::from_millis(100));
@@ -1212,13 +1286,14 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             }
         }
 
-        if let Some(w) = closing {
+        if let Some(w) = closing.filter(|_| closing_drawn.elapsed() >= ctl.policy.full_interval()) {
             let now = Instant::now();
+            closing_drawn = now;
             let drawn = match present.as_mut() {
                 Some(t) if now < w.end() => {
                     let out = t.extent();
                     let mut items = last_items.clone();
-                    items.extend(w.items(now, out, &white, None));
+                    items.extend(w.items(now, out, &wipe_art, &white, None));
                     let size = [out.0 as f32, out.1 as f32];
                     t.draw_and_present(size, [0.0, 0.0, size[0], size[1]], [0.0, 0.0, 0.0, 1.0], &items)
                 }
@@ -1230,7 +1305,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         }
 
         let now = Instant::now();
-        let closing_wake = closing.is_some().then_some(MIN_FRAME_INTERVAL);
+        let closing_wake = closing.is_some().then(|| ctl.policy.full_interval().saturating_sub(closing_drawn.elapsed()));
         let repeat_wake = if ctl.is_visible() {
             wl.next_repeat_timeout(now)
         } else {
@@ -1238,7 +1313,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         };
         // Nothing else wakes the loop when the pictures are ready.
         let icons_wake = (icons.is_waiting() || guests.is_waiting()).then_some(Duration::from_millis(30));
-        let job_wake = job.is_some().then_some(Duration::from_millis(100));
+        let job_wake = (job.is_some() || keeper.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
         let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(icons_wake, job_wake));
         wl.wait(Some(listener.as_raw_fd()), timeout)?;
     }

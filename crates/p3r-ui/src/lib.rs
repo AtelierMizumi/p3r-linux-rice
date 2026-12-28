@@ -3,7 +3,7 @@ pub mod root;
 pub use root::{
     evaluate_anim_frames, root_scene, root_vfx_scene, ColourOrder, RootAnimClock, RootBindings,
     RootCursorAnim, RootData, RootEntry, RootParams, RootScene, RootSpritePlacement,
-    RootStatusText, RootVfxSpec, SceneError, SceneItem, SceneVertex, ROOT_CRISP_SPRITES, ROOT_SUITEKI_FRAMES, ROOT_SUITEKI_START,
+    RootStatusText, RootVfxSpec, SceneError, SceneItem, SceneVertex, ROOT_CRISP_SPRITES,
 };
 
 pub mod art;
@@ -22,5 +22,5 @@ pub use system::{system_scene, ConfirmChoice, PendingConfirm, SystemData, System
 pub mod config;
 pub use config::{config_scene, shortcuts_scene, ConfigCommand, ConfigData, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState};
 pub mod camp;
-pub use camp::{camp_scene, CampCommand, CampEvent, CampOutcome, CampScene, CampScreenKind, CampSnapshot, CampState};
+pub use camp::{camp_scene, CampCommand, CampEvent, CampOutcome, CampScene, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 pub use p3r_actions::settings::MotionMode;

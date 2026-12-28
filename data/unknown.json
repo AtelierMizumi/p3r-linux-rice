@@ -69,7 +69,7 @@
   },
   {
     "id": "camp.compose_pass",
-    "question": "The Camp composition is not described by the extracted assets. data/camp-compose-audit.json shows RT_UI_CampSceneCapture2D is referenced only by BP_Camp_Scene_Capture and by BP_UIConfiguration 'Draw Hero Cap' (the Configuration screen: BPUICommand_SetPresetBlendState 7, BPUICommand_DrawTexture, SetBlendState, DrawRect 1920x1080 through the native UIDrawBaseActor). MM_UI_CampCustomStencil is referenced only by WBP_CampCustomStensilRendring; In the extract (data/camp-compose-audit.json, asset_users): MI_UI_P_Monochrome, MI_UI_P_CampHologram and MM_UI_Camp_Wave are referenced by no asset; MM_UI_P_Monochrome is referenced only by its instance and by BP_UIConfiguration (Configuration screen); RT_UI_Camp_Temp0/1/2 are referenced by no asset; MI_UI_Camp_Config_BG and MI_UI_Camp_PersonaStatus_BG are referenced by their screens' blueprints, no BG instance exists for Item.  The Item-screen chain (what draws Makoto, from which camera, with which tint) therefore lives in native xrd777 code or in assets not extracted; the blue tint seen in footage is not produced by the capture's own post-process (SceneColorTint is overridden but carries no value in the asset)."
+    "question": "The Camp composition is not described by the extracted assets. data/camp-compose-audit.json shows RT_UI_CampSceneCapture2D is referenced only by BP_Camp_Scene_Capture and by BP_UIConfiguration 'Draw Hero Cap' (the Configuration screen: BPUICommand_SetPresetBlendState 7, BPUICommand_DrawTexture, SetBlendState, DrawRect 1920x1080 through the native UIDrawBaseActor). MM_UI_CampCustomStencil is referenced only by WBP_CampCustomStensilRendring; In the extract (data/camp-compose-audit.json, asset_users): MI_UI_P_Monochrome, MI_UI_P_CampHologram and MM_UI_Camp_Wave are referenced by no asset; MM_UI_P_Monochrome is referenced only by its instance and by BP_UIConfiguration (Configuration screen); RT_UI_Camp_Temp0/1/2 are referenced by no asset; MI_UI_Camp_Config_BG and MI_UI_Camp_PersonaStatus_BG are referenced by their screens' blueprints, no BG instance exists for Item.  The Item-screen chain (what draws Makoto, from which camera, with which tint) therefore lives in native xrd777 code or in assets not extracted; the blue tint seen in footage is not produced by the capture's own post-process (SceneColorTint is overridden but carries no value in the asset). Update 2026-12-28: that no asset refers to MI_UI_P_Monochrome does not mean it is unused. Its shader, values and curve are in the extract, and footage frames 136 and 200 to 560 show its three tones behind the menu (see daemon.backdrop_monochrome). Still unknown: the order and blending of the gradients, MM_UI_Camp_Wave and the hologram in the native code."
   },
   {
     "id": "camp.capture.output_encoding",
@@ -171,9 +171,9 @@
   },
   {
     "id": "daemon.backdrop_monochrome",
-    "question": "What is the game's monochrome backdrop pass (shader chain, constants) applied to the desktop snapshot? No recovered shader chain exists (see camp.compose_pass), so M3 shows the raw snapshot.",
+    "question": "RESOLVED 2026-12-28: the pass is MM_UI_P_Monochrome with the values of MI_UI_P_Monochrome (both in the extract); its three visible tones were checked against footage frames 136 and 200 to 560. How the native code lays GradA and GradB over it is not known, so the colours are measured (crates/p3r-render/shaders/backdrop_water.frag).",
     "blocks": "M3 backdrop fidelity",
-    "recommendation": "Keep raw snapshot until the chain is found; do not tint by eye."
+    "recommendation": "None."
   },
   {
     "id": "daemon.makoto_absent",
@@ -324,5 +324,9 @@
   {
     "id": "outline.composite",
     "question": "How the outline is composited in Camp is unknown. The Root line colour is measured on the footage, sRGB (94,126,153) on the white neck (matched at the footage size); it is darker than Edit_Root_FillColor of DT_CampParamCommon, so the game multiplies it by something not identified. Other screens use their table colour unchanged and are not compared with footage."
+  },
+  {
+    "id": "wipe.closing",
+    "question": "How does the Camp menu leave the screen for the world? No footage in the extract shows it. The daemon uses the two circles of the way back to Root (crates/p3r-daemon/src/wipe.rs)."
   }
 ]

@@ -12,6 +12,7 @@ use p3r_ui::{
     ConfigGroup, ConfigOutcome, ConfigState, ConfirmChoice, RootEntry, SkillEvent, SkillOutcome,
     SkillState, SystemEvent, SystemOutcome, SystemState, SYSTEM_ENTRIES,
 };
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// Decides whether the daemon draws. Nothing is drawn while hidden or while nothing changed.
@@ -20,7 +21,12 @@ pub struct FramePolicy {
     visible: bool,
     dirty: bool,
     animating_until: Option<Instant>,
-    last_present: Option<Instant>,
+    /// When the last frame was begun, or should have been: the next one is counted from here.
+    last_frame: Option<Instant>,
+    /// Time between two refreshes of the screen the menu is on.
+    refresh: Duration,
+    /// What the last frames cost, without the time they waited for the screen.
+    work: VecDeque<Duration>,
     last_activity: Option<Instant>,
     motion_mode: MotionMode,
 }
@@ -31,7 +37,9 @@ impl Default for FramePolicy {
             visible: false,
             dirty: false,
             animating_until: None,
-            last_present: None,
+            last_frame: None,
+            refresh: MIN_FRAME_INTERVAL,
+            work: VecDeque::new(),
             last_activity: None,
             // Pure unit tests expect event-driven idling; daemon startup configures Balanced/saved mode.
             motion_mode: MotionMode::Reduced,
@@ -39,15 +47,16 @@ impl Default for FramePolicy {
     }
 }
 
-/// Frames are never started closer together than this (60 per second): a compositor that does not pace presents
-/// (a nested window, an output without vsync) must not make an animation burn a core.
+/// Time between two frames on a 60 Hz screen, and on one that does not tell its rate.
 pub const MIN_FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 /// Ambient pacing interval used by `MotionMode::Balanced` after the initial boost window (~30 fps).
 pub const BALANCED_IDLE_INTERVAL: Duration = Duration::from_micros(33_333);
-/// Active 60 fps boost window after input or screen open in `MotionMode::Balanced`.
+/// Boost window at the full rate of the screen after input or screen open in `MotionMode::Balanced`.
 pub const BALANCED_BOOST_WINDOW: Duration = Duration::from_millis(1_500);
 /// Inactivity deadline after which `MotionMode::Balanced` sleeps at 0 fps until new input.
 pub const BALANCED_SLEEP_WINDOW: Duration = Duration::from_secs(3);
+/// How many frames the cost of a frame is judged by: their middle one, so a single slow frame changes nothing.
+const WORK_FRAMES: usize = 5;
 
 impl FramePolicy {
     pub fn show(&mut self) {
@@ -61,9 +70,7 @@ impl FramePolicy {
     }
 
     pub fn hide(&mut self) {
-        let mode = self.motion_mode;
-        *self = FramePolicy::default();
-        self.motion_mode = mode;
+        *self = FramePolicy { motion_mode: self.motion_mode, refresh: self.refresh, ..FramePolicy::default() };
     }
 
     pub fn mark_dirty(&mut self) {
@@ -95,20 +102,48 @@ impl FramePolicy {
         self.animating_until = None;
     }
 
-    fn frame_interval(&self, now: Instant) -> Duration {
-        if self.dirty
-            || self.animating_until.is_some()
-            || self.motion_mode != MotionMode::Balanced
-        {
-            return MIN_FRAME_INTERVAL;
+    /// The refresh rate of the screen in thousandths of a hertz, as Wayland tells it (0 or less: unknown).
+    pub fn set_refresh(&mut self, mhz: Option<i32>) {
+        let refresh = mhz.filter(|m| *m > 0).map_or(MIN_FRAME_INTERVAL, |m| Duration::from_secs_f64(1000.0 / m as f64));
+        if refresh != self.refresh {
+            self.refresh = refresh;
+            self.work.clear();
         }
-        if self
-            .last_activity
-            .is_some_and(|a| now < a + BALANCED_BOOST_WINDOW)
-        {
-            MIN_FRAME_INTERVAL
+    }
+
+    /// What making a frame costs now, without waiting for the screen.
+    pub fn frame_work(&self) -> Duration {
+        let mut w: Vec<Duration> = self.work.iter().copied().collect();
+        w.sort_unstable();
+        w.get(w.len() / 2).copied().unwrap_or_default()
+    }
+
+    /// Refreshes of the screen that one frame takes up. Never so many that fewer than 60 frames a second are asked for:
+    /// on a 60 Hz screen a busy moment costs single frames, not half of them.
+    fn refreshes(&self) -> u32 {
+        let most = (MIN_FRAME_INTERVAL.as_secs_f64() * 1.02 / self.refresh.as_secs_f64()) as u32;
+        ((self.frame_work().as_secs_f64() / self.refresh.as_secs_f64()).ceil() as u32).clamp(1, most.max(1))
+    }
+
+    /// Time from the start of one frame to the start of the next at the full rate. When every refresh gets a frame the
+    /// timer is a little early and the swapchain waits for the screen: a timer that is late by a hair would miss it.
+    /// It still bounds the rate where nothing paces presents (a nested window, an output without vsync).
+    pub fn full_interval(&self) -> Duration {
+        match self.refreshes() {
+            1 => self.refresh * 9 / 10,
+            n => self.refresh * n,
+        }
+    }
+
+    fn frame_interval(&self, now: Instant) -> Duration {
+        let ambient = !self.dirty
+            && self.animating_until.is_none()
+            && self.motion_mode == MotionMode::Balanced
+            && self.last_activity.is_none_or(|a| now >= a + BALANCED_BOOST_WINDOW);
+        if ambient {
+            BALANCED_IDLE_INTERVAL.max(self.full_interval())
         } else {
-            BALANCED_IDLE_INTERVAL
+            self.full_interval()
         }
     }
 
@@ -132,18 +167,24 @@ impl FramePolicy {
     /// Call after a frame was presented at `now`. A deadline that has passed is dropped here, so the frame
     /// drawn after the deadline is the last one.
     pub fn after_present(&mut self, now: Instant) {
-        self.after_present_at(now, now);
+        self.after_frame(now, now, Duration::ZERO);
     }
 
-    /// Like `after_present`, separating the timestamp used for deadline expiry (`scene_now`) from the
-    /// actual completion time (`presented_at`) used for frame pacing.
-    pub fn after_present_at(&mut self, scene_now: Instant, presented_at: Instant) {
-        self.last_present = Some(presented_at);
+    /// A frame begun at `began` was presented at `ended`; `work` of that time went into making it, the rest into waiting
+    /// for the screen. The next frame is counted from the beginning of this one.
+    pub fn after_frame(&mut self, began: Instant, ended: Instant, work: Duration) {
+        // A timer fires a little late each time. Where it alone keeps the beat, those delays must not add up.
+        let beat = self.last_frame.map(|l| l + self.full_interval()).filter(|b| self.refreshes() > 1 && *b <= began && began - *b < self.refresh / 2);
+        self.last_frame = Some(beat.unwrap_or(began));
+        if self.work.len() == WORK_FRAMES {
+            self.work.pop_front();
+        }
+        self.work.push_back(work);
         self.dirty = false;
         if self.last_activity.is_none() {
-            self.last_activity = Some(presented_at);
+            self.last_activity = Some(ended);
         }
-        if self.animating_until.is_some_and(|t| scene_now >= t) {
+        if self.animating_until.is_some_and(|t| began >= t) {
             self.animating_until = None;
         }
     }
@@ -155,7 +196,7 @@ impl FramePolicy {
         }
         let interval = self.frame_interval(now);
         Some(
-            self.last_present
+            self.last_frame
                 .map_or(Duration::ZERO, |lp| (lp + interval).saturating_duration_since(now)),
         )
     }
@@ -164,7 +205,7 @@ impl FramePolicy {
     pub fn due(&self, now: Instant) -> bool {
         self.wants_frame(now)
             && self
-                .last_present
+                .last_frame
                 .is_none_or(|lp| now >= lp + self.frame_interval(now))
     }
 }
@@ -948,6 +989,7 @@ impl Controller {
         let old_sel = camp.selected();
         let old_day = (camp.cal_view_year(), camp.cal_view_month(), camp.cal_selected_day());
         let old_line = camp.cal_line();
+        let old_wish = (camp.wished(), camp.chosen_screen().map(|s| s.name.clone()));
         match camp.apply(ev) {
             CampOutcome::Back => {
                 self.pending_cues.push(UiCue::Cancel);
@@ -961,12 +1003,15 @@ impl Controller {
                     | CampCommand::ToggleSinkMute(_)
                     | CampCommand::SetMenuSound(_)
                     | CampCommand::SetBrightness(_)
+                    | CampCommand::SetScreenBrightness { .. }
+                    | CampCommand::SetNight(_)
                     | CampCommand::SetMotionMode(_)
                     | CampCommand::SetBluetooth { .. }
                     | CampCommand::PairBluetooth(_)
                     | CampCommand::SetPowerProfile(_)
                     | CampCommand::SetWifi(_)
                     | CampCommand::SetConnectionActive { .. } => UiCue::ConfigSwitch,
+                    CampCommand::TakeBackScreen => UiCue::Cancel,
                     _ => UiCue::Confirm,
                 };
                 self.pending_cues.push(cue);
@@ -975,6 +1020,7 @@ impl Controller {
             CampOutcome::None => {
                 let changed = camp.tab() != old_tab
                     || camp.cal_line() != old_line
+                    || old_wish != (camp.wished(), camp.chosen_screen().map(|s| s.name.clone()))
                     || camp.selected() != old_sel
                     || (camp.cal_view_year(), camp.cal_view_month(), camp.cal_selected_day()) != old_day;
                 if changed {
@@ -1181,6 +1227,12 @@ impl Controller {
         self.key_config(Intent::Confirm)
     }
 
+    /// Whether a held key goes on counting. Not while a new screen mode waits for an answer: the Enter that tried it,
+    /// held a moment too long, would also keep a picture that nobody can see.
+    pub fn takes_repeats(&self) -> bool {
+        self.camp.as_ref().is_none_or(|c| c.trial().is_none())
+    }
+
     pub fn hover_camp(&mut self, hit: Option<CampHit>, now: Instant) {
         if !matches!(self.screen, Screen::Camp(_)) {
             return;
@@ -1191,9 +1243,12 @@ impl Controller {
         if let Some(CampHit::Row(r)) = hit {
             if r < camp.row_count() && r != camp.selected() {
                 let _ = camp.apply(CampEvent::SelectRow(r));
-                self.pending_cues.push(UiCue::Cursor);
-                self.policy.mark_dirty();
-                self.policy.mark_activity(now);
+                // The cursor stays while a new screen mode waits for an answer.
+                if camp.selected() == r {
+                    self.pending_cues.push(UiCue::Cursor);
+                    self.policy.mark_dirty();
+                    self.policy.mark_activity(now);
+                }
             }
         }
     }
@@ -1208,6 +1263,10 @@ impl Controller {
             CampHit::Day(d) => self.apply_camp_event(CampEvent::SelectCalendarDay(d)),
             CampHit::Row(r) => {
                 let _ = self.apply_camp_event(CampEvent::SelectRow(r));
+                // A click beside the row that asks a question is not an answer to it.
+                if self.camp.as_ref().is_some_and(|c| c.selected() != r) {
+                    return Action::None;
+                }
                 self.apply_camp_event(CampEvent::Confirm)
             }
         }

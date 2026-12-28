@@ -48,7 +48,6 @@ struct MonoPush {
     resolution: [f32; 2],
     low: f32,
     high: f32,
-    mean: f32,
 }
 
 #[repr(C)]
@@ -63,37 +62,40 @@ struct WaterPush {
     light_shape: f32,
 }
 
-/// Luminance range of a picture and its average tone, for `backdrop_mono.frag`.
+/// The part of a picture's red channel that `backdrop_mono.frag` stretches over its three tones.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToneRange {
     pub low: f32,
     pub high: f32,
-    pub mean: f32,
 }
 
-/// Fourth to ninety-sixth percentile, at least 0.12 wide, from every fourth pixel of every fourth row.
+/// The whole range, as in the game, when the dark and the bright tone each get an eighth of the picture. The game always
+/// stands in a lit room; a desktop may be all dark or all bright, and then the range runs from the fourth to the
+/// ninety-sixth percentile, at least 0.12 wide. From every fourth pixel of every fourth row.
 pub fn tone_range(tex: &Texture) -> ToneRange {
     let mut bins = [0u32; 256];
     let row = tex.width as usize * 4;
     for line in tex.rgba8.chunks_exact(row.max(4)).step_by(4) {
         for p in line.chunks_exact(4).step_by(4) {
-            bins[(0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32).round() as usize] += 1;
+            bins[p[0] as usize] += 1;
         }
     }
     let total = bins.iter().sum::<u32>().max(1) as f32;
+    let share = |bins: &[u32]| bins.iter().sum::<u32>() as f32 / total;
+    if share(&bins[..104]) >= 0.125 && share(&bins[163..]) >= 0.125 {
+        return ToneRange { low: 0.0, high: 1.0 };
+    }
     let at = |share: f32| {
         let mut seen = 0.0;
         bins.iter().position(|n| { seen += *n as f32; seen >= share * total }).unwrap_or(0) as f32 / 255.0
     };
-    let (mut low, mut high) = (at(0.04), at(0.96));
+    let (low, high) = (at(0.04), at(0.96));
     if high - low < 0.12 {
-        // One colour: keep it in the middle of a band, where grain cannot reach the next one.
+        // One colour: keep it in the middle tone, where grain cannot reach the next one.
         let mid = (low + high) / 2.0;
-        (low, high) = (mid - 0.06, mid + 0.06);
+        return ToneRange { low: mid - 0.06, high: mid + 0.06 };
     }
-    let tone = |l: f32| [0.20, 0.40, 0.62, 0.82].iter().filter(|c| (l - low) / (high - low) > **c).count() as f32 * 0.25;
-    let mean = bins.iter().enumerate().map(|(i, n)| tone(i as f32 / 255.0) * *n as f32).sum::<f32>() / total;
-    ToneRange { low, high, mean }
+    ToneRange { low, high }
 }
 
 fn bytes_of<T: Copy>(v: &T) -> &[u8] {
@@ -317,7 +319,7 @@ impl<'r> BackdropPass<'r> {
             caustics,
             water_light,
             snapshot_gpu: None,
-            tones: ToneRange { low: 0.0, high: 1.0, mean: 0.5 },
+            tones: ToneRange { low: 0.0, high: 1.0 },
             rt_mono: None,
             rt_final: None,
         })
@@ -441,8 +443,8 @@ impl<'r> BackdropPass<'r> {
         ];
         unsafe { d.update_descriptor_sets(&writes, &[]) };
 
-        let ToneRange { low, high, mean } = self.tones;
-        let mono_pc = MonoPush { resolution: [extent.0 as f32, extent.1 as f32], low, high, mean };
+        let ToneRange { low, high } = self.tones;
+        let mono_pc = MonoPush { resolution: [extent.0 as f32, extent.1 as f32], low, high };
         let water_pc = WaterPush {
             resolution: [extent.0 as f32, extent.1 as f32],
             time: time_sec,

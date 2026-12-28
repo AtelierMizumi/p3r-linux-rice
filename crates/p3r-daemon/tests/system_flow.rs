@@ -22,6 +22,7 @@ fn ok_snapshot() -> SettingsSnapshot {
         display: Ok(DisplayState {
             brightness_pct: Some(80),
             outputs: vec!["eDP-1 (1920x1080)".into()],
+            ..Default::default()
         }),
         network: Ok(NetworkState {
             wifi_enabled: Some(true),

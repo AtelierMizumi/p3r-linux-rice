@@ -81,6 +81,8 @@ pub struct PresentTarget<'r> {
     extent: (u32, u32),
     /// Frames presented since creation (used by the idle measurement).
     pub frames_presented: u64,
+    /// How long the last frame waited for the screen (a free image, the turn to present) rather than worked.
+    pub waited: std::time::Duration,
 }
 
 impl Renderer {
@@ -109,6 +111,7 @@ impl Renderer {
             format: vk::SurfaceFormatKHR::default(),
             extent: (0, 0),
             frames_presented: 0,
+            waited: std::time::Duration::ZERO,
         };
         // On error `t` drops and releases what exists so far.
         let ok = f.surface.get_physical_device_surface_support(self.phys, self.family, surface).map_err(vk_err)?;
@@ -308,7 +311,9 @@ impl PresentTarget<'_> {
     /// Draws `items` (canvas of `canvas` UI pixels mapped onto `viewport` = x, y, w, h target pixels) and presents.
     pub fn draw_and_present(&mut self, canvas: [f32; 2], viewport: [f32; 4], clear: [f32; 4], items: &[UiItem]) -> Result<(), PresentError> {
         let f = self.r.present.as_ref().expect("checked at creation");
+        let asked = std::time::Instant::now();
         let (index, _suboptimal) = unsafe { f.swapchain.acquire_next_image(self.swapchain, ACQUIRE_WAIT_NS, self.acquire, vk::Fence::null()) }.map_err(present_err)?;
+        self.waited = asked.elapsed();
         let i = index as usize;
         let slot = PresentSlot {
             image: self.images[i],
@@ -327,7 +332,9 @@ impl PresentTarget<'_> {
         let indices = [index];
         let waits = [self.render_done[i]];
         let pi = vk::PresentInfoKHR::default().swapchains(&swapchains).image_indices(&indices).wait_semaphores(&waits);
+        let asked = std::time::Instant::now();
         unsafe { f.swapchain.queue_present(self.r.queue, &pi) }.map_err(present_err)?;
+        self.waited += asked.elapsed();
         self.frames_presented += 1;
         Ok(())
     }
