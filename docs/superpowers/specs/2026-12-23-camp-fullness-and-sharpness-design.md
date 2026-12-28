@@ -41,8 +41,8 @@ If A at 2x breaks G4, use 1.5x. Never C.
 
 ## Design
 **Wallpaper.** The shell writes `$XDG_RUNTIME_DIR/p3r-wallpaper-<output>.png` (temporary name, then rename) when the wallpaper, day or period
-changes. The daemon reads the file of the output it opens on. Missing, unreadable or of another shape: snapshot. Brightness is stretched from the
-4th to the 96th percentile (at least 0.12 wide, so grain in a plain picture stays plain) and centred on its mean, so every picture gives water of the same brightness. Four tones with a soft step of one pixel, ink lines darken by at most 38 %. Behind
+changes. The daemon reads the file of the output it opens on. Missing, unreadable or of another shape: snapshot. The tones, the ink
+and the colours are described in `2026-12-22-look-and-motion-design.md`, "Water behind the menu" (changed 2026-12-28). Behind
 lists the picture is at 80 % and only darkens, so light text over it reads at least as well as over plain water. The Dark Hour tint applies on top.
 
 **Fuller screens.** Sunlight and glass shards on every sub-screen, shards never over reading text. Then per screen:

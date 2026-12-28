@@ -24,8 +24,10 @@
 |---|---|
 | ![Skill](screenshots/2026-12-skill.jpg) | ![Item](screenshots/2026-12-item.jpg) |
 | **Skill.** Apps | **Item.** Clipboard, recent files, folders |
-| ![Equip](screenshots/2026-12-equip.jpg) | ![Persona](screenshots/2026-12-persona.jpg) |
-| **Equip.** Sound, displays, Bluetooth | **Persona.** Windows and workspaces |
+| ![Equip](screenshots/2026-12-equip.jpg) | ![Displays](screenshots/2026-12-displays.jpg) |
+| **Equip.** Sound, displays, Bluetooth | **Displays.** Refresh rate, resolution, scaling, night light, brightness |
+| ![Persona](screenshots/2026-12-persona.jpg) | |
+| **Persona.** Windows and workspaces | |
 | ![Stats](screenshots/2026-12-stats.jpg) | ![Quest](screenshots/2026-12-quest.jpg) |
 | **Stats.** How the machine is doing | **Quest.** Tasks, services, packages |
 | ![Social Link](screenshots/2026-12-social-link.jpg) | ![Calendar](screenshots/2026-12-calendar.jpg) |

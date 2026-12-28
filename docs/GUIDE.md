@@ -110,6 +110,15 @@ To see them now: `p3r-niri-session --midnight` and `p3r-niri-session --day-chang
 
 ## 9. Screens
 
+**Equip › Displays** (`Super+S`, then `Tab`) sets each screen:
+
+- **All screens** and the brightness keys dim every screen by the same share. A laptop at 80% and a monitor at 40% become 40% and 20%, and go back to 80% and 40%.
+- **Screen** chooses the one that the next four lines are about: its own **Brightness**, **Refresh rate**, **Resolution** and **Scaling**.
+- For the last three, `←` `→` choose and `Enter` tries it. `Enter` again keeps it, also after the next login; with `Escape`, or after 15 seconds without an answer, the old picture comes back.
+- **Night light:** `Enter` switches it, `←` `→` set the warmth.
+
+The brightness of a monitor needs `ddcutil`, and DDC/CI switched on in the monitor's own menu. Without them its line says *Fixed*. The night light needs `wlsunset`. `setup.sh` installs both.
+
 `Super+P` extends, mirrors, or uses only one screen. Others stand to the right of the laptop; to change that, add an `output` block to `~/.config/p3r-desktop/niri.kdl`:
 
 ```kdl
@@ -162,7 +171,7 @@ All files are in `~/.config/p3r-desktop/`, and none is required.
 | `calendar.json` | Notes in the calendar: `[{"date": "2026-12-31", "title": "Visit the shrine"}]` |
 | `gpu` | The graphics card, section 10 |
 
-If the menu is too much for the machine, set Motion to Balanced or Reduced in **Config › Display**.
+If the menu is too much for the machine, set Motion to Balanced or Reduced in **Equip › Displays**.
 
 ## 12. Update and remove
 

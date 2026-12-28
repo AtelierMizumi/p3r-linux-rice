@@ -20,8 +20,10 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 | **Login.** Sessions are the save slots of the Load screen | **Skill.** Starts apps; just type to search |
 | ![Messages in the style of the game's TODAY'S MAIL screen](docs/screenshots/2026-12-mail.jpg) | ![The Camp Menu over the desktop](docs/screenshots/2026-12-menu.jpg) |
 | **Mail.** Notifications, on Super+N | **Camp Menu.** On Super+Space |
-| ![Sound, displays and Bluetooth on the Equip page](docs/screenshots/2026-12-equip.jpg) | ![Calendar with the moon phases and appointments](docs/screenshots/2026-12-calendar.jpg) |
-| **Equip.** Sound, displays and Bluetooth | **Calendar.** Appointments and moon phases |
+| ![Sound outputs and their volume on the Equip page](docs/screenshots/2026-12-equip.jpg) | ![Brightness, refresh rate, resolution, scaling and night light of two screens](docs/screenshots/2026-12-displays.jpg) |
+| **Equip.** Sound, displays and Bluetooth | **Displays.** Refresh rate, resolution, scaling, night light, and one brightness for all screens |
+| ![A Persona stands for the program of the chosen window](docs/screenshots/2026-12-persona.jpg) | ![Calendar with the moon phases and appointments](docs/screenshots/2026-12-calendar.jpg) |
+| **Persona.** Windows and workspaces; every program has its own Persona | **Calendar.** Appointments and moon phases |
 | ![System menu with lock, sleep, log out, restart and shut down](docs/screenshots/2026-12-system.jpg) | ![Config screen with audio, display, network, power and input](docs/screenshots/2026-12-config.jpg) |
 | **System.** Power actions ask before they run | **Config.** Audio, display, network, power and input |
 | ![Choosing a workspace as a floor of Tartarus, with a window that calls](docs/screenshots/2026-12-space.jpg) | ![The top floor of the tower in front of the moon](docs/screenshots/2026-12-space-top.jpg) |
@@ -30,9 +32,9 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 ## What you get
 
 - **The whole path is themed:** Limine boot menu, SDDM login, wallpaper, top bar, notifications, lock screen and menu.
-- **The menu does real work.** `Skill` starts apps, with Vietnamese and Japanese typing through fcitx5. `Config` changes sound, brightness and network. `System` locks, sleeps and shuts down.
+- **The menu does real work.** `Skill` starts apps, with Vietnamese and Japanese typing through fcitx5. `Equip` sets the sound and every screen: refresh rate, resolution, scaling, night light and brightness. `Config` changes network, power and typing. `System` locks, sleeps and shuts down.
 - **Built from the game's data.** Layouts, polygons, fonts and animation are read from extracted files. What the files don't say is measured from footage and recorded in [`data/measured/`](data/measured/reference-frames.json).
-- **Quiet when idle.** Frames are drawn only when something changes, and on the Intel or AMD GPU if there is one, so a hybrid laptop's NVIDIA card can sleep.
+- **As smooth as the screen, quiet when idle.** The open menu follows the screen's refresh rate where the card keeps up: 60 frames a second on a 60 Hz screen with Intel Iris Xe. A closed menu draws nothing. It runs on the Intel or AMD GPU if there is one, so a hybrid laptop's NVIDIA card can sleep.
 - **Lives beside your current desktop.** It is a separate login session. Installers have `--dry-run` and a matching uninstall script, and leave Plasma and `~/.config/niri` alone.
 
 ## Status
@@ -84,7 +86,7 @@ crates/
   p3r-pack       Local binary asset pack builder and recipe validator
   p3r-render     Vulkan renderer (ash), cached UI pass, text atlas, swapchain target
   p3r-ui         Pure screen scenes & state machines (Root, Skill, System, Config, Shortcuts)
-  p3r-actions    Desktop entries, app launch/recents, wpctl/brightnessctl/nmcli/power backends
+  p3r-actions    Desktop entries, app launch/recents, screens, wpctl/brightnessctl/ddcutil/nmcli/power backends
   p3r-daemon     Wayland layer-shell overlay daemon, IPC, IME, audio cues, recovery fallback
   p3r-golden     Offscreen camera/edge/SSIM footage comparison and measurement tools
 sddm/p3r-reload/ Pure Qt6 SDDM theme matching measured P3R palette (zero KDE dependencies)

@@ -10,10 +10,18 @@ Desktop Linux có giao diện và chuyển động như Camp Menu của *Persona
 
 > Dự án fan không chính thức. Repo **không chứa asset của game**: bạn tự trích từ bản game mình sở hữu.
 
+| ![Camp Menu](docs/screenshots/2026-12-menu.jpg) | ![Trang Displays với hai màn hình](docs/screenshots/2026-12-displays.jpg) |
+|---|---|
+| **Camp Menu,** `Super+Space` | **Displays:** tần số quét, độ phân giải, scaling, night light, độ sáng chung |
+| ![Desktop ban đêm](docs/screenshots/2026-12-desktop.jpg) | ![Trang Persona](docs/screenshots/2026-12-persona.jpg) |
+| **Desktop** | **Persona:** mỗi chương trình có một Persona riêng |
+
+Xem thêm ảnh ở [Showcase](docs/SHOWCASE.md).
+
 - **Đồng bộ từ đầu đến cuối:** menu khởi động Limine, màn hình đăng nhập SDDM, hình nền, thanh trên, thông báo, khoá màn hình và menu.
-- **Menu dùng được thật:** `Skill` mở ứng dụng, gõ được tiếng Việt và tiếng Nhật; `Config` chỉnh âm thanh, độ sáng, mạng; `System` khoá, ngủ, tắt máy.
+- **Menu dùng được thật:** `Skill` mở ứng dụng, gõ được tiếng Việt và tiếng Nhật; `Equip` chỉnh âm thanh và từng màn hình (tần số quét, độ phân giải, scaling, night light, độ sáng); `Config` chỉnh mạng, nguồn, bộ gõ; `System` khoá, ngủ, tắt máy.
 - **Dựng từ dữ liệu của game,** phần còn thiếu thì đo từ video.
-- **Rảnh thì không vẽ,** và ưu tiên GPU Intel hoặc AMD để card NVIDIA được ngủ.
+- **Mượt theo màn hình, rảnh thì không vẽ:** menu chạy theo tần số quét nếu card theo kịp (60 khung hình/giây trên màn 60 Hz với Intel Iris Xe), và ưu tiên GPU Intel hoặc AMD để card NVIDIA được ngủ.
 - **Là một phiên đăng nhập riêng,** không đụng tới Plasma hay `~/.config/niri`.
 
 ## Cài đặt

@@ -8,7 +8,7 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 |---|---|
 | `Super+Space` | Camp Menu Root, from any screen; again closes (`p3r-niri-session --toggle root`) |
 | `Super+D` | `SKILL`: search apps, open windows and desktop pages |
-| `Super+S` | `EQUIP`: sound, Bluetooth, brightness |
+| `Super+S` | `EQUIP`: sound, screens, Bluetooth |
 | `Super+Shift+V` | `ITEM`: clipboard and recent files |
 | `Super+Alt+S` | `CONFIG` |
 | `Super+/` (`F1` or `?` in the menu) | `SHORTCUTS`: every key on one page; `Escape` goes back to where it was pressed |
@@ -29,7 +29,7 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 | `Super+Escape` | Lock screen (`p3r-niri-session --lock` → Quickshell PAM `WlSessionLock`) |
 | `Print` / `Super+Shift+S` | Interactive screenshot (`niri` screenshot) |
 | `XF86AudioRaiseVolume` / `LowerVolume` / `Mute` | `wpctl` volume + `p3r-shell` OSD |
-| `XF86MonBrightnessUp` / `Down` | `brightnessctl` backlight + `p3r-shell` OSD |
+| `XF86MonBrightnessUp` / `Down` | All screens by the same share (`p3r-daemon bright ±5%`: `brightnessctl`, `ddcutil`) + `p3r-shell` OSD |
 | `Super+Shift+/` / `Super+Shift+E` | Show Niri hotkey overlay / Quit session |
 
 Environment of the shell, for trying things out: `P3R_FAKE_TIME=2026-12-24T00:10` pins the clock, `P3R_DARK_HOUR=0`
@@ -42,7 +42,7 @@ Inside the Root Camp Menu, all 9 entries map directly (`1–9` instant jump on R
 
 1. `SKILL` → Search and launcher (`fcitx5` IME + fuzzy ranking). From the first tab a search covers every application, open windows and desktop pages
 2. `ITEM` → Clipboard history (`cliphist` / `wl-paste`) & recent files (`recently-used.xbel`)
-3. `EQUIP` → Audio sinks (`wpctl`), display brightness + adaptive Motion Budget & Bluetooth (`bluetoothctl`)
+3. `EQUIP` → Audio sinks (`wpctl`), screens (brightness, refresh rate, resolution, scaling, night light), motion & Bluetooth (`bluetoothctl`)
 4. `PERSONA` → Live Niri windows, workspaces & Overview switcher
 5. `STATUS` → System vitals (CPU, RAM, disk, battery, thermals) & ACPI power profile
 6. `QUEST` → Personal tasks (`quests.json`), user `systemd` services & Arch package telemetry

@@ -33,11 +33,20 @@ Sources: game footage `4d6x1CIgLSc` (Camp, Calendar) and a public walkthrough (d
 - The terminal's ground is the message box: violet blue to navy (`scripts/build-terminal-panel.py`). Selection and the active tab are black on white.
 - The diagonal corner tint and inner highlight in the sketch are **not possible** in niri for foreign windows; only our own surfaces and the terminal background can have them.
 
+## Water behind the menu
+The picture behind the menu goes through the game's own rule, `MM_UI_P_Monochrome` with the values of its instance (shader and values are in the extract): the red channel alone, three flat tones that change at 0.14 and 0.36 of linear red, and a thin line where a point is darker than its neighbours. Colours are measured, not computed: footage `4d6x1CIgLSc` shows the classroom before (frame 136) and under the menu (200 to 560), and `backdrop_water.frag` holds the middle tone for every twelfth of the height and what the other two differ by. The test `a_picture_with_all_tones_gets_the_colours_of_the_game` keeps them.
+- The picture sways up and down only; the footage shows no sideways movement. How far (some 8 of 720 lines), how fast and in what waves is our approximation: within one visit the footage moves 1 to 4 lines, between two visits up to some 20. The footage also stretches the picture by 8% downwards; ours does not.
+- The faint light bands near the surface use the game's texture `T_UI_Camp_Caustics_00`, but their mix, speed and strength are ours. The game lays `MM_UI_Camp_Wave` there; that is not rebuilt.
+- Ours, because a desktop is not a lit room: a picture that is nearly all dark or all bright is stretched over the three tones first, small text is smoothed, and behind lists the picture only darkens.
+
 ## Wipes of the menu
-Read off the footage frame by frame, built in `crates/p3r-daemon/src/wipe.rs`; look at them with `cargo run --release --example preview_wipe`.
-- **Into a page** (330 ms): blue runs over the old page from the left, one uneven drop opens the new one beside the words.
-- **Back** (270 ms): two drops, on Makoto's face and at the top right. He already hangs in place.
-- **Opening** (420 ms): foam and falling water over the live desktop. **Closing** (260 ms): drops open the desktop; keyboard and pointer are free from its first frame.
+The shapes are the game's own, fitted to footage `4d6x1CIgLSc` on 2026-12-28. Built in `crates/p3r-daemon/src/wipe.rs`; look at them with `cargo run --release --example preview_wipe -- OLD.png NEW.png DIR`. Frames are 60 a second.
+- **Opening** (34 frames): sprites 140 to 149 of `SPR_UI_Camp`, each stretched over the screen, at frames 0, 0.5, 1, 4, 5, 6, 10, 14, 20 and 25. The menu shows inside the polygons `In_Mask_00` to `In_Mask_04` under the first five (they agree with 99% of the footage's pixels), then everywhere. The second sprite is never seen in the footage and the start of the last one is read from faint traces.
+- **The words** come out of the water from SYSTEM up to SKILL, 2 frames apart, and are whole at frame 35; the cursor comes at frame 28. Words that are not chosen have the game's three tones, which change with the choice (`ROOT_TONES`).
+- **Into a page** (24 frames): `Wipe_In_Mask_A` and `Wipe_In_Mask_B` grow about (623, 420), turned by 0.755 x (scale - 1) radians. A holds the old picture 1.4 times larger, multiplied with (0, 110, 255); B opens the new page. Skill, Item and Equip use the same place.
+- **Back** (16 frames): two plain circles about (437, 1004) and (1396, 92). He already hangs in place.
+- **Closing** (16 frames) is in no footage. It uses the circles of the way back; keyboard and pointer are free from its first frame.
+- The clock of a wipe starts when its first picture is on the screen.
 - **Makoto comes in from the top** (from frame 16): the white and the MAIN title come down with him, never from the side (`TopInDist` is one screen height). The lower edge of the white keeps behind his hair and opens the bottom left corner last, like a fan. The date box stands still. Look at it with `P3R_PREVIEW_ONLY=m8-open cargo run --release --example preview_offscreen -p p3r-daemon -- OUT_DIR`.
 - Tabs and rows do not wipe. Reduced motion has no wipes. Power actions and the overview close the menu at once.
 

@@ -110,6 +110,15 @@ Muốn xem ngay: `p3r-niri-session --midnight` và `p3r-niri-session --day-chang
 
 ## 9. Màn hình
 
+**Equip › Displays** (`Super+S` rồi `Tab`) chỉnh từng màn hình:
+
+- **All screens** và phím độ sáng giảm mọi màn theo cùng tỷ lệ. Laptop 80%, màn ngoài 40% sẽ thành 40% và 20%, tăng lại thì về đúng 80% và 40%.
+- **Screen** chọn màn hình cho bốn dòng bên dưới: **Brightness** riêng, **Refresh rate**, **Resolution**, **Scaling**.
+- Với ba dòng cuối, `←` `→` để chọn, `Enter` để thử. `Enter` lần nữa là giữ, kể cả sau khi đăng nhập lại; bấm `Escape` hoặc để 15 giây không trả lời thì hình cũ quay lại.
+- **Night light:** `Enter` bật tắt, `←` `→` chỉnh độ ấm.
+
+Độ sáng màn ngoài cần `ddcutil` và mục DDC/CI bật trong menu của chính màn hình; thiếu thì dòng đó ghi *Fixed*. Night light cần `wlsunset`. `setup.sh` cài cả hai.
+
 `Super+P` chọn mở rộng, nhân đôi, chỉ laptop hay chỉ màn ngoài. Màn ngoài nằm bên phải laptop; muốn khác thì thêm khối `output` vào `~/.config/p3r-desktop/niri.kdl`:
 
 ```kdl
@@ -162,7 +171,7 @@ Mọi file nằm trong `~/.config/p3r-desktop/`, không file nào bắt buộc.
 | `calendar.json` | Ghi chú trong lịch: `[{"date": "2026-12-31", "title": "Đi chùa"}]` |
 | `gpu` | Card đồ họa, mục 10 |
 
-Menu chạy tốn máy hoặc nóng: vào **Config › Display**, đổi Motion sang Balanced hoặc Reduced.
+Menu chạy tốn máy hoặc nóng: vào **Equip › Displays**, đổi Motion sang Balanced hoặc Reduced.
 
 ## 12. Cập nhật và gỡ
 

@@ -11,7 +11,7 @@ The repository never runs `sudo` or modifies your existing `KDE Plasma`, `Niri �
   - `p3r-niri.kdl` (`session/p3r-niri.kdl`) — isolated `niri` compositor config (layout, cyan focus ring, keybindings, spawn-at-startup)
   - `p3r-mako.conf` (`session/p3r-mako.conf`) & `p3r-kitty.conf` (`session/p3r-kitty.conf`) — isolated P3R-styled notifications and terminal
   - `wallpaper.png` — only with `--desktop-wallpaper PATH`; without a picture of yours the desktop shows the game's title scene (`scripts/build-title.py`)
-  - `p3r-shell/` (`shell/p3r-shell/`) — Quickshell (`0.3.2`) desktop layer providing the wallpaper (`WallpaperLayer.qml`), top P3R HUD (`HudBar.qml`), volume/brightness OSD (`OsdOverlay.qml`), PAM lock screen (`LockScreen.qml`), and the midnight and day-change scenes (`MidnightScene.qml`, `DayChangeScene.qml`)
+  - `p3r-shell/` (`shell/p3r-shell/`) — Quickshell (`0.3.2`) desktop layer providing the wallpaper (`WallpaperLayer.qml`), top P3R HUD (`HudBar.qml`), volume/brightness OSD (`OsdOverlay.qml`), typing-language card (`ImeCard.qml`), PAM lock screen (`LockScreen.qml`), and the midnight and day-change scenes (`MidnightScene.qml`, `DayChangeScene.qml`)
 - **Wayland login options (`/usr/share/wayland-sessions/`):**
   - `p3r-niri.desktop` → **`P3R Desktop (Niri)`** (starts `niri --session -c /usr/local/share/p3r-desktop/p3r-niri.kdl`: `fcitx5` + `polkit` + `mako`, IME/Wayland env sync to `dbus`/`systemd --user`, Intel-only `p3r-shell`, crash-loop `p3r-daemon` supervisor, and optional `~/.config/p3r-desktop/startup.sh` hook)
   - *(Optional, `--with-safe-mode`)* `p3r-niri-safe.desktop` → **`P3R Desktop (Niri — Safe Mode)`** (`--safe` recovery session: omitted by default to keep SDDM clean, and any previously managed `p3r-niri-safe.desktop` is removed automatically when installing without `--with-safe-mode`)
@@ -43,7 +43,7 @@ scripts/off-screen.sh -- scripts/preview-sddm.sh out
 
 When `P3R Desktop (Niri)` starts:
 
-- Prepends `/usr/local/bin` and `~/.local/bin` to `PATH`, exports `XDG_CURRENT_DESKTOP=niri`, `XDG_SESSION_TYPE=wayland`, `GTK_IM_MODULE=fcitx`, `QT_IM_MODULE=fcitx`, `XMODIFIERS=@im=fcitx`, `SDL_IM_MODULE=fcitx`, `QT_QPA_PLATFORM="wayland;xcb"`, `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`, and `ELECTRON_OZONE_PLATFORM_HINT=auto`.
+- Prepends `/usr/local/bin` and `~/.local/bin` to `PATH`, exports `XDG_CURRENT_DESKTOP=niri`, `XDG_SESSION_TYPE=wayland`, `QT_IM_MODULE=fcitx`, `XMODIFIERS=@im=fcitx`, `SDL_IM_MODULE=fcitx` (and unsets `GTK_IM_MODULE`: GTK uses the Wayland input method), `QT_QPA_PLATFORM="wayland;xcb"`, `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`, and `ELECTRON_OZONE_PLATFORM_HINT=auto`.
 - Runs `niri --session` on real TTY/SDDM login so portal and systemd user services track the session cleanly.
 - Runs `p3r-niri-session --startup-init` to import these variables into `dbus-update-activation-environment --systemd` and `systemctl --user import-environment`, launch `polkit-kde-authentication-agent-1`, `fcitx5 -d --replace`, isolated `mako -c .../p3r-mako.conf`, and optional `${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/startup.sh`.
 - Runs `p3r-niri-session --shell` (on a machine with an Intel card: Intel Vulkan ICD + Mesa EGL isolation so `quickshell` touches `0` NVIDIA devices) and `p3r-niri-session --supervise` (`p3r-daemon`), persisting logs under `${XDG_STATE_HOME:-$HOME/.local/state}/p3r-desktop/` (`startup.log`, `shell.log`, `daemon.log`). If `p3r-niri-session --toggle` fails to open the overlay, it sends a visible `notify-send` / `mako` alert pointing to `daemon.log`.
