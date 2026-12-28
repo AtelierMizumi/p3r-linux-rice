@@ -1,4 +1,5 @@
 //! The resident process: connects the compositor, the command socket, the renderer and the UI scenes.
+use p3r_render::camp_light::ShardOn;
 use crate::audio::{build_audio_player, CuePlayer};
 use crate::ime::ime_should_be_active;
 use crate::input::{KeyMap, KeyMapError};
@@ -11,7 +12,7 @@ use crate::pointer::{
 };
 pub use crate::screens::{
     backdrop_item, backdrop_item_cached, build_camp_items, build_config_items, build_root_hud,
-    build_root_items, build_root_scrim, build_root_vfx_layers, build_shortcuts_items, glass_place, CampLight, GlassPlace,
+    build_root_items, build_root_scrim, build_root_vfx_layers, build_shortcuts_items, CampLight,
     build_skill_items, build_system_items, fit_viewport, icon_px, ICONS_ID_BASE, hero_style, load_sheet, identified_bindings,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, project_raised_hand, push_m7_backdrop,
     push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, snapshot_texture, text_specs, water_surface,
@@ -1058,10 +1059,11 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     )?;
                     let banner = ctl.banner(now);
                     let still = ctl.policy.motion_mode() == MotionMode::Reduced;
-                    let mut glass = camp_light.as_ref().map(|l| l.shard_items(ctl.screen, hero_elapsed, still, vp)).unwrap_or_default();
-                    let place = glass_place(ctl.screen);
-                    if place == GlassPlace::BehindEverything {
-                        items.append(&mut glass);
+                    let glass = |on| camp_light.as_ref().map(|l| l.shard_items(ctl.screen, on, hero_elapsed, still, vp)).unwrap_or_default();
+                    items.extend(glass(ShardOn::Water));
+                    if let Some(l) = &camp_light {
+                        hero_pass.set_glass(&l.sheet).map_err(|e| AppError::Render(e.to_string()))?;
+                        hero_pass.set_window(Some(l.window(ctl.screen, hero_elapsed, still, vp, out)));
                     }
                     let specs = match ctl.screen {
                         Screen::Root => {
@@ -1090,9 +1092,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 vp,
                             )?;
                             items.extend(pre_hero);
-                            if place == GlassPlace::BehindMakoto {
-                                items.append(&mut glass);
-                            }
+                            items.extend(glass(ShardOn::Shapes));
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
@@ -1108,7 +1108,6 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 mask_tex,
                                 &mut items,
                             )?;
-                            items.extend(glass);
                             items.extend(post_hero);
                             Some(root_specs)
                         }
@@ -1129,9 +1128,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             let (clock, _) = ctl.skill_time(now);
                             let l = build_skill_items(sk, &skill_data, &data.plg, &sheet, &icons.sheet, clock, banner, &white, vp)?;
                             items.extend(l.under);
-                            if place == GlassPlace::BehindMakoto {
-                                items.append(&mut glass);
-                            }
+                            items.extend(glass(ShardOn::Shapes));
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
@@ -1147,7 +1144,6 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 mask_tex,
                                 &mut items,
                             )?;
-                            items.extend(glass);
                             items.extend(l.over);
                             Some(l.specs)
                         }
@@ -1171,9 +1167,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 }
                             };
                             items.extend(l.under);
-                            if place == GlassPlace::BehindMakoto {
-                                items.append(&mut glass);
-                            }
+                            items.extend(glass(ShardOn::Shapes));
                             if guests.takes_the_stage() {
                                 guests.draw(&mut hero_pass, &white, out, now, still, &mut items)?;
                             } else {
@@ -1193,7 +1187,6 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     &mut items,
                                 )?;
                             }
-                            items.extend(glass);
                             items.extend(l.over);
                             Some(l.specs)
                         }

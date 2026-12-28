@@ -298,3 +298,53 @@ fn the_card_is_in_his_hand_only_when_asked_and_a_persona_takes_his_place_until_i
     pass.set_guest(None).unwrap();
     assert_eq!(differ(&without, &shot(&mut pass, &makoto, &pose, &cam)), 0, "he is not as he was");
 }
+
+#[test]
+fn the_glass_in_his_hair_never_reaches_his_skin_or_ribbon() {
+    use p3r_render::camp_light::{shard_mask, shard_rows, shard_sheet, shard_window};
+    let Some((pack, r)) = setup() else { return };
+    let assets = HeroAssets::load(&pack).unwrap();
+    let clip = Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0008_BASE_CampequipLoop.glb").unwrap()).unwrap();
+    let cams = CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap()).unwrap();
+    let cam = HeroCamera::from_camp_row(cams.row("Equip").unwrap(), "Equip");
+    let tex = |s: &str| Texture::from_png_and_meta(&pack.read(&format!("Xrd777/UI/Camp/Material/{s}.png")).unwrap(), &pack.read(&format!("Xrd777/UI/Camp/Material/{s}.tex.json")).unwrap()).unwrap();
+    let curve = tex("CA_UI_CampColorCurve");
+    let masks = ["A", "B", "C", "D"].map(|m| shard_mask(&tex(&format!("Textures/Hologram/T_UI_HologramMask_{m}_00_Alp")), &curve).unwrap());
+    let (w, h) = (1280u32, 720u32);
+    let mut pass = HeroPass::new(&r, &assets).unwrap();
+    let draw = |pass: &mut HeroPass<'_>| {
+        let id = pass.render(&assets, Some(&clip), 0.0, &cam, None, None, &HeroBlitParams::default(), (w, h)).unwrap();
+        let (vertices, indices) = quad(w as f32, h as f32);
+        let item = UiItem { vertices, indices, texture_id: Some(id), texture: Arc::new(Texture { width: w, height: h, srgb: false, rgba8: vec![] }), blend: Blend::Alpha, stencil: StencilMode::None };
+        r.draw_ui(w, h, [0.0, 0.0, 0.0, 1.0], &[item]).unwrap().rgba
+    };
+    let plain = draw(&mut pass);
+    pass.set_window(Some(shard_window(&shard_rows::EQUIP, 1.0, [0.0, 0.0, w as f32, h as f32], (w, h))));
+    assert!(draw(&mut pass) == plain, "there is no glass before it is handed over");
+    pass.set_glass(&shard_sheet([&masks[0], &masks[1], &masks[2], &masks[3]]).unwrap()).unwrap();
+    let glass = draw(&mut pass);
+    let moved = |a: &[f32], b: &[f32]| (0..3).any(|c| (a[c] - b[c]).abs() > 0.03);
+    // Skin and shirt are near white, the ribbon is black; hair and clothes are blue. A pixel on the line between them is a
+    // mixture of both, so only those with their own kind all around count as skin or ribbon.
+    let kind = |x: u32, y: u32| {
+        let p = &plain[((y * w + x) * 4) as usize..][..3];
+        if p[0] > 0.75 && p[1] > 0.75 { 1 } else if p.iter().all(|c| *c < 0.03) { 2 } else { 0 }
+    };
+    let (mut hair, mut other, mut line) = (0, 0, 0);
+    for (x, y) in (1..h - 1).flat_map(|y| (1..w - 1).map(move |x| (x, y))) {
+        let i = ((y * w + x) * 4) as usize;
+        if !moved(&plain[i..], &glass[i..]) {
+            continue;
+        }
+        let k = kind(x, y);
+        match k {
+            0 => hair += 1,
+            _ if (y - 1..=y + 1).all(|b| (x - 1..=x + 1).all(|a| kind(a, b) == k)) => other += 1,
+            _ => line += 1,
+        }
+    }
+    println!("hair {hair}, line {line}, other {other}");
+    assert!(line < 40, "{line} pixels on the line");
+    assert!(hair > 1500, "no glass in his hair: {hair}");
+    assert_eq!(other, 0, "glass on skin, shirt, ribbon or outside him");
+}

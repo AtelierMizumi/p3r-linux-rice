@@ -9,7 +9,7 @@ use p3r_data::{
 use crate::icon_sheet::IconSheet;
 use crate::sheet::Sheet;
 use p3r_render::text::{Align, TextSpec};
-use p3r_render::camp_light::{bake_water_light, shard_mask, shard_quad, shard_rows, ShardRow, WATER_LIGHT_FRAMES};
+use p3r_render::camp_light::{bake_water_light, shard_mask, shard_quad, shard_rows, shard_sheet, shard_window, ShardOn, ShardRow, ShardWindow, WATER_LIGHT_FRAMES};
 use p3r_render::{
     BackdropParams, BackdropPass, BackdropTextures, Blend, HeroAssets, HeroBlitParams, HeroCamera,
     HeroPass, StencilMode, UiItem, UiVertex, FLAT_U,
@@ -537,7 +537,8 @@ pub fn build_root_vfx_layers(
     let spec = root_vfx_scene(data, &assets.param_top, &assets.cursor_anim, sel, clock, status, hint)
         .map_err(|e| AppError::Render(e.to_string()))?;
 
-    let pre_hero_items = shapes_to_items(&spec.pre_hero_shapes, white, viewport);
+    let mut pre_hero_items = shapes_to_items(&spec.pre_hero_shapes, white, viewport);
+    pre_hero_items.iter_mut().for_each(|i| i.stencil = StencilMode::WriteRef(SHAPE_STENCIL));
     let mut post_hero_items = Vec::with_capacity(24);
 
     // 1. 8 unselected cyan crisp labels behind the selection cursors.
@@ -691,6 +692,8 @@ pub struct CampLayers {
 
 /// Stencil value of the planes that catch Makoto's shadow (1 belongs to the Root cursor).
 pub const PLATE_STENCIL: u32 = 7;
+/// Every other plane behind him. Glass on the planes stays inside them, see `ShardOn::Shapes`.
+pub const SHAPE_STENCIL: u32 = 8;
 
 fn camp_layers(
     art: Art,
@@ -714,15 +717,20 @@ fn camp_layers(
         })
     };
     let mut under = Vec::with_capacity(art.under.len());
+    let mut plates = false;
     for p in &art.under {
         under.push(match p {
-            Piece::Plate(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(PLATE_STENCIL)),
+            Piece::Plate(s) => {
+                plates = true;
+                shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(PLATE_STENCIL))
+            }
             // Later planes cover the earlier ones, so they also take the shadow away.
-            Piece::Shape(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(0)),
+            Piece::Shape(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(SHAPE_STENCIL)),
             Piece::Sprite(s) => sprite(s)?,
             Piece::Plg { name, pos, scale, angle, tint } => {
                 let s = plg_shape(plg, name, *pos, *scale, *angle, *tint).map_err(|e| AppError::Render(e.to_string()))?;
-                shape_to_item(&s, white, viewport)
+                // One that may lie on a plate leaves its mark, so that the shadow still falls on both.
+                shape_to_item_stencil(&s, white, viewport, if plates { StencilMode::None } else { StencilMode::WriteRef(SHAPE_STENCIL) })
             }
         });
     }
@@ -888,27 +896,9 @@ fn load_clip(pack: &Pack, path: &str) -> Result<Clip, AppError> {
 /// The sunlight on the water and the glass shards of the Root menu.
 pub struct CampLight {
     pub water: Texture,
+    /// The glass for his hair and clothes, for `HeroPass::set_glass`.
+    pub sheet: Texture,
     masks: [Arc<Texture>; 4],
-}
-
-/// Where the glass goes between the layers of a page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GlassPlace {
-    /// Straight on the water.
-    BehindEverything,
-    /// On the white planes and the title, under Makoto: it never tints his skin, ribbon or cord.
-    BehindMakoto,
-    /// On him too, below the lists. White swallows it there.
-    OverMakoto,
-}
-
-/// The order of p3r-menu.minhthuan.dev, which the owner holds to be right.
-pub fn glass_place(screen: Screen) -> GlassPlace {
-    match screen {
-        Screen::Root => GlassPlace::BehindMakoto,
-        Screen::Camp(CampScreenKind::Persona) => GlassPlace::BehindEverything,
-        _ => GlassPlace::OverMakoto,
-    }
 }
 
 impl CampLight {
@@ -928,27 +918,40 @@ impl CampLight {
         let mask = |m: char| load_tex(pack, &format!("Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_{m}_00_Alp"));
         let curve = load_tex(pack, "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve")?;
         let glass = |m: char| shard_mask(&mask(m)?, &curve).map(Arc::new).map_err(|e| AppError::Render(e.to_string()));
-        Ok(Self { water, masks: [glass('A')?, glass('B')?, glass('C')?, glass('D')?] })
+        let masks = [glass('A')?, glass('B')?, glass('C')?, glass('D')?];
+        let sheet = shard_sheet([&*masks[0], &*masks[1], &*masks[2], &*masks[3]]).map_err(|e| AppError::Render(e.to_string()))?;
+        Ok(Self { water, sheet, masks })
     }
 
-    /// The glass of `screen`, `seconds` after it opened, for the layer `glass_place` names. It flies in during the 16 frames
-    /// of `DT_CampParamHolog` after a wait of 3 (30 fps) and then stands still; with `still` it is there from the start.
-    pub fn shard_items(&self, screen: Screen, seconds: f32, still: bool, viewport: [f32; 4]) -> Vec<UiItem> {
+    /// How far the glass has flown `seconds` after its screen opened: 16 frames of `DT_CampParamHolog` after a wait of 3
+    /// (30 fps), then it stands still; with `still` it is there from the start.
+    fn flown(seconds: f32, still: bool) -> f32 {
         let t = if still { 1.0 } else { ((seconds * 30.0 - 3.0) / 16.0).clamp(0.0, 1.0) };
-        let rate = 1.0 - (1.0 - t) * (1.0 - t);
+        1.0 - (1.0 - t) * (1.0 - t)
+    }
+
+    /// The glass inside his hair and clothes on `screen`, for `HeroPass::set_window`.
+    pub fn window(&self, screen: Screen, seconds: f32, still: bool, viewport: [f32; 4], out: (u32, u32)) -> ShardWindow {
+        shard_window(shard_row(screen), Self::flown(seconds, still), viewport, out)
+    }
+
+    /// The glass that belongs to one layer of `screen`: on the water before anything else is drawn, on the planes before
+    /// his shadow. That of `ShardOn::Dark` is drawn with him, see `window`.
+    pub fn shard_items(&self, screen: Screen, on: ShardOn, seconds: f32, still: bool, viewport: [f32; 4]) -> Vec<UiItem> {
+        let rate = Self::flown(seconds, still);
         let row = shard_row(screen);
         let [x, y, w, h] = viewport;
         let mut out = Vec::new();
         for (i, mask) in self.masks.iter().enumerate() {
-            let Some(quad) = shard_quad(row, i, rate) else { continue };
+            let Some(quad) = shard_quad(row, i, row.owned[i][on as usize], rate) else { continue };
             for blend in [Blend::GlassShade, Blend::GlassLight] {
                 out.push(UiItem {
-                    vertices: quad.iter().map(|v| UiVertex { pos: [x + v.at[0] * w, y + v.at[1] * h], uv: v.uv, rgba: v.curve }).collect(),
+                    vertices: quad.iter().map(|v| UiVertex { pos: [x + v.at[0] * w, y + v.at[1] * h], uv: v.uv, rgba: v.rgba }).collect(),
                     indices: vec![0, 1, 2, 2, 1, 3],
                     texture: Arc::clone(mask),
                     texture_id: Some(SHARD_MASK_ID + i as u64),
                     blend,
-                    stencil: StencilMode::None,
+                    stencil: if on == ShardOn::Shapes { StencilMode::TestNotEqual(0) } else { StencilMode::None },
                 });
             }
         }
@@ -1450,34 +1453,29 @@ mod tests {
         let mask = || Texture { width: 64, height: 4, srgb: false, rgba8: vec![255; 64 * 4 * 4] };
         let curve = Texture { width: 64, height: 64, srgb: false, rgba8: vec![255; 64 * 64 * 4] };
         let tex = || Arc::new(shard_mask(&mask(), &curve).unwrap());
-        let l = CampLight { water: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, masks: [tex(), tex(), tex(), tex()] };
+        let l = CampLight { sheet: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, water: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, masks: [tex(), tex(), tex(), tex()] };
         let vp = [0.0, 0.0, 1920.0, 1080.0];
-        let at = |s: f32| l.shard_items(Screen::Root, s, false, vp);
-        assert_eq!(at(0.0).len(), 8, "four masks, each takes light away and adds some, there from the first frame");
+        let at = |s: f32| l.shard_items(Screen::Root, ShardOn::Shapes, s, false, vp);
+        assert_eq!(at(0.0).len(), 6, "three masks with a piece on the planes, each takes light away and adds some, there from the first frame");
         assert_eq!((at(1.0)[0].blend, at(1.0)[1].blend), (Blend::GlassShade, Blend::GlassLight));
         let place = |s: f32| at(s).iter().map(|i| i.vertices.iter().map(|v| (v.pos, v.uv, v.rgba)).collect::<Vec<_>>()).collect::<Vec<_>>();
         assert_ne!(place(0.0), place(0.3));
         // Footage 4d6x1CIgLSc, frames 1000 to 9120 of the Equip page: no piece moves by a pixel.
         assert_eq!(place(19.0 / 30.0), place(60.0));
         // Without motion they are in place from the start.
-        let still = |s: f32| l.shard_items(Screen::Root, s, true, vp)[0].vertices[0].uv;
+        let still = |s: f32| l.shard_items(Screen::Root, ShardOn::Shapes, s, true, vp)[0].vertices[0].uv;
         assert_eq!(still(0.0), at(60.0)[0].vertices[0].uv);
         // Equip leaves mask B out.
-        assert_eq!(l.shard_items(Screen::Camp(CampScreenKind::Equip), 1.0, false, vp).len(), 6);
+        // Two passes for each mask with a piece in that layer; glass on the planes stays inside them.
+        let equip = |on| l.shard_items(Screen::Camp(CampScreenKind::Equip), on, 1.0, false, vp);
+        assert_eq!((equip(ShardOn::Shapes).len(), equip(ShardOn::Water).len()), (6, 0));
+        assert!(equip(ShardOn::Shapes).iter().all(|i| i.stencil == StencilMode::TestNotEqual(0)));
     }
 
     #[test]
-    fn the_glass_lies_where_the_web_menu_has_it() {
-        // Under him on the title page, so that it never tints his ribbon, cord or skin; behind the white planes and the
-        // title too on Persona; over him, below the lists, elsewhere.
-        assert_eq!(glass_place(Screen::Root), GlassPlace::BehindMakoto);
-        assert_eq!(glass_place(Screen::Camp(CampScreenKind::Persona)), GlassPlace::BehindEverything);
-        for s in [Screen::Skill, Screen::System, Screen::Config, Screen::Shortcuts] {
-            assert_eq!(glass_place(s), GlassPlace::OverMakoto);
-        }
-        for k in CampScreenKind::ALL.into_iter().filter(|k| *k != CampScreenKind::Persona) {
-            assert_eq!(glass_place(Screen::Camp(k)), GlassPlace::OverMakoto, "{k:?}");
-        }
+    fn behind_a_persona_the_glass_lies_on_the_water_alone() {
+        let row = shard_row(Screen::Camp(CampScreenKind::Persona));
+        assert!(row.owned.iter().all(|[dark, shapes, _]| (*dark, *shapes) == (0, 0)));
     }
     use p3r_data::{AnimType, CampParamSystem, Plg, SystemSlot, TriangularCursor, UiLayout};
 

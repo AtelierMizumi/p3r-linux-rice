@@ -1,6 +1,7 @@
 //! Renders full unclipped 1920x1080 offscreen previews of Root, SYSTEM, LOCK confirm modal,
 //! CONFIG main, and CONFIG Audio (with failure banner) via `p3r_render::Renderer`.
 //! Usage: cargo run --release --example preview_offscreen -p p3r-daemon -- [OUT_DIR]
+use p3r_render::camp_light::ShardOn;
 use p3r_actions::camp::{
     AudioSink, BluetoothDevice, CalendarDate, CalendarNote, CalendarSnapshot, ClipboardEntry,
     CommuSnapshot, DiskUsage, EquipSnapshot, ItemSnapshot, NiriWindow, NiriWorkspace,
@@ -18,7 +19,7 @@ use p3r_daemon::screens::{
     backdrop_item, build_camp_items, build_config_items, build_shortcuts_items, build_root_hud, build_root_items,
     build_root_vfx_layers, build_skill_items, build_system_items, fit_viewport, hero_style, load_sheet,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, push_m7_backdrop,
-    push_m7_hero, snapshot_texture, water_surface, glass_place, CampLight, GlassPlace, CampStageAssets, RootVfxAssets,
+    push_m7_hero, snapshot_texture, water_surface, CampLight, CampStageAssets, RootVfxAssets,
 };
 use p3r_daemon::snapshot::SnapshotImage;
 use p3r_daemon::wipe::{Wipe, WipeKind};
@@ -306,6 +307,7 @@ fn run() -> Result<(), String> {
     let camp_light = CampLight::load(&pack).map_err(|e| e.to_string())?;
     backdrop_pass.set_water_light(&camp_light.water).map_err(|e| e.to_string())?;
     let mut hero_pass = HeroPass::new(&renderer, &stage.hero).map_err(|e| e.to_string())?;
+    hero_pass.set_glass(&camp_light.sheet).map_err(|e| e.to_string())?;
     // P3R_PREVIEW_WALLPAPER: a PNG to stand in the water.
     let snap_tex = match std::env::var_os("P3R_PREVIEW_WALLPAPER") {
         Some(p) => Arc::new(p3r_daemon::wallpaper::decode(&std::fs::read(p).map_err(|e| e.to_string())?).ok_or("not a PNG")?),
@@ -335,15 +337,11 @@ fn run() -> Result<(), String> {
         let mut items = Vec::new();
         push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(screen), &mut items)
             .map_err(|e| e.to_string())?;
-        let mut glass = camp_light.shard_items(screen, 2.0, false, vp);
-        if glass_place(screen) == GlassPlace::BehindEverything {
-            items.append(&mut glass);
-        }
+        items.extend(camp_light.shard_items(screen, ShardOn::Water, 2.0, false, vp));
+        hero_pass.set_window(Some(camp_light.window(screen, 2.0, false, vp, (OUT_W, OUT_H))));
         let mut over = Vec::new();
         let specs = build(&hero_pass, clip, clip_t, &cam, &mut items, &mut over)?;
-        if glass_place(screen) == GlassPlace::BehindMakoto {
-            items.append(&mut glass);
-        }
+        items.extend(camp_light.shard_items(screen, ShardOn::Shapes, 2.0, false, vp));
         push_m7_hero(
             &backdrop_pass,
             &mut hero_pass,
@@ -360,7 +358,6 @@ fn run() -> Result<(), String> {
             &mut items,
         )
         .map_err(|e| e.to_string())?;
-        items.extend(glass);
         items.extend(over);
         if let Some(specs) = specs {
             let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
@@ -691,6 +688,8 @@ fn run() -> Result<(), String> {
         let mut items = Vec::new();
         push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(Screen::Root), &mut items)
             .map_err(|e| e.to_string())?;
+        items.extend(camp_light.shard_items(Screen::Root, ShardOn::Water, bg_time, false, vp));
+        hero_pass.set_window(Some(camp_light.window(Screen::Root, bg_time, false, vp, (OUT_W, OUT_H))));
         let (pre_hero, post_hero, specs) = build_root_vfx_layers(
             &root_data,
             &spr,
@@ -704,7 +703,7 @@ fn run() -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
         items.extend(pre_hero);
-        items.extend(camp_light.shard_items(Screen::Root, bg_time, false, vp));
+        items.extend(camp_light.shard_items(Screen::Root, ShardOn::Shapes, bg_time, false, vp));
         push_m7_hero(
             &backdrop_pass,
             &mut hero_pass,

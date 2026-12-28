@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn no_screen_uses_the_mark_of_the_drops() {
-        let used = [0, 1, crate::screens::PLATE_STENCIL];
+        let used = [0, 1, crate::screens::PLATE_STENCIL, crate::screens::SHAPE_STENCIL];
         assert!(!used.contains(&WIPE_STENCIL), "{used:?}");
     }
 

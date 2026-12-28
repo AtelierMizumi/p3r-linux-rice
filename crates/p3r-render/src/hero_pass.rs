@@ -1,6 +1,7 @@
 //! Persistent Vulkan 3D render pass for Makoto Yuki (`PC0051`) in Camp menus:
 //! 4x MSAA cel-shaded toon + distance-scaled ink outline -> resolve -> `chara_blit` (`RT_HeroFinal`),
 //! plus exact skeletal bone-to-canvas projection for Evoker crosshair alignment.
+use crate::camp_light::ShardWindow;
 use crate::vk_util::{
     image_barrier, shader_module, submit_one_shot, upload_texture_2d, vk_err, OwnedBuffer,
     OwnedImage,
@@ -406,6 +407,7 @@ struct FrameUbo {
     light_offset_view: [f32; 4],
     camera_pos: [f32; 4],
     viewport_and_px: [f32; 4],
+    glass: ShardWindow,
 }
 
 #[repr(C)]
@@ -572,6 +574,7 @@ struct Rig {
     repeat_sampler: vk::Sampler,
     white: vk::ImageView,
     backdrop: vk::ImageView,
+    glass: vk::ImageView,
     frame_ubo: vk::Buffer,
 }
 
@@ -614,6 +617,8 @@ pub struct HeroPass<'r> {
     fallback_backdrop: OwnedImage,
     empty_mask: OwnedImage,
     hero_mask: Option<(u64, OwnedImage)>,
+    glass: Option<OwnedImage>,
+    window: Option<ShardWindow>,
     makoto: Option<Figure>,
     /// Stands in his place while there is one.
     guest: Option<Figure>,
@@ -692,7 +697,7 @@ impl Figure {
                 .descriptor_count(mesh_count as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(mesh_count as u32 + mat_count as u32 * 2),
+                .descriptor_count(mesh_count as u32 * 2 + mat_count as u32 * 2),
         ];
         let pool = unsafe {
             d.create_descriptor_pool(
@@ -895,7 +900,16 @@ impl Figure {
                 .sampler(rig.clamp_sampler)
                 .image_view(rig.backdrop)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            let glass_info = [vk::DescriptorImageInfo::default()
+                .sampler(rig.clamp_sampler)
+                .image_view(rig.glass)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
             let writes = [
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set0)
+                    .dst_binding(3)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(&glass_info),
                 vk::WriteDescriptorSet::default()
                     .dst_set(set0)
                     .dst_binding(0)
@@ -1044,6 +1058,11 @@ impl<'r> HeroPass<'r> {
                 .stage_flags(vk::ShaderStageFlags::VERTEX),
             vk::DescriptorSetLayoutBinding::default()
                 .binding(2)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(3)
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
@@ -1338,6 +1357,8 @@ impl<'r> HeroPass<'r> {
             fallback_backdrop,
             empty_mask,
             hero_mask: None,
+            glass: None,
+            window: None,
             makoto: None,
             guest: None,
             samples,
@@ -1359,6 +1380,7 @@ impl<'r> HeroPass<'r> {
             repeat_sampler: self.repeat_sampler,
             white: self.white_tex.view,
             backdrop: self.fallback_backdrop.view,
+            glass: self.glass.as_ref().unwrap_or(&self.empty_mask).view,
             frame_ubo: self.frame_ubo.buffer,
         }
     }
@@ -1388,6 +1410,39 @@ impl<'r> HeroPass<'r> {
         }
         self.hero_mask = Some((id, next));
         Ok(())
+    }
+
+    /// Hands over the pieces of glass, `camp_light::shard_sheet`, once.
+    pub fn set_glass(&mut self, sheet: &Texture) -> Result<(), RenderError> {
+        if self.glass.is_some() {
+            return Ok(());
+        }
+        let img = upload_texture_2d(self.r, sheet, false)?;
+        let info = [vk::DescriptorImageInfo::default()
+            .sampler(self.clamp_sampler)
+            .image_view(img.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let meshes = [&self.makoto, &self.guest].into_iter().flatten().flat_map(|f| &f.meshes);
+        let writes: Vec<_> = meshes
+            .map(|gm| {
+                vk::WriteDescriptorSet::default()
+                    .dst_set(gm.set0)
+                    .dst_binding(3)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(&info)
+            })
+            .collect();
+        unsafe {
+            self.r.device.device_wait_idle().map_err(vk_err)?;
+            self.r.device.update_descriptor_sets(&writes, &[]);
+        }
+        self.glass = Some(img);
+        Ok(())
+    }
+
+    /// The glass inside his hair and clothes from now on. Nothing shows before `set_glass`.
+    pub fn set_window(&mut self, window: Option<ShardWindow>) {
+        self.window = window;
     }
 
     fn ensure_targets(&mut self, extent: (u32, u32), drawn: (u32, u32)) -> Result<bool, RenderError> {
@@ -1480,6 +1535,7 @@ impl<'r> HeroPass<'r> {
             light_offset_view: camera.light_offset_view.extend(0.0).to_array(),
             camera_pos: camera.camera_pos.extend(1.0).to_array(),
             viewport_and_px: [drawn.0 as f32, drawn.1 as f32, 0.0, 0.0],
+            glass: self.window.filter(|_| self.glass.is_some()).unwrap_or_default(),
         };
         self.frame_ubo.write_bytes(d, bytes_of(&frame))?;
 
@@ -1891,6 +1947,9 @@ impl Drop for HeroPass<'_> {
                 i.destroy(d);
             }
             if let Some((_, mut i)) = self.hero_mask.take() {
+                i.destroy(d);
+            }
+            if let Some(mut i) = self.glass.take() {
                 i.destroy(d);
             }
             self.empty_mask.destroy(d);

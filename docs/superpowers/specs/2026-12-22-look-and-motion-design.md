@@ -39,6 +39,15 @@ The picture behind the menu goes through the game's own rule, `MM_UI_P_Monochrom
 - The faint light bands near the surface use the game's texture `T_UI_Camp_Caustics_00`, but their mix, speed and strength are ours. The game lays `MM_UI_Camp_Wave` there; that is not rebuilt.
 - Ours, because a desktop is not a lit room: a picture that is nearly all dark or all bright is stretched over the three tones first, small text is smoothed, and behind lists the picture only darkens.
 
+## Glass of the menu
+Pieces, places and colours are the game's (`DT_CampHologramTable`, `MB_UI_P_Hologram`), but not the layering. The game lays one sheet over everything: on footage `4d6x1CIgLSc`, frame 1027, a pink piece runs from his hair over his grey shadow. The owner asked on 2026-12-28 for glass that never runs from one layer into the next, so every piece belongs to one layer and is cut where that ends (`ShardRow::owned`, `ShardOn`):
+- **Hair and clothes**, through which the water shows: drawn inside the figure (`chara_toon.frag`).
+- **Planes and title** behind him: drawn on them, under his shadow and under him.
+- **Bare water**: drawn before anything else.
+- **Skin, shirt, ribbon and shadow** carry none. Light on white cannot be seen anyway.
+
+A piece goes to the layer that shows most of it while the figure rests. When a pose or a page changes, the table must be fitted again.
+
 ## Wipes of the menu
 The shapes are the game's own, fitted to footage `4d6x1CIgLSc` on 2026-12-28. Built in `crates/p3r-daemon/src/wipe.rs`; look at them with `cargo run --release --example preview_wipe -- OLD.png NEW.png DIR`. Frames are 60 a second.
 - **Opening** (34 frames): sprites 140 to 149 of `SPR_UI_Camp`, each stretched over the screen, at frames 0, 0.5, 1, 4, 5, 6, 10, 14, 20 and 25. The menu shows inside the polygons `In_Mask_00` to `In_Mask_04` under the first five (they agree with 99% of the footage's pixels), then everywhere. The second sprite is never seen in the footage and the start of the last one is read from faint traces.

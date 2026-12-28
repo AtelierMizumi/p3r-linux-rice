@@ -7,9 +7,15 @@ layout(set = 0, binding = 0) uniform FrameUbo {
     vec4 light_offset_view; // xyz, added to the direction towards the camera
     vec4 camera_pos;        // xyz, world
     vec4 viewport_and_px; // xy = viewport size, zw = backdrop offset px
+    // The glass inside his hair and clothes, `ShardWindow` in camp_light.rs.
+    vec4 glass_rows[4];
+    vec4 glass_pieces;
+    vec4 glass_page;
+    vec4 glass_gradient;
 } u_frame;
 
 layout(set = 0, binding = 2) uniform sampler2D u_backdrop_tex;
+layout(set = 0, binding = 3) uniform sampler2D u_glass; // `shard_sheet` in camp_light.rs
 
 layout(set = 1, binding = 0) uniform sampler2D u_color_tex;
 layout(set = 1, binding = 1) uniform sampler2D u_shadow_tex;
@@ -37,6 +43,32 @@ layout(location = 0) out vec4 out_color;
 
 vec3 srgb_to_linear(vec3 c) {
     return pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
+// The rule of glass.frag on a colour as the screen has it.
+vec3 through_glass(vec3 col, vec2 at) {
+    ivec2 size = ivec2(textureSize(u_glass, 0).x, (textureSize(u_glass, 0).y - 2) / 2);
+    int curve_row = size.y * 2 + 1;
+    vec2 page = at * u_frame.glass_page.xy + u_frame.glass_page.zw;
+    for (int i = 0; i < 4; i++) {
+        int wanted = int(u_frame.glass_pieces[i] + 0.5);
+        if (wanted == 0) continue;
+        vec4 r = u_frame.glass_rows[i];
+        vec2 q = vec2(page.x * 16.0 / 9.0 - 8.0 / 9.0, page.y - 0.5) + r.xy;
+        vec2 uv = vec2(q.x * r.z - q.y * r.w, q.x * r.w + q.y * r.z) + 0.5;
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) continue;
+        int piece = int(texelFetch(u_glass, ivec2(uv * vec2(size)) + ivec2(0, size.y), 0)[i] * 255.0 + 0.5);
+        if (piece == 0 || (wanted >> (piece - 1) & 1) == 0) continue;
+        vec2 px = min(uv * vec2(size), vec2(size) - 0.5);
+        float m = textureLod(u_glass, px / vec2(textureSize(u_glass, 0)), 0.0)[i];
+        float weight = m * m;
+        float x = (page.x * u_frame.glass_gradient.x + 0.1 * weight) * 64.0 - 0.5 + 64.0;
+        int c0 = int(floor(x));
+        vec4 c = mix(texelFetch(u_glass, ivec2(c0 % 64, curve_row), 0), texelFetch(u_glass, ivec2((c0 + 1) % 64, curve_row), 0), fract(x));
+        vec3 d = (c.rgb - 0.5) * 2.0 * c.a * weight;
+        col = min(col * (1.0 - abs(d)) + max(d, 0.0), 1.0);
+    }
+    return col;
 }
 
 vec3 eval_backdrop_cutout(vec3 bg_lin, vec2 top_down_uv) {
@@ -101,7 +133,8 @@ void main() {
 
     // 1: CaRtOp backdrop cutout (hair/jacket silhouette)
     if (mode > 0.5 && mode < 1.5) {
-        out_color = vec4(eval_backdrop_cutout(bg_lin, screen_uv), 1.0);
+        vec3 seen = pow(eval_backdrop_cutout(bg_lin, screen_uv), vec3(1.0 / 2.2));
+        out_color = vec4(srgb_to_linear(through_glass(seen, screen_uv)), 1.0);
         return;
     }
 

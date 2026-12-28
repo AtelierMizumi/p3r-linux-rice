@@ -1,6 +1,6 @@
 //! The light on the water and the glass shards of the Camp menu, baked from the game's own shapes.
 use p3r_data::{Pack, Texture, Uim};
-use p3r_render::camp_light::{bake_water_light, shard_mask, shard_quad, shard_rows, water_light_frame, ShardRow, LIGHT_TILE, WATER_LIGHT_FRAMES};
+use p3r_render::camp_light::{bake_water_light, shard_mask, shard_quad, shard_sheet, shard_rows, water_light_frame, ShardRow, LIGHT_TILE, WATER_LIGHT_FRAMES};
 use p3r_render::{Blend, Policy, RenderedImage, Renderer, StencilMode, UiItem, UiVertex};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -55,9 +55,9 @@ fn glass() -> Option<[Arc<Texture>; 4]> {
 fn page(r: &Renderer, masks: &[Arc<Texture>; 4], row: &ShardRow, ground: [f32; 3]) -> RenderedImage {
     let mut items = Vec::new();
     for (i, mask) in masks.iter().enumerate() {
-        let Some(quad) = shard_quad(row, i, 1.0) else { continue };
+        let Some(quad) = shard_quad(row, i, u16::MAX, 1.0) else { continue };
         for blend in [Blend::GlassShade, Blend::GlassLight] {
-            let vertices = quad.iter().map(|v| UiVertex { pos: [v.at[0] * 1280.0, v.at[1] * 720.0], uv: v.uv, rgba: v.curve }).collect();
+            let vertices = quad.iter().map(|v| UiVertex { pos: [v.at[0] * 1280.0, v.at[1] * 720.0], uv: v.uv, rgba: v.rgba }).collect();
             items.push(UiItem { vertices, indices: vec![0, 1, 2, 2, 1, 3], texture: Arc::clone(mask), texture_id: None, blend, stencil: StencilMode::None });
         }
     }
@@ -122,4 +122,56 @@ fn a_piece_at_the_edge_of_its_mask_does_not_run_on_forever() {
     }
     assert!(m.rgba8[64 * 5 * 4..].iter().all(|b| *b == 255));
     assert!(shard_mask(&white(64, 4), &white(32, 64)).is_err(), "the shader counts on 64 colours");
+}
+
+const ROWS: [&ShardRow; 12] = [
+    &shard_rows::TOP, &shard_rows::SKILL, &shard_rows::ITEM, &shard_rows::EQUIP, &shard_rows::PERSONA, &shard_rows::STATUS,
+    &shard_rows::QUEST, &shard_rows::COMMU, &shard_rows::CALENDAR, &shard_rows::SYSTEM, &shard_rows::CONFIG, &shard_rows::TUTORIAL,
+];
+
+#[test]
+fn every_piece_of_glass_lies_in_one_layer_only() {
+    let Some(masks) = glass() else { return };
+    let pieces = masks.clone().map(|m| m.rgba8.chunks_exact(4).take(512 * 512).map(|p| p[1]).max().unwrap());
+    assert_eq!(pieces, [9, 7, 13, 11], "the numbers in `owned` count on these");
+    for (n, row) in ROWS.iter().enumerate() {
+        assert!(row.owned.iter().flatten().any(|p| *p != 0), "page {n} has no glass");
+        for (i, [dark, shapes, water]) in row.owned.iter().enumerate() {
+            assert_eq!(dark & shapes | dark & water | shapes & water, 0, "page {n}, mask {i}: a piece in two layers");
+            assert_eq!((dark | shapes | water) >> pieces[i], 0, "page {n}, mask {i}: no such piece");
+        }
+    }
+}
+
+#[test]
+fn a_page_shows_only_the_pieces_asked_for() {
+    let (Some(r), Some(masks)) = (gpu(), glass()) else { return };
+    // The orange piece of Equip on the planes, and the purple one that belongs to his hair.
+    let row = &shard_rows::EQUIP;
+    let drawn = |layer: usize| {
+        let mut items = Vec::new();
+        for (i, mask) in masks.iter().enumerate() {
+            let Some(quad) = shard_quad(row, i, row.owned[i][layer], 1.0) else { continue };
+            let vertices = quad.iter().map(|v| UiVertex { pos: [v.at[0] * 1280.0, v.at[1] * 720.0], uv: v.uv, rgba: v.rgba }).collect();
+            items.push(UiItem { vertices, indices: vec![0, 1, 2, 2, 1, 3], texture: Arc::clone(mask), texture_id: None, blend: Blend::GlassLight, stencil: StencilMode::None });
+        }
+        r.draw_ui(1280, 720, [0.0, 0.0, 0.0, 1.0], &items).unwrap()
+    };
+    let (dark, shapes) = (drawn(0), drawn(1));
+    let lit = |img: &RenderedImage, x, y| pixel(img, x, y).iter().any(|c| *c > 60.0);
+    assert!(lit(&shapes, 973, 432) && !lit(&dark, 973, 432), "orange");
+    assert!(lit(&dark, 800, 615) && !lit(&shapes, 800, 615), "purple");
+}
+
+#[test]
+fn the_sheet_keeps_masks_numbers_and_colours() {
+    let Some(masks) = glass() else { return };
+    let s = shard_sheet([&*masks[0], &*masks[1], &*masks[2], &*masks[3]]).unwrap();
+    assert_eq!((s.width, s.height), (512, 1026));
+    for i in (0..512 * 512).step_by(97) {
+        for (c, m) in masks.iter().enumerate() {
+            assert_eq!((s.rgba8[i * 4 + c], s.rgba8[(512 * 512 + i) * 4 + c]), (m.rgba8[i * 4], m.rgba8[i * 4 + 1]));
+        }
+    }
+    assert_eq!(s.rgba8[512 * 1025 * 4..], masks[0].rgba8[512 * 513 * 4..]);
 }
