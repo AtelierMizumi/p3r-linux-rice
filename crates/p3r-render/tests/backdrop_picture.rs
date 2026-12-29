@@ -16,6 +16,11 @@ fn water(pic: &Texture, strength: f32) -> Option<Vec<[f32; 3]>> {
 }
 
 fn water_at(pic: &Texture, strength: f32, surface: f32) -> Option<Vec<[f32; 3]>> {
+    water_with_wave(pic, strength, surface, 128)
+}
+
+/// Water whose wave textures hold one value everywhere, so the whole picture is moved by the same distance.
+fn water_with_wave(pic: &Texture, strength: f32, surface: f32, wave: u8) -> Option<Vec<[f32; 3]>> {
     let r = match Renderer::new(Policy::intel_igpu()) {
         Ok(r) => r,
         Err(e @ (RenderError::NoLoader(_) | RenderError::Select(_))) => {
@@ -25,7 +30,7 @@ fn water_at(pic: &Texture, strength: f32, surface: f32) -> Option<Vec<[f32; 3]>>
         Err(e) => panic!("{e}"),
     };
     // Still water: flat waves, no light.
-    let grey = Texture { width: 1, height: 1, srgb: false, rgba8: vec![128, 128, 128, 255] };
+    let grey = Texture { width: 1, height: 1, srgb: false, rgba8: vec![wave, wave, wave, 255] };
     let none = Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] };
     let mut pass = BackdropPass::new(&r, BackdropTextures { wave_warp_0: &grey, wave_warp_1: &grey, caustics: &none, water_light: &none }).unwrap();
     let id = pass.render(Some(1), pic, (W, H), 0.0, &BackdropParams { picture: strength, light: 0.0, surface, ..Default::default() }).unwrap();
@@ -124,4 +129,35 @@ fn night_water_is_darker_and_still_shows_the_picture() {
     let row = &night[(H as usize / 2) * W as usize..][..W as usize];
     let (lo, hi) = row.iter().fold((1f32, 0f32), |(l, h), p| (l.min(p[2]), h.max(p[2])));
     assert!(hi > lo * 1.3, "{lo} to {hi}");
+}
+
+/// The live screen: a dark window must stand out from a bright one low on the page too, where the game's tones are close.
+#[test]
+fn above_one_the_tones_lie_further_apart_and_plain_water_stays() {
+    let pic = bars(0.1, 0.9);
+    let (Some(game), Some(live)) = (water(&pic, 1.0), water(&pic, 3.0)) else { return };
+    let spread = |a: &[[f32; 3]]| {
+        let row = &a[(H as usize * 4 / 5) * W as usize..][..W as usize];
+        let of = |p: &[f32; 3]| p.iter().sum::<f32>();
+        row.iter().map(of).fold(0f32, f32::max) - row.iter().map(of).fold(3f32, f32::min)
+    };
+    assert!(spread(&live) > spread(&game) * 2.0, "{} against {}", spread(&live), spread(&game));
+    let grey = picture(|_, _| 0.5);
+    let far = water(&grey, 1.0).unwrap().iter().zip(water(&grey, 3.0).unwrap()).flat_map(|(a, b)| [0, 1, 2].map(|c| (a[c] - b[c]).abs())).fold(0.0, f32::max);
+    assert!(far < 1.5 / 255.0, "the middle tone is the water itself: {far}");
+}
+
+/// The owner found the first sway (3 % of the height from trough to crest) too strong behind the live screen.
+#[test]
+fn the_waves_move_the_picture_only_a_little() {
+    let pic = picture(|_, y| if y < H / 2 { 0.1 } else { 0.9 });
+    let plain = picture(|_, _| 0.5);
+    let edge = |wave| -> Option<usize> {
+        let (a, p) = (water_with_wave(&pic, 3.0, 1.0, wave)?, water_with_wave(&plain, 3.0, 1.0, wave)?);
+        (0..H as usize).find(|y| a[y * W as usize][1] > p[y * W as usize][1] + 0.02)
+    };
+    let (Some(trough), Some(crest)) = (edge(0), edge(255)) else { return };
+    let moved = trough.abs_diff(crest) as f32 / H as f32;
+    assert!(moved > 0.004, "the water must still move: {moved}");
+    assert!(moved < 0.016, "{moved} of the height");
 }

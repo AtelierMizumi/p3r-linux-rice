@@ -743,3 +743,14 @@ fn enter_switches_the_night_light_and_the_arrows_set_its_warmth() {
     }
     assert_eq!(st.apply(CampEvent::Left), night(false, 2500));
 }
+
+#[test]
+fn an_item_page_that_is_still_reading_does_not_say_that_there_is_nothing() {
+    let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(Default::default()), MotionMode::Balanced);
+    let words = |st: &CampState| camp_scene(st, &test_plg()).unwrap().texts.iter().filter(|t| t.role == "camp_empty").map(|t| t.text.clone()).collect::<Vec<_>>();
+    assert_eq!(words(&st), ["Nothing has been copied yet"]);
+    st.set_loading(true);
+    assert_eq!(words(&st), ["Looking…"]);
+    st.update_snapshot(CampSnapshot::Item(sample_item()));
+    assert!(words(&st).is_empty());
+}

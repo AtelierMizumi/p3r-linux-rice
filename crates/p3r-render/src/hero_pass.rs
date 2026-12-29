@@ -55,7 +55,7 @@ enum ShaderMode {
     CaEyOp,
     /// The tarot card: its picture without any light on it.
     Card,
-    /// A Persona in its own colours.
+    /// A Persona, `MB_CH_SiBaMkPs`.
     Persona,
 }
 
@@ -162,16 +162,44 @@ fn visible_section_indices(mesh: &SkinnedMesh, first: u32, count: u32) -> Vec<u3
     out
 }
 
+/// The three pictures of a Persona's material.
+pub struct PersonaSkin {
+    /// `ColorTex`: alpha is the shade painted by hand.
+    pub color: Texture,
+    /// `ShadowColorTex`: what the colour is multiplied with in the shade.
+    pub shade: Texture,
+    /// `MaskTex_A`, linear: rim light, gloss, strength of the gloss.
+    pub mask: Texture,
+}
+
+/// The `Environment` of a row of `PersonaListLayoutDataAsset`. Colours are linear.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PersonaLight {
+    /// Towards the light, in view space.
+    pub direction: [f32; 3],
+    pub light: [f32; 3],
+    pub shadow: [f32; 3],
+    pub high: [f32; 3],
+    pub rim: [f32; 3],
+    /// `RimHiLightBias`: how far the bright edge is turned towards the light.
+    pub high_bias: f32,
+}
+
 impl HeroAssets {
     /// A Persona, to stand on the stage alone.
-    pub fn persona(mesh: SkinnedMesh, skin: Texture) -> Self {
-        let (mesh, material) = painted("persona", PERSONA_MATERIAL, mesh, None);
-        Self {
-            meshes: vec![mesh],
-            materials: [(PERSONA_MATERIAL.to_string(), material)].into(),
-            textures: [(PERSONA_MATERIAL.to_string(), skin)].into(),
-            outline_material: None,
+    pub fn persona(mesh: SkinnedMesh, skin: PersonaSkin, light: PersonaLight) -> Self {
+        let (mesh, mut material) = painted("persona", PERSONA_MATERIAL, mesh, None);
+        let mut textures = BTreeMap::new();
+        for (slot, picture) in [("ColorTex", skin.color), ("ShadowColorTex", skin.shade), ("MaskTex_A", skin.mask)] {
+            material.textures.insert(slot.into(), slot.into());
+            textures.insert(slot.to_string(), picture);
         }
+        let l = light;
+        for (name, [r, g, b]) in [("DirectionalLight", l.direction), ("LightColor", l.light), ("ShadowColor", l.shadow), ("HiLightColor", l.high), ("RimLightColor", l.rim)] {
+            material.colors.insert(name.into(), [r, g, b, 0.0]);
+        }
+        material.scalars.insert("RimHiLightBias".into(), l.high_bias);
+        Self { meshes: vec![mesh], materials: [(PERSONA_MATERIAL.to_string(), material)].into(), textures, outline_material: None }
     }
 
     /// Puts the tarot card in his hand. It is drawn where [`HeroCamera::card`] asks for it.
@@ -394,7 +422,7 @@ struct HeroVertex {
     uv: [f32; 2],
     joints: [u32; 4],
     weights: [f32; 4],
-    /// Share of the line width drawn here (see [`outline_weights`]).
+    /// Share of the line width drawn here (see [`outline_weights`]); of a Persona how much of its edge is ink.
     line: f32,
 }
 
@@ -595,6 +623,14 @@ struct MaterialUboData {
     has_color_tex: f32,
     has_shadow_tex: f32,
     glass: bool,
+    /// Middle and half size of a Persona as it was modelled.
+    size: Option<[Vec3; 2]>,
+}
+
+fn box_of(m: &SkinnedMesh) -> [Vec3; 2] {
+    let all = || m.positions.iter().map(|p| Vec3::from(*p));
+    let (low, high) = (all().reduce(Vec3::min).unwrap_or_default(), all().reduce(Vec3::max).unwrap_or_default());
+    [(low + high) * 0.5, (high - low) * 0.5]
 }
 
 pub struct HeroPass<'r> {
@@ -697,7 +733,7 @@ impl Figure {
                 .descriptor_count(mesh_count as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(mesh_count as u32 * 2 + mat_count as u32 * 2),
+                .descriptor_count(mesh_count as u32 * 2 + mat_count as u32 * 3),
         ];
         let pool = unsafe {
             d.create_descriptor_pool(
@@ -766,7 +802,17 @@ impl Figure {
                 .buffer(ubo.buffer)
                 .offset(0)
                 .range(std::mem::size_of::<MaterialUbo>() as u64)];
+            let mask_view = inst.textures.get("MaskTex_A").and_then(|n| tex_map.get(n)).map_or(rig.white, |&i| textures[i].view);
+            let m_info = [vk::DescriptorImageInfo::default()
+                .sampler(rig.repeat_sampler)
+                .image_view(mask_view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
             let writes = [
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set1)
+                    .dst_binding(3)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(&m_info),
                 vk::WriteDescriptorSet::default()
                     .dst_set(set1)
                     .dst_binding(0)
@@ -816,6 +862,24 @@ impl Figure {
             let shadow2 = inst.colors.get("Shadow2Color").copied().unwrap_or(shadow);
 
             mat_index.insert(mat_name.clone(), materials.len());
+            if mode == ShaderMode::Persona {
+                // The slots `persona` of chara_toon.frag reads them from.
+                let slot = |name: &str, w: f32| inst.colors.get(name).map_or([0.0; 4], |c| [c[0], c[1], c[2], w]);
+                let base = MaterialUboData {
+                    light_color: slot("LightColor", 0.0),
+                    shadow_color: slot("ShadowColor", 0.0),
+                    fill_color: slot("HiLightColor", scalar("RimHiLightBias", 0.0)),
+                    shadow2_color: slot("RimLightColor", 0.0),
+                    toon: slot("DirectionalLight", 0.0),
+                    mode,
+                    has_color_tex: has_color,
+                    has_shadow_tex: has_shadow,
+                    glass: false,
+                    size: assets.meshes.first().map(|m| box_of(&m.mesh)),
+                };
+                materials.push(GpuMaterial { ubo, set1, base });
+                continue;
+            }
             materials.push(GpuMaterial {
                 ubo,
                 set1,
@@ -834,6 +898,7 @@ impl Figure {
                     has_color_tex: has_color,
                     has_shadow_tex: has_shadow,
                     glass,
+                    size: None,
                 },
             });
         }
@@ -842,7 +907,9 @@ impl Figure {
         let mut meshes = Vec::with_capacity(assets.meshes.len());
         for ma in &assets.meshes {
             let m = &ma.mesh;
-            let lines = if ma.sections.iter().any(|s| is_outline_material(&s.material)) {
+            let lines = if ma.sections.iter().any(|s| s.material == PERSONA_MATERIAL) {
+                (0..m.positions.len()).map(|i| m.colors.get(i).map_or(0.0, |c| c[1])).collect()
+            } else if ma.sections.iter().any(|s| is_outline_material(&s.material)) {
                 outline_weights(&m.colors, m.positions.len())?
             } else {
                 vec![0.0; m.positions.len()]
@@ -1089,6 +1156,11 @@ impl<'r> HeroPass<'r> {
             vk::DescriptorSetLayoutBinding::default()
                 .binding(2)
                 .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(3)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
@@ -1591,6 +1663,13 @@ impl<'r> HeroPass<'r> {
         let rim = look.map_or([0.12, 0.65, 1.0], |l| [l.rim_light_color[0], l.rim_light_color[1], l.rim_light_color[2]]);
         for mat in &figure.materials {
             let b = &mat.base;
+            let (sphere_color, sphere_params) = match b.size {
+                Some([middle, half]) => {
+                    let turn = |v: Vec3| glam::Mat3::from_mat4(chara_world).abs() * v;
+                    (chara_world.transform_point3(middle).extend(0.0).to_array(), turn(half).extend(0.0).to_array())
+                }
+                None => ([0.15, 0.62, 1.0, 0.8], [0.30, 0.45, 620.0 / 1080.0 * drawn.1 as f32, 0.55]),
+            };
             let ubo = MaterialUbo {
                 light_color: b.light_color,
                 shadow_color: b.shadow_color,
@@ -1600,8 +1679,8 @@ impl<'r> HeroPass<'r> {
                 rim_and_bg: [rim[0], rim[1], rim[2], has_bg],
                 grad_a: [grad_a[0], grad_a[1], grad_a[2], grad_off],
                 grad_b: [grad_b[0], grad_b[1], grad_b[2], if b.glass && camera.glass_face { 4.0 } else { b.mode.as_f32() }],
-                sphere_color: [0.15, 0.62, 1.0, 0.8],
-                sphere_params: [0.30, 0.45, 620.0 / 1080.0 * drawn.1 as f32, 0.55],
+                sphere_color,
+                sphere_params,
                 extra: [b.has_color_tex, b.has_shadow_tex, 0.015, 1.0],
             };
             mat.ubo.write_bytes(d, bytes_of(&ubo))?;

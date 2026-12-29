@@ -122,12 +122,11 @@ else
   bad "scripts/p3r-niri-session.sh missing or not executable"
 fi
 
-# 4. SDDM installer/uninstaller + SDDM theme + startup/safe mode checks
+# 4. SDDM installer/uninstaller + SDDM theme + startup checks
 INSTALL_SCRIPT="$ROOT/scripts/install-session.sh"
 UNINSTALL_SCRIPT="$ROOT/scripts/uninstall-session.sh"
 KDL_FILE="$ROOT/session/p3r-niri.kdl"
 DESKTOP_FILE="$ROOT/session/p3r-niri.desktop"
-SAFE_DESKTOP_FILE="$ROOT/session/p3r-niri-safe.desktop"
 SDDM_CONF_FILE="$ROOT/session/20-p3r-sddm.conf"
 THEME_DIR="$ROOT/sddm/p3r-reload"
 
@@ -139,12 +138,11 @@ else
   bad "sddm/p3r-reload metadata and theme files valid"
 fi
 
-# 5. p3r-niri-session.sh --safe and --startup-init env/hook behavior
+# 5. p3r-niri-session.sh login and --startup-init env/hook behavior
 mkdir -p "$W/session-stub-bin"
 cat > "$W/session-stub-bin/niri" <<'X'
 #!/usr/bin/env bash
-env > "${SAFE_ENV_LOG:?}"
-echo "$*" > "${SAFE_ARGS_LOG:?}"
+env > "${NIRI_ENV_LOG:?}"
 exit 0
 X
 cat > "$W/session-stub-bin/dbus-update-activation-environment" <<'X'
@@ -166,24 +164,25 @@ cat > "$W/user-startup-hook" <<'X'
 #!/usr/bin/env bash
 echo "hook-ran" > "${HOOK_RAN_LOG:?}"
 X
-cat > "$W/safe-term" <<'X'
-#!/usr/bin/env bash
-echo "safe-term-ran" > "${SAFE_TERM_LOG:?}"
-X
-chmod +x "$W/session-stub-bin/"* "$W/user-startup-hook" "$W/safe-term"
+chmod +x "$W/session-stub-bin/"* "$W/user-startup-hook"
 
 # GTK_IM_MODULE comes in from /etc/environment, which Plasma shares. Under niri GTK must use the Wayland input method.
-GTK_IM_MODULE=fcitx SAFE_ENV_LOG="$W/safe.env" SAFE_ARGS_LOG="$W/safe.args" P3R_NIRI_BIN="$W/session-stub-bin/niri" \
-  "$SESSION_SCRIPT" --safe >/dev/null 2>&1; rc=$?
+GTK_IM_MODULE=fcitx NIRI_ENV_LOG="$W/niri.env" P3R_NIRI_BIN="$W/session-stub-bin/niri" \
+  "$SESSION_SCRIPT" >/dev/null 2>&1; rc=$?
 if [[ $rc -eq 0 ]] \
-  && grep -q '^P3R_SAFE_MODE=1$' "$W/safe.env" \
-  && grep -q '^P3R_NO_AUDIO=1$' "$W/safe.env" \
-  && ! grep -q '^GTK_IM_MODULE=' "$W/safe.env" \
-  && grep -q '^QT_IM_MODULE=fcitx$' "$W/safe.env" \
-  && grep -q '^XMODIFIERS=@im=fcitx$' "$W/safe.env"; then
-  pass "p3r-niri-session --safe exports safe and IME env"
+  && ! grep -q '^GTK_IM_MODULE=' "$W/niri.env" \
+  && grep -q '^QT_IM_MODULE=fcitx$' "$W/niri.env" \
+  && grep -q '^XMODIFIERS=@im=fcitx$' "$W/niri.env"; then
+  pass "p3r-niri-session exports the IME env to niri"
 else
-  bad "p3r-niri-session --safe exports safe and IME env (rc=$rc)"
+  bad "p3r-niri-session exports the IME env to niri (rc=$rc)"
+fi
+
+NIRI_ENV_LOG="$W/niri-safe.env" P3R_NIRI_BIN="$W/session-stub-bin/niri" "$SESSION_SCRIPT" --safe >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 2 && ! -e "$W/niri-safe.env" ]]; then
+  pass "p3r-niri-session has no safe mode"
+else
+  bad "p3r-niri-session has no safe mode (rc=$rc)"
 fi
 
 PATH="$W/session-stub-bin:$PATH" DBUS_SESSION_BUS_ADDRESS="unix:path=$W/dbus" \
@@ -215,24 +214,13 @@ else
   bad "p3r-niri-session --startup-init never replaces an fcitx5 that is already running"
 fi
 
-PATH="$W/session-stub-bin:$PATH" P3R_SAFE_MODE=1 WAYLAND_DISPLAY="wayland-9" \
-  P3R_STARTUP_HOOK="$W/user-startup-hook" HOOK_RAN_LOG="$W/hook-safe.log" \
-  P3R_SAFE_TERMINAL_CMD="$W/safe-term" SAFE_TERM_LOG="$W/safe-term.log" \
-  "$SESSION_SCRIPT" --startup-init >/dev/null 2>&1; rc=$?
-sleep 0.2
-if [[ $rc -eq 0 && ! -e "$W/hook-safe.log" && -s "$W/safe-term.log" ]]; then
-  pass "p3r-niri-session --startup-init skips hook and opens terminal in safe mode"
-else
-  bad "p3r-niri-session --startup-init skips hook and opens terminal in safe mode (rc=$rc)"
-fi
-
 if [[ -f "$KDL_FILE" ]] && niri validate -c "$KDL_FILE" >/dev/null 2>&1; then
   pass "session/p3r-niri.kdl validates with niri"
 else
   bad "session/p3r-niri.kdl missing or invalid"
 fi
 
-if [[ -x "$INSTALL_SCRIPT" && -x "$UNINSTALL_SCRIPT" && -f "$DESKTOP_FILE" && -f "$SAFE_DESKTOP_FILE" && -f "$SDDM_CONF_FILE" ]]; then
+if [[ -x "$INSTALL_SCRIPT" && -x "$UNINSTALL_SCRIPT" && -f "$DESKTOP_FILE" && -f "$SDDM_CONF_FILE" ]]; then
   mkdir -p "$W/inst-bin" "$W/inst-ws" "$W/inst-share" "$W/inst-sddm-conf" "$W/inst-sddm-themes"
   printf '[Desktop Entry]\nName=Plasma\n' > "$W/inst-ws/plasma.desktop"
   printf '[Desktop Entry]\nName=Niri\n' > "$W/inst-ws/niri.desktop"
@@ -258,9 +246,9 @@ X
     && [[ -x "$W/inst-bin/p3r-daemon" && -x "$W/inst-bin/p3r-niri-session" && -f "$W/inst-share/p3r-niri.kdl" && -f "$W/inst-share/p3r-mako.conf" && -f "$W/inst-share/p3r-kitty.conf" && -f "$W/inst-share/kitty/kitty.conf" && -f "$W/inst-share/kitty/panel.png" && ! -e "$W/inst-share/wallpaper.png" && -f "$W/inst-share/p3r-shell/shell.qml" && -f "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && -f "$W/inst-sddm-conf/20-p3r-sddm.conf" && -f "$W/inst-sddm-themes/p3r-reload/Main.qml" && -f "$W/inst-sddm-themes/p3r-reload/background.png" ]] \
     && grep -q '^Numlock=off$' "$W/inst-sddm-conf/20-p3r-sddm.conf" \
     && grep -q '^Background=background.png$' "$W/inst-sddm-themes/p3r-reload/theme.conf"; then
-    pass "install-session installs session + shell + sddm theme and no wallpaper cleanly without safe mode by default"
+    pass "install-session installs session + shell + sddm theme and no wallpaper cleanly"
   else
-    bad "install-session installs session + shell + sddm theme and no wallpaper cleanly without safe mode by default"
+    bad "install-session installs session + shell + sddm theme and no wallpaper cleanly"
   fi
 
   # Everything the shell loads at run time is installed: a missing script or shader is a blank desktop.
@@ -271,31 +259,33 @@ X
     bad "install-session installs every file of the shell"
   fi
 
-  if "$INSTALL_SCRIPT" --with-safe-mode --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
-    && [[ -f "$W/inst-ws/p3r-niri-safe.desktop" ]]; then
-    pass "install-session --with-safe-mode installs p3r-niri-safe.desktop"
+  if ! "$INSTALL_SCRIPT" --with-safe-mode --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
+    && [[ ! -e "$W/inst-ws/p3r-niri-safe.desktop" ]]; then
+    pass "install-session has no safe mode"
   else
-    bad "install-session --with-safe-mode installs p3r-niri-safe.desktop"
+    bad "install-session has no safe mode"
   fi
 
+  # Earlier versions could add a Safe Mode entry. It would start a mode that is gone.
+  old_safe_entry() { printf '# p3r-desktop-fresh managed\n[Desktop Entry]\nExec=/usr/local/bin/p3r-niri-session --safe\n' > "$W/inst-ws/p3r-niri-safe.desktop"; }
+  old_safe_entry
   if "$INSTALL_SCRIPT" --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
     && [[ -f "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" ]]; then
-    pass "install-session removes stale managed p3r-niri-safe.desktop when --with-safe-mode omitted"
+    pass "install-session removes the Safe Mode entry of an earlier version"
   else
-    bad "install-session removes stale managed p3r-niri-safe.desktop when --with-safe-mode omitted"
+    bad "install-session removes the Safe Mode entry of an earlier version"
   fi
 
   printf '[Desktop Entry]\nName=ForeignSafe\n' > "$W/inst-ws/p3r-niri-safe.desktop"
   if "$INSTALL_SCRIPT" --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
-    && grep -q '^Name=ForeignSafe$' "$W/inst-ws/p3r-niri-safe.desktop" \
-    && ! "$INSTALL_SCRIPT" --with-safe-mode --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1; then
-    pass "install-session preserves foreign unmanaged p3r-niri-safe.desktop and refuses overwriting it"
+    && grep -q '^Name=ForeignSafe$' "$W/inst-ws/p3r-niri-safe.desktop"; then
+    pass "install-session preserves a foreign p3r-niri-safe.desktop"
   else
-    bad "install-session preserves foreign unmanaged p3r-niri-safe.desktop and refuses overwriting it"
+    bad "install-session preserves a foreign p3r-niri-safe.desktop"
   fi
-  rm -f "$W/inst-ws/p3r-niri-safe.desktop"
-
-  "$INSTALL_SCRIPT" --with-safe-mode --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 || true
+  # For the uninstaller below: what an earlier version and setup.sh left behind.
+  old_safe_entry
+  printf '[Theme]\nCurrent=p3r-reload\n' > "$W/inst-sddm-conf/40-p3r-login.conf"
 
   after_install_hashes="$(sha256sum "$W/inst-ws/plasma.desktop" "$W/inst-ws/niri.desktop" "$W/inst-ws/p3r-niri-legacy.desktop" "$W/inst-sddm-conf/10-theme.conf")"
   if [[ "$before_hashes" == "$after_install_hashes" ]]; then
@@ -305,7 +295,7 @@ X
   fi
 
   if "$UNINSTALL_SCRIPT" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
-    && [[ ! -e "$W/inst-bin/p3r-daemon" && ! -e "$W/inst-bin/p3r-niri-session" && ! -e "$W/inst-share/p3r-niri.kdl" && ! -e "$W/inst-share/p3r-mako.conf" && ! -e "$W/inst-share/p3r-kitty.conf" && ! -e "$W/inst-share/kitty" && ! -e "$W/inst-share/wallpaper.png" && ! -e "$W/inst-share/p3r-shell" && ! -e "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && ! -e "$W/inst-sddm-conf/20-p3r-sddm.conf" && ! -e "$W/inst-sddm-themes/p3r-reload" ]]; then
+    && [[ ! -e "$W/inst-bin/p3r-daemon" && ! -e "$W/inst-bin/p3r-niri-session" && ! -e "$W/inst-share/p3r-niri.kdl" && ! -e "$W/inst-share/p3r-mako.conf" && ! -e "$W/inst-share/p3r-kitty.conf" && ! -e "$W/inst-share/kitty" && ! -e "$W/inst-share/wallpaper.png" && ! -e "$W/inst-share/p3r-shell" && ! -e "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && ! -e "$W/inst-sddm-conf/20-p3r-sddm.conf" && ! -e "$W/inst-sddm-conf/40-p3r-login.conf" && ! -e "$W/inst-sddm-themes/p3r-reload" ]]; then
     pass "uninstall-session removes p3r-niri bundle, shell, and sddm theme cleanly"
   else
     bad "uninstall-session removes p3r-niri bundle, shell, and sddm theme cleanly"
@@ -317,6 +307,15 @@ X
   else
     bad "uninstall-session preserves existing sessions and 10-theme.conf byte-for-byte"
   fi
+
+  printf '[Theme]\nCurrent=other\n' > "$W/inst-sddm-conf/40-p3r-login.conf"
+  "$UNINSTALL_SCRIPT" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1
+  if grep -q '^Current=other$' "$W/inst-sddm-conf/40-p3r-login.conf"; then
+    pass "uninstall-session keeps a 40-p3r-login.conf that names another theme"
+  else
+    bad "uninstall-session keeps a 40-p3r-login.conf that names another theme"
+  fi
+  rm -f "$W/inst-sddm-conf/40-p3r-login.conf"
 
   printf '[Desktop Entry]\nName=Foreign\n' > "$W/inst-ws/p3r-niri.desktop"
   if ! "$INSTALL_SCRIPT" --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1; then
@@ -452,7 +451,6 @@ while IFS='|' read -r key want; do
     bad "key $key runs $want (got: $line)"
   fi
 done <<'X'
-Mod+Space|"--toggle" "root"
 XF86MenuKB|"--toggle" "root"
 Mod+D|"--toggle" "skill"
 Mod+S|"--toggle" "equip"

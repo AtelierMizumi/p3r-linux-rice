@@ -182,10 +182,6 @@ use_kitty_dir() {
 }
 
 pick_terminal_cmd() {
-  if [[ -n "${P3R_SAFE_TERMINAL_CMD:-}" ]]; then
-    echo "$P3R_SAFE_TERMINAL_CMD"
-    return 0
-  fi
   local kitty_cfg
   kitty_cfg="$(find_kitty_config)"
   for cand in "${TERMINAL:-}" kitty ghostty alacritty foot wezterm xterm; do
@@ -264,17 +260,6 @@ startup_init() {
     systemctl --user import-environment "${sync_vars[@]}" >/dev/null 2>&1 || true
   fi
 
-  if [[ "${P3R_SAFE_MODE:-0}" == "1" ]]; then
-    local term=""
-    use_kitty_dir
-    if term="$(pick_terminal_cmd)"; then
-      local -a term_cmd=()
-      read -r -a term_cmd <<< "$term"
-      "${term_cmd[@]}" >/dev/null 2>&1 &
-    fi
-    return 0
-  fi
-
   if [[ "${P3R_SKIP_FCITX5:-0}" != "1" ]] && command -v fcitx5 >/dev/null 2>&1; then
     # Never --replace: systemd's autostart starts an fcitx5 at the same login. While the replaced one is still
     # connected niri gives the input method to neither, and no text field gets one. Without it the later one leaves.
@@ -318,9 +303,6 @@ sleep_scaled() {
 }
 
 run_shell() {
-  if [[ "${P3R_SAFE_MODE:-0}" == "1" ]]; then
-    return 0
-  fi
   local qs_bin="${P3R_QUICKSHELL_BIN:-quickshell}"
   command -v "$qs_bin" >/dev/null 2>&1 || return 0
 
@@ -844,20 +826,13 @@ case "${1:-}" in
   --bright)
     adjust_brightness "${2:-}"
     ;;
-  --safe)
-    cfg="$(find_niri_config)"
-    export P3R_SAFE_MODE="1"
-    export P3R_NO_AUDIO="1"
-    export_session_env
-    launch_niri "$cfg"
-    ;;
   "")
     cfg="$(find_niri_config)"
     export_session_env
     launch_niri "$cfg"
     ;;
   *)
-    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --space | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
+    echo "usage: p3r-niri-session [--startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --space | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
     exit 2
     ;;
 esac

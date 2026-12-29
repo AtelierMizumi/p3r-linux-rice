@@ -310,6 +310,8 @@ pub struct CampState {
     /// The line of the day the cursor is on, once Enter has gone into the day.
     cal_line: Option<usize>,
     snapshot: CampSnapshot,
+    /// Nothing has been read yet: an empty list does not mean that there is nothing.
+    loading: bool,
     /// The slow command that is running; its row says so and no second one starts.
     busy: Option<CampCommand>,
     menu_sound: u8,
@@ -340,6 +342,7 @@ impl CampState {
             cal_selected_day: d,
             cal_line: None,
             snapshot,
+            loading: false,
             busy: None,
             menu_sound: p3r_actions::settings::MENU_SOUND_DEFAULT,
             searched: false,
@@ -359,6 +362,14 @@ impl CampState {
 
     pub fn set_menu_sound(&mut self, percent: u8) {
         self.menu_sound = percent;
+    }
+
+    pub fn loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn set_loading(&mut self, loading: bool) {
+        self.loading = loading;
     }
 
     pub fn busy(&self) -> Option<&CampCommand> {
@@ -573,6 +584,7 @@ impl CampState {
 
     pub fn update_snapshot(&mut self, snapshot: CampSnapshot) {
         self.snapshot = snapshot;
+        self.loading = false;
         let n = self.cal_entries().len();
         self.cal_line = self.cal_line.filter(|_| n > 0).map(|l| l.min(n - 1));
         self.clamp_cursor();

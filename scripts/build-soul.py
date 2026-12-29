@@ -13,20 +13,35 @@ PERSONA = "P3R/Content/Xrd777/Characters/Persona"
 PLACES = "json/P3R/Content/Xrd777/UI/Tables/PersonaListLayoutDataAsset.uasset.json"
 WORDS = "textures/P3R/Content/Xrd777/UI/Camp/Persona/Textures"
 CARD = "Xrd777/Props/Pp2001"
-# Number, model, name, arcana: 1 Fool, 2 Magician, 5 Emperor, 6 Hierophant, 7 Lovers, 11 Fortune, 15 Temperance, 16 Devil,
-# 18 Star, 19 Moon, 20 Sun. The order must stay: the daemon gives every program the Persona at a fixed place in this list.
+# Number, model, name, arcana. The faces of the game: the hero's own, those of his friends, and the best known of the others.
+# The order must stay: the daemon gives every program the Persona at a fixed place in this list. No table names the models
+# of the higher numbers; they were told apart by looking at them.
 PERSONAS = (
-    (64, "Ps1001_010", "Orpheus", 1), (106, "Ps0022_050", "Black Frost", 1), (94, "Ps0021_030", "Sati", 2),
-    (79, "Ps0012_050", "King Frost", 5), (102, "Ps0022_010", "Shiisaa", 6), (80, "Ps0013_000", "Queen Medb", 7),
-    (83, "Ps0013_030", "Kushi Mitama", 11), (119, "Ps0024_010", "Seiryu", 15), (152, "Ps0051_050", "Baphomet", 16),
-    (120, "Ps0024_020", "Setanta", 18), (85, "Ps0013_050", "Gurulu", 19), (190, "Ps0071_010", "Yatagarasu", 20),
+    (64, "Ps1001_010", "Orpheus", 1), (128, "Ps1005_010", "Thanatos", 14), (183, "Ps1002_010", "Messiah", 21),
+    (65, "Ps1001_011", "Orpheus Telos", 1), (4, "Ps1002_030", "Trismegistus", 2), (2, "Ps1002_020", "Isis", 7),
+    (6, "Ps1002_040", "Caesar", 5), (8, "Ps1002_050", "Artemisia", 4), (10, "Ps1002_060", "Juno", 3),
+    (12, "Ps1002_070", "Athena", 8), (14, "Ps1002_080", "Kala-Nemi", 9), (15, "Ps1001_100", "Castor", 6),
+    (16, "Ps1001_090", "Cerberus", 12), (108, "Ps0022_070", "Jack Frost", 2), (46, "Ps0001_110", "Alice", 14),
+    (204, "Ps0083_000", "Lucifer", 21), (184, "Ps0064_000", "Metatron", 22),
 )
+
+
+def light(default, own):
+    """The colours of the light on one Persona: those of its row in the table, else those of the page."""
+    values = {}
+    for env in (default, own):
+        for p in env["ScalarParameters"]: values[p["ParameterName"]] = p["DefaultValue"]
+        for p in env["VectorParameters"]: values[p["ParameterName"]] = [p["DefaultValue"][k] for k in "RGB"]
+    away, right, up = values["DirectionalLight"]  # The axes of Unreal; the renderer has right, up, towards the viewer.
+    return {"direction": [right, up, -away], "light": values["LightColor"], "shadow": values["ShadowColor"],
+            "high": values["HiLightColor"], "rim": values["RimLightColor"], "high_bias": values["RimHiLightBias"]}
 
 
 def build(store, card_store, out):
     """The new folder replaces the old one only when everything in it is made."""
     places = json.loads((store / PLACES).read_text())
-    places = (places[0] if isinstance(places, list) else places)["Properties"]["Data"]
+    table = (places[0] if isinstance(places, list) else places)["Properties"]
+    places = table["Data"]
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=".soul-") as tmp:
         new = pathlib.Path(tmp) / "new"; new.mkdir()
@@ -44,12 +59,14 @@ def build(store, card_store, out):
             n = f"{number:04d}"
             shutil.copyfile(store / "meshes" / PERSONA / model / f"Models/SK_{model}.glb", new / f"{n}.glb")
             shutil.copyfile(store / "anims" / PERSONA / model / f"AnmBattle/A_{model}_BTL0001_BASE_Idle.glb", new / f"{n}-idle.glb")
-            picture(store / "textures" / PERSONA / model / f"Models/T_{model}_00_Col.png", f"{n}.png", "RGB")
+            # Colour with the painted shade in its alpha, the colour of the shade, and the mask of rim light and gloss.
+            for kind, end, mode in (("Col", "", "RGBA"), ("ShC", "-shade", "RGB"), ("MkA", "-mask", "RGB")):
+                picture(store / "textures" / PERSONA / model / f"Models/T_{model}_00_{kind}.png", f"{n}{end}.png", mode)
             picture(store / WORDS / f"T_Camp_ArcanaWord_{arcana:03d}.png", f"word-{arcana:03d}.png", "RGBA")
             row = places[number]
-            index.append({"id": number, "name": name, "arcana": arcana, "fov": row["Fov"],
+            index.append({"id": number, "name": name, "arcana": arcana, "fov": row["Fov"], "light": light(table["Environment"], row["Environment"]),
                           "place": [row["Location"][k] for k in "XYZ"], "turn": [row["Rotation"][k] for k in ("Pitch", "Yaw", "Roll")]})
-        (new / "soul.json").write_text(json.dumps({"version": 1, "personas": index}) + "\n")
+        (new / "soul.json").write_text(json.dumps({"version": 2, "personas": index}) + "\n")
         if out.exists(): out.rename(pathlib.Path(tmp) / "old")
         new.rename(out)
 

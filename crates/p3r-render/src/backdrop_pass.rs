@@ -22,6 +22,7 @@ pub struct BackdropTextures<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BackdropParams {
     /// How strongly the picture shows in the water, 0 to 1. Below 1 it only darkens, for screens with lists.
+    /// Above 1 its tones lie that much further apart than in the game.
     pub picture: f32,
     pub caustics_intensity: f32,
     /// Strength of the sunlight on the water.

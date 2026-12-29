@@ -27,12 +27,12 @@ D="$W/home/data/p3r-desktop"
 t_no_assets() { os arch; ! setup --yes && [[ "$out" == *"no game assets"* && ! -s "$W/calls" ]]; }
 check "without assets it stops before anything is installed" t_no_assets
 
-mkdir -p "$D/pack-dev" "$D/title" "$D/space" "$D/soul"; echo menu > "$D/pack-dev/x"; echo moon > "$D/title/y"; echo floor > "$D/space/z"; echo card > "$D/soul/c"
+mkdir -p "$D/pack-dev" "$D/title" "$D/space" "$D/soul" "$D/boot"; echo room > "$D/boot/b"; echo menu > "$D/pack-dev/x"; echo moon > "$D/title/y"; echo floor > "$D/space/z"; echo card > "$D/soul/c"
 t_export() { os arch; setup --export-assets "$W/a.tar.gz" && [[ "$(stat -c %a "$W/a.tar.gz")" == 600 ]] && ! setup --export-assets "$W/a.tar.gz"; }
 check "assets are saved, readable by the owner only, and never over a file" t_export
 t_import() {
   rm -r "$D"; os arch; setup --yes --no-packages --assets "$W/a.tar.gz" \
-    && [[ "$(cat "$D/pack-dev/x" "$D/title/y" "$D/space/z" "$D/soul/c")" == $'menu\nmoon\nfloor\ncard' && -z "$(ls -A "$D" | grep import)" ]]
+    && [[ "$(cat "$D/pack-dev/x" "$D/title/y" "$D/space/z" "$D/soul/c" "$D/boot/b")" == $'menu\nmoon\nfloor\ncard\nroom' && -z "$(ls -A "$D" | grep import)" ]]
 }
 check "they are put back on a machine without any" t_import
 t_import_keeps() { echo own > "$D/title/y"; setup --yes --no-packages --assets "$W/a.tar.gz" && [[ "$(cat "$D"/title.before-import-*/y)" == own ]]; }
@@ -75,8 +75,27 @@ t_ask() { os arch; ! setup && [[ ! -s "$W/calls" ]]; }
 check "without --yes and without an answer nothing happens" t_ask
 t_theme() {
   os arch; printf '[Theme]\nCurrent=other\n' > "$W/conf/30-other.conf"
-  setup --yes --no-packages && [[ "$out" == *"keeps the theme 'other'"* && ! "$(cat "$W/calls")" == *tee* ]] \
-    && setup --yes --no-packages --login-theme && [[ "$(cat "$W/calls")" == *"sudo tee /etc/sddm.conf.d/40-p3r-login.conf"* ]]
+  setup --yes --no-packages && [[ "$(cat "$W/calls")" == *"sudo tee /etc/sddm.conf.d/40-p3r-login.conf"* && "$(cat "$W/calls")" != *--no-sddm-theme* ]]
 }
-check "another login theme stays unless --login-theme is given" t_theme
+check "installing brings the P3R login screen, also where another theme was chosen" t_theme
+t_theme_there() {
+  printf '[Theme]\nCurrent=p3r-reload\n' > "$W/conf/50-mine.conf"
+  setup --yes --no-packages; local rc=$?; rm "$W/conf/50-mine.conf"; [[ $rc -eq 0 && "$(cat "$W/calls")" != *tee* ]]
+}
+check "nothing is written when it is chosen already" t_theme_there
+t_theme_no() { setup --yes --no-packages --no-login-theme && [[ "$(cat "$W/calls")" == *--no-sddm-theme* && "$(cat "$W/calls")" != *tee* ]]; }
+check "--no-login-theme leaves the login screen alone" t_theme_no
+t_theme_update() {
+  printf '#!/usr/bin/env bash\n' > "$W/bin/git"; chmod +x "$W/bin/git"
+  setup --update; local rc=$?; rm "$W/bin/git"
+  [[ $rc -eq 0 && "$out" == *"keeps the theme 'other'"* && "$(cat "$W/calls")" != *tee* ]]
+}
+check "an update does not change the login theme chosen since" t_theme_update
+t_boot() {
+  setup --yes --no-packages && [[ "$(cat "$W/calls")" != *limine* ]] || return 1
+  setup --yes --no-packages --boot-menu && [[ "$(cat "$W/calls")" != *limine* && "$out" == *"no picture for the boot menu"* ]] || return 1
+  mkdir -p "$D/boot"; echo room > "$D/boot/wallpaper.png"
+  setup --yes --no-packages --boot-menu && [[ "$(cat "$W/calls")" == *"sudo $ROOT/scripts/install-limine-theme.sh --wallpaper $D/boot/wallpaper.png"* ]]
+}
+check "the boot menu is changed only with --boot-menu and with its picture" t_boot
 exit $fail

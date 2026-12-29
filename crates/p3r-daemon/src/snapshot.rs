@@ -84,6 +84,14 @@ pub fn to_logical(img: &SnapshotImage, transform: Transform) -> Result<SnapshotI
     Ok(SnapshotImage { width: lw as u32, height: lh as u32, rgba })
 }
 
+/// [`to_logical`], but an upright capture (every screen that is not turned) is handed on as it is.
+pub fn into_logical(img: SnapshotImage, transform: Transform) -> Result<SnapshotImage, SnapshotError> {
+    if transform == Transform::Normal {
+        return Ok(img);
+    }
+    to_logical(&img, transform)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +114,14 @@ mod tests {
     fn normal_is_identity_and_flipped180_mirrors_top_to_bottom() {
         assert_eq!(reds(&to_logical(&grid(), Transform::Normal).unwrap()), vec![0, 1, 10, 11, 20, 21]);
         assert_eq!(reds(&to_logical(&grid(), Transform::Flipped180).unwrap()), vec![20, 21, 10, 11, 0, 1]);
+    }
+
+    #[test]
+    fn an_upright_capture_is_handed_on_without_a_copy() {
+        let img = grid();
+        let at = img.rgba.as_ptr();
+        assert_eq!(into_logical(img, Transform::Normal).unwrap().rgba.as_ptr(), at);
+        assert_eq!(reds(&into_logical(grid(), Transform::Flipped180).unwrap()), vec![20, 21, 10, 11, 0, 1]);
     }
 
     #[test]

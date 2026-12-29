@@ -19,7 +19,7 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 | ![Login screen in the style of the game's Load screen: every session is a save slot](docs/screenshots/2026-12-login.jpg) | ![The app launcher with Makoto upside down beside the list](docs/screenshots/2026-12-skill.jpg) |
 | **Login.** Sessions are the save slots of the Load screen | **Skill.** Starts apps; just type to search |
 | ![Messages in the style of the game's TODAY'S MAIL screen](docs/screenshots/2026-12-mail.jpg) | ![The Camp Menu over the desktop](docs/screenshots/2026-12-menu.jpg) |
-| **Mail.** Notifications, on Super+N | **Camp Menu.** On Super+Space |
+| **Mail.** Notifications, on Super+N | **Camp Menu.** On a tap of Super |
 | ![Sound outputs and their volume on the Equip page](docs/screenshots/2026-12-equip.jpg) | ![Brightness, refresh rate, resolution, scaling and night light of two screens](docs/screenshots/2026-12-displays.jpg) |
 | **Equip.** Sound, displays and Bluetooth | **Displays.** Refresh rate, resolution, scaling, night light, and one brightness for all screens |
 | ![A Persona stands for the program of the chosen window](docs/screenshots/2026-12-persona.jpg) | ![Calendar with the moon phases and appointments](docs/screenshots/2026-12-calendar.jpg) |
@@ -61,7 +61,7 @@ The file holds parts of the game: keep it to yourself.
 
 **For the first time:** build the assets from the game with [`docs/install-assets.md`](docs/install-assets.md), then run `scripts/setup.sh`.
 
-`setup.sh` installs the packages, builds the daemon and adds **P3R Desktop (Niri)** to the login screen. It asks before it starts and calls `sudo` only for packages and the session. `--dry-run` prints every command, `--check` says what is missing, and `--login-theme` chooses the P3R login screen over another theme.
+`setup.sh` installs the packages, builds the daemon, adds **P3R Desktop (Niri)** to the login screen and puts the P3R theme on it (`--no-login-theme` leaves the screen as it is). `--boot-menu` also themes the Limine boot menu. It asks before it starts and calls `sudo` only for packages and the session. `--dry-run` prints every command and `--check` says what is missing.
 
 | Distribution | State |
 |---|---|
@@ -92,7 +92,7 @@ crates/
 sddm/p3r-reload/ Pure Qt6 SDDM theme matching measured P3R palette (zero KDE dependencies)
 shell/p3r-shell/ Quickshell wallpaper, top P3R HUD bar, OSD overlay, and PAM WlSessionLock
 limine/          Limine 12 boot menu config template
-session/         Isolated niri/mako/kitty configs, P3R Desktop + Safe Mode entries, SDDM drop-in
+session/         Isolated niri/mako/kitty configs, P3R Desktop login entry, SDDM drop-in
 data/            Measured footage values (data/measured/) and explicit open unknowns (data/unknown.json)
 docs/            Guides (install-*.md), SHOWCASE.md, screenshots/, videos/, milestone reports, specs & ADRs
 scripts/         Installers/uninstallers, nested-niri test harness, wallpaper & showcase builders
@@ -119,6 +119,7 @@ P3R_NO_AUDIO=1 P3R_REQUIRE_WAYLAND=1 P3R_REQUIRE_GPU=1 P3R_REQUIRE_ASSETS=1 \
 bash scripts/test_setup.sh
 bash scripts/test_m6_scripts.sh
 bash scripts/test_limine_theme.sh
+python3 -m unittest scripts/test_build_boot.py
 bash scripts/tests/install-assets.test.sh
 ```
 

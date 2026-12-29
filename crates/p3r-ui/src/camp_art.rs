@@ -94,6 +94,7 @@ fn display_row(state: &CampState, s: &p3r_actions::camp::EquipSnapshot, which: D
 
 fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
     match (state.snapshot(), state.tab()) {
+        (CampSnapshot::Item(_), _) if state.loading() => (Vec::new(), "Looking…"),
         (CampSnapshot::Item(s), 0) => (
             s.clipboard.iter().enumerate().map(|(i, c)| row(c.preview.split_whitespace().collect::<Vec<_>>().join(" "), "", (i + 1).to_string(), i == 0, c.preview.clone())).collect(),
             "Nothing has been copied yet",

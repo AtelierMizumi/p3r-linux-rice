@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop"
 # Everything under $DATA that is built from the game. pack-dev is the one the menu cannot start without.
-PARTS=(pack-dev title hud midnight day-change login space soul sounds)
+PARTS=(pack-dev title hud midnight day-change login space soul boot sounds)
 
 usage() {
   cat <<'EOF'
@@ -17,8 +17,9 @@ usage: scripts/setup.sh [--assets FILE] [options]     install on this machine
 
   --assets FILE     a file made by --export-assets on a machine where the desktop already runs
   --without-assets  install although there are no assets: the menu then only offers a terminal
-  --login-theme     use the P3R login screen even if another theme is chosen in /etc/sddm.conf.d
-  --no-login-theme  leave the login screen alone
+  --no-login-theme  leave the login screen alone; without it the P3R login screen is installed and chosen
+  --login-theme     with --update: choose the P3R login screen again if another theme was chosen since
+  --boot-menu       also put the P3R picture and colours on the Limine boot menu; the boot entries stay as they are
   --no-packages     install no packages; the programs must be there already
   --yes             do not ask before starting
   --dry-run         print the commands instead of running them
@@ -29,7 +30,7 @@ say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-action=install assets="" without_assets=0 login_theme=auto packages=1 yes=0 dry=0 export_to=""
+action=install assets="" without_assets=0 login_theme=auto boot_menu=0 packages=1 yes=0 dry=0 export_to=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --update) action=update; yes=1; shift ;;
@@ -39,6 +40,7 @@ while [[ $# -gt 0 ]]; do
     --without-assets) without_assets=1; shift ;;
     --login-theme) login_theme=yes; shift ;;
     --no-login-theme) login_theme=no; shift ;;
+    --boot-menu) boot_menu=1; shift ;;
     --no-packages) packages=0; shift ;;
     --yes|-y) yes=1; shift ;;
     --dry-run) dry=1; shift ;;
@@ -221,6 +223,7 @@ if [[ "$yes" -eq 1 ]]; then
   case "$family" in arch) ask=(--noconfirm) ;; *) ask=(-y) ;; esac
 elif [[ "$dry" -eq 0 ]]; then
   echo "This installs packages with sudo, builds the desktop in $ROOT and adds P3R Desktop to the login screen."
+  [[ "$login_theme" == no ]] || echo "The login screen gets the P3R theme; --no-login-theme leaves it as it is."
   read -rp "Go on? [y/N] " answer
   [[ "$answer" == [yY]* ]] || exit 1
 fi
@@ -249,15 +252,14 @@ run cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p p3r-dae
 say "Session"
 session_args=()
 if [[ "$login_theme" == no ]] || ! have sddm; then session_args+=(--no-sddm-theme); fi
-# Kept if it was chosen before.
-[[ ! -f /usr/share/wayland-sessions/p3r-niri-safe.desktop ]] || session_args+=(--with-safe-mode)
 run sudo "$ROOT/scripts/install-session.sh" "${session_args[@]}"
 
-if have sddm && [[ "$login_theme" != no ]]; then
-  if [[ "$login_theme" == yes ]]; then
+# The last file in /etc/sddm.conf.d wins, so another theme's file can hide ours. An update leaves a later choice alone.
+if have sddm && [[ "$login_theme" != no && "$(chosen_login_theme)" != p3r-reload ]]; then
+  if [[ "$login_theme" == yes || "$action" == install ]]; then
     if [[ "$dry" -eq 1 ]]; then echo "[dry-run] write /etc/sddm.conf.d/40-p3r-login.conf"
-    else printf '[Theme]\nCurrent=p3r-reload\n' | sudo tee /etc/sddm.conf.d/40-p3r-login.conf >/dev/null; fi
-  elif [[ "$dry" -eq 0 && "$(chosen_login_theme)" != p3r-reload ]]; then
+    else printf '# p3r-desktop-fresh managed\n[Theme]\nCurrent=p3r-reload\n' | sudo tee /etc/sddm.conf.d/40-p3r-login.conf >/dev/null; fi
+  else
     warn "the login screen keeps the theme '$(chosen_login_theme)'. Run this again with --login-theme to change it"
   fi
 fi
@@ -265,6 +267,12 @@ fi
 if have sddm && have systemctl && [[ ! -e /etc/systemd/system/display-manager.service ]]; then
   run sudo systemctl enable sddm.service
   run sudo systemctl set-default graphical.target
+fi
+
+if [[ "$boot_menu" -eq 1 ]]; then
+  say "Boot menu"
+  if [[ ! -f "$DATA/boot/wallpaper.png" ]]; then warn "no picture for the boot menu in $DATA/boot; run scripts/build-boot.py, then this again"
+  else run sudo "$ROOT/scripts/install-limine-theme.sh" --wallpaper "$DATA/boot/wallpaper.png" || warn "the boot menu was left as it was; see docs/install-limine.md"; fi
 fi
 
 say "Done"

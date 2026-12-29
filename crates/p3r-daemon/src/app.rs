@@ -3,6 +3,7 @@ use p3r_render::camp_light::ShardOn;
 use crate::audio::{build_audio_player, CuePlayer};
 use crate::ime::ime_should_be_active;
 use crate::input::{KeyMap, KeyMapError};
+use crate::item_page::{ItemPage, PATIENCE};
 use crate::keeper::{Chore, Keeper};
 use crate::ipc::{socket_path, DeepLinkTarget, IpcError, Listener};
 use crate::policy::{Action, Controller, Screen};
@@ -26,7 +27,7 @@ use crate::wallpaper::Wallpapers;
 use crate::surface::{Surface, SurfaceError, Wl};
 use crate::wipe::{Wipe, WipeArt, WipeKind};
 use p3r_actions::camp::{
-    connect_wifi_ssid, copy_clipboard_entry, default_calendar_notes_path, default_quests_path,
+    connect_wifi_ssid, copy_clipboard_entry, ItemSnapshot, default_calendar_notes_path, default_quests_path,
     default_item_folders, default_recent_fallback_dirs, default_xbel_path, focus_niri_window, focus_niri_workspace,
     open_recent_file, read_calendar, read_commu, read_equip, read_items, read_niri_windows,
     read_persona, read_quests,
@@ -38,7 +39,7 @@ use p3r_actions::desktop::{scan, xdg_app_dirs, App};
 use p3r_actions::recents::Recents;
 use p3r_actions::runner::{ActionError, CmdRunner, OsRunner};
 use p3r_actions::settings::{
-    default_settings_path, load_menu_sound, load_motion_mode, save_menu_sound, read_all_settings, read_status_badge, save_motion_mode,
+    default_settings_path, load_menu_backdrop, load_menu_sound, MenuBackdrop, load_motion_mode, save_menu_sound, read_all_settings, read_status_badge, save_motion_mode,
     read_display, set_brightness, set_power_profile, set_volume, set_wifi, toggle_mute, MotionMode,
 };
 use p3r_actions::system::run_power_action;
@@ -142,12 +143,26 @@ fn run_config_command(
     }
 }
 
+fn read_item_lists() -> ItemSnapshot {
+    read_items(&OsRunner, default_xbel_path().as_deref(), &default_recent_fallback_dirs(), &default_item_folders())
+}
+
+/// A page with its lists. Item alone reads from places that can be slow: it opens without them if it must.
+fn open_camp_page(kind: CampScreenKind, item_page: &mut ItemPage, motion: MotionMode) -> CampState {
+    if kind != CampScreenKind::Item {
+        return CampState::new(kind, read_camp_snapshot(kind, false), motion);
+    }
+    let lists = item_page.open(PATIENCE);
+    let loading = lists.is_none();
+    let mut camp = CampState::new(kind, CampSnapshot::Item(lists.unwrap_or_default()), motion);
+    camp.set_loading(loading);
+    camp
+}
+
 fn read_camp_snapshot(kind: CampScreenKind, rescan_wifi: bool) -> CampSnapshot {
     match kind {
         CampScreenKind::Item => {
-            let xbel = default_xbel_path();
-            let dirs = default_recent_fallback_dirs();
-            CampSnapshot::Item(read_items(&OsRunner, xbel.as_deref(), &dirs, &default_item_folders()))
+            CampSnapshot::Item(read_item_lists())
         }
         CampScreenKind::Equip => CampSnapshot::Equip(read_equip(&OsRunner)),
         CampScreenKind::Persona => {
@@ -486,6 +501,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let (job_tx, job_rx) = std::sync::mpsc::channel::<Done>();
     let mut job: Option<CampCommand> = None;
     let mut keeper = Keeper::start(default_displays_path());
+    let mut item_page = ItemPage::start(read_item_lists);
     if Displays::from_env(&OsRunner).night().on {
         keeper.ask(Chore::Night);
     }
@@ -502,6 +518,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     audio.set_percent(load_menu_sound(&settings_path));
     let mut present: Option<PresentTarget> = None;
     let mut snapshot: Option<(u64, Arc<Texture>)> = None;
+    let mut live = false; // the snapshot shows the screen, not the wallpaper
     let mut wallpapers = Wallpapers::from_env();
     let mut icons = Icons::default();
     let mut backdrop_gen = 0u64;
@@ -723,8 +740,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     if closing.is_some() {
                         unmap!();
                     }
-                    match show(&mut wl, &renderer, &mut wallpapers) {
-                        Ok((snap, target)) => {
+                    match show(&mut wl, &renderer, &mut wallpapers, load_menu_backdrop(&settings_path)) {
+                        Ok((snap, is_live, target)) => {
+                            live = is_live;
                             forget_backdrop(&renderer, &mut snapshot);
                             backdrop_gen = backdrop_gen.wrapping_add(1);
                             snapshot = Some((BACKDROP_ID_BASE + backdrop_gen, snap));
@@ -762,8 +780,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     }
                                     Action::OpenShortcuts => ctl.open_shortcuts(),
                                     Action::OpenCamp(kind) => {
-                                        let snap = read_camp_snapshot(kind, false);
-                                        let mut camp = CampState::new(kind, snap, ctl.policy.motion_mode());
+                                        let mut camp = open_camp_page(kind, &mut item_page, ctl.policy.motion_mode());
                                         camp.set_busy(job.clone());
                     camp.set_menu_sound(load_menu_sound(&settings_path));
                                         ctl.open_camp(camp, now_show);
@@ -822,8 +839,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     ctl.open_shortcuts();
                 }
                 Action::OpenCamp(kind) => {
-                    let snap = read_camp_snapshot(kind, false);
-                    let mut camp = CampState::new(kind, snap, ctl.policy.motion_mode());
+                    let mut camp = open_camp_page(kind, &mut item_page, ctl.policy.motion_mode());
                     camp.set_busy(job.clone());
                     camp.set_menu_sound(load_menu_sound(&settings_path));
                     ctl.open_camp(camp, Instant::now());
@@ -988,6 +1004,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 drain_cues(&mut ctl, audio.as_ref());
             }
         }
+        if let Some(lists) = item_page.poll() {
+            if let Some(camp) = ctl.camp.as_mut().filter(|c| c.kind() == CampScreenKind::Item) {
+                camp.update_snapshot(CampSnapshot::Item(lists));
+                ctl.policy.mark_dirty();
+            }
+        }
         match light_rx.try_recv() {
             Ok(Ok(mut l)) => {
                 backdrop_pass.set_water_light(&l.water).map_err(|e| AppError::Render(e.to_string()))?;
@@ -1055,6 +1077,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         out,
                         bg_time,
                         water_surface(ctl.screen),
+                        live,
                         &mut items,
                     )?;
                     let banner = ctl.banner(now);
@@ -1214,6 +1237,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     if let Some(w) = &wipe {
                         items.extend(w.items(now, out, &wipe_art, &white, kept.as_ref().map(KeptUi::id)));
                     }
+                    wl.set_opaque(!wipe.is_some_and(|w| w.kind.shows_desktop()));
                     let r = t.draw_and_present(
                         [out.0 as f32, out.1 as f32],
                         [0.0, 0.0, out.0 as f32, out.1 as f32],
@@ -1282,6 +1306,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         if let Some(w) = closing.filter(|_| closing_drawn.elapsed() >= ctl.policy.full_interval()) {
             let now = Instant::now();
             closing_drawn = now;
+            wl.set_opaque(false);
             let drawn = match present.as_mut() {
                 Some(t) if now < w.end() => {
                     let out = t.extent();
@@ -1305,7 +1330,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             None
         };
         // Nothing else wakes the loop when the pictures are ready.
-        let icons_wake = (icons.is_waiting() || guests.is_waiting()).then_some(Duration::from_millis(30));
+        let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting()).then_some(Duration::from_millis(30));
         let job_wake = (job.is_some() || keeper.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
         let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(icons_wake, job_wake));
         wl.wait(Some(listener.as_raw_fd()), timeout)?;
@@ -1364,9 +1389,19 @@ pub fn fallback_backdrop() -> SnapshotImage {
     }
 }
 
-/// Opens the overlay and says what stands in the water: the wallpaper if the shell left it, else the whole screen.
-fn show<'r>(wl: &mut Wl, renderer: &'r Renderer, wallpapers: &mut Wallpapers) -> Result<(Arc<Texture>, PresentTarget<'r>), AppError> {
-    let wallpaper = wl.next_output().and_then(|(name, size)| wallpapers.load(&name, size));
+/// Opens the overlay and says what stands in the water: the screen as it is now, or the wallpaper if that is chosen and
+/// the shell left it. The flag tells that it is the screen.
+fn show<'r>(
+    wl: &mut Wl,
+    renderer: &'r Renderer,
+    wallpapers: &mut Wallpapers,
+    backdrop: MenuBackdrop,
+) -> Result<(Arc<Texture>, bool, PresentTarget<'r>), AppError> {
+    let wallpaper = match backdrop {
+        MenuBackdrop::Screen => None,
+        MenuBackdrop::Wallpaper => wl.next_output().and_then(|(name, size)| wallpapers.load(&name, size)),
+    };
+    let live = wallpaper.is_none();
     let snap = match wallpaper.map_or_else(|| wl.snapshot().map(snapshot_texture), Ok) {
         Ok(s) => s,
         Err(e) => {
@@ -1381,7 +1416,7 @@ fn show<'r>(wl: &mut Wl, renderer: &'r Renderer, wallpapers: &mut Wallpapers) ->
     // before hiding it.
     let target = unsafe { renderer.present_target(wl.display_ptr(), surface, w, h) }.map_err(|e| AppError::Render(e.to_string()));
     match target {
-        Ok(t) => Ok((snap, t)),
+        Ok(t) => Ok((snap, live, t)),
         Err(e) => {
             wl.hide();
             Err(e)

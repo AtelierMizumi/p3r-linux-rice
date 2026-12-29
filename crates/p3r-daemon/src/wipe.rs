@@ -48,6 +48,11 @@ pub enum WipeKind {
 }
 
 impl WipeKind {
+    /// Parts of the menu are see-through while this wipe runs.
+    pub fn shows_desktop(self) -> bool {
+        matches!(self, WipeKind::Open | WipeKind::Close)
+    }
+
     pub fn between(from: Screen, to: Screen) -> WipeKind {
         match (from, to) {
             (_, Screen::Root) | (Screen::Config | Screen::Shortcuts, Screen::System) => WipeKind::Back,
@@ -259,6 +264,12 @@ mod tests {
 
     fn white() -> Arc<Texture> {
         Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] })
+    }
+
+    #[test]
+    fn only_the_wipes_to_and_from_the_desktop_let_it_show() {
+        assert!(WipeKind::Open.shows_desktop() && WipeKind::Close.shows_desktop());
+        assert!(!WipeKind::Into.shows_desktop() && !WipeKind::Back.shows_desktop());
     }
 
     #[test]

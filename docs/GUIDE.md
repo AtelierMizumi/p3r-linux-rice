@@ -20,7 +20,7 @@ The login screen is the game's Load screen, and every session is a save slot.
 
 | Key | What it does |
 |---|---|
-| `Super+Space` | Open the menu |
+| Tap `Super` alone | Open the menu |
 | `Super+D` | Find and start an app: type its name, press `Enter` |
 | `Super+Enter` | Terminal |
 | `Super+Q` | Close the window |
@@ -189,5 +189,5 @@ sudo scripts/uninstall-session.sh      # remove it; other desktops stay as they 
 | The bar or the wallpaper is gone | The log is `~/.local/state/p3r-desktop/shell.log`; log out and in |
 | Stuck on the lock screen | `Ctrl+Alt+F3`, log in there, `systemctl reboot`. Unsaved work is lost |
 | The login screen is broken | `Ctrl+Alt+F3`, delete `/etc/sddm.conf.d/40-p3r-login.conf` and `20-p3r-sddm.conf`, then `sudo systemctl restart sddm` |
-| `startup.sh` breaks the session | Choose **P3R Desktop (Niri — Safe Mode)**, there after `sudo scripts/install-session.sh --with-safe-mode` |
+| `startup.sh` breaks the session | On a text console (`Ctrl+Alt+F3`) run `mv ~/.config/p3r-desktop/startup.sh ~/.config/p3r-desktop/startup.sh.off`, then log in again |
 | Pictures are missing in the bar or the mail | Run `python3 scripts/build-hud.py` again, or bring a new asset file in with `setup.sh --assets` |

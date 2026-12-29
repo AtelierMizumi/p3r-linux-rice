@@ -124,8 +124,8 @@ window-rule {
 }
 
 binds {
-    // P3R Camp Menu: Root to look around, one key for each daily screen
-    Mod+Space hotkey-overlay-title="Camp menu" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "root"; }
+    // P3R Camp Menu: Root to look around, one key for each daily screen.
+    // Tapping Super alone opens it (scripts/p3r-super-tap.py, started below).
     XF86MenuKB { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "root"; }
     Mod+D hotkey-overlay-title="Search apps, windows and pages" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "skill"; }
     Mod+S hotkey-overlay-title="Sound, Bluetooth, brightness" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "equip"; }
@@ -245,6 +245,7 @@ binds {
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--startup-init"
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--shell"
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--supervise"
+spawn-at-startup "/usr/local/bin/p3r-super-tap"
 
 // The owner's own workspaces, window places and keys. Programs to start at login go into ~/.config/p3r-desktop/startup.sh.
 include optional=true "~/.config/p3r-desktop/niri.kdl"

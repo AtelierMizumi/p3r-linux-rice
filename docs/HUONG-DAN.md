@@ -20,7 +20,7 @@ Màn đăng nhập là trang Load của game, mỗi phiên làm việc là một
 
 | Phím | Việc |
 |---|---|
-| `Super+Space` | Mở menu |
+| Chạm `Super` một mình | Mở menu |
 | `Super+D` | Tìm và mở ứng dụng: gõ tên rồi `Enter` |
 | `Super+Enter` | Mở terminal |
 | `Super+Q` | Đóng cửa sổ |
@@ -189,5 +189,5 @@ sudo scripts/uninstall-session.sh      # gỡ, không đụng tới desktop khá
 | Thanh trên hoặc hình nền biến mất | Nhật ký ở `~/.local/state/p3r-desktop/shell.log`; đăng xuất rồi vào lại |
 | Kẹt ở màn khóa | `Ctrl+Alt+F3`, đăng nhập bằng chữ, `systemctl reboot`. Việc chưa lưu sẽ mất |
 | Màn đăng nhập hỏng | `Ctrl+Alt+F3`, xóa `/etc/sddm.conf.d/40-p3r-login.conf` và `20-p3r-sddm.conf`, rồi `sudo systemctl restart sddm` |
-| `startup.sh` làm hỏng phiên | Chọn **P3R Desktop (Niri — Safe Mode)**, có sau `sudo scripts/install-session.sh --with-safe-mode` |
+| `startup.sh` làm hỏng phiên | Mở console chữ (`Ctrl+Alt+F3`), chạy `mv ~/.config/p3r-desktop/startup.sh ~/.config/p3r-desktop/startup.sh.off` rồi đăng nhập lại |
 | Chữ cái vuông thay cho hình | Chạy lại `python3 scripts/build-hud.py`, hoặc nạp file asset mới bằng `setup.sh --assets` |

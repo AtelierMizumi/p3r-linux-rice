@@ -613,6 +613,25 @@ pub fn save_menu_sound(path: &Path, pct: u8) -> Result<(), String> {
     save_key(path, "menu_sound", Value::from(pct.min(100)))
 }
 
+/// What stands in the water behind the menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MenuBackdrop {
+    /// The screen as it was when the menu opened, windows and all.
+    #[default]
+    Screen,
+    /// The wallpaper alone.
+    Wallpaper,
+}
+
+/// `"menu_backdrop": "screen"` or `"wallpaper"`. Edited by hand; the menu reads it each time it opens.
+pub fn load_menu_backdrop(path: &Path) -> MenuBackdrop {
+    let value = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    match value.as_ref().and_then(|v| v.get("menu_backdrop")).and_then(Value::as_str) {
+        Some("wallpaper") => MenuBackdrop::Wallpaper,
+        _ => MenuBackdrop::Screen,
+    }
+}
+
 /// Writes one setting and keeps the others.
 fn save_key(path: &Path, key: &str, value: Value) -> Result<(), String> {
     if let Some(parent) = path.parent() {
@@ -636,6 +655,22 @@ fn save_key(path: &Path, key: &str, value: Value) -> Result<(), String> {
 #[cfg(test)]
 mod motion_tests {
     use super::*;
+
+    #[test]
+    fn the_live_screen_stands_behind_the_menu_unless_the_wallpaper_is_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert_eq!(load_menu_backdrop(&path), MenuBackdrop::Screen, "no file");
+        for (body, want) in [
+            (r#"{"menu_backdrop":"wallpaper"}"#, MenuBackdrop::Wallpaper),
+            (r#"{"menu_backdrop":"screen"}"#, MenuBackdrop::Screen),
+            (r#"{"menu_backdrop":"moon"}"#, MenuBackdrop::Screen),
+            ("{", MenuBackdrop::Screen),
+        ] {
+            std::fs::write(&path, body).unwrap();
+            assert_eq!(load_menu_backdrop(&path), want, "{body}");
+        }
+    }
 
     #[test]
     fn the_menu_sound_is_kept_beside_the_other_settings() {

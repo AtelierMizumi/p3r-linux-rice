@@ -4,7 +4,7 @@ use crate::ime::{ImeOutput, ImeState};
 use crate::input::{KeyMods, KeyPress};
 use crate::pointer::{PointerInput, RestingPointer};
 use crate::repeat::KeyRepeat;
-use crate::snapshot::{convert, to_logical, SnapshotError, SnapshotImage};
+use crate::snapshot::{convert, into_logical, SnapshotError, SnapshotImage};
 use p3r_actions::runner::strip_daemon_env;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
@@ -684,6 +684,8 @@ pub struct Wl {
     screencopy: ZwlrScreencopyManagerV1,
     exact_scale: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
     exact: Option<Exact>,
+    /// The size told to the compositor as fully covered, `None` while something below may show.
+    opaque: Option<(u32, u32)>,
     layer: Option<LayerSurface>,
     active_output: Option<wl_output::WlOutput>,
     ime_active: bool,
@@ -752,6 +754,7 @@ impl Wl {
             screencopy,
             exact_scale,
             exact: None,
+            opaque: None,
             layer: None,
             active_output: None,
             ime_active: false,
@@ -868,13 +871,29 @@ impl Wl {
             self.active_output = None;
             return Err(SurfaceError::NoOutput);
         };
-        match to_logical(&physical, transform) {
+        match into_logical(physical, transform) {
             Ok(img) => Ok(img),
             Err(e) => {
                 self.active_output = None;
                 Err(e.into())
             }
         }
+    }
+
+    /// Tells the compositor whether the menu hides everything below it, so it need not draw that. Goes out with the next
+    /// present, together with the picture it belongs to.
+    pub fn set_opaque(&mut self, on: bool) {
+        let want = self.state.configured.filter(|_| on);
+        let Some(layer) = self.layer.as_ref().filter(|_| want != self.opaque) else { return };
+        match want {
+            Some((w, h)) => {
+                let Ok(region) = Region::new(&self.compositor) else { return };
+                region.add(0, 0, w as i32, h as i32);
+                layer.wl_surface().set_opaque_region(Some(region.wl_region()));
+            }
+            None => layer.wl_surface().set_opaque_region(None),
+        }
+        self.opaque = want;
     }
 
     /// The `wl_display*` for Vulkan.
@@ -1111,6 +1130,7 @@ impl Surface for Wl {
         self.state.scale_factor = scale;
         self.state.scale_changed = false;
         let surface = self.compositor.create_surface(&qh);
+        self.opaque = None;
         self.state.overlay_surface_id = Some(surface.id());
         self.exact = None;
         self.state.scale_120 = None;

@@ -13,6 +13,7 @@ pub mod search;
 pub mod pointer;
 pub mod screens;
 pub mod icon_sheet;
+pub mod item_page;
 pub mod sheet;
 pub mod app;
 pub mod capture;

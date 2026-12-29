@@ -335,7 +335,7 @@ fn run() -> Result<(), String> {
         let elapsed = std::env::var("P3R_PREVIEW_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(elapsed);
         let (clip, clip_t, cam, look, mask_id, mask_tex) = stage.pose_for(screen, elapsed);
         let mut items = Vec::new();
-        push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(screen), &mut items)
+        push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(screen), false, &mut items)
             .map_err(|e| e.to_string())?;
         items.extend(camp_light.shard_items(screen, ShardOn::Water, 2.0, false, vp));
         hero_pass.set_window(Some(camp_light.window(screen, 2.0, false, vp, (OUT_W, OUT_H))));
@@ -686,7 +686,7 @@ fn run() -> Result<(), String> {
         }
         let (clip, clip_t, cam, look, mask_id, mask_tex) = stage.pose_for(Screen::Root, hero_elapsed);
         let mut items = Vec::new();
-        push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(Screen::Root), &mut items)
+        push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(Screen::Root), false, &mut items)
             .map_err(|e| e.to_string())?;
         items.extend(camp_light.shard_items(Screen::Root, ShardOn::Water, bg_time, false, vp));
         hero_pass.set_window(Some(camp_light.window(Screen::Root, bg_time, false, vp, (OUT_W, OUT_H))));

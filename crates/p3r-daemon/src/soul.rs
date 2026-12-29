@@ -5,7 +5,7 @@ use crate::screens::{backdrop_item_cached, fit_viewport, CANVAS};
 use glam::Vec3;
 use p3r_actions::camp::PersonaSnapshot;
 use p3r_data::{Clip, SkinnedMesh, Texture};
-use p3r_render::{Blend, HeroAssets, HeroBlitParams, HeroCamera, HeroPass, StencilMode, UiItem, UiVertex};
+use p3r_render::{Blend, HeroAssets, HeroBlitParams, HeroCamera, HeroPass, PersonaLight, PersonaSkin, StencilMode, UiItem, UiVertex};
 use p3r_ui::camp::{CampSnapshot, CampState};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,24 @@ struct Row {
     place: [f32; 3],
     /// Degrees: pitch, yaw, roll.
     turn: [f32; 3],
+    light: Light,
+}
+
+/// As [`PersonaLight`].
+#[derive(Debug, Clone, Copy, Deserialize)]
+struct Light {
+    direction: [f32; 3],
+    light: [f32; 3],
+    shadow: [f32; 3],
+    high: [f32; 3],
+    rim: [f32; 3],
+    high_bias: f32,
+}
+
+impl From<Light> for PersonaLight {
+    fn from(Light { direction, light, shadow, high, rim, high_bias }: Light) -> Self {
+        Self { direction, light, shadow, high, rim, high_bias }
+    }
 }
 
 #[derive(Deserialize)]
@@ -55,8 +73,8 @@ impl Soul {
     pub fn open(dir: &Path) -> Result<Self, AppError> {
         let bytes = read(dir, "soul.json")?;
         let index: Index = serde_json::from_slice(&bytes).map_err(|e| AppError::Pack(format!("soul.json: {e}")))?;
-        if index.version != 1 || index.personas.is_empty() {
-            return Err(AppError::Pack("soul.json: made by another version".into()));
+        if index.version != 2 || index.personas.is_empty() {
+            return Err(AppError::Pack("soul.json: made by another version, run scripts/build-soul.py".into()));
         }
         Ok(Self { dir: dir.into(), rows: index.personas })
     }
@@ -74,8 +92,13 @@ impl Soul {
     pub fn load(&self, who: usize) -> Result<Persona, AppError> {
         let row = self.rows.get(who).ok_or_else(|| AppError::Pack(format!("no Persona {who}")))?;
         let n = format!("{:04}", row.id);
+        let skin = PersonaSkin {
+            color: picture(&self.dir, &format!("{n}.png"))?,
+            shade: picture(&self.dir, &format!("{n}-shade.png"))?,
+            mask: Texture { srgb: false, ..picture(&self.dir, &format!("{n}-mask.png"))? },
+        };
         Ok(Persona {
-            assets: HeroAssets::persona(mesh(&self.dir, &format!("{n}.glb"))?, picture(&self.dir, &format!("{n}.png"))?),
+            assets: HeroAssets::persona(mesh(&self.dir, &format!("{n}.glb"))?, skin, row.light.into()),
             idle: clip(&self.dir, &format!("{n}-idle.glb"))?,
             camera: camera(row),
             words: Arc::new(picture(&self.dir, &format!("word-{:03}.png", row.arcana))?),
@@ -260,7 +283,7 @@ impl Guests {
         self.shown.as_ref().map(|s| s.since + ARRIVED)
     }
 
-    /// The figure and over it the words of its arcana.
+    /// The words of its arcana and over them the figure. The game has the words in front; the owner wants to see the Persona.
     pub fn draw(&self, pass: &mut HeroPass<'_>, white: &Arc<Texture>, out: (u32, u32), now: Instant, still: bool, items: &mut Vec<UiItem>) -> Result<(), AppError> {
         let Some(s) = &self.shown else { return Ok(()) };
         let t = if still { 0.0 } else { now.saturating_duration_since(s.since).as_secs_f32() };
@@ -276,7 +299,6 @@ impl Guests {
             v.pos[0] += (FIGURE_RIGHT + l.right) * k;
             v.rgba[3] = (255.0 * l.alpha) as u8;
         }
-        items.push(figure);
         let [cx, cy, ww, wh] = WORDS;
         let [r, g, b, a] = WORDS_CYAN;
         let v = |u: f32, t: f32| UiVertex {
@@ -292,6 +314,7 @@ impl Guests {
             blend: Blend::Alpha,
             stencil: StencilMode::None,
         });
+        items.push(figure);
         Ok(())
     }
 }
@@ -359,7 +382,7 @@ mod tests {
     #[test]
     fn a_folder_that_lost_a_file_leaves_makoto_there() {
         let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join("soul.json"), r#"{"version":1,"personas":[{"id":7,"arcana":1,"fov":45,"place":[1,2,3],"turn":[0,0,0]}]}"#).unwrap();
+        std::fs::write(d.path().join("soul.json"), r#"{"version":2,"personas":[{"id":7,"arcana":1,"fov":45,"place":[1,2,3],"turn":[0,0,0],"light":{"direction":[0,0,1],"light":[1,1,1],"shadow":[0,0,0],"high":[0,0,0],"rim":[0,0,0],"high_bias":0}}]}"#).unwrap();
         let mut g = Guests::new(Some(Arc::new(Soul::open(d.path()).unwrap())));
         g.turn(true, Some("kitty"), Instant::now());
         while g.is_waiting() {

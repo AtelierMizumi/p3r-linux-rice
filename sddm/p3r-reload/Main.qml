@@ -441,7 +441,7 @@ Item {
                     }
                 }
 
-                // Session Picker (shows P3R Desktop (Niri), Safe Mode, Plasma, Niri, etc.)
+                // Session Picker (shows P3R Desktop (Niri), Plasma, Niri, etc.)
                 SessionPicker {
                     id: sessionPicker
                     width: parent.width

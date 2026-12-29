@@ -57,6 +57,8 @@ remove_managed_file() {
 remove_managed_file "$ws_dir/p3r-niri.desktop" '^Exec=/usr/local/bin/p3r-niri-session$'
 remove_managed_file "$ws_dir/p3r-niri-safe.desktop" '^Exec=/usr/local/bin/p3r-niri-session --safe$'
 remove_managed_file "$sddm_conf_dir/20-p3r-sddm.conf"
+# Written by setup.sh, or by hand after the guide. SDDM must not be left with a theme that is gone.
+remove_managed_file "$sddm_conf_dir/40-p3r-login.conf" '^Current=p3r-reload$'
 
 remove_if_present "$bin_dir/p3r-daemon"
 remove_if_present "$bin_dir/p3r-niri-session"

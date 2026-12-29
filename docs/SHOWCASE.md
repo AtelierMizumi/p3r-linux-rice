@@ -18,7 +18,7 @@
 | ![A message over a terminal](screenshots/2026-12-busy.jpg) | ![The mail screen with two messages](screenshots/2026-12-mail.jpg) |
 | **A message** arrives as a row of the game's mail | **Mail,** on Super+N |
 | ![Camp Menu](screenshots/2026-12-menu.jpg) | |
-| **Camp Menu,** on Super+Space | |
+| **Camp Menu,** on a tap of Super | |
 
 | Menu | |
 |---|---|

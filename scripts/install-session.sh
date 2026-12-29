@@ -14,7 +14,6 @@ daemon_bin="$ROOT/target/release/p3r-daemon"
 sddm_conf_dir="/etc/sddm.conf.d"
 sddm_themes_dir="/usr/share/sddm/themes"
 install_sddm_theme=1
-install_safe_session=0
 numlock="on"
 background_path=""
 desktop_wallpaper=""
@@ -27,7 +26,7 @@ usage() {
 usage: install-session.sh [--dry-run] [--bin-dir DIR] [--wayland-sessions-dir DIR]
                           [--share-dir DIR] [--daemon-bin PATH]
                           [--sddm-conf-dir DIR] [--sddm-themes-dir DIR]
-                          [--no-sddm-theme] [--with-safe-mode] [--numlock on|off]
+                          [--no-sddm-theme] [--numlock on|off]
                           [--background PATH] [--desktop-wallpaper PATH]
                           [--font-dir DIR] [--login-art DIR]
 EOF
@@ -44,7 +43,6 @@ while [[ $# -gt 0 ]]; do
     --sddm-conf-dir) sddm_conf_dir="${2:-}"; shift 2 ;;
     --sddm-themes-dir) sddm_themes_dir="${2:-}"; shift 2 ;;
     --no-sddm-theme) install_sddm_theme=0; shift ;;
-    --with-safe-mode) install_safe_session=1; shift ;;
     --numlock) numlock="${2:-}"; shift 2 ;;
     --background) background_path="${2:-}"; shift 2 ;;
     --desktop-wallpaper) desktop_wallpaper="${2:-}"; shift 2 ;;
@@ -65,9 +63,6 @@ command -v niri >/dev/null 2>&1 || { echo "error: niri not found on PATH" >&2; e
 [[ -f "$ROOT/session/p3r-niri.desktop" && -f "$ROOT/session/p3r-niri.kdl" && -f "$ROOT/session/p3r-mako.conf" && -f "$ROOT/session/p3r-kitty.conf" && -x "$ROOT/scripts/p3r-niri-session.sh" ]] || {
   echo "error: session bundle files missing under $ROOT" >&2; exit 1
 }
-if [[ "$install_safe_session" -eq 1 && ! -f "$ROOT/session/p3r-niri-safe.desktop" ]]; then
-  echo "error: session/p3r-niri-safe.desktop missing under $ROOT" >&2; exit 1
-fi
 [[ -f "$ROOT/shell/p3r-shell/shell.qml" ]] || {
   echo "error: shell/p3r-shell/shell.qml missing under $ROOT" >&2; exit 1
 }
@@ -126,9 +121,6 @@ target_sddm_conf="$sddm_conf_dir/20-p3r-sddm.conf"
 target_theme_dir="$sddm_themes_dir/p3r-reload"
 
 guard_managed_file "$target_desktop"
-if [[ "$install_safe_session" -eq 1 ]]; then
-  guard_managed_file "$target_safe_desktop"
-fi
 if [[ "$install_sddm_theme" -eq 1 ]]; then
   guard_managed_file "$target_sddm_conf"
   if [[ -e "$target_theme_dir" && ! -f "$target_theme_dir/.p3r-desktop-fresh-managed" ]]; then
@@ -148,6 +140,7 @@ run_or_print() {
 run_or_print install -d -m 0755 "$bin_dir" "$share_dir" "$share_dir/p3r-shell/shaders" "$share_dir/kitty" "$ws_dir"
 run_or_print install -m 0755 "$daemon_bin" "$bin_dir/p3r-daemon"
 run_or_print install -m 0755 "$ROOT/scripts/p3r-niri-session.sh" "$bin_dir/p3r-niri-session"
+run_or_print install -m 0755 "$ROOT/scripts/p3r-super-tap.py" "$bin_dir/p3r-super-tap"
 run_or_print install -m 0644 "$ROOT/session/p3r-niri.kdl" "$share_dir/p3r-niri.kdl"
 run_or_print install -m 0644 "$ROOT/session/p3r-mako.conf" "$share_dir/p3r-mako.conf"
 run_or_print install -m 0644 "$ROOT/session/p3r-kitty.conf" "$share_dir/p3r-kitty.conf"
@@ -171,9 +164,8 @@ else
 fi
 
 run_or_print install -m 0644 "$ROOT/session/p3r-niri.desktop" "$target_desktop"
-if [[ "$install_safe_session" -eq 1 ]]; then
-  run_or_print install -m 0644 "$ROOT/session/p3r-niri-safe.desktop" "$target_safe_desktop"
-elif [[ -e "$target_safe_desktop" ]] && { grep -q '^# p3r-desktop-fresh managed$' "$target_safe_desktop" || grep -q '^Exec=/usr/local/bin/p3r-niri-session --safe$' "$target_safe_desktop"; }; then
+# Earlier versions could add a Safe Mode entry; that mode is gone.
+if [[ -e "$target_safe_desktop" ]] && { grep -q '^# p3r-desktop-fresh managed$' "$target_safe_desktop" || grep -q '^Exec=/usr/local/bin/p3r-niri-session --safe$' "$target_safe_desktop"; }; then
   run_or_print rm -f "$target_safe_desktop"
 fi
 

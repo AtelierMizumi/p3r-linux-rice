@@ -59,11 +59,17 @@ moon, the tower and the alarm mark were measured on footage.
 
 ## Personas and the tarot card
 
-`scripts/build-soul.py` puts twelve Personas and the card Makoto holds on Social Link into `~/.local/share/p3r-desktop/soul`
-(about 40 MB) from the extracted game files, `--store`, and the raw card model, `--card-store`. No key is needed. Another machine
+`scripts/build-soul.py` puts seventeen Personas (the hero's, his friends' and the best known others) and the card Makoto holds on Social Link into `~/.local/share/p3r-desktop/soul`
+(about 115 MB) from the extracted game files, `--store`, and the raw card model, `--card-store`. No key is needed. Another machine
 gets the folder with `setup.sh --assets`. The places, turns and words of the Personas are the game's own (`PersonaListLayoutDataAsset`,
-`DT_CampParamPersona`); their light was measured on footage. A program keeps its Persona: which one follows from its name.
+`DT_CampParamPersona`), and so are their three pictures, their light and the formula of their material (`MB_CH_SiBaMkPs`). A program keeps its Persona: which one follows from its name.
 Without the folder both pages show Makoto alone.
+
+## The boot menu
+
+`scripts/build-boot.py` puts the picture of the Limine boot menu into `~/.local/share/p3r-desktop/boot`: the night classroom made
+by `build-title.py` with the game's logo where the title menu has it. No key is needed; it needs Pillow and numpy. See
+[`install-limine.md`](install-limine.md).
 
 ## The login screen
 

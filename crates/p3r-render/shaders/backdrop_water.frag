@@ -10,7 +10,7 @@ layout(set = 0, binding = 4) uniform sampler2D u_WaterLight; // flipbook, see ca
 layout(push_constant) uniform WaterParams {
     vec2 resolution;
     float time;
-    float picture; // how strongly the picture shows, 0 to 1
+    float picture; // how strongly the picture shows, 0 to 1; above 1 its tones lie further apart than in the game
     float caustics_intensity;
     float light;
     float surface;
@@ -28,9 +28,10 @@ void main() {
     vec2 warpUv = vec2(uv.x * aspect * 0.65, uv.y * 0.65) + vec2(p.time * 0.018, p.time * 0.012);
     float wx = texture(u_WaveWarp0, warpUv).r - 0.5;
     float wy = texture(u_WaveWarp1, warpUv * 1.13 - vec2(p.time * 0.014, 0.0)).r - 0.5;
-    // The picture only sways up and down, as on the footage. Distance, speed and waves are approximate.
+    // The picture only sways up and down, as on the footage. Speed and waves are approximate; the distance is the owner's
+    // choice: more than this (it was 0.03) makes the windows behind the menu wobble.
     float sway = texture(u_WaveWarp1, vec2(uv.x * aspect * 0.7 + p.time * 0.04, uv.y * 0.35)).r - 0.42;
-    vec2 refractedUv = clamp(uv + vec2(0.0, sway * 0.03), vec2(0.001), vec2(0.999));
+    vec2 refractedUv = clamp(uv + vec2(0.0, sway * 0.012), vec2(0.001), vec2(0.999));
 
     // Colour of the middle tone every twelfth of the height: footage 4d6x1CIgLSc, frames 200 to 560, clear of light and words.
     const vec3 DEPTH[13] = vec3[13](
@@ -51,7 +52,7 @@ void main() {
         // What the dark and the bright tone differ by, measured in the same places.
         vec3 dark = vec3(-3.0, -3.0, mix(-5.0, -18.0, smoothstep(0.15, 0.32, uv.y))) / 255.0;
         vec3 bright = vec3(32.0, 38.0, 4.0) / 255.0 * mix(1.0, 0.13, uv.y);
-        col = water + (tone < 0.5 ? dark * (1.0 - tone * 2.0) : bright * (tone * 2.0 - 1.0));
+        col = water + (tone < 0.5 ? dark * (1.0 - tone * 2.0) : bright * (tone * 2.0 - 1.0)) * p.picture;
     }
 
     // Faint light bands near the surface: the game's texture, mixed by us (MM_UI_Camp_Wave is not rebuilt).

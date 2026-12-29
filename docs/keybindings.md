@@ -6,7 +6,7 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 
 | Shortcut | Action |
 |---|---|
-| `Super+Space` | Camp Menu Root, from any screen; again closes (`p3r-niri-session --toggle root`) |
+| Tap `Super` alone | Camp Menu Root, from any screen; again closes. A key pressed while Super is held cancels the tap (`scripts/p3r-super-tap.py`, which runs `p3r-niri-session --toggle root`) |
 | `Super+D` | `SKILL`: search apps, open windows and desktop pages |
 | `Super+S` | `EQUIP`: sound, screens, Bluetooth |
 | `Super+Shift+V` | `ITEM`: clipboard and recent files |
@@ -35,6 +35,9 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 Environment of the shell, for trying things out: `P3R_FAKE_TIME=2026-12-24T00:10` pins the clock, `P3R_DARK_HOUR=0`
 turns the Dark Hour (00:00-01:00, green, messages only counted) off, `P3R_WALLPAPER_STYLE=picture` shows your own
 wallpaper instead of the game's title scene, `living` always shows the scene.
+
+Behind the menu stands the screen as it was when the menu opened, windows included; it does not move on until the menu is
+opened again. `"menu_backdrop": "wallpaper"` in `~/.config/p3r-desktop/settings.json` shows the wallpaper alone.
 
 ## 2. Camp Menu Root Entries & Sub-screens (`p3r-daemon`)
 

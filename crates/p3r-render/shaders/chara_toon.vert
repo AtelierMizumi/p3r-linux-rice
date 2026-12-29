@@ -5,6 +5,7 @@ layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec2 in_uv;
 layout(location = 3) in uvec4 in_joints;
 layout(location = 4) in vec4 in_weights;
+layout(location = 5) in float in_line;
 
 layout(set = 0, binding = 0) uniform FrameUbo {
     mat4 view_proj;
@@ -23,6 +24,7 @@ layout(location = 0) out vec2 v_uv;
 layout(location = 1) out vec3 v_world_norm;
 layout(location = 2) out vec3 v_world_pos;
 layout(location = 3) out vec3 v_local_pos; // before skinning: stays with the part as it moves
+layout(location = 4) out float v_line;
 
 void main() {
     mat4 m_skin =
@@ -39,6 +41,7 @@ void main() {
     vec3 world_norm = dot(skinned_n, skinned_n) > 1e-8 ? normalize(skinned_n) : vec3(0.0, 1.0, 0.0);
 
     v_uv = in_uv;
+    v_line = in_line;
     v_local_pos = in_pos;
     v_world_norm = world_norm;
     v_world_pos = world_pos.xyz;

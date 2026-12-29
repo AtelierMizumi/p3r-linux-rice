@@ -1294,9 +1294,14 @@ pub fn water_surface(screen: Screen) -> f32 {
     }
 }
 
-/// The picture is at full strength on Root and calmer where lists are read.
-fn picture_strength(surface: f32) -> f32 {
-    if surface >= 1.0 { 1.0 } else { 0.8 }
+/// The picture is at full strength on Root and calmer where lists are read. The game's tones suit a lit room; windows
+/// would drown in them, so on Root the live screen gets tones further apart. Judged by eye, not from the game.
+fn picture_strength(surface: f32, live: bool) -> f32 {
+    match (surface >= 1.0, live) {
+        (true, true) => 2.5,
+        (true, false) => 1.0,
+        (false, _) => 0.8,
+    }
 }
 
 /// Executes `BackdropPass` and appends its full-output compositor quad.
@@ -1309,10 +1314,11 @@ pub fn push_m7_backdrop(
     out: (u32, u32),
     time_sec: f32,
     surface: f32,
+    live: bool,
     items: &mut Vec<UiItem>,
 ) -> Result<(), AppError> {
     let bg_id = backdrop_pass
-        .render(snap_id, snap_tex, out, time_sec, &BackdropParams { surface, picture: picture_strength(surface), ..Default::default() })
+        .render(snap_id, snap_tex, out, time_sec, &BackdropParams { surface, picture: picture_strength(surface, live), ..Default::default() })
         .map_err(|e| AppError::Render(e.to_string()))?;
     items.push(backdrop_item_cached(white, Some(bg_id), out));
     Ok(())
@@ -1395,7 +1401,7 @@ pub fn push_m7_backdrop_and_hero(
     mask_tex: &Texture,
     items: &mut Vec<UiItem>,
 ) -> Result<(), AppError> {
-    push_m7_backdrop(backdrop_pass, snap_id, snap_tex, white, out, time_sec, surface, items)?;
+    push_m7_backdrop(backdrop_pass, snap_id, snap_tex, white, out, time_sec, surface, false, items)?;
     push_m7_hero(
         backdrop_pass,
         hero_pass,
