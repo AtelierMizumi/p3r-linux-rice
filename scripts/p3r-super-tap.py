@@ -5,7 +5,10 @@ niri cannot bind a bare modifier, so this reads the keyboards directly (evdev, u
 A tap is Super pressed and released with no other key pressed while it is held.
 Any other key cancels the tap. Repeats are ignored.
 usage: p3r-super-tap.py            (runs in the session; started by niri spawn-at-startup)
+Privilege: reading /dev/input/event* needs the input group, and that group can read every keyboard.
+This is the cost of a bare-Super tap on niri. A udev rule for one device or a system helper would narrow it.
 """
+import os
 import selectors
 import subprocess
 import sys
@@ -48,6 +51,26 @@ class TapDetector:
         return 0
 
 
+def _loginctl(args):
+    return subprocess.check_output(["loginctl", *args], text=True, timeout=2)
+
+
+def may_open_menu(session_id, run=_loginctl):
+    """True only when logind says this session is active and not locked. Any unknown answer means no.
+
+    Limitation: the shell's own lock (the IPC "lock" message) may not set LockedHint, so this covers
+    logind locks only until the shell publishes its lock state.
+    """
+    if not session_id:
+        return False
+    try:
+        locked = run(["show-session", session_id, "--value", "-p", "LockedHint"]).strip()
+        active = run(["show-session", session_id, "--value", "-p", "Active"]).strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return locked == "no" and active == "yes"
+
+
 def keyboards():
     found = []
     for path in evdev.list_devices():
@@ -85,7 +108,7 @@ def main():
             for ev in events:
                 if ev.type != ecodes.EV_KEY:
                     continue
-                if detector.feed(ev.code, ev.value):
+                if detector.feed(ev.code, ev.value) and may_open_menu(os.environ.get("XDG_SESSION_ID", "")):
                     subprocess.Popen(CAMP_MENU)
 
 

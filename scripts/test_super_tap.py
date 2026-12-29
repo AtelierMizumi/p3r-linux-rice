@@ -53,5 +53,35 @@ class SuperTapTest(unittest.TestCase):
         self.assertEqual(self.feed(d, [(META, PRESS), (META, 2), (META, RELEASE)]), 1)
 
 
+class MayOpenMenuTest(unittest.TestCase):
+    """The menu may open only when logind says the session is active and not locked. Anything unknown means no."""
+
+    def gate(self, outputs):
+        def run(args):
+            key = args[-1]
+            if isinstance(outputs, Exception):
+                raise outputs
+            return outputs[key]
+        return tap.may_open_menu("7", run)
+
+    def test_active_and_unlocked_opens(self):
+        self.assertTrue(self.gate({"LockedHint": "no\n", "Active": "yes\n"}))
+
+    def test_locked_refuses(self):
+        self.assertFalse(self.gate({"LockedHint": "yes\n", "Active": "yes\n"}))
+
+    def test_inactive_session_refuses(self):
+        self.assertFalse(self.gate({"LockedHint": "no\n", "Active": "no\n"}))
+
+    def test_unknown_answer_refuses(self):
+        self.assertFalse(self.gate({"LockedHint": "\n", "Active": "yes\n"}))
+
+    def test_loginctl_failure_refuses(self):
+        self.assertFalse(self.gate(OSError("no loginctl")))
+
+    def test_missing_session_id_refuses(self):
+        self.assertFalse(tap.may_open_menu("", lambda args: "yes\n"))
+
+
 if __name__ == "__main__":
     unittest.main()
