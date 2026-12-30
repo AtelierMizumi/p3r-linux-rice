@@ -1019,6 +1019,7 @@ impl Controller {
                     | CampCommand::PairBluetooth(_)
                     | CampCommand::SetPowerProfile(_)
                     | CampCommand::SetWifi(_)
+                    | CampCommand::SetWarp(_)
                     | CampCommand::SetConnectionActive { .. } => UiCue::ConfigSwitch,
                     CampCommand::TakeBackScreen => UiCue::Cancel,
                     _ => UiCue::Confirm,

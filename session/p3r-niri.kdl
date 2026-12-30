@@ -129,6 +129,7 @@ binds {
     XF86MenuKB { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "root"; }
     Mod+D hotkey-overlay-title="Search apps, windows and pages" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "skill"; }
     Mod+S hotkey-overlay-title="Sound, Bluetooth, brightness" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "equip"; }
+    Mod+W hotkey-overlay-title="Wi-Fi, WARP, VPN, Bluetooth" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "commu"; }
     Mod+Shift+V hotkey-overlay-title="Clipboard" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "item"; }
     Mod+Alt+S hotkey-overlay-title="Settings" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "config"; }
 

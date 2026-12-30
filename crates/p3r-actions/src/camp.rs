@@ -1370,6 +1370,72 @@ pub struct CommuSnapshot {
     pub address: Option<String>,
     /// The network wants a sign-in on a web page first.
     pub portal: bool,
+    /// `None` on a machine without Cloudflare WARP.
+    pub warp: Option<Warp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WarpState {
+    On,
+    Connecting,
+    Off,
+    /// The program is there, its service does not answer.
+    Stopped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Warp {
+    pub state: WarpState,
+    /// Why it is off, in words for the page; empty when there is nothing to say.
+    pub reason: String,
+}
+
+/// The tunnel of WARP as NetworkManager sees it. Only WARP's own service can switch it.
+const WARP_TUNNEL: &str = "CloudflareWARP";
+
+/// One answer of `warp-cli -j status`. The shell reads the same in `Hud.js`, `warpState`.
+pub fn parse_warp(json: &str) -> Option<Warp> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let state = match v["status"].as_str()? {
+        "Connected" => WarpState::On,
+        "Connecting" => WarpState::Connecting,
+        _ => WarpState::Off,
+    };
+    let key = v["reason"].as_str().or_else(|| v["reason"].as_object()?.keys().next().map(String::as_str)).unwrap_or("");
+    let reason = match key {
+        _ if state != WarpState::Off => "",
+        "InternalTunnelError" => "The tunnel broke",
+        "SettingsChanged" => "Its settings changed",
+        "Manual" => "Turned off by hand",
+        "NoNetwork" => "There is no network",
+        _ => "",
+    };
+    Some(Warp { state, reason: reason.into() })
+}
+
+pub fn read_warp(runner: &dyn CmdRunner) -> Option<Warp> {
+    match runner.run_within(3, "warp-cli", &["-j", "status"]) {
+        Ok(o) => parse_warp(&o.stdout),
+        // 127 is what `timeout` says when there is no such program.
+        Err(ActionError::Spawn { .. } | ActionError::Failed { code: Some(127), .. }) => None,
+        Err(_) => Some(Warp { state: WarpState::Stopped, reason: String::new() }),
+    }
+}
+
+/// Switches WARP and looks every `pause` whether it has done so. Its terms are for the owner to accept, never for this menu.
+pub fn set_warp(on: bool, pause: std::time::Duration, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner.run_within(10, "warp-cli", &[if on { "connect" } else { "disconnect" }]).map_err(|e| {
+        let terms = matches!(&e, ActionError::Failed { stderr, .. } if stderr.to_lowercase().contains("terms of service"));
+        ActionError::Unavailable(if terms { "Open the WARP app once and accept its terms." } else { "The WARP service does not answer." }.into())
+    })?;
+    for _ in 0..30 {
+        let wanted = if on { WarpState::On } else { WarpState::Off };
+        if read_warp(runner).is_some_and(|w| w.state == wanted) {
+            return Ok(());
+        }
+        std::thread::sleep(pause);
+    }
+    Err(ActionError::Unavailable(format!("{} connected after 15 seconds.", if on { "Not" } else { "Still" })))
 }
 
 pub fn parse_nmcli_wifi_list(stdout: &str) -> Vec<WifiAp> {
@@ -1475,7 +1541,7 @@ pub fn read_links(runner: &dyn CmdRunner, scan: Scan) -> CommuSnapshot {
             let uuid = f.get(1).cloned().unwrap_or_default();
             let conn_type = f.get(2).cloned().unwrap_or_default();
             // Plumbing of containers and of the machine itself, nothing to connect with.
-            if matches!(conn_type.as_str(), "bridge" | "loopback" | "veth") {
+            if matches!(conn_type.as_str(), "bridge" | "loopback" | "veth") || (conn_type == "tun" && name == WARP_TUNNEL) {
                 continue;
             }
             let device = active_devices.get(&uuid).cloned().unwrap_or_default();
@@ -1529,6 +1595,7 @@ pub fn read_links(runner: &dyn CmdRunner, scan: Scan) -> CommuSnapshot {
     CommuSnapshot {
         address,
         portal,
+        warp: read_warp(runner),
         wifi_enabled,
         connections,
         wifi_aps,

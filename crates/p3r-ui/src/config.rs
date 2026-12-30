@@ -578,7 +578,7 @@ pub const SHORTCUT_BINDINGS: [(&str, &str); 14] = [
     ("Super+S / Super+Shift+V", "Sound, Bluetooth, brightness / Clipboard"),
     ("Super+BackSpace", "Typing: English, Vietnamese, Japanese in turn"),
     ("Super+Alt+Space / Super+Shift+Space", "Typing: straight to Vietnamese / Japanese"),
-    ("Super+P", "Screens: extend, mirror, only one"),
+    ("Super+W / Super+P", "Wi-Fi, WARP, Bluetooth / Screens"),
     ("Super+N / Super+Shift+N", "Messages / Quiet: only count them"),
     ("Super+Tab / Super+O / Super+Enter", "Floors / All windows / Terminal"),
     ("Super+Q / Super+F / Super+V", "Close / Maximize / Float window"),

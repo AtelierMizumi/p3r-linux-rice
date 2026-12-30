@@ -622,6 +622,7 @@ fn run() -> Result<(), String> {
                 ],
         bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None }],
                 address: Some("192.168.1.5".into()),
+                warp: Some(p3r_actions::camp::Warp { state: p3r_actions::camp::WarpState::On, reason: String::new() }),
                 ..Default::default()
             }),
             "m10-commu.png",

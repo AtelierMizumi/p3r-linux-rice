@@ -41,7 +41,7 @@ fn a_new_network_is_joined_from_the_keyboard() {
     let (bin, apps) = (tmp.path().join("bin"), tmp.path().join("applications"));
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&apps).unwrap();
-    for (name, body) in [("nmcli", NMCLI), ("bluetoothctl", "#!/bin/sh\n")] {
+    for (name, body) in [("nmcli", NMCLI), ("bluetoothctl", "#!/bin/sh\n"), ("warp-cli", "#!/bin/sh\nexit 127\n")] {
         std::fs::write(bin.join(name), body).unwrap();
         std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
     }

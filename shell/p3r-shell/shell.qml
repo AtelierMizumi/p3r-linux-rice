@@ -113,6 +113,16 @@ ShellRoot {
         }
     }
 
+    Net {
+        id: net
+        onNews: (title, body) => notes.tell("Network", title, body, () => Quickshell.execDetached([root.sessionBin, "--toggle", "commu"]))
+    }
+
+    TrayMenu {
+        id: trayMenu
+        theme: theme
+    }
+
     FileView {
         id: menuSettings
         path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/p3r-desktop/settings.json"
@@ -137,6 +147,11 @@ ShellRoot {
         cpuPct: root.cpuPct
         memPct: root.memPct
         notes: notes
+        net: net.now
+        onTrayMenu: (item, x, screen) => {
+            trayMenu.screen = screen;
+            trayMenu.show(item, x);
+        }
         darkHour: root.darkHour
         art: Quickshell.env("P3R_HUD_DIR") || ""
         mayMove: root.batteryStatus !== "Discharging" && !lockScreen.locked

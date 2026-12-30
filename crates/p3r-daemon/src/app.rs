@@ -28,6 +28,7 @@ use crate::wallpaper::Wallpapers;
 use crate::surface::{Surface, SurfaceError, Wl};
 use crate::wipe::{Wipe, WipeArt, WipeKind};
 use p3r_actions::camp::{
+    set_warp,
     forget_connection, join_wifi, copy_clipboard_entry, ItemSnapshot, default_calendar_notes_path, default_quests_path,
     default_item_folders, default_recent_fallback_dirs, default_xbel_path, focus_niri_window, focus_niri_workspace,
     open_recent_file, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
@@ -247,6 +248,7 @@ fn run_slow(cmd: &CampCommand) -> Result<(), String> {
         CampCommand::PairBluetooth(mac) => pair_bluetooth(mac, &OsRunner),
         CampCommand::RestartUserService(unit) => restart_user_service(unit, &OsRunner),
         CampCommand::SetWifi(on) => set_wifi(*on, &OsRunner),
+        CampCommand::SetWarp(on) => set_warp(*on, Duration::from_millis(500), &OsRunner),
         CampCommand::SetConnectionActive { uuid, up, .. } => set_connection_active(uuid, *up, &OsRunner),
         CampCommand::ConnectWifi(join) => join_wifi(join, &OsRunner),
         CampCommand::Forget { uuid, .. } => forget_connection(uuid, &OsRunner),

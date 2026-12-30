@@ -9,6 +9,7 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 | `Super+Space` | Camp Menu Root, from any screen; again closes (`p3r-niri-session --toggle root`) |
 | `Super+D` | `SKILL`: search apps, open windows and desktop pages |
 | `Super+S` | `EQUIP`: sound, screens, Bluetooth |
+| `Super+W` | `SOCIAL LINK`: Wi-Fi, WARP, VPN, Bluetooth |
 | `Super+Shift+V` | `ITEM`: clipboard and recent files |
 | `Super+Alt+S` | `CONFIG` |
 | `Super+/` (`F1` or `?` in the menu) | `SHORTCUTS`: every key on one page; `Escape` goes back to where it was pressed |

@@ -3,7 +3,8 @@
 use crate::art::*;
 use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 use crate::root::SceneError;
-use p3r_actions::camp::{days_in_month, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot};
+use crate::links::{warp_line, WARP};
+use p3r_actions::camp::{days_in_month, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot, WarpState};
 use p3r_actions::displays::Mode;
 use p3r_data::Plg;
 
@@ -165,7 +166,12 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
             let on = s.wifi_enabled == Some(true);
             let line = |i: usize, name: &str, uuid: Option<&str>, usual: String| state.card_event(name, uuid, state.selected() == i).unwrap_or(usual);
             let mut v = vec![row("Wi-Fi", line(0, "Wi-Fi", None, if on { "Radio is on" } else { "Radio is off" }.into()), if on { "ON" } else { "OFF" }, on, "")];
-            v.extend(s.connections.iter().enumerate().map(|(i, c)| row(&c.name, line(i + 1, &c.name, Some(&c.uuid), connection_type(&c.conn_type)), if c.active { "ON" } else { "" }, c.active, "")));
+            if let Some(w) = &s.warp {
+                let on = w.state == WarpState::On;
+                v.push(row(WARP, line(1, WARP, None, warp_line(w)), if on { "ON" } else { "OFF" }, on, ""));
+            }
+            let first = v.len();
+            v.extend(s.connections.iter().enumerate().map(|(i, c)| row(&c.name, line(first + i, &c.name, Some(&c.uuid), connection_type(&c.conn_type)), if c.active { "ON" } else { "" }, c.active, "")));
             let first = v.len();
             v.extend(s.bluetooth.iter().enumerate().map(|(i, b)| row(&b.name, line(first + i, &b.name, None, "Bluetooth".into()), if b.connected { "ON" } else { "" }, b.connected, "")));
             (v, "No saved networks")

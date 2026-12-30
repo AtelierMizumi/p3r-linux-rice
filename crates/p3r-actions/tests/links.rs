@@ -1,5 +1,5 @@
 //! Joining, leaving and forgetting networks. No test touches NetworkManager.
-use p3r_actions::camp::{forget_connection, join_wifi, parse_nmcli_wifi_list, read_links, wifi_lock, Scan, Secret, WifiJoin, WifiLock, WRONG_PASSWORD};
+use p3r_actions::camp::{parse_warp, read_warp, set_warp, Warp, WarpState, forget_connection, join_wifi, parse_nmcli_wifi_list, read_links, wifi_lock, Scan, Secret, WifiJoin, WifiLock, WRONG_PASSWORD};
 use p3r_actions::runner::{ActionError, CmdOutput, CmdRunner};
 use std::cell::RefCell;
 
@@ -149,4 +149,55 @@ fn the_reading_knows_saved_networks_by_their_ssid_and_the_address_in_use() {
 #[test]
 fn an_older_line_without_a_frequency_still_reads() {
     assert_eq!(parse_nmcli_wifi_list("*:Home:80:WPA2\n")[0].band(), None);
+}
+
+fn warp(state: WarpState, reason: &str) -> Warp {
+    Warp { state, reason: reason.into() }
+}
+
+#[test]
+fn warp_says_how_it_is_and_why_it_dropped() {
+    assert_eq!(parse_warp(r#"{"status":"Connected","reason":"NetworkHealthy"}"#), Some(warp(WarpState::On, "")));
+    assert_eq!(parse_warp(r#"{"status":"Connecting","reason":"EstablishingConnection"}"#), Some(warp(WarpState::Connecting, "")));
+    assert_eq!(parse_warp(r#"{"status":"Disconnected","reason":"InternalTunnelError"}"#), Some(warp(WarpState::Off, "The tunnel broke")));
+    // A reason may carry details.
+    assert_eq!(parse_warp(r#"{"status":"Disconnected","reason":{"SettingsChanged":{"a":1}}}"#), Some(warp(WarpState::Off, "Its settings changed")));
+    assert_eq!(parse_warp(r#"{"status":"Unable","reason":"Something new"}"#), Some(warp(WarpState::Off, "")));
+    assert_eq!(parse_warp("Status update: Connected"), None);
+}
+
+#[test]
+fn a_machine_without_warp_has_no_line_for_it_and_a_dead_service_is_told() {
+    struct Code(i32);
+    impl CmdRunner for Code {
+        fn run(&self, program: &str, _: &[&str]) -> Result<CmdOutput, ActionError> {
+            Err(ActionError::Failed { program: program.into(), code: Some(self.0), stderr: String::new() })
+        }
+    }
+    assert_eq!(read_warp(&Code(127)), None);
+    assert_eq!(read_warp(&Code(1)), Some(warp(WarpState::Stopped, "")));
+}
+
+#[test]
+fn the_tunnel_of_warp_is_no_ordinary_connection() {
+    let r = Fake::new(&[
+        ("nmcli -t -f NAME,UUID,TYPE connection show", Ok("Home:u-1:802-11-wireless\nCloudflareWARP:u-9:tun\nWork:u-3:tun\n")),
+        ("warp-cli -j status", Ok(r#"{"status":"Connected","reason":"NetworkHealthy"}"#)),
+    ]);
+    let s = read_links(&r, Scan::No);
+    assert_eq!(s.connections.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Home", "Work"]);
+    assert_eq!(s.warp, Some(warp(WarpState::On, "")));
+}
+
+#[test]
+fn switching_warp_waits_until_it_is_so_and_never_accepts_its_terms() {
+    let now = std::time::Duration::ZERO;
+    let r = Fake::new(&[("warp-cli -j status", Ok(r#"{"status":"Connected","reason":"NetworkHealthy"}"#))]);
+    set_warp(true, now, &r).unwrap();
+    assert_eq!(r.ran(), ["warp-cli connect", "warp-cli -j status"]);
+    // It never goes off.
+    assert_eq!(set_warp(false, now, &r).unwrap_err().to_string(), "Still connected after 15 seconds.");
+    let r = Fake::new(&[("warp-cli connect", Err("Error: Terms of Service were not accepted"))]);
+    assert_eq!(set_warp(true, now, &r).unwrap_err().to_string(), "Open the WARP app once and accept its terms.");
+    assert!(!r.ran().concat().contains("accept-tos"));
 }

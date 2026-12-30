@@ -318,6 +318,8 @@ run_shell() {
     "P3R_WALLPAPER=$wp"
     "P3R_SESSION_BIN=${P3R_SESSION_SELF:-$0}"
   )
+  # The bar is dark: Breeze draws its tray icons dark grey, the dark set has them light.
+  [[ -n "${QS_ICON_THEME:-}" || ! -d /usr/share/icons/breeze-dark ]] || env_args+=("QS_ICON_THEME=breeze-dark")
   # The title scene stands on the desktop. A picture given to the installer replaces it; the wallpaper Mizu remembers
   # only stands in while the scene is not built. P3R_WALLPAPER_STYLE=picture or living decides by hand.
   local scene="${P3R_TITLE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/title}/title.json"

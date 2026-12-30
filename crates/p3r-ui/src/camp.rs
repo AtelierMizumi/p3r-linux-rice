@@ -257,6 +257,7 @@ pub enum CampCommand {
     SyncCalendar { asked: bool },
     RestartUserService(String),
     SetWifi(bool),
+    SetWarp(bool),
     SetConnectionActive { name: String, uuid: String, up: bool },
     ConnectWifi(WifiJoin),
     /// Deletes a saved profile.
@@ -274,6 +275,7 @@ impl CampCommand {
                 | Self::PairBluetooth(_)
                 | Self::RestartUserService(_)
                 | Self::SetWifi(_)
+                | Self::SetWarp(_)
                 | Self::SetConnectionActive { .. }
                 | Self::ConnectWifi(_)
                 | Self::Forget { .. }
@@ -616,7 +618,7 @@ impl CampState {
             (CampScreenKind::Quest, CampSnapshot::Quest(s), 0) => s.tasks.len(),
             (CampScreenKind::Quest, CampSnapshot::Quest(s), 1) => s.services.len(),
             (CampScreenKind::Quest, CampSnapshot::Quest(_), _) => 2,
-            (CampScreenKind::Commu, CampSnapshot::Commu(s), 0) => 1 + s.connections.len() + s.bluetooth.len(),
+            (CampScreenKind::Commu, CampSnapshot::Commu(s), 0) => crate::links::switches(s) + s.connections.len() + s.bluetooth.len(),
             (CampScreenKind::Commu, CampSnapshot::Commu(s), _) => s.wifi_aps.len(),
             (CampScreenKind::Calendar, CampSnapshot::Calendar(_), _) => 0,
             _ => 0,

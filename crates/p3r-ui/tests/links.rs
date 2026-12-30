@@ -1,5 +1,5 @@
 //! Social Link: what the page says while a network is joined, and typing a password.
-use p3r_actions::camp::{CommuSnapshot, SavedConnection, WifiAp, WRONG_PASSWORD};
+use p3r_actions::camp::{CommuSnapshot, SavedConnection, Warp, WarpState, WifiAp, WRONG_PASSWORD};
 use p3r_actions::settings::MotionMode;
 use p3r_data::Plg;
 use p3r_ui::{camp_scene, CampCommand, CampEvent, CampOutcome, CampScreenKind, CampSnapshot, CampState};
@@ -234,4 +234,43 @@ fn a_page_that_wants_a_sign_in_says_so() {
     let mut st = page(Some("Home"), "Home");
     st.update_live(CampSnapshot::Commu(s));
     assert_eq!(card(&st, "Home"), "Connected, sign in with the browser");
+}
+
+fn with_warp(state: WarpState, reason: &str) -> CampState {
+    let s = CommuSnapshot { warp: Some(Warp { state, reason: reason.into() }), ..snap(Some("Home")) };
+    CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(s), MotionMode::Balanced)
+}
+
+#[test]
+fn warp_stands_under_the_wifi_switch_and_the_rows_below_keep_their_meaning() {
+    let mut st = with_warp(WarpState::On, "");
+    assert_eq!(texts(&st, "camp_row_left")[..3], ["Wi-Fi", "WARP", "Home"]);
+    assert_eq!((card(&st, "WARP"), now_line(&st)), ("Connected".into(), "Home, 192.168.1.5, WARP on".into()));
+    st.apply(CampEvent::SelectRow(1));
+    let cmd = run(st.apply(CampEvent::Confirm));
+    assert_eq!(cmd, CampCommand::SetWarp(false));
+    st.set_busy(Some(cmd));
+    assert_eq!((card(&st, "WARP"), now_line(&st)), ("Disconnecting…".into(), "Disconnecting from WARP…".into()));
+    st.set_busy(None);
+    assert_eq!(st.apply(CampEvent::Delete), CampOutcome::None, "nothing to forget");
+    st.apply(CampEvent::SelectRow(2));
+    assert_eq!(run(st.apply(CampEvent::Confirm)), CampCommand::SetConnectionActive { name: "Home".into(), uuid: "u-1".into(), up: false });
+    st.apply(CampEvent::SelectRow(3));
+    assert_eq!(run(st.apply(CampEvent::Confirm)), CampCommand::SetConnectionActive { name: "Phone".into(), uuid: "u-2".into(), up: true });
+}
+
+#[test]
+fn warp_tells_why_it_is_off_and_a_failed_switch_stays_on_its_card() {
+    let mut st = with_warp(WarpState::Off, "The tunnel broke");
+    assert_eq!(card(&st, "WARP"), "Off. The tunnel broke");
+    assert_eq!(card(&with_warp(WarpState::Connecting, ""), "WARP"), "Connecting…");
+    assert_eq!(card(&with_warp(WarpState::Stopped, ""), "WARP"), "Its service is not running");
+    st.apply(CampEvent::SelectRow(1));
+    let cmd = run(st.apply(CampEvent::Confirm));
+    assert_eq!(cmd, CampCommand::SetWarp(true));
+    assert!(st.finish(&cmd, &Err("Not connected after 15 seconds.".into())));
+    assert_eq!(card(&st, "WARP"), "Not connected after 15 seconds.");
+    let CampSnapshot::Commu(on) = with_warp(WarpState::On, "").snapshot().clone() else { panic!() };
+    st.update_live(CampSnapshot::Commu(on));
+    assert_eq!(card(&st, "WARP"), "Connected", "what is true now counts more");
 }

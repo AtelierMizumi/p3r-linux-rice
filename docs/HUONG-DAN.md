@@ -38,7 +38,7 @@ Trong menu: phím mũi tên để đi, `Enter` để chọn, `Tab` để sang tr
 | **Persona** | Các cửa sổ và workspace đang mở | |
 | **Stats** | CPU, RAM, pin, nhiệt độ, chế độ nguồn | |
 | **Quest** | Việc cần làm, dịch vụ, gói cập nhật | |
-| **Social Link** | Wi-Fi, VPN và Bluetooth: thanh trên cùng cho biết đang nối, đã nối hay nối lỗi | `Enter` để nối; trên mạng đang dùng, `Enter` hai lần để ngắt. `Del` hai lần để quên mạng đã lưu, `R` để quét. Mạng mới sẽ hỏi mật khẩu (`Tab` để hiện) |
+| **Social Link** | Wi-Fi, WARP, VPN và Bluetooth (`Super+W`): thanh trên cùng cho biết đang nối, đã nối hay nối lỗi | `Enter` để nối; trên mạng đang dùng, `Enter` hai lần để ngắt. `Del` hai lần để quên mạng đã lưu, `R` để quét. Mạng mới sẽ hỏi mật khẩu (`Tab` để hiện) |
 | **Calendar** | Lịch, việc trong ngày, pha trăng | |
 | **System** | Khóa, ngủ, đăng xuất, khởi động lại, tắt máy | |
 | **Config** | Độ sáng, mạng, nguồn, bộ gõ, mức chuyển động | `Super+Alt+S` |

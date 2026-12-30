@@ -25,6 +25,8 @@ Variants {
     required property var nowDate
     required property string sessionBin
     required property var notes
+    required property var net
+    signal trayMenu(var item, real x, var screen)
     property bool darkHour: true
     property string art: ""
     property bool mayMove: true // false on battery or behind the lock: the water stands still
@@ -278,6 +280,19 @@ Variants {
                 height: 64
                 spacing: 12
 
+                Tray {
+                    theme: hud.theme
+                    y: right.away
+                    most: strip.width >= 1700 ? 4 : 2
+                    onMenuAsked: (item, x) => hud.trayMenu(item, x, bar.screen)
+                }
+                NetPanel {
+                    theme: hud.theme
+                    net: hud.net
+                    wide: strip.width >= 1700
+                    y: net.trouble ? 0 : right.away
+                    onChosen: hud.open("commu")
+                }
                 // The language being typed, on the small plate the game puts an item's picture on.
                 Item {
                     y: right.away

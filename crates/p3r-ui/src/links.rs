@@ -1,6 +1,6 @@
 //! Social Link: joining, leaving and forgetting networks, and what the page says meanwhile.
 use crate::camp::{CampCommand, CampEvent, CampOutcome, CampSnapshot, CampState};
-use p3r_actions::camp::{wifi_lock, CommuSnapshot, SavedConnection, Secret, WifiAp, WifiJoin, WifiLock, WRONG_PASSWORD};
+use p3r_actions::camp::{wifi_lock, CommuSnapshot, SavedConnection, Secret, Warp, WarpState, WifiAp, WifiJoin, WifiLock, WRONG_PASSWORD};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ask {
@@ -84,6 +84,25 @@ fn in_old_order<T>(old: &[T], new: &mut [T], key: impl Fn(&T) -> &str) {
     new.sort_by_key(|n| old.iter().position(|o| key(o) == key(n)).unwrap_or(usize::MAX));
 }
 
+/// The name of the row that switches Cloudflare WARP.
+pub(crate) const WARP: &str = "WARP";
+
+/// Rows above the saved networks: the radio, and WARP where there is one.
+pub(crate) fn switches(s: &CommuSnapshot) -> usize {
+    1 + s.warp.is_some() as usize
+}
+
+/// The usual line on the card of WARP.
+pub(crate) fn warp_line(w: &Warp) -> String {
+    match w.state {
+        WarpState::On => "Connected".into(),
+        WarpState::Connecting => "Connecting…".into(),
+        WarpState::Stopped => "Its service is not running".into(),
+        WarpState::Off if w.reason.is_empty() => "Off".into(),
+        WarpState::Off => format!("Off. {}", w.reason),
+    }
+}
+
 impl CampState {
     fn links_snapshot(&self) -> Option<&CommuSnapshot> {
         match self.snapshot() {
@@ -132,7 +151,7 @@ impl CampState {
     /// A command for a connection has ended. Says whether this page tells how.
     pub fn finish(&mut self, cmd: &CampCommand, result: &Result<(), String>) -> bool {
         let Some(name) = self.link_name(cmd) else { return false };
-        let joined = matches!(cmd, CampCommand::ConnectWifi(_) | CampCommand::SetConnectionActive { up: true, .. } | CampCommand::SetBluetooth { connect: true, .. });
+        let joined = matches!(cmd, CampCommand::ConnectWifi(_) | CampCommand::SetWarp(true) | CampCommand::SetConnectionActive { up: true, .. } | CampCommand::SetBluetooth { connect: true, .. });
         self.links.ended = match result {
             Err(e) => Some(Ended { name, uuid: profile_in(cmd), error: Some(e.clone()) }),
             Ok(()) if joined => Some(Ended { name, uuid: profile_in(cmd), error: None }),
@@ -149,6 +168,7 @@ impl CampState {
             CampCommand::SetConnectionActive { name, .. } | CampCommand::Forget { name, .. } => Some(name.clone()),
             CampCommand::SetBluetooth { mac, .. } => s.bluetooth.iter().find(|b| b.mac == *mac).map(|b| b.name.clone()),
             CampCommand::SetWifi(_) => Some("Wi-Fi".into()),
+            CampCommand::SetWarp(_) => Some(WARP.into()),
             _ => None,
         }
     }
@@ -203,7 +223,7 @@ impl CampState {
         }
         let (tab, i) = (self.tab(), self.selected());
         let ap = s.wifi_aps.get(i).filter(|_| tab == 1);
-        let con = if tab == 1 { ap.and_then(|a| profile_of(s, a)) } else { i.checked_sub(1).and_then(|i| s.connections.get(i)) };
+        let con = if tab == 1 { ap.and_then(|a| profile_of(s, a)) } else { i.checked_sub(switches(s)).and_then(|i| s.connections.get(i)) };
 
         if ev == CampEvent::Delete {
             let Some(c) = con.filter(|c| !c.uuid.is_empty()) else { return CampOutcome::None };
@@ -213,9 +233,11 @@ impl CampState {
         if tab == 0 {
             return if i == 0 {
                 CampOutcome::Run(s.wifi_enabled.map_or(CampCommand::Refresh { rescan_wifi: true }, |on| CampCommand::SetWifi(!on)))
+            } else if let Some(w) = s.warp.as_ref().filter(|_| i == 1) {
+                CampOutcome::Run(CampCommand::SetWarp(matches!(w.state, WarpState::Off | WarpState::Stopped)))
             } else if let Some(c) = con {
                 CampOutcome::Run(CampCommand::SetConnectionActive { name: c.name.clone(), uuid: c.uuid.clone(), up: !c.active })
-            } else if let Some(b) = s.bluetooth.get(i - 1 - s.connections.len()) {
+            } else if let Some(b) = s.bluetooth.get(i - switches(s) - s.connections.len()) {
                 CampOutcome::Run(CampCommand::SetBluetooth { mac: b.mac.clone(), connect: !b.connected })
             } else {
                 CampOutcome::None
@@ -268,7 +290,7 @@ impl CampState {
         if let Some((cmd, name)) = self.busy().and_then(|c| Some((c, self.link_name(c)?))) {
             let line = match cmd {
                 CampCommand::SetWifi(on) => format!("Turning Wi-Fi {}…", if *on { "on" } else { "off" }),
-                CampCommand::SetConnectionActive { up: false, .. } | CampCommand::SetBluetooth { connect: false, .. } => format!("Disconnecting from {name}…"),
+                CampCommand::SetWarp(false) | CampCommand::SetConnectionActive { up: false, .. } | CampCommand::SetBluetooth { connect: false, .. } => format!("Disconnecting from {name}…"),
                 CampCommand::Forget { .. } => format!("Forgetting {name}…"),
                 _ => format!("Connecting to {name}…"),
             };
@@ -299,7 +321,12 @@ impl CampState {
         } else {
             "Not connected".into()
         };
-        (line, false)
+        let warp = match s.warp.as_ref().map(|w| w.state) {
+            Some(WarpState::On) => ", WARP on",
+            Some(WarpState::Connecting) => ", WARP is connecting",
+            _ => "",
+        };
+        (line + warp, false)
     }
 
     /// What the card called `name` says instead of its usual line.
@@ -308,7 +335,7 @@ impl CampState {
             return Some(
                 match cmd {
                     CampCommand::SetWifi(on) => if *on { "Turning on…" } else { "Turning off…" },
-                    CampCommand::SetConnectionActive { up: false, .. } | CampCommand::SetBluetooth { connect: false, .. } => "Disconnecting…",
+                    CampCommand::SetWarp(false) | CampCommand::SetConnectionActive { up: false, .. } | CampCommand::SetBluetooth { connect: false, .. } => "Disconnecting…",
                     CampCommand::Forget { .. } => "Forgetting…",
                     _ => "Connecting…",
                 }
@@ -354,7 +381,7 @@ impl CampState {
             let ap = s.wifi_aps.get(i);
             (if ap.is_some_and(|a| a.in_use) { "Disconnect" } else { "Connect" }, ap.is_some_and(|a| a.saved.is_some()))
         } else {
-            ("Switch", i > 0 && i <= s.connections.len())
+            ("Switch", (switches(s)..switches(s) + s.connections.len()).contains(&i))
         };
         let mut keys = vec![("Tab", "Page"), ("Enter", does)];
         if saved {
@@ -370,17 +397,20 @@ fn is_on(s: &CommuSnapshot, ended: &Ended) -> bool {
         return s.connections.iter().any(|c| c.active && c.uuid == *uuid);
     }
     let name = ended.name.as_str();
+    if name == WARP {
+        return s.warp.as_ref().is_some_and(|w| w.state == WarpState::On);
+    }
     s.wifi_aps.iter().any(|a| a.in_use && a.ssid == name) || s.connections.iter().any(|c| c.active && c.name == name) || s.bluetooth.iter().any(|b| b.connected && b.name == name)
 }
 
 fn row_total(s: &CommuSnapshot, tab: usize) -> usize {
-    if tab == 1 { s.wifi_aps.len() } else { 1 + s.connections.len() + s.bluetooth.len() }
+    if tab == 1 { s.wifi_aps.len() } else { switches(s) + s.connections.len() + s.bluetooth.len() }
 }
 
 fn row_key(s: &CommuSnapshot, tab: usize, i: usize) -> Option<String> {
     if tab == 1 {
         return s.wifi_aps.get(i).map(|a| a.ssid.clone());
     }
-    let Some(i) = i.checked_sub(1) else { return Some(String::new()) };
+    let Some(i) = i.checked_sub(switches(s)) else { return Some(["", WARP][i].into()) };
     s.connections.get(i).map(|c| c.uuid.clone()).or_else(|| s.bluetooth.get(i.checked_sub(s.connections.len())?).map(|b| b.mac.clone()))
 }
