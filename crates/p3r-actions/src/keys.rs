@@ -162,16 +162,17 @@ pub fn load_keys(settings: &Path) -> Vec<SessionKey> {
     }).collect()
 }
 
+const NAMES: [&str; 28] = ["Space", "Return", "Tab", "Escape", "BackSpace", "Delete", "Insert", "Home", "End", "Page_Up", "Page_Down", "Left", "Right", "Up", "Down",
+        "Print", "Pause", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Apostrophe", "Grave", "Comma", "Period", "Slash"];
+
 /// Whether niri would take it. The settings can be edited by hand, and one wrong key makes niri refuse the whole file.
 fn is_a_key(key: &str) -> bool {
     let mut parts: Vec<_> = key.split('+').collect();
     let last = parts.pop().unwrap_or_default();
-    let names = ["Space", "Return", "Tab", "Escape", "BackSpace", "Delete", "Insert", "Home", "End", "Page_Up", "Page_Down", "Left", "Right", "Up", "Down",
-        "Print", "Pause", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Apostrophe", "Grave", "Comma", "Period", "Slash"];
     let plain = last.len() == 1 && last.bytes().all(|b| b.is_ascii_alphanumeric());
     let f = last.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=24).contains(&n));
     let known = parts.iter().all(|m| ["Mod", "Ctrl", "Alt", "Shift"].contains(m)) && (1..parts.len()).all(|i| !parts[..i].contains(&parts[i]));
-    known && (plain || f || names.contains(&last))
+    known && (plain || f || NAMES.contains(&last))
 }
 
 /// "Super" is what stands on the key, "Mod" is niri's name for it.
@@ -224,7 +225,7 @@ fn to_kdl(keys: &[SessionKey], bound: &[Bind]) -> String {
     for k in moved() {
         if let Some(b) = bound.iter().find(|b| same(&b.key) == same(k.usual)) {
             let how = if b.how.is_empty() { String::new() } else { format!(" {}", b.how) };
-            lines.push_str(&format!("    {}{how} {{ {} }}\n", k.key, b.does));
+            lines.push_str(&format!("    {}{how} {{\n        {}\n    }}\n", k.key, b.does));
         }
     }
     // niri cannot take a key back, only give it something else to do.
@@ -325,6 +326,28 @@ mod tests {
         let w = written(&path);
         assert_eq!((w[0].key.as_str(), w[0].how.as_str(), w[0].does.as_str()), ("Mod+Y", "hotkey-overlay-title=\"Files } \"", "spawn \"dolphin\" r#\"--new\"}\"#;"));
         assert_eq!(w[1].key, "Mod+E");
+    }
+
+    #[test]
+    fn what_a_key_does_stands_on_a_line_of_its_own() {
+        // niri refuses `{ spawn "dolphin" }`: the statement has no end.
+        let (_dir, path) = home("binds {\n    Mod+E {\n        spawn \"dolphin\"\n    }\n}\n");
+        set_key(&path, "files", "Mod+Y").unwrap();
+        let kdl = std::fs::read_to_string(path.with_file_name("keys.kdl")).unwrap();
+        assert!(kdl.contains("    Mod+Y {\n        spawn \"dolphin\"\n    }\n"), "{kdl}");
+    }
+
+    /// Writes files for `niri validate`: `KEYS_FOR_NIRI=DIR` with the owner's niri.kdl in it.
+    #[test]
+    fn files_for_niri_to_check() {
+        let Some(dir) = std::env::var_os("KEYS_FOR_NIRI") else { return };
+        let path = Path::new(&dir).join("settings.json");
+        for (id, key) in [("files", "Mod+Y"), ("search", "Mod+N"), ("lock", "Ctrl+Alt+Shift+F24"), ("close", "Print")] {
+            let _ = set_key(&path, id, key).map_err(|e| eprintln!("{e}"));
+        }
+        let lines: String = NAMES.iter().map(|n| n.to_string()).chain((1..=24).map(|n| format!("F{n}"))).chain(('A'..='Z').chain('0'..='9').map(String::from))
+            .map(|n| format!("    Mod+Ctrl+Alt+Shift+{n} {{ spawn \"true\"; }}\n")).collect();
+        std::fs::write(Path::new(&dir).join("names.kdl"), format!("binds {{\n{lines}}}\n")).unwrap();
     }
 
     #[test]
