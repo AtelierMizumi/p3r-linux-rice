@@ -307,10 +307,13 @@ ShellRoot {
     }
 
     // Chosen on the Away page of Config; nothing by default. A film or a call that keeps the screen awake holds both off.
+    // Numbers of their own: the file is read again for each chime, and a timer made anew would start from the beginning.
+    readonly property int offAfter: away.off
+    readonly property int lockAfter: away.lock
     readonly property var away: Hud.away(menuSettings.text(), Number(Quickshell.env("P3R_FAKE_MINUTE")) || 60)
     // Made anew for each choice: one that is switched on after it was made never tells (Quickshell 0.3.2).
     Instantiator {
-        model: root.away.off > 0 ? [root.away.off] : []
+        model: root.offAfter > 0 ? [root.offAfter] : []
         IdleMonitor {
             required property int modelData
             timeout: modelData
@@ -318,7 +321,7 @@ ShellRoot {
         }
     }
     Instantiator {
-        model: root.away.lock > 0 ? [root.away.lock] : []
+        model: root.lockAfter > 0 ? [root.lockAfter] : []
         IdleMonitor {
             required property int modelData
             timeout: modelData
@@ -328,8 +331,9 @@ ShellRoot {
 
     // Media keys. The player answers a moment later, so the card waits for it.
     property string lastPlayer: ""
+    readonly property var players: Mpris.players.values // looked for from the start: the service only begins when asked
     function steerPlayer(what) {
-        const p = Hud.pickPlayer(Mpris.players.values, lastPlayer);
+        const p = Hud.pickPlayer(players, lastPlayer);
         if (p) {
             lastPlayer = p.dbusName;
             if (what === "next" && p.canGoNext)
@@ -345,7 +349,7 @@ ShellRoot {
         id: playerAnswer
         interval: 350
         onTriggered: {
-            const p = Mpris.players.values.find(p => p.dbusName === root.lastPlayer) || null;
+            const p = root.players.find(p => p.dbusName === root.lastPlayer) || null;
             const card = Hud.playerCard(p);
             osd.trigger(card.title, card.value, card.part, false);
         }
@@ -390,6 +394,8 @@ ShellRoot {
                 root.batteryPct = (!isNaN(batVal) && batVal >= 0) ? batVal : -1;
                 root.batteryStatus = parts[4].trim();
                 const low = Hud.batteryStep(root.batterySaid, root.batteryPct, root.batteryStatus === "Discharging");
+                if (low.said > root.batterySaid)
+                    notes.close(notes.idOf("Battery")); // the charger is in
                 root.batterySaid = low.said;
                 if (low.tell)
                     notes.tell("Battery", "Battery at " + root.batteryPct + "%", "Plug the charger in.", () => {}, low.urgent);
