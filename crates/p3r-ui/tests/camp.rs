@@ -282,6 +282,7 @@ fn equip_status_commu_and_calendar_state_transitions() {
         commu.apply(CampEvent::Confirm),
         CampOutcome::Run(CampCommand::SetConnectionActive {
             name: "HomeWiFi".into(),
+            uuid: "u-home".into(),
             up: false
         })
     );
@@ -596,7 +597,7 @@ fn bluetooth_lists_only_the_owners_devices_until_a_search() {
 
 #[test]
 fn what_waits_for_another_device_never_runs_in_the_drawing_loop() {
-    for c in [CampCommand::SetBluetooth { mac: "x".into(), connect: true }, CampCommand::Forget { name: "x".into(), uuid: "x".into() }, CampCommand::ConnectWifi(p3r_actions::camp::WifiJoin { ssid: "x".into(), security: "OPEN".into(), saved: None, password: None }), CampCommand::SetConnectionActive { name: "x".into(), up: true }, CampCommand::Refresh { rescan_wifi: true }] {
+    for c in [CampCommand::SetBluetooth { mac: "x".into(), connect: true }, CampCommand::Forget { name: "x".into(), uuid: "x".into() }, CampCommand::ConnectWifi(p3r_actions::camp::WifiJoin { ssid: "x".into(), security: "OPEN".into(), saved: None, password: None }), CampCommand::SetConnectionActive { name: "x".into(), uuid: "x".into(), up: true }, CampCommand::Refresh { rescan_wifi: true }] {
         assert!(c.is_slow(), "{c:?}");
     }
     assert!(!CampCommand::SetVolume(5).is_slow());

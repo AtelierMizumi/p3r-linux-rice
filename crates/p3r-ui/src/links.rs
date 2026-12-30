@@ -20,6 +20,8 @@ pub(crate) struct Entry {
 #[derive(Debug, Clone)]
 struct Ended {
     name: String,
+    /// Of the profile, where the command was about one: a name may be there twice.
+    uuid: Option<String>,
     error: Option<String>,
 }
 
@@ -59,6 +61,18 @@ impl Links {
 /// A WPA password has 8 to 63 letters, or 64 when it is the key itself.
 fn long_enough(password: &str) -> bool {
     (8..=64).contains(&password.len())
+}
+
+fn profile_in(cmd: &CampCommand) -> Option<String> {
+    match cmd {
+        CampCommand::SetConnectionActive { uuid, .. } | CampCommand::Forget { uuid, .. } => Some(uuid.clone()),
+        _ => None,
+    }
+}
+
+/// Whether a command for the profile `about` is meant by a card for the profile `card`; one of them may not say.
+fn same(about: &Option<String>, card: Option<&str>) -> bool {
+    about.as_deref().zip(card).is_none_or(|(a, c)| a == c)
 }
 
 fn profile_of<'a>(s: &'a CommuSnapshot, ap: &WifiAp) -> Option<&'a SavedConnection> {
@@ -120,8 +134,8 @@ impl CampState {
         let Some(name) = self.link_name(cmd) else { return false };
         let joined = matches!(cmd, CampCommand::ConnectWifi(_) | CampCommand::SetConnectionActive { up: true, .. } | CampCommand::SetBluetooth { connect: true, .. });
         self.links.ended = match result {
-            Err(e) => Some(Ended { name, error: Some(e.clone()) }),
-            Ok(()) if joined => Some(Ended { name, error: None }),
+            Err(e) => Some(Ended { name, uuid: profile_in(cmd), error: Some(e.clone()) }),
+            Ok(()) if joined => Some(Ended { name, uuid: profile_in(cmd), error: None }),
             Ok(()) => None,
         };
         true
@@ -163,7 +177,7 @@ impl CampState {
         in_old_order(&old.bluetooth, &mut new.bluetooth, |b| &b.mac);
         // What is true now counts more than how a command ended.
         if let Some(e) = &self.links.ended {
-            let on = is_on(&new, &e.name);
+            let on = is_on(&new, e);
             if on != e.error.is_none() && (on || e.error.is_none()) {
                 self.links.ended = None;
             }
@@ -200,7 +214,7 @@ impl CampState {
             return if i == 0 {
                 CampOutcome::Run(s.wifi_enabled.map_or(CampCommand::Refresh { rescan_wifi: true }, |on| CampCommand::SetWifi(!on)))
             } else if let Some(c) = con {
-                CampOutcome::Run(CampCommand::SetConnectionActive { name: c.name.clone(), up: !c.active })
+                CampOutcome::Run(CampCommand::SetConnectionActive { name: c.name.clone(), uuid: c.uuid.clone(), up: !c.active })
             } else if let Some(b) = s.bluetooth.get(i - 1 - s.connections.len()) {
                 CampOutcome::Run(CampCommand::SetBluetooth { mac: b.mac.clone(), connect: !b.connected })
             } else {
@@ -209,7 +223,11 @@ impl CampState {
         }
         let Some(ap) = ap else { return CampOutcome::None };
         if ap.in_use {
-            let cmd = CampCommand::SetConnectionActive { name: con.map_or(&ap.ssid, |c| &c.name).clone(), up: false };
+            // Its profile may not say which network it is for; then the Wi-Fi profile in use is the one.
+            let Some(c) = con.or_else(|| s.connections.iter().find(|c| c.active && c.conn_type == "802-11-wireless")) else {
+                return CampOutcome::Run(CampCommand::Refresh { rescan_wifi: true });
+            };
+            let cmd = CampCommand::SetConnectionActive { name: c.name.clone(), uuid: c.uuid.clone(), up: false };
             return self.sure(asked, Ask::Leave, cmd);
         }
         let mut join = WifiJoin { ssid: ap.ssid.clone(), security: ap.security.clone(), saved: ap.saved.clone(), password: None };
@@ -265,8 +283,8 @@ impl CampState {
         let used = s.wifi_aps.iter().find(|a| a.in_use);
         let place = s.address.as_ref().map(|a| format!(", {a}")).unwrap_or_default();
         match &l.ended {
-            Some(Ended { name, error: Some(e) }) => return (format!("{name}: {e}"), true),
-            Some(Ended { name, error: None }) => {
+            Some(Ended { name, error: Some(e), .. }) => return (format!("{name}: {e}"), true),
+            Some(Ended { name, error: None, .. }) => {
                 let wifi = used.is_some_and(|a| a.ssid == *name || profile_of(s, a).is_some_and(|c| c.name == *name));
                 return (format!("Connected to {name}{}", if wifi { &place } else { "" }), false);
             }
@@ -285,8 +303,8 @@ impl CampState {
     }
 
     /// What the card called `name` says instead of its usual line.
-    pub(crate) fn card_event(&self, name: &str, selected: bool) -> Option<String> {
-        if let Some(cmd) = self.busy().filter(|c| self.link_name(c).as_deref() == Some(name)) {
+    pub(crate) fn card_event(&self, name: &str, uuid: Option<&str>, selected: bool) -> Option<String> {
+        if let Some(cmd) = self.busy().filter(|c| self.link_name(c).as_deref() == Some(name) && same(&profile_in(c), uuid)) {
             return Some(
                 match cmd {
                     CampCommand::SetWifi(on) => if *on { "Turning on…" } else { "Turning off…" },
@@ -309,7 +327,7 @@ impl CampState {
             (_, Some(Ask::Forget)) if selected => return Some("Del again forgets it".into()),
             _ => {}
         }
-        self.links.error_of(name).map(str::to_string)
+        self.links.ended.as_ref().filter(|e| e.name == name && same(&e.uuid, uuid))?.error.clone()
     }
 
     /// The usual line on the card of a network in reach.
@@ -347,7 +365,11 @@ impl CampState {
     }
 }
 
-fn is_on(s: &CommuSnapshot, name: &str) -> bool {
+fn is_on(s: &CommuSnapshot, ended: &Ended) -> bool {
+    if let Some(uuid) = &ended.uuid {
+        return s.connections.iter().any(|c| c.active && c.uuid == *uuid);
+    }
+    let name = ended.name.as_str();
     s.wifi_aps.iter().any(|a| a.in_use && a.ssid == name) || s.connections.iter().any(|c| c.active && c.name == name) || s.bluetooth.iter().any(|b| b.connected && b.name == name)
 }
 

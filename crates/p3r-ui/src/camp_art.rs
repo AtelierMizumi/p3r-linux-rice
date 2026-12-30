@@ -163,18 +163,18 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
         ),
         (CampSnapshot::Commu(s), 0) => {
             let on = s.wifi_enabled == Some(true);
-            let line = |i: usize, name: &str, usual: String| state.card_event(name, state.selected() == i).unwrap_or(usual);
-            let mut v = vec![row("Wi-Fi", line(0, "Wi-Fi", if on { "Radio is on" } else { "Radio is off" }.into()), if on { "ON" } else { "OFF" }, on, "")];
-            v.extend(s.connections.iter().enumerate().map(|(i, c)| row(&c.name, line(i + 1, &c.name, connection_type(&c.conn_type)), if c.active { "ON" } else { "" }, c.active, "")));
+            let line = |i: usize, name: &str, uuid: Option<&str>, usual: String| state.card_event(name, uuid, state.selected() == i).unwrap_or(usual);
+            let mut v = vec![row("Wi-Fi", line(0, "Wi-Fi", None, if on { "Radio is on" } else { "Radio is off" }.into()), if on { "ON" } else { "OFF" }, on, "")];
+            v.extend(s.connections.iter().enumerate().map(|(i, c)| row(&c.name, line(i + 1, &c.name, Some(&c.uuid), connection_type(&c.conn_type)), if c.active { "ON" } else { "" }, c.active, "")));
             let first = v.len();
-            v.extend(s.bluetooth.iter().enumerate().map(|(i, b)| row(&b.name, line(first + i, &b.name, "Bluetooth".into()), if b.connected { "ON" } else { "" }, b.connected, "")));
+            v.extend(s.bluetooth.iter().enumerate().map(|(i, b)| row(&b.name, line(first + i, &b.name, None, "Bluetooth".into()), if b.connected { "ON" } else { "" }, b.connected, "")));
             (v, "No saved networks")
         }
         (CampSnapshot::Commu(s), _) => (
             s.wifi_aps
                 .iter()
                 .enumerate()
-                .map(|(i, a)| row(&a.ssid, state.card_event(&a.ssid, state.selected() == i).unwrap_or_else(|| state.wifi_line(a)), (a.signal as usize).div_ceil(10).clamp(1, 10).to_string(), a.in_use, ""))
+                .map(|(i, a)| row(&a.ssid, state.card_event(&a.ssid, a.saved.as_deref(), state.selected() == i).unwrap_or_else(|| state.wifi_line(a)), (a.signal as usize).div_ceil(10).clamp(1, 10).to_string(), a.in_use, ""))
                 .collect(),
             "No networks found",
         ),

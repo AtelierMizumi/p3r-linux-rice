@@ -117,7 +117,7 @@ fn leaving_and_forgetting_ask_once_more() {
     st.apply(CampEvent::Up);
     assert_eq!(card(&st, "Home"), "Connected, 5 GHz", "moving away takes the question back");
     st.apply(CampEvent::Confirm);
-    assert_eq!(run(st.apply(CampEvent::Confirm)), CampCommand::SetConnectionActive { name: "Home".into(), up: false });
+    assert_eq!(run(st.apply(CampEvent::Confirm)), CampCommand::SetConnectionActive { name: "Home".into(), uuid: "u-1".into(), up: false });
 
     let mut st = page(Some("Home"), "Phone");
     assert_eq!(st.apply(CampEvent::Delete), CampOutcome::None);
@@ -179,7 +179,7 @@ fn the_first_page_tells_the_same() {
     st.apply(CampEvent::SelectRow(2));
     assert_eq!(card(&st, "Phone"), "Wi-Fi");
     let cmd = run(st.apply(CampEvent::Confirm));
-    assert_eq!(cmd, CampCommand::SetConnectionActive { name: "Phone".into(), up: true });
+    assert_eq!(cmd, CampCommand::SetConnectionActive { name: "Phone".into(), uuid: "u-2".into(), up: true });
     st.set_busy(Some(cmd.clone()));
     assert_eq!((now_line(&st), card(&st, "Phone")), ("Connecting to Phone…".into(), "Connecting…".into()));
     st.set_busy(None);
@@ -187,7 +187,7 @@ fn the_first_page_tells_the_same() {
     assert_eq!(card(&st, "Phone"), "Out of reach.");
     st.apply(CampEvent::Delete);
     assert_eq!(run(st.apply(CampEvent::Delete)), CampCommand::Forget { name: "Phone".into(), uuid: "u-2".into() });
-    let off = CampCommand::SetConnectionActive { name: "Home".into(), up: false };
+    let off = CampCommand::SetConnectionActive { name: "Home".into(), uuid: "u-1".into(), up: false };
     st.set_busy(Some(off));
     assert_eq!((now_line(&st), card(&st, "Home")), ("Disconnecting from Home…".into(), "Disconnecting…".into()));
     st.set_busy(Some(CampCommand::SetWifi(false)));
@@ -197,6 +197,21 @@ fn the_first_page_tells_the_same() {
     st.set_busy(None);
     st.update_live(CampSnapshot::Commu(s));
     assert_eq!(now_line(&st), "Wi-Fi is off");
+}
+
+#[test]
+fn of_two_profiles_with_one_name_only_the_chosen_one_is_meant() {
+    let mut s = snap(None);
+    s.connections[1].name = "Home".into();
+    let mut st = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(s), MotionMode::Balanced);
+    st.apply(CampEvent::SelectRow(2));
+    let cmd = run(st.apply(CampEvent::Confirm));
+    assert_eq!(cmd, CampCommand::SetConnectionActive { name: "Home".into(), uuid: "u-2".into(), up: true });
+    st.set_busy(Some(cmd.clone()));
+    assert_eq!(texts(&st, "card_sub_centre")[1..3], ["Wi-Fi", "Connecting…"]);
+    st.set_busy(None);
+    st.finish(&cmd, &Err("Out of reach.".into()));
+    assert_eq!(texts(&st, "card_sub_centre")[1..3], ["Wi-Fi", "Out of reach."]);
 }
 
 #[test]

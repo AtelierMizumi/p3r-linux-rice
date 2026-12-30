@@ -1454,13 +1454,13 @@ pub fn read_links(runner: &dyn CmdRunner, scan: Scan) -> CommuSnapshot {
     let mut active_devices: BTreeMap<String, String> = BTreeMap::new();
     if let Ok(act) = runner.run(
         "nmcli",
-        &["-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"],
+        &["-t", "-f", "UUID,TYPE,DEVICE", "connection", "show", "--active"],
     ) {
         for line in act.stdout.lines() {
             let f = split_nmcli_terse_line(line.trim_end());
-            if let Some(name) = f.first() {
+            if let Some(uuid) = f.first() {
                 let dev = f.get(2).cloned().unwrap_or_default();
-                active_devices.insert(name.clone(), dev);
+                active_devices.insert(uuid.clone(), dev);
             }
         }
     }
@@ -1478,8 +1478,8 @@ pub fn read_links(runner: &dyn CmdRunner, scan: Scan) -> CommuSnapshot {
             if matches!(conn_type.as_str(), "bridge" | "loopback" | "veth") {
                 continue;
             }
-            let device = active_devices.get(name).cloned().unwrap_or_default();
-            let active = active_devices.contains_key(name);
+            let device = active_devices.get(&uuid).cloned().unwrap_or_default();
+            let active = active_devices.contains_key(&uuid);
             connections.push(SavedConnection {
                 name: name.clone(),
                 conn_type,
@@ -1566,12 +1566,13 @@ fn link_error(e: &ActionError) -> &'static str {
     }
 }
 
+/// By UUID: two profiles may have the same name.
 pub fn set_connection_active(
-    name: &str,
+    uuid: &str,
     up: bool,
     runner: &dyn CmdRunner,
 ) -> Result<(), ActionError> {
-    nmcli_waiting(&["connection", if up { "up" } else { "down" }, "id", name], runner)
+    nmcli_waiting(&["connection", if up { "up" } else { "down" }, "uuid", uuid], runner)
 }
 
 /// Deletes the profile, and the password with it.
@@ -1611,8 +1612,9 @@ pub fn join_wifi(join: &WifiJoin, runner: &dyn CmdRunner) -> Result<(), ActionEr
                 .ok_or_else(|| ActionError::Unavailable("It did not work.".into()))?
         }
     };
-    // Its exit code says nothing about whether the password was kept; going up does.
-    let _ = runner.run_typing(10, &format!("set wifi-sec.psk {}\nsave persistent\nquit\n", password.0), "nmcli", &["connection", "edit", "uuid", &uuid]);
+    // Its exit code says nothing about whether the password was kept; going up does. Typed at a terminal, its commands go
+    // to a history file in the home directory: here there is no such place, whatever a later version does.
+    let _ = runner.run_typing(10, &format!("set wifi-sec.psk {}\nsave persistent\nquit\n", password.0), "env", &["HOME=/nonexistent", "nmcli", "connection", "edit", "uuid", &uuid]);
     let joined = nmcli_waiting(&["connection", "up", "uuid", &uuid], runner);
     if join.saved.is_none() {
         // A failure here leaves a network that works now and is not joined by itself later: no reason to say it failed.

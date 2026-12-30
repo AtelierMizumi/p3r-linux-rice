@@ -536,9 +536,10 @@ fn while_a_screen_mode_waits_for_an_answer_a_held_key_and_the_mouse_do_nothing()
 
 /// Social Link, Wi-Fi page: "Home" in use, "Cafe" new with a password.
 fn on_wifi_page(t: Instant) -> Controller {
-    use p3r_actions::camp::{CommuSnapshot, WifiAp};
+    use p3r_actions::camp::{CommuSnapshot, SavedConnection, WifiAp};
     let ap = |ssid: &str, in_use| WifiAp { in_use, ssid: ssid.into(), signal: 80, security: "WPA2".into(), ..Default::default() };
-    let snap = CommuSnapshot { wifi_enabled: Some(true), wifi_aps: vec![ap("Home", true), ap("Cafe", false)], ..Default::default() };
+    let snap = CommuSnapshot { wifi_enabled: Some(true), wifi_aps: vec![ap("Home", true), ap("Cafe", false)],
+        connections: vec![SavedConnection { name: "Home".into(), conn_type: "802-11-wireless".into(), active: true, uuid: "u-1".into(), ..Default::default() }], ..Default::default() };
     let mut c = Controller::default();
     c.shown();
     c.open_camp(CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(snap), MotionMode::Reduced), t);
@@ -554,7 +555,7 @@ fn a_double_click_on_a_network_is_one_click() {
     assert_eq!(c.click_camp(CampHit::Row(0), t + ms(600)), Action::None);
     assert_eq!(c.click_camp(CampHit::Row(0), t + ms(750)), Action::None, "it must not disconnect");
     assert!(c.camp.as_ref().unwrap().asks_again() && !c.takes_repeats(), "nor may a held Enter");
-    assert_eq!(c.click_camp(CampHit::Row(0), t + ms(2000)), Action::RunCamp(CampCommand::SetConnectionActive { name: "Home".into(), up: false }));
+    assert_eq!(c.click_camp(CampHit::Row(0), t + ms(2000)), Action::RunCamp(CampCommand::SetConnectionActive { name: "Home".into(), uuid: "u-1".into(), up: false }));
 }
 
 #[test]

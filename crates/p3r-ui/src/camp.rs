@@ -257,7 +257,7 @@ pub enum CampCommand {
     SyncCalendar { asked: bool },
     RestartUserService(String),
     SetWifi(bool),
-    SetConnectionActive { name: String, up: bool },
+    SetConnectionActive { name: String, uuid: String, up: bool },
     ConnectWifi(WifiJoin),
     /// Deletes a saved profile.
     Forget { name: String, uuid: String },

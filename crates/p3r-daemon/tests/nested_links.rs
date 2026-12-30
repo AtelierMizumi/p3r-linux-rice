@@ -16,7 +16,7 @@ echo "$*" >> log
 on=$(cat on 2>/dev/null || echo Home)
 case "$*" in
   *"radio wifi") echo enabled ;;
-  *"connection show --active") echo "$on:802-11-wireless:wlan0" ;;
+  *"connection show --active") [ "$on" = Home ] && echo "u-1:802-11-wireless:wlan0" || echo "11111111-2222-3333-4444-555555555555:802-11-wireless:wlan0" ;;
   *"NAME,UUID,TYPE connection show") echo "Home:u-1:802-11-wireless"; [ -e saved ] && echo "Cafe:11111111-2222-3333-4444-555555555555:802-11-wireless" ;;
   *"-g connection.uuid"*) printf 'u-1\nHome\n\n'; [ -e saved ] && printf '11111111-2222-3333-4444-555555555555\nCafe\n\n' ;;
   *"wifi list --rescan"*)

@@ -385,7 +385,7 @@ fn pure_calendar_math_and_moon_phase_and_runners() {
         ("bluetoothctl devices Paired", Ok("Device AA:BB:CC:11:22:33 Headset\n")),
         ("bluetoothctl devices Connected", Ok("Device AA:BB:CC:11:22:33 Headset\n")),
         ("nmcli radio wifi", Ok("enabled\n")),
-        ("nmcli -t -f NAME,TYPE,DEVICE connection show --active", Ok("Home:802-11-wireless:wlan0\n")),
+        ("nmcli -t -f UUID,TYPE,DEVICE connection show --active", Ok("u-1:802-11-wireless:wlan0\n")),
         ("nmcli -t -f NAME,UUID,TYPE connection show", Ok("Home:u-1:802-11-wireless\ndocker0:u-2:bridge\nlo:u-3:loopback\nWork:u-4:vpn\n")),
         ("nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY,FREQ device wifi list --rescan no", Ok("*:Home:80:WPA2:5280 MHz\n")),
     ]);

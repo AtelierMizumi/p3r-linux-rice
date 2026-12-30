@@ -21,7 +21,7 @@ impl Fake {
 
 impl CmdRunner for Fake {
     fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
-        let line = format!("{program} {}", args.join(" ")).replace("env LC_ALL=C ", "");
+        let line = format!("{program} {}", args.join(" ")).replace("env LC_ALL=C ", "").replace("env HOME=/nonexistent ", "[no history] ");
         self.ran.borrow_mut().push(line.clone());
         match self.answers.iter().find(|(k, _)| line.starts_with(k)).map(|(_, a)| *a) {
             Some(Err(e)) => Err(ActionError::Failed { program: program.into(), code: Some(4), stderr: e.into() }),
@@ -48,7 +48,7 @@ fn a_new_network_is_kept_only_once_it_has_worked_and_its_password_is_on_no_comma
     let ran = r.ran();
     assert_eq!(ran, [
         "nmcli connection add type wifi con-name Cafe ssid Cafe autoconnect no wifi-sec.key-mgmt wpa-psk".to_string(),
-        format!("nmcli connection edit {ID}"),
+        format!("[no history] nmcli connection edit {ID}"),
         format!("nmcli -w 30 connection up {ID}"),
         format!("nmcli connection modify {ID} connection.autoconnect yes"),
     ]);
@@ -76,12 +76,12 @@ fn saved_and_open_networks_need_no_password() {
     let r = Fake::new(&[("nmcli -w 30 connection up", Err("Error: Connection activation failed: The Wi-Fi network could not be found"))]);
     let e = join_wifi(&join(Some("u-1"), "WPA2", Some("new-password")), &r).unwrap_err().to_string();
     assert_eq!(e, "Out of reach.");
-    assert_eq!(r.ran(), ["nmcli connection edit uuid u-1", "nmcli -w 30 connection up uuid u-1"]);
+    assert_eq!(r.ran(), ["[no history] nmcli connection edit uuid u-1", "nmcli -w 30 connection up uuid u-1"]);
 }
 
 #[test]
 fn what_nmcli_echoes_of_a_password_reaches_nobody() {
-    let r = Fake::new(&[ADDED, ("nmcli connection edit", Err("nmcli> set wifi-sec.psk s3cret pass")), ("nmcli -w 30 connection up", Err("something new"))]);
+    let r = Fake::new(&[ADDED, ("[no history] nmcli connection edit", Err("nmcli> set wifi-sec.psk s3cret pass")), ("nmcli -w 30 connection up", Err("something new"))]);
     let e = join_wifi(&join(None, "WPA2", Some("s3cret pass")), &r).unwrap_err().to_string();
     assert!(!e.contains("s3cret"), "{e}");
 }
@@ -97,8 +97,8 @@ fn a_password_that_nmcli_would_change_is_refused() {
 
 #[test]
 fn a_profile_says_why_it_failed_too() {
-    let r = Fake::new(&[("nmcli -w 30 connection up id Home", Err("Error: Timeout expired (30 seconds)"))]);
-    let e = p3r_actions::camp::set_connection_active("Home", true, &r).unwrap_err().to_string();
+    let r = Fake::new(&[("nmcli -w 30 connection up uuid u-1", Err("Error: Timeout expired (30 seconds)"))]);
+    let e = p3r_actions::camp::set_connection_active("u-1", true, &r).unwrap_err().to_string();
     assert_eq!(e, "No answer in 30 seconds.");
 }
 
@@ -131,8 +131,8 @@ fn forgetting_deletes_that_very_profile() {
 fn the_reading_knows_saved_networks_by_their_ssid_and_the_address_in_use() {
     let r = Fake::new(&[
         ("nmcli radio wifi", Ok("enabled\n")),
-        ("nmcli -t -f NAME,TYPE,DEVICE connection show --active", Ok("Flat 2:802-11-wireless:wlan0\n")),
-        ("nmcli -t -f NAME,UUID,TYPE connection show", Ok("Flat 2:u-1:802-11-wireless\nWork:u-2:vpn\nlo:u-3:loopback\n")),
+        ("nmcli -t -f UUID,TYPE,DEVICE connection show --active", Ok("u-1:802-11-wireless:wlan0\n")),
+        ("nmcli -t -f NAME,UUID,TYPE connection show", Ok("Flat 2:u-1:802-11-wireless\nFlat 2:u-2:vpn\nlo:u-3:loopback\n")),
         ("nmcli -g connection.uuid,802-11-wireless.ssid connection show uuid u-1", Ok("u-1\nHome\\:Net\n\n")),
         ("nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY,FREQ device wifi list --rescan auto", Ok("*:Home\\:Net:80:WPA2:5280 MHz\n:Cafe:50::2437 MHz\n")),
         ("nmcli -g IP4.ADDRESS device show wlan0", Ok("192.168.1.5/24\n")),
@@ -143,6 +143,7 @@ fn the_reading_knows_saved_networks_by_their_ssid_and_the_address_in_use() {
     assert_eq!((s.wifi_aps[0].band(), s.wifi_aps[1].band()), (Some("5 GHz"), Some("2.4 GHz")));
     assert_eq!((s.address.as_deref(), s.portal), (Some("192.168.1.5"), true));
     assert_eq!(s.connections.iter().map(|c| c.uuid.as_str()).collect::<Vec<_>>(), ["u-1", "u-2"]);
+    assert_eq!(s.connections.iter().map(|c| c.active).collect::<Vec<_>>(), [true, false], "two of one name are still two");
 }
 
 #[test]

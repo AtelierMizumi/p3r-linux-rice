@@ -247,7 +247,7 @@ fn run_slow(cmd: &CampCommand) -> Result<(), String> {
         CampCommand::PairBluetooth(mac) => pair_bluetooth(mac, &OsRunner),
         CampCommand::RestartUserService(unit) => restart_user_service(unit, &OsRunner),
         CampCommand::SetWifi(on) => set_wifi(*on, &OsRunner),
-        CampCommand::SetConnectionActive { name, up } => set_connection_active(name, *up, &OsRunner),
+        CampCommand::SetConnectionActive { uuid, up, .. } => set_connection_active(uuid, *up, &OsRunner),
         CampCommand::ConnectWifi(join) => join_wifi(join, &OsRunner),
         CampCommand::Forget { uuid, .. } => forget_connection(uuid, &OsRunner),
         CampCommand::SyncCalendar { asked } => match sync_calendar(&calendar_script(), &OsRunner) {
