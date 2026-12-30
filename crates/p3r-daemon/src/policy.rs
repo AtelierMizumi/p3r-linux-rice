@@ -942,7 +942,7 @@ impl Controller {
             }
             ConfigOutcome::Run(cmd) => {
                 let cue = match cmd {
-                    ConfigCommand::Refresh => UiCue::Confirm,
+                    ConfigCommand::Refresh | ConfigCommand::OpenNetworkSettings => UiCue::Confirm,
                     ConfigCommand::SetVolume(_)
                     | ConfigCommand::ToggleMute
                     | ConfigCommand::SetBrightness(_)

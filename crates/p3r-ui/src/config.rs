@@ -104,6 +104,7 @@ pub enum ConfigCommand {
     SetBrightness(u8),
     SetMotionMode(MotionMode),
     SetWifi(bool),
+    OpenNetworkSettings,
     SetPowerProfile(String),
     /// All of them, one changed.
     SetPrefs(Prefs),
@@ -278,8 +279,8 @@ impl ConfigState {
     /// Rows of the open group that can be chosen; the others are only read.
     pub fn editable_rows(&self) -> usize {
         match self.selected_group() {
-            ConfigGroup::Audio | ConfigGroup::Display => 2,
-            ConfigGroup::Network | ConfigGroup::Power => 1,
+            ConfigGroup::Audio | ConfigGroup::Display | ConfigGroup::Network => 2,
+            ConfigGroup::Power => 1,
             ConfigGroup::Input => 7,
             ConfigGroup::Away => 2,
         }
@@ -369,6 +370,9 @@ impl ConfigState {
     }
 
     fn apply_network(&self, e: ConfigEvent) -> ConfigOutcome {
+        if self.row == 1 {
+            return if e == ConfigEvent::Confirm { ConfigOutcome::Run(ConfigCommand::OpenNetworkSettings) } else { ConfigOutcome::None };
+        }
         match e {
             ConfigEvent::Confirm | ConfigEvent::Left | ConfigEvent::Right => {
                 match &self.snapshot.network {
@@ -469,6 +473,7 @@ fn minutes(m: i32) -> String {
 fn settings(state: &ConfigState) -> (Vec<Setting>, Option<&str>) {
     let s = state.snapshot();
     let motion = || setting("Motion", short(state.motion_mode()), None, "How much the menu moves while nothing happens");
+    let more = || setting("More", "Open", None, "Hidden networks, school and work accounts, DNS, VPN: in a window of its own");
     match state.selected_group() {
         ConfigGroup::Audio => match &s.audio {
             Ok(a) => (
@@ -491,14 +496,14 @@ fn settings(state: &ConfigState) -> (Vec<Setting>, Option<&str>) {
         },
         ConfigGroup::Network => match &s.network {
             Ok(n) => {
-                let mut v = vec![setting("Wi-Fi", on_off(n.wifi_enabled), None, "Off cuts every wireless connection")];
+                let mut v = vec![setting("Wi-Fi", on_off(n.wifi_enabled), None, "Off cuts every wireless connection"), more()];
                 if n.active_connections.is_empty() {
                     v.push(setting("Connected", "Nothing", None, ""));
                 }
-                v.extend(n.active_connections.iter().take(layout::ROWS - 1).enumerate().map(|(i, c)| setting(if i == 0 { "Connected" } else { "" }, c, None, "")));
+                v.extend(n.active_connections.iter().take(layout::ROWS - 2).enumerate().map(|(i, c)| setting(if i == 0 { "Connected" } else { "" }, c, None, "")));
                 (v, None)
             }
-            Err(e) => (vec![], Some(e)),
+            Err(e) => (vec![setting("Wi-Fi", NOT_AVAILABLE, None, ""), more()], Some(e)),
         },
         ConfigGroup::Power => match &s.power {
             Ok(p) => (
@@ -642,7 +647,7 @@ pub fn config_scene(state: &ConfigState, data: &ConfigData) -> Result<Art, Scene
             }
             _ if editable => {
                 a.text("setting_value_centre", &s.value, [700.0, r[1], 390.0, r[3]], 32.0, c);
-                if on && s.value != NOT_AVAILABLE {
+                if on && s.value != NOT_AVAILABLE && !(group == ConfigGroup::Network && i == 1) {
                     a.chevrons([670.0, r[1] + 36.0], [1120.0, r[1] + 36.0], 0.42);
                 }
             }
@@ -657,11 +662,12 @@ pub fn config_scene(state: &ConfigState, data: &ConfigData) -> Result<Art, Scene
     }
     let arrows = "\u{2190} \u{2192}";
     let (question, keys): (_, &[(&str, &str)]) = match (group, state.setting_row()) {
-        _ if error.is_some() && group != ConfigGroup::Input && !(group == ConfigGroup::Display && state.setting_row() == 1) => ("Try again?", &[("Enter", "Try again"), ("Esc", "Back")]),
+        _ if error.is_some() && group != ConfigGroup::Input && !(matches!(group, ConfigGroup::Display | ConfigGroup::Network) && state.setting_row() == 1) => ("Try again?", &[("Enter", "Try again"), ("Esc", "Back")]),
         (ConfigGroup::Audio, 0) => ("How loud should it be?", &[(arrows, "Volume"), ("Enter", "Mute"), ("Esc", "Back")]),
         (ConfigGroup::Audio, _) => ("Do you want sound?", &[("Enter", "Switch"), ("Esc", "Back")]),
         (ConfigGroup::Display, 0) => ("How bright should it be?", &[(arrows, "Brightness"), ("Esc", "Back")]),
         (ConfigGroup::Display, _) => ("How much should move?", &[(arrows, "Motion"), ("Esc", "Back")]),
+        (ConfigGroup::Network, 1) => ("Is something missing?", &[("Enter", "Open"), ("Esc", "Back")]),
         (ConfigGroup::Network, _) => ("Do you want Wi-Fi?", &[("Enter", "Switch"), ("Esc", "Back")]),
         (ConfigGroup::Power, _) => ("Fast or quiet?", &[(arrows, "Profile"), ("Esc", "Back")]),
         (ConfigGroup::Input, 2..=4) => ("How should it feel?", &[("Enter", "Switch"), ("Esc", "Back")]),

@@ -44,6 +44,7 @@ Trong menu: phím mũi tên để đi, `Enter` để chọn, `Tab` để sang tr
 | **Config** | Độ sáng, mạng, nguồn, bộ gõ, mức chuyển động | `Super+Alt+S` |
 
 **Config › Input** chỉnh touchpad, chuột và tốc độ lặp phím; `Enter` trên một thanh tốc độ đưa nó về bình thường.
+**Config › Network › More** mở cửa sổ cho mạng ẩn, mạng trường/công ty cần tài khoản, DNS và VPN.
 **Config › Away** đặt sau bao lâu không đụng máy thì tắt màn hình, khóa máy. Cả hai mặc định là không.
 
 Ở **Equip**: `←` `→` chỉnh âm lượng, `Space` tắt tiếng, `Enter` chọn loa hoặc micro. Phím nhạc dừng, chuyển bài của thứ đang

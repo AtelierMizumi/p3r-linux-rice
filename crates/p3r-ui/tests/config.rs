@@ -339,7 +339,7 @@ fn the_list_of_groups_stands_where_the_game_has_it_and_shows_each_value() {
 #[test]
 fn an_open_group_shows_its_settings_as_rows_under_its_own_title() {
     let data = config_data(true, true);
-    for (g, n) in [(ConfigGroup::Audio, 2), (ConfigGroup::Display, 2), (ConfigGroup::Network, 1), (ConfigGroup::Power, 1), (ConfigGroup::Input, 7), (ConfigGroup::Away, 2)] {
+    for (g, n) in [(ConfigGroup::Audio, 2), (ConfigGroup::Display, 2), (ConfigGroup::Network, 2), (ConfigGroup::Power, 1), (ConfigGroup::Input, 7), (ConfigGroup::Away, 2)] {
         let mut st = ConfigState::open_group(ok_snapshot(), g);
         st.apply(ConfigEvent::Confirm);
         assert_eq!(st.editable_rows(), n, "{g:?}");
@@ -497,4 +497,17 @@ fn nothing_happens_while_away_until_the_owner_wants_it() {
     let sc = config_scene(&st, &config_data(true, true)).unwrap();
     let values: Vec<_> = sc.texts.iter().filter(|t| t.role == "setting_value_centre").map(|t| t.text.as_str()).collect();
     assert_eq!(values, ["Never", "10 minutes"]);
+}
+
+#[test]
+fn the_rest_of_the_network_settings_open_even_when_ours_cannot_be_read() {
+    for snap in [ok_snapshot(), err_snapshot()] {
+        let mut st = ConfigState::open_group(snap, ConfigGroup::Network);
+        st.apply(ConfigEvent::Confirm);
+        st.apply(ConfigEvent::SelectRow(1));
+        assert_eq!(st.apply(ConfigEvent::Confirm), ConfigOutcome::Run(ConfigCommand::OpenNetworkSettings));
+        assert_eq!(st.apply(ConfigEvent::Right), ConfigOutcome::None);
+        let sc = config_scene(&st, &config_data(true, true)).unwrap();
+        assert!(sc.texts.iter().any(|t| t.role == "setting" && t.selected && t.text == "More"));
+    }
 }

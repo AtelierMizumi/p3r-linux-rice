@@ -313,14 +313,23 @@ pub fn copy_clipboard_entry(entry: &ClipboardEntry) -> Result<(), ActionError> {
 }
 
 pub fn open_recent_file(path: &str, _runner: &dyn CmdRunner) -> Result<(), ActionError> {
-    let mut cmd = Command::new("xdg-open");
-    cmd.arg(path)
+    start("xdg-open", path)
+}
+
+/// Plasma's page for all that Social Link leaves out: hidden networks, those with an account, DNS, VPN.
+pub fn open_network_settings() -> Result<(), ActionError> {
+    start("kcmshell6", "kcm_networkmanagement")
+}
+
+fn start(program: &str, arg: &str) -> Result<(), ActionError> {
+    let mut cmd = Command::new(program);
+    cmd.arg(arg)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     strip_daemon_env(&mut cmd);
     cmd.spawn().map_err(|e| ActionError::Spawn {
-        program: "xdg-open".into(),
+        program: program.into(),
         message: e.to_string(),
     })?;
     Ok(())

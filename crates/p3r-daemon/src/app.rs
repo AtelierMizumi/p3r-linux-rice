@@ -34,7 +34,7 @@ use p3r_actions::camp::{
     open_recent_file, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
     read_persona, read_quests,
     read_status, pair_bluetooth, restart_user_service, search_bluetooth, set_bluetooth_connected, set_connection_active,
-    set_default_mic, set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
+    open_network_settings, set_default_mic, set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
 };
 use p3r_actions::displays::{default_displays_path, Displays};
 use p3r_actions::desktop::{scan, xdg_app_dirs, App};
@@ -141,6 +141,7 @@ fn run_config_command(
         ConfigCommand::SetBrightness(pct) => set_brightness(*pct, runner),
         ConfigCommand::SetMotionMode(_) | ConfigCommand::SetPrefs(_) => Ok(()),
         ConfigCommand::SetWifi(on) => set_wifi(*on, runner),
+        ConfigCommand::OpenNetworkSettings => open_network_settings(),
         ConfigCommand::SetPowerProfile(profile) => set_power_profile(sysfs_root, profile),
         ConfigCommand::Refresh => Ok(()),
     }
@@ -896,6 +897,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     let res = run_power_action(power, &OsRunner).map_err(|e| e.to_string());
                     if ctl.finish_action(res, true, Instant::now()) == Action::Hide {
                         close_menu!(false);
+                    }
+                }
+                Action::RunConfig(ConfigCommand::OpenNetworkSettings) => {
+                    let res = open_network_settings().map_err(|e| e.to_string());
+                    if ctl.finish_action(res, true, Instant::now()) == Action::Hide {
+                        close_menu!(true);
                     }
                 }
                 Action::RunConfig(cmd) => {
