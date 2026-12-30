@@ -105,6 +105,12 @@ mod tests {
         w.tick(true, true, t);
         assert!(w.coming.is_none(), "begun before the command ended");
         assert_eq!((w.tick(true, false, t), w.wake(t)), (None, Some(SOON)));
+        // The reading that was dropped still runs to its end; on a busy machine later than the next one.
+        let end = Instant::now() + Duration::from_secs(5);
+        while scans.lock().unwrap().len() < 2 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(*scans.lock().unwrap(), [Scan::Auto, Scan::Auto]);
 
         w.ask();
         assert!(w.is_searching());
