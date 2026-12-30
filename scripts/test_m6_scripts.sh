@@ -666,7 +666,7 @@ fi
 REC="$W/rec"; mkdir -p "$REC/bin" "$REC/rt" "$REC/My Videos"
 cat > "$REC/bin/wf-recorder" <<'X'
 #!/bin/bash
-[[ "$1" != --help ]] || { echo "  --audio-backend  Specifies"; exit 0; }
+[[ "$1" != --help ]] || { echo "  --audio-backend  Specifies"; sleep 0.2; echo more; echo more; exit 0; }
 printf '%s\n' "$@" > "$REC/args"; echo start >> "$REC/starts"
 [[ ! -e "$REC/refuse" ]] || exit 1
 while [[ $# -gt 0 ]]; do [[ "$1" != -f ]] || out="$2"; shift; done
@@ -679,7 +679,7 @@ cat > "$REC/bin/niri" <<'X'
 #!/bin/bash
 case "$*" in
   *focused-output*) echo '{"name":"DP-9"}' ;;
-  *outputs*) [[ ! -e "$REC/gone" ]] || exit 1; echo '{"DP-9":{}}' ;;
+  *outputs*) [[ ! -e "$REC/gone" ]] || exit 1; echo '{"DP-9":{},'; sleep 0.1; echo '"DP-8":{}}'; echo ;;
   *do-screen-transition*) touch "$REC/drawn" ;;
 esac
 X
@@ -688,7 +688,7 @@ cat > "$REC/bin/pactl" <<'X'
 #!/bin/bash
 case "$*" in
   get-default-sink) echo speakers ;;
-  "list short sources") printf '1\tmicrophone\tx\n'; [[ -e "$REC/nosound" ]] || printf '2\tspeakers.monitor\tx\n' ;;
+  "list short sources") printf '1\tmicrophone\tx\n'; [[ -e "$REC/nosound" ]] || { printf '2\tspeakers.monitor\tx\n'; sleep 0.1; printf '3\tmore\tx\n'; } ;;
 esac
 X
 printf '#!/bin/bash\nexit 0\n' > "$REC/bin/notify-send"
@@ -706,11 +706,12 @@ rec_wait() { local _; for _ in $(seq 80); do grep -q "$1" "$REC/told" 2>/dev/nul
 rec_new() { rm -f "$REC"/{told,args,starts,still,drawn,die,gone,nosound,refuse} "$REC/My Videos"/*; }
 for _ in $(seq 50); do [[ -S "$REC/rt/p3r-shell.sock" ]] && break; sleep 0.1; done
 
-rec_new; rec & rec; wait $!; rec_wait '^record on [0-9]*$'; sleep 0.3
+rec_new; rec & rec; wait $!; rec_wait '^record on [0-9]*$'; sleep 1.2
 since="$(rec status)"; rec; rec_wait '^record saved'; ended="$(rec status)"
 if [[ "$(wc -l < "$REC/starts")" == 1 && "$since" =~ ^[0-9]+$ && -z "$ended" ]] \
   && grep -qx 'record stopping' "$REC/told" && grep -qE "^record saved [0-9]+ sound $REC/My Videos/P3R-[0-9_-]+\.mkv$" "$REC/told" \
-  && grep -qx -- '--audio=speakers.monitor' "$REC/args" && grep -qx DP-9 "$REC/args"; then
+  && grep -qx -- '--audio=speakers.monitor' "$REC/args" && grep -qx DP-9 "$REC/args" \
+  && grep -qx -- '--audio-backend=pulse' "$REC/args"; then
   pass "one key starts one recording with the sound of the speakers, and ends it"
 else
   cat "$REC/told" "$REC/args"; bad "one key starts one recording with the sound of the speakers, and ends it"

@@ -691,9 +691,10 @@ stop_recording() {
 
 # Without its screen or without niri the recorder would write the last picture for ever; and a full disk stops everything.
 watch_recording() {
-  local pid="$1" output="$2" folder="$3"
+  local pid="$1" output="$2" folder="$3" screens
   while sleep "${P3R_RECORD_LOOK:-3}"; do
-    niri msg --json outputs 2>/dev/null | grep -qF "\"$output\"" && (( $(free_mb "$folder") > 500 )) && continue
+    screens="$(niri msg --json outputs 2>/dev/null || true)"
+    [[ "$screens" == *"\"$output\""* ]] && (( $(free_mb "$folder") > 500 )) && continue
     kill -KILL "$pid" 2>/dev/null || true
     return 0
   done
@@ -702,7 +703,7 @@ watch_recording() {
 free_mb() { df -Pm "$1" | awk 'NR == 2 { print $4 }'; }
 
 run_recording() {
-  local output folder file sink sound=silent pid watcher begun took how=cut code=0
+  local output folder file sink sources help sound=silent pid watcher begun took how=cut code=0
   local -a hear=()
   # Two presses close together: only one of them records.
   exec 9> "$RECORDING.lock"
@@ -715,12 +716,15 @@ run_recording() {
   mkdir -p "$folder"
   (( $(free_mb "$folder") > 1000 )) || { tell_record failed full; return 1; }
   file="$folder/P3R-$(date +%Y-%m-%d_%H-%M-%S).mkv"
-  # What the speakers play. Left to itself the recorder may take the microphone.
+  # What the speakers play. Left to itself the recorder may take the microphone. The lists are read whole: `grep -q` at
+  # the end of a pipe stops its writer early, which pipefail takes for "not found".
   sink="$(pactl get-default-sink 2>/dev/null || true)"
-  if [[ -n "$sink" ]] && pactl list short sources 2>/dev/null | cut -f2 | grep -qxF "$sink.monitor"; then
+  sources="$(pactl list short sources 2>/dev/null || true)"
+  if [[ -n "$sink" && "$sources" == *$'\t'"$sink.monitor"$'\t'* ]]; then
     sound=sound
     hear=("--audio=$sink.monitor")
-    ! wf-recorder --help 2>&1 | grep -q -- --audio-backend || hear+=(--audio-backend=pulse)
+    help="$(wf-recorder --help 2>&1 || true)"
+    [[ "$help" != *--audio-backend* ]] || hear+=(--audio-backend=pulse)
   fi
   wf-recorder -o "$output" -f "$file" -c libx264 -p preset=veryfast -p crf=20 -x yuv420p -r 60 "${hear[@]}" \
     </dev/null >"$RECORDING.log" 2>&1 9>&- &
