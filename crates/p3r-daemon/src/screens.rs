@@ -216,7 +216,7 @@ fn shape_to_item_stencil(
     }
     UiItem {
         vertices,
-        indices: shape.indices.clone(),
+        indices: shape.indices.to_vec(),
         texture: Arc::clone(white),
         texture_id: Some(1),
         blend: Blend::Alpha,
@@ -253,7 +253,7 @@ fn shape_to_item(shape: &SceneItem, white: &Arc<Texture>, viewport: [f32; 4]) ->
 }
 
 fn shapes_to_items(shapes: &[SceneItem], white: &Arc<Texture>, viewport: [f32; 4]) -> Vec<UiItem> {
-    joined(crisp(shapes.iter().map(|s| (s.name.clone(), shape_to_item(s, white, viewport)))).into_iter())
+    joined(crisp(shapes.iter(), viewport, |s| shape_to_item(s, white, viewport)).into_iter())
 }
 
 /// Joins flat pieces drawn one after the other in the same way. Each item gets two buffers of its own in every frame, so
@@ -738,7 +738,7 @@ fn camp_layers(
     // The banner lies where the keys are.
     let covered = |s: &SceneItem| banner.is_some() && ["help", "key", "guide_l"].iter().any(|n| s.name.starts_with(n));
     let mut over: Vec<UiItem> = art.front.iter().map(sprite).collect::<Result<_, _>>()?;
-    over.extend(joined(crisp(art.shapes.iter().filter(|s| !covered(s)).map(|s| (s.name.clone(), shape_to_item(s, white, viewport)))).into_iter()));
+    over.extend(joined(crisp(art.shapes.iter().filter(|s| !covered(s)), viewport, |s| shape_to_item(s, white, viewport)).into_iter()));
     for s in &art.sprites {
         over.push(sprite(s)?);
     }

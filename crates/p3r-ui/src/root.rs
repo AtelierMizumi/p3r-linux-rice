@@ -3,6 +3,7 @@
 //! Positions, rotations and scales come only from the data tables. What the tables do not state is passed in
 //! as parameters (`RootParams`) and recorded in `data/unknown.json`: the anchor, the polygon unit scale, the
 //! byte order of packed colours, the label and wedge colours, and which polygon draws which label.
+use crate::Shared;
 use crate::art::{Art, GuideLine};
 use crate::skill::TextRun;
 use p3r_data::{CampParamTop, Plg, TriangularCursor, UiLayout, Uim};
@@ -150,8 +151,8 @@ pub struct SceneVertex {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneItem {
     pub name: String,
-    pub vertices: Vec<SceneVertex>,
-    pub indices: Vec<u32>,
+    pub vertices: Shared<SceneVertex>,
+    pub indices: Shared<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -193,8 +194,8 @@ pub fn root_scene(data: &RootData, params: &RootParams, bindings: &RootBindings,
     for (suffix, kind, colour) in [("_R", "wedge_red", params.wedge_red), ("_W", "wedge_white", params.wedge_white)] {
         let row_name = format!("{}{suffix}", selection.cursor_row());
         let corners = data.cursors.row(&row_name).ok_or_else(|| SceneError::MissingRow(row_name.clone()))?;
-        let vertices = corners.iter().map(|c| SceneVertex { pos: [params.anchor[0] + sel_row.x + c[0], params.anchor[1] + sel_row.y + c[1]], uv: [0.0, 0.0], rgba: colour }).collect();
-        items.push(SceneItem { name: format!("{kind}:{}", selection.name()), vertices, indices: vec![0, 1, 2] });
+        let vertices: Vec<_> = corners.iter().map(|c| SceneVertex { pos: [params.anchor[0] + sel_row.x + c[0], params.anchor[1] + sel_row.y + c[1]], uv: [0.0, 0.0], rgba: colour }).collect();
+        items.push(SceneItem { name: format!("{kind}:{}", selection.name()), vertices: vertices.into(), indices: vec![0, 1, 2].into() });
     }
     let mut unbound = Vec::new();
     for entry in RootEntry::ALL {
@@ -217,7 +218,7 @@ pub fn root_scene(data: &RootData, params: &RootParams, bindings: &RootBindings,
                 SceneVertex { pos: [params.anchor[0] + row.x + x * cos - y * sin, params.anchor[1] + row.y + x * sin + y * cos], uv: [0.0, 0.0], rgba: mul(unpack(*c, params.colour_order), tint) }
             })
             .collect();
-        items.push(SceneItem { name: format!("label:{}", entry.name()), vertices, indices: poly.indices.clone() });
+        items.push(SceneItem { name: format!("label:{}", entry.name()), vertices, indices: poly.indices.clone().into() });
     }
     Ok(RootScene { items, unbound })
 }
@@ -412,8 +413,8 @@ fn rect_item(name: &str, x0: f32, y0: f32, x1: f32, y1: f32, rgba: [u8; 4]) -> S
     let v = |x, y| SceneVertex { pos: [x, y], uv: [0.0, 0.0], rgba };
     SceneItem {
         name: name.to_string(),
-        vertices: vec![v(x0, y0), v(x1, y0), v(x0, y1), v(x1, y1)],
-        indices: vec![0, 1, 2, 2, 1, 3],
+        vertices: vec![v(x0, y0), v(x1, y0), v(x0, y1), v(x1, y1)].into(),
+        indices: vec![0, 1, 2, 2, 1, 3].into(),
     }
 }
 
@@ -445,7 +446,7 @@ fn plg_item_at(
     Ok(SceneItem {
         name: item_name.to_string(),
         vertices,
-        indices: poly.indices.clone(),
+        indices: poly.indices.clone().into(),
     })
 }
 
@@ -473,7 +474,7 @@ fn cursor_triangle_item(
     Ok(SceneItem {
         name: item_name.to_string(),
         vertices,
-        indices: vec![0, 1, 2],
+        indices: vec![0, 1, 2].into(),
     })
 }
 
@@ -492,7 +493,7 @@ fn root_edge(frame: f32) -> Option<[f32; 2]> {
 /// What of `item` lies above the edge.
 fn cut_below(item: SceneItem, [left, right]: [f32; 2]) -> SceneItem {
     let above = |v: &SceneVertex| left + (right - left) * v.pos[0] / ROOT_EDGE_X - v.pos[1];
-    let mut out = SceneItem { name: item.name, vertices: Vec::new(), indices: Vec::new() };
+    let mut out = SceneItem { name: item.name, vertices: Shared::default(), indices: Shared::default() };
     for t in item.indices.chunks_exact(3) {
         let corners = [0, 1, 2].map(|k| item.vertices[t[k] as usize]);
         let mut kept: Vec<SceneVertex> = Vec::with_capacity(4);
@@ -562,7 +563,7 @@ pub fn root_vfx_scene(
                 rgba: ROOT_WHITE,
             })
             .collect(),
-        indices: vec![0, 1, 2, 0, 2, 3],
+        indices: vec![0, 1, 2, 0, 2, 3].into(),
     };
 
     let title_main = plg_item_at(

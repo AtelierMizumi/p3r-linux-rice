@@ -189,7 +189,7 @@ pub fn run(a: &RootArgs) -> Result<Value, String> {
             .iter()
             .map(|i| UiItem {
                 vertices: i.vertices.iter().map(|v| UiVertex { pos: [v.pos[0] * k, v.pos[1] * k], uv: v.uv, rgba: v.rgba }).collect(),
-                indices: i.indices.clone(),
+                indices: i.indices.to_vec(),
                 texture: std::sync::Arc::clone(&white),
                 texture_id: Some(1),
                 blend: a.blend,

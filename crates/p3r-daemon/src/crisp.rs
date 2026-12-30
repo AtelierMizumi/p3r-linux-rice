@@ -3,6 +3,7 @@
 //! The screen itself has 4 samples, which leaves steps on letters 15 to 30 pixels high. A finished word is a picture that
 //! lies exactly on the pixels, so it costs one quad a frame instead of thousands of triangles.
 use p3r_data::Texture;
+use p3r_ui::SceneItem;
 use p3r_render::ui_pass::{Blend, StencilMode, UiItem, UiVertex};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -103,32 +104,65 @@ fn word(shapes: &[UiItem]) -> Option<UiItem> {
     })
 }
 
-/// Turns the words among named shapes into pictures; everything else stays as it is, in the same order.
-pub fn crisp(shapes: impl Iterator<Item = (String, UiItem)>) -> Vec<UiItem> {
+/// Which word it is: where it is shown and the corners of its shapes, by address.
+type Seen = ([u32; 4], Vec<usize>);
+
+thread_local! {
+    /// The shapes are kept with their picture, so an address is not used again for something else.
+    static SEEN: RefCell<HashMap<Seen, (Vec<SceneItem>, Option<UiItem>)>> = RefCell::default();
+}
+
+/// Turns `shapes` into items with `make`, words into a picture each; everything stays in its order. The words of the
+/// guide row are the very same lists in every frame (see `Art::guide_named`), so nothing of them is looked at twice.
+pub fn crisp<'a>(shapes: impl Iterator<Item = &'a SceneItem>, viewport: [f32; 4], make: impl Fn(&SceneItem) -> UiItem) -> Vec<UiItem> {
     let (mut out, mut open) = (Vec::new(), Vec::new());
-    for (name, item) in shapes {
-        if !is_crisp(&name) || begins(&name) {
-            out.extend(word(&std::mem::take(&mut open)));
+    let close = |open: &mut Vec<&SceneItem>, out: &mut Vec<UiItem>| {
+        if open.is_empty() {
+            return;
         }
-        if is_crisp(&name) {
-            open.push(item);
+        let key = (viewport.map(f32::to_bits), open.iter().map(|s| s.vertices.address()).collect());
+        out.extend(SEEN.with_borrow_mut(|seen| {
+            if seen.len() > 500 {
+                seen.clear();
+            }
+            let new = || (open.iter().map(|s| (*s).clone()).collect(), word(&open.iter().map(|s| make(s)).collect::<Vec<_>>()));
+            seen.entry(key).or_insert_with(new).1.clone()
+        }));
+        open.clear();
+    };
+    for s in shapes {
+        if !is_crisp(&s.name) || begins(&s.name) {
+            close(&mut open, &mut out);
+        }
+        if is_crisp(&s.name) {
+            open.push(s);
         } else {
-            out.push(item);
+            out.push(make(s));
         }
     }
-    out.extend(word(&open));
+    close(&mut open, &mut out);
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use p3r_ui::SceneVertex;
 
-    fn quad(name: &str, [x, y, w, h]: [f32; 4], rgba: [u8; 4]) -> (String, UiItem) {
-        let v = |x, y| UiVertex { pos: [x, y], uv: [0.0; 2], rgba };
+    fn quad(name: &str, [x, y, w, h]: [f32; 4], rgba: [u8; 4]) -> SceneItem {
+        let v = |x, y| SceneVertex { pos: [x, y], uv: [0.0; 2], rgba };
+        SceneItem { name: name.into(), vertices: vec![v(x, y), v(x + w, y), v(x, y + h), v(x + w, y + h)].into(), indices: vec![0, 1, 2, 2, 1, 3].into() }
+    }
+    fn crisp<const N: usize>(shapes: [SceneItem; N]) -> Vec<UiItem> {
         let white = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
-        let vertices = vec![v(x, y), v(x + w, y), v(x, y + h), v(x + w, y + h)];
-        (name.into(), UiItem { vertices, indices: vec![0, 1, 2, 2, 1, 3], texture: white, texture_id: Some(1), blend: Blend::Alpha, stencil: StencilMode::None })
+        super::crisp(shapes.iter(), [0.0, 0.0, 1920.0, 1080.0], |s| UiItem {
+            vertices: s.vertices.iter().map(|v| UiVertex { pos: v.pos, uv: v.uv, rgba: v.rgba }).collect(),
+            indices: s.indices.to_vec(),
+            texture: white.clone(),
+            texture_id: Some(1),
+            blend: Blend::Alpha,
+            stencil: StencilMode::None,
+        })
     }
     fn at(i: &UiItem, x: usize, y: usize) -> [u8; 4] {
         let o = (y * i.texture.width as usize + x) * 4;
@@ -137,20 +171,36 @@ mod tests {
 
     #[test]
     fn a_pixel_is_as_strong_as_it_is_covered() {
-        let i = crisp([quad("help:a", [10.0, 20.0, 3.25, 2.5], [255, 255, 255, 255])].into_iter());
+        let i = crisp([quad("help:a", [10.0, 20.0, 3.25, 2.5], [255, 255, 255, 255])]);
         assert_eq!((i.len(), i[0].vertices[0].pos, i[0].vertices[3].pos), (1, [10.0, 20.0], [14.0, 23.0]));
         assert_eq!([at(&i[0], 0, 0)[3], at(&i[0], 3, 0)[3], at(&i[0], 0, 2)[3]], [255, 64, 128]);
     }
 
     #[test]
     fn two_triangles_of_a_faint_plane_show_no_seam_and_blend_over_what_is_below() {
-        let i = crisp([quad("help_edge", [0.0, 0.0, 9.0, 7.0], [200, 0, 0, 255]), quad("help:a", [0.0, 0.0, 9.0, 7.0], [0, 100, 0, 51])].into_iter());
+        let i = crisp([quad("help_edge", [0.0, 0.0, 9.0, 7.0], [200, 0, 0, 255]), quad("help:a", [0.0, 0.0, 9.0, 7.0], [0, 100, 0, 51])]);
         assert!(i[0].texture.rgba8.chunks(4).all(|p| p == [160, 20, 0, 255]), "{:?}", at(&i[0], 3, 3));
     }
 
     #[test]
+    fn the_same_lists_are_not_even_looked_at_again() {
+        let shapes = [quad("help_edge", [0.0, 0.0, 9.0, 7.0], [200, 0, 0, 255]), quad("help:a", [0.0, 0.0, 5.0, 5.0], [255; 4])];
+        let looked = std::cell::Cell::new(0);
+        let make = |s: &SceneItem| {
+            looked.set(looked.get() + 1);
+            UiItem { vertices: s.vertices.iter().map(|v| UiVertex { pos: v.pos, uv: v.uv, rgba: v.rgba }).collect(), indices: s.indices.to_vec(), texture: Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] }), texture_id: Some(1), blend: Blend::Alpha, stencil: StencilMode::None }
+        };
+        let vp = [0.0, 0.0, 1920.0, 1080.0];
+        let a = super::crisp(shapes.iter(), vp, make);
+        let b = super::crisp(shapes.clone().iter(), vp, make);
+        assert_eq!((looked.get(), a[0].texture_id), (2, b[0].texture_id));
+        super::crisp(shapes.iter(), [0.0, 0.0, 2560.0, 1440.0], make);
+        assert_eq!(looked.get(), 4, "another size of the output is another picture");
+    }
+
+    #[test]
     fn a_word_is_drawn_once_wherever_it_stands_and_the_order_is_kept() {
-        let row = |x: f32| crisp([quad("help_edge", [x, 5.0, 4.5, 4.0], [1, 2, 3, 255]), quad("help:a", [x, 5.0, 2.0, 2.0], [255; 4]), quad("board", [0.0; 4], [0; 4]), quad("key_edge", [x, 5.0, 6.0, 4.0], [1, 2, 3, 255])].into_iter());
+        let row = |x: f32| crisp([quad("help_edge", [x, 5.0, 4.5, 4.0], [1, 2, 3, 255]), quad("help:a", [x, 5.0, 2.0, 2.0], [255; 4]), quad("board", [0.0; 4], [0; 4]), quad("key_edge", [x, 5.0, 6.0, 4.0], [1, 2, 3, 255])]);
         let (a, b) = (row(30.0), row(700.0));
         let ids = |r: &[UiItem]| r.iter().map(|i| i.texture_id).collect::<Vec<_>>();
         assert_eq!((a.len(), ids(&a)), (3, ids(&b)));

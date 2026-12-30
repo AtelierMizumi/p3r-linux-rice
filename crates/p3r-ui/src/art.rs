@@ -192,7 +192,7 @@ pub fn glow(name: impl Into<String>, c: [f32; 2], r: [f32; 2], rgba: Rgba) -> Sc
     }
     let row = N + 1;
     let quad = |k: u32, i: u32| [k * row + i, (k + 1) * row + i, k * row + i + 1, k * row + i + 1, (k + 1) * row + i, (k + 1) * row + i + 1];
-    SceneItem { name: name.into(), vertices, indices: (0..RINGS).flat_map(|k| (0..N).flat_map(move |i| quad(k, i))).collect() }
+    SceneItem { name: name.into(), vertices: vertices.into(), indices: (0..RINGS).flat_map(|k| (0..N).flat_map(move |i| quad(k, i))).collect() }
 }
 
 /// A polygon of `PLG_UI_Camp`, turned by `angle` degrees about its own origin.
@@ -210,7 +210,7 @@ pub fn plg_shape(plg: &Plg, name: &str, pos: [f32; 2], scale: f32, angle: f32, t
                 SceneVertex { pos: [pos[0] + x * c - y * s, pos[1] + x * s + y * c], uv: [0.0, 0.0], rgba: mul(unpack(*col, ColourOrder::Rgba), tint) }
             })
             .collect(),
-        indices: p.indices.clone(),
+        indices: p.indices.clone().into(),
     })
 }
 
@@ -341,7 +341,7 @@ impl Word<'_> {
             vertices.extend(wet.iter().map(|(p, alpha)| SceneVertex { pos: [p[0] + blur * c, p[1] + blur * s], uv: [0.0, 0.0], rgba: [rgba[0], rgba[1], rgba[2], *alpha] }));
             indices.extend(mesh.1.iter().map(|i| first + i));
         }
-        SceneItem { name: name.into(), vertices, indices }
+        SceneItem { name: name.into(), vertices: vertices.into(), indices: indices.into() }
     }
 
     /// The word in small triangles about its own middle, not turned, each corner once. Cut on first use and kept: it is
@@ -450,7 +450,7 @@ impl GuideLine<'_> {
                 pen += *advance as f32 * k + if self.upright { UPRIGHT_GAP } else { 0.0 };
             }
         }
-        SceneItem { name, vertices, indices }
+        SceneItem { name, vertices: vertices.into(), indices: indices.into() }
     }
 }
 
@@ -477,7 +477,7 @@ fn mesh<'a>(name: impl Into<String>, polys: impl Iterator<Item = &'a [[f32; 2]]>
         vertices.extend(p.iter().map(|q| SceneVertex { pos: *q, uv: [0.0, 0.0], rgba }));
         indices.extend((1..p.len() as u32 - 1).flat_map(|i| [first, first + i, first + i + 1]));
     }
-    SceneItem { name: name.into(), vertices, indices }
+    SceneItem { name: name.into(), vertices: vertices.into(), indices: indices.into() }
 }
 
 /// `poly` cut to the convex `plane` (Sutherland and Hodgman).
@@ -601,6 +601,22 @@ impl Art {
     /// As [`Art::guide`]; the two main menus say "Command" where the others say "Guide". Places are from footage frames
     /// 400 and 560: both rows end at 1866, capitals are 30 and 25 high, the small word 12.
     pub fn guide_named(&mut self, label: &str, question: &str, keys: &[(&str, &str)]) {
+        // Thirty thousand corners that are the same in every frame: made once for each set of words and pointed at after.
+        thread_local!(static MADE: RefCell<HashMap<Vec<String>, Vec<SceneItem>>> = RefCell::default());
+        let words = [label, question].into_iter().chain(keys.iter().flat_map(|k| [k.0, k.1])).map(String::from).collect();
+        let row = MADE.with_borrow_mut(|made| {
+            made.entry(words)
+                .or_insert_with(|| {
+                    let mut a = Art::default();
+                    a.draw_guide(label, question, keys);
+                    a.shapes
+                })
+                .clone()
+        });
+        self.shapes.extend(row);
+    }
+
+    fn draw_guide(&mut self, label: &str, question: &str, keys: &[(&str, &str)]) {
         const RIGHT: f32 = 1866.0;
         // Every word and key begins on a whole pixel: the same word is then the same picture on every page, and sharp.
         let left = (RIGHT - GuideLine::width(question, 30.0)).round();

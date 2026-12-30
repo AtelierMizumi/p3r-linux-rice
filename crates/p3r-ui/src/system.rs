@@ -338,7 +338,7 @@ fn day_number(data: &SystemData, params: &SystemParams) -> Result<Vec<SceneItem>
             uv: [0.0, 0.0],
             rgba: DAY,
         });
-        Ok(SceneItem { name: format!("day:{d}"), vertices: vertices.collect(), indices: p.indices.clone() })
+        Ok(SceneItem { name: format!("day:{d}"), vertices: vertices.collect(), indices: p.indices.clone().into() })
     }).collect()
 }
 
@@ -361,7 +361,7 @@ fn sinking_words(elapsed: f32) -> Vec<SceneItem> {
         let word = Word { text, centre: [x + 14.0 * swing, y], cap: [46.0, 46.0], angle: lean + 5.0 * swing };
         if y < -60.0 || y > 1140.0 {
             // Still a shape, so that what comes after it keeps its place in the list.
-            return SceneItem { name: format!("sinking:{text}"), vertices: Vec::new(), indices: Vec::new() };
+            return SceneItem { name: format!("sinking:{text}"), vertices: Vec::new().into(), indices: Vec::new().into() };
         }
         word.under_water(format!("sinking:{text}"), [0, 4, 48, 215], elapsed + phase, 1.6 + 2.4 * (y / 1080.0).clamp(0.0, 1.0))
     }).collect()
