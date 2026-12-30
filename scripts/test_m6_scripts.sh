@@ -628,6 +628,40 @@ else
   bad "the microphone key and the media keys tell the shell"
 fi
 
+# A plugged-in drive: mounted and opened, let go only when nothing on it is in use.
+mkdir -p "$W/drive-bin"
+cat > "$W/drive-bin/lsblk" <<'X'
+#!/usr/bin/env bash
+case "$*" in
+  *PKNAME*) echo sdz ;;
+  *"/dev/sdz") cat "$DRV/at" "$DRV/other" 2>/dev/null ;;
+  *) cat "$DRV/at" 2>/dev/null ;;
+esac
+exit 0
+X
+cat > "$W/drive-bin/udisksctl" <<'X'
+#!/usr/bin/env bash
+echo "$*" >> "$DRV/log"
+case "$1" in
+  mount) echo '/run/media/u/HOLIDAY\x20PICS' > "$DRV/at" ;;
+  unmount) [[ ! -e "$DRV/busy" ]] || exit 1; rm "$DRV/at" ;;
+esac
+X
+printf '#!/usr/bin/env bash\necho "$*" > "$DRV/opened"\n' > "$W/drive-bin/xdg-open"
+chmod +x "$W/drive-bin"/*
+drv() { mkdir -p "$W/drv"; env PATH="$W/drive-bin:$PATH" DRV="$W/drv" P3R_FAKE_DRIVE=1 "$SESSION_SCRIPT" --drive "$1" /dev/sdz1 >/dev/null 2>&1; }
+drv open && for _ in $(seq 30); do [[ -s "$W/drv/opened" ]] && break; sleep 0.1; done
+touch "$W/drv/busy"; drv eject; busy=$?; rm "$W/drv/busy"
+echo /mnt/other > "$W/drv/other"; drv eject; other=$?
+powered_early="$(grep -c power-off "$W/drv/log")"
+rm "$W/drv/other"; drv eject; free=$?
+if [[ "$(cat "$W/drv/opened")" == "/run/media/u/HOLIDAY PICS" && "$busy $other $free $powered_early" == "1 3 0 0" ]] \
+  && grep -qx 'power-off -b /dev/sdz' "$W/drv/log" && ! "$SESSION_SCRIPT" --drive open '/dev/../etc' 2>/dev/null; then
+  pass "a drive is opened, and let go only when nothing on it is in use"
+else
+  bad "a drive is opened, and let go only when nothing on it is in use"
+fi
+
 # --shell restricts Quickshell to Mesa EGL + Intel ICD + P3R_WALLPAPER
 if P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" P3R_WALLPAPER="$W/given.png" \
   XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" \

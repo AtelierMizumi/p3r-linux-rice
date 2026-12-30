@@ -117,6 +117,12 @@ ShellRoot {
         }
     }
 
+    Drives {
+        sessionBin: root.sessionBin
+        onTell: (dev, title, body, act) => notes.tell("Drive", title, body, act, false, dev)
+        onGone: dev => notes.close(notes.idOf(dev))
+    }
+
     Net {
         id: net
         onNews: (title, body) => notes.tell("Network", title, body, () => Quickshell.execDetached([root.sessionBin, "--toggle", "commu"]))
@@ -131,6 +137,8 @@ ShellRoot {
         id: menuSettings
         path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/p3r-desktop/settings.json"
         blockLoading: true
+        watchChanges: true
+        onFileChanged: reload()
         printErrors: false
     }
 
@@ -299,14 +307,7 @@ ShellRoot {
     }
 
     // Chosen on the Away page of Config; nothing by default. A film or a call that keeps the screen awake holds both off.
-    FileView {
-        id: settingsFile
-        path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/p3r-desktop/settings.json"
-        watchChanges: true
-        onFileChanged: reload()
-        printErrors: false
-    }
-    readonly property var away: Hud.away(settingsFile.text(), Number(Quickshell.env("P3R_FAKE_MINUTE")) || 60)
+    readonly property var away: Hud.away(menuSettings.text(), Number(Quickshell.env("P3R_FAKE_MINUTE")) || 60)
     // Made anew for each choice: one that is switched on after it was made never tells (Quickshell 0.3.2).
     Instantiator {
         model: root.away.off > 0 ? [root.away.off] : []

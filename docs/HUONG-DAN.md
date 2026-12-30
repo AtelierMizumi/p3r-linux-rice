@@ -47,7 +47,7 @@ Trong menu: phím mũi tên để đi, `Enter` để chọn, `Tab` để sang tr
 **Config › Away** đặt sau bao lâu không đụng máy thì tắt màn hình, khóa máy. Cả hai mặc định là không.
 
 Ở **Equip**: `←` `→` chỉnh âm lượng, `Space` tắt tiếng, `Enter` chọn loa hoặc micro. Phím nhạc dừng, chuyển bài của thứ đang
-phát. Pin còn 20, 10 và 5 % thì có tin nhắc cắm sạc.
+phát. Cắm USB hay thẻ nhớ thì có tin nhắn: bấm vào để mở, bấm tin tiếp theo trước khi rút ra (`Super+N` để tìm lại). Pin còn 20, 10 và 5 % thì có tin nhắc cắm sạc.
 
 Ở **Persona**: mỗi chương trình có một Persona đại diện, hiện theo cửa sổ đang chọn, hoặc theo cửa sổ đứng trước của workspace
 đang chọn. Một chương trình luôn gặp đúng một Persona; chỉ có 12 con nên hai chương trình có thể trùng nhau.

@@ -604,6 +604,39 @@ adjust_volume() {
   send_shell_ipc "osd-vol" || true
 }
 
+# Opens a plugged-in drive in the file manager, or makes it safe to pull out. 3: another part of it is still in use.
+drive() {
+  local what="$1" dev="$2" at disk
+  [[ "$dev" =~ ^/dev/[a-z0-9]+$ && -b "$dev" || -n "${P3R_FAKE_DRIVE:-}" ]] || { echo "p3r-niri-session: no such drive: $dev" >&2; return 2; }
+  case "$what" in
+    open)
+      at="$(lsblk -nro MOUNTPOINT "$dev" | head -n1)"
+      if [[ -z "$at" ]]; then
+        udisksctl mount -b "$dev" >/dev/null || return 1
+        at="$(lsblk -nro MOUNTPOINT "$dev" | head -n1)"
+      fi
+      [[ -n "$at" ]] || return 1
+      # lsblk writes a space as \x20.
+      at="$(printf '%b' "$at")"
+      setsid -f xdg-open "$at" >/dev/null 2>&1
+      ;;
+    eject)
+      if [[ -n "$(lsblk -nro MOUNTPOINT "$dev")" ]]; then
+        udisksctl unmount -b "$dev" >/dev/null || return 1
+      fi
+      disk="$(lsblk -nro PKNAME "$dev" | head -n1)"
+      disk="/dev/${disk:-${dev#/dev/}}"
+      [[ -z "$(lsblk -nro MOUNTPOINT "$disk" | tr -d '[:space:]')" ]] || return 3
+      # A card reader cannot be switched off; unmounted is enough.
+      udisksctl power-off -b "$disk" >/dev/null 2>&1 || true
+      ;;
+    *)
+      echo "usage: p3r-niri-session --drive [open | eject] DEVICE" >&2
+      return 2
+      ;;
+  esac
+}
+
 adjust_brightness() {
   local op="${1:-}"
   case "$op" in
@@ -822,6 +855,9 @@ case "${1:-}" in
   --vol)
     adjust_volume "${2:-}"
     ;;
+  --drive)
+    drive "${2:-}" "${3:-}"
+    ;;
   --media)
     case "${2:-}" in
       toggle | next | previous) send_shell_ipc "media $2" ;;
@@ -851,7 +887,7 @@ case "${1:-}" in
     launch_niri "$cfg"
     ;;
   *)
-    echo "usage: p3r-niri-session [--startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --space | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute|mic-mute | --media toggle|next|previous | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
+    echo "usage: p3r-niri-session [--startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --space | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute|mic-mute | --media toggle|next|previous | --drive open|eject DEVICE | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
     exit 2
     ;;
 esac

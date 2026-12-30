@@ -55,6 +55,7 @@ Variants {
             width: bar.width
             height: hud.stripHeight
             Region { x: bar.width - (bar.bare ? 550 : 0); width: bar.bare ? 550 : 0; height: bar.bare ? 136 : 0 }
+            Region { item: callOut.open ? callOut : null } // a message hangs out below the strip
         }
 
         readonly property string outputName: modelData && modelData.name ? modelData.name : ""
@@ -257,6 +258,7 @@ Variants {
             }
 
             CallOut {
+                id: callOut
                 theme: hud.theme
                 art: hud.art
                 anchors.left: floorRow.right

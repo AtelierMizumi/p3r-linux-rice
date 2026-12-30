@@ -44,8 +44,14 @@ Item {
 
     // Messages of the shell itself have ids below zero; one of a kind stands for all of it.
     property var own: ({})
-    function tell(app, title, body, act, urgent) {
-        const id = -1 - Math.max(0, ["Network", "Battery"].indexOf(app));
+    readonly property var kinds: ["Network", "Battery"] // a drive is a kind of its own, by device
+    function idOf(kind) {
+        if (kinds.indexOf(kind) === -1)
+            kinds.push(kind);
+        return -1 - kinds.indexOf(kind);
+    }
+    function tell(app, title, body, act, urgent, kind) {
+        const id = idOf(kind || app);
         own[id] = act;
         apply(Notes.accept(Notes.remove(state, id), { id: id, app: app, title: title, body: body, icon: "", photo: false, urgent: !!urgent, time: new Date() }, quiet || logOpen));
     }

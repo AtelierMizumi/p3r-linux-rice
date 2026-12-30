@@ -44,7 +44,8 @@ Arrow keys move, `Enter` chooses, `Tab` goes to the next page, `Escape` goes bac
 | **Config** | Brightness, network, power, touchpad, mouse, keys, motion; screens off and lock while you are away (both off until you choose a time) | `Super+Alt+S` |
 
 On **Equip**, `←` `→` change the volume, `Space` mutes, `Enter` chooses the output or the microphone. The media keys pause and
-skip whatever plays. At 20, 10 and 5 % of battery a message asks for the charger.
+skip whatever plays. A USB drive or memory card says so when it is plugged in: click the message to open it, click the next one before
+you pull it out (`Super+N` finds it again). At 20, 10 and 5 % of battery a message asks for the charger.
 
 On **Persona**, a Persona stands for the program of the chosen window, or the one in front on the chosen workspace. A program
 always gets the same one; there are twelve, so two programs may share.
