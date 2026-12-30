@@ -7,6 +7,7 @@ use crate::pointer::{CampHit, ConfigHit, SkillHit, SystemHit};
 use p3r_actions::settings::{MotionMode, SettingsSnapshot};
 use p3r_actions::system::PowerAction;
 use p3r_data::UiCue;
+use p3r_ui::{KeysEvent, KeysOutcome, KeysState};
 use p3r_ui::{
     CampCommand, CampEvent, CampOutcome, CampScreenKind, CampState, ConfigCommand, ConfigEvent,
     ConfigGroup, ConfigOutcome, ConfigState, ConfirmChoice, RootEntry, SkillEvent, SkillOutcome,
@@ -225,8 +226,10 @@ pub enum Action {
     OpenSystem,
     /// Open the Config screen (optionally pre-selecting a group such as `Network`).
     OpenConfig(Option<ConfigGroup>),
-    /// Open the read-only Shortcuts overlay.
+    /// Open the Shortcuts page.
     OpenShortcuts,
+    /// Give the named action new keys, or its usual ones back.
+    SetKey(&'static str, Option<String>),
     /// Toggle Niri's workspace overview and hide the menu.
     ToggleOverview,
     /// Run a confirmed power action (`loginctl` / `systemctl` / `niri`); report with `finish_action(..., true, now)`.
@@ -268,6 +271,8 @@ pub struct Controller {
     pub system: Option<SystemState>,
     pub config: Option<ConfigState>,
     pub camp: Option<CampState>,
+    /// The list of the Shortcuts page.
+    pub keys: KeysState,
     banner: Option<(String, Instant)>,
     opened: Option<Instant>,
     last_input: Option<Instant>,
@@ -292,6 +297,7 @@ impl Default for Controller {
             system: None,
             config: None,
             camp: None,
+            keys: KeysState::default(),
             banner: None,
             opened: None,
             last_input: None,
@@ -534,6 +540,9 @@ impl Controller {
     pub fn open_shortcuts(&mut self) {
         self.help_from = None;
         self.banner = None;
+        if self.keys.listening() {
+            let _ = self.keys.apply(KeysEvent::Cancel);
+        }
         self.screen = Screen::Shortcuts;
         self.policy.clear_animation();
         self.policy.mark_dirty();
@@ -978,8 +987,90 @@ impl Controller {
         }
     }
 
+    /// The Shortcuts page waits for new keys: every key goes to `take_combo`, those of the session too.
+    pub fn waits_for_keys(&self) -> bool {
+        self.visible() && self.screen == Screen::Shortcuts && self.keys.listening()
+    }
+
+    /// The keys pressed while the page waits; `None` when there is no name for them. Escape alone leaves it as it was.
+    pub fn take_combo(&mut self, keys: Result<String, ()>, now: Instant) -> Action {
+        let Some(id) = self.keys.waiting() else { return Action::None };
+        self.policy.mark_activity(now);
+        if keys.as_deref() == Ok("Escape") {
+            return self.key_shortcuts(Intent::Cancel);
+        }
+        let _ = self.keys.apply(KeysEvent::Cancel);
+        match keys {
+            Ok(k) => Action::SetKey(id, Some(k)),
+            Err(()) => self.finish_action(Err("That key cannot be used here".into()), false, now),
+        }
+    }
+
+    /// A key was changed, or not: says so either way.
+    pub fn told_key(&mut self, result: Result<String, String>, now: Instant) {
+        match result {
+            Ok(said) => {
+                let until = now + Duration::from_secs_f32(BANNER_SECONDS);
+                self.banner = Some((said, until));
+                self.policy.animate_until(until);
+                self.pending_cues.push(UiCue::Confirm);
+            }
+            Err(e) => {
+                let _ = self.finish_action(Err(e), false, now);
+            }
+        }
+        self.policy.mark_dirty();
+    }
+
+    pub fn hover_keys(&mut self, row: Option<usize>, now: Instant) {
+        // While it waits, a passing pointer must not end it.
+        if self.waits_for_keys() {
+            return;
+        }
+        if let Some(i) = row {
+            if self.keys.apply(KeysEvent::Point(i)) == KeysOutcome::Moved {
+                self.pending_cues.push(UiCue::Cursor);
+                self.policy.mark_dirty();
+                self.policy.mark_activity(now);
+            }
+        }
+    }
+
+    pub fn click_keys(&mut self, row: usize, now: Instant) -> Action {
+        self.policy.mark_activity(now);
+        self.banner = None;
+        let waited = self.keys.apply(KeysEvent::Point(row)) == KeysOutcome::Stopped;
+        self.policy.mark_dirty();
+        if waited {
+            self.pending_cues.push(UiCue::Cancel);
+            return Action::None;
+        }
+        self.key_shortcuts(Intent::Confirm)
+    }
+
     fn key_shortcuts(&mut self, intent: Intent) -> Action {
-        if intent == Intent::Cancel || intent == Intent::Help {
+        let event = match intent {
+            Intent::Up | Intent::PrevTab => KeysEvent::Up,
+            Intent::Down | Intent::NextTab => KeysEvent::Down,
+            Intent::PageUp => KeysEvent::PageUp,
+            Intent::PageDown => KeysEvent::PageDown,
+            Intent::First => KeysEvent::First,
+            Intent::Last => KeysEvent::Last,
+            Intent::Confirm => KeysEvent::Confirm,
+            Intent::Delete => KeysEvent::Reset,
+            Intent::Cancel | Intent::Help => KeysEvent::Cancel,
+            _ => return Action::None,
+        };
+        let out = self.keys.apply(event);
+        self.policy.mark_dirty();
+        let cue = match out {
+            KeysOutcome::None => return Action::None,
+            KeysOutcome::Moved => UiCue::Cursor,
+            KeysOutcome::Listening => UiCue::Confirm,
+            KeysOutcome::Stopped => UiCue::Cancel,
+            KeysOutcome::Fixed => UiCue::Error,
+            KeysOutcome::Reset(id) => return Action::SetKey(id, None),
+            KeysOutcome::Back => {
             self.pending_cues.push(UiCue::Cancel);
             if let Some(from) = self.help_from.take() {
                 self.screen = from;
@@ -987,7 +1078,10 @@ impl Controller {
                 return Action::None;
             }
             return self.return_from_subscreen();
-        }
+            }
+        };
+        self.banner = None;
+        self.pending_cues.push(cue);
         Action::None
     }
 
@@ -1327,7 +1421,7 @@ impl Controller {
     }
 
     pub fn scroll_active(&mut self, steps: i32, now: Instant) {
-        if !self.visible() || steps == 0 || self.typing() {
+        if !self.visible() || steps == 0 || self.typing() || self.waits_for_keys() {
             return;
         }
         if self.screen == Screen::Camp(CampScreenKind::Calendar) {

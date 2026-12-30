@@ -4,6 +4,7 @@ pub mod desktop;
 pub mod displays;
 pub mod exec;
 pub mod icons;
+pub mod keys;
 pub mod launch;
 pub mod prefs;
 pub mod recents;

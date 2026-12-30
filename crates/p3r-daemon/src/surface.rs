@@ -1,5 +1,8 @@
 //! The compositor-facing side: layer-shell Overlay surface, keyboard, screencopy snapshot.
 //! Everything Wayland-specific lives here so another compositor needs only another `Surface`.
+use smithay_client_toolkit::reexports::protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
+    zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1, zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
+};
 use crate::ime::{ImeOutput, ImeState};
 use crate::input::{KeyMods, KeyPress};
 use crate::pointer::{PointerInput, RestingPointer};
@@ -310,6 +313,12 @@ struct ManagerData;
 impl Dispatch2<WpFractionalScaleManagerV1, State> for ManagerData {
     fn event(&self, _: &mut State, _: &WpFractionalScaleManagerV1, _: <WpFractionalScaleManagerV1 as Proxy>::Event, _: &Connection, _: &QueueHandle<State>) {}
 }
+impl Dispatch2<ZwpKeyboardShortcutsInhibitManagerV1, State> for ManagerData {
+    fn event(&self, _: &mut State, _: &ZwpKeyboardShortcutsInhibitManagerV1, _: <ZwpKeyboardShortcutsInhibitManagerV1 as Proxy>::Event, _: &Connection, _: &QueueHandle<State>) {}
+}
+impl Dispatch2<ZwpKeyboardShortcutsInhibitorV1, State> for ManagerData {
+    fn event(&self, _: &mut State, _: &ZwpKeyboardShortcutsInhibitorV1, _: <ZwpKeyboardShortcutsInhibitorV1 as Proxy>::Event, _: &Connection, _: &QueueHandle<State>) {}
+}
 impl Dispatch2<WpViewporter, State> for ManagerData {
     fn event(&self, _: &mut State, _: &WpViewporter, _: <WpViewporter as Proxy>::Event, _: &Connection, _: &QueueHandle<State>) {}
 }
@@ -582,6 +591,7 @@ impl KeyboardHandler for State {
             shift: modifiers.shift,
             ctrl: modifiers.ctrl,
             alt: modifiers.alt,
+            logo: modifiers.logo,
         };
     }
     fn update_repeat_info(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, info: RepeatInfo) {
@@ -684,6 +694,9 @@ pub struct Wl {
     screencopy: ZwlrScreencopyManagerV1,
     exact_scale: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
     exact: Option<Exact>,
+    inhibit: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
+    /// While it lives, the keys of the session reach the menu instead of doing what they do.
+    holding: Option<ZwpKeyboardShortcutsInhibitorV1>,
     /// The size told to the compositor as fully covered, `None` while something below may show.
     opaque: Option<(u32, u32)>,
     layer: Option<LayerSurface>,
@@ -704,6 +717,7 @@ impl Wl {
         let shm = Shm::bind(&globals, &qh).map_err(|_| SurfaceError::MissingGlobal("wl_shm"))?;
         let screencopy = bind_screencopy(&globals, &qh)?;
         let text_input_manager: Option<ZwpTextInputManagerV3> = globals.bind(&qh, 1..=1, ManagerData).ok();
+        let inhibit = globals.bind(&qh, 1..=1, ManagerData).ok();
         let exact_scale = globals.bind(&qh, 1..=1, ManagerData).ok().zip(globals.bind(&qh, 1..=1, ManagerData).ok());
         let mut state = State {
             registry_state: RegistryState::new(&globals),
@@ -754,12 +768,35 @@ impl Wl {
             screencopy,
             exact_scale,
             exact: None,
+            inhibit,
+            holding: None,
             opaque: None,
             layer: None,
             active_output: None,
             ime_active: false,
             ime_cursor_rect: None,
         })
+    }
+
+    /// Asks for the session's own keys too, while the Shortcuts page waits for new ones. `false`: the compositor cannot.
+    pub fn hold_shortcuts(&mut self, on: bool) -> bool {
+        if !on {
+            if let Some(h) = self.holding.take() {
+                h.destroy();
+                // The key just pressed is still down and must not go on as one of the menu's.
+                self.state.repeat.clear();
+                let _ = self.queue.flush();
+            }
+            return true;
+        }
+        if self.holding.is_none() {
+            let seat = self.state.seat_state.seats().next();
+            if let (Some(m), Some(l), Some(seat)) = (&self.inhibit, &self.layer, seat) {
+                self.holding = Some(m.inhibit_shortcuts(l.wl_surface(), &seat, &self.queue.handle(), ManagerData));
+                let _ = self.queue.flush();
+            }
+        }
+        self.holding.is_some()
     }
 
     /// Logical size of the output the overlay covers, when the compositor has said it.
@@ -1174,6 +1211,7 @@ impl Surface for Wl {
     }
 
     fn hide(&mut self) {
+        self.hold_shortcuts(false);
         self.sync_ime(false, None);
         self.ime_active = false;
         self.ime_cursor_rect = None;
@@ -1185,6 +1223,7 @@ impl Surface for Wl {
     }
 
     fn let_go(&mut self) {
+        self.hold_shortcuts(false);
         self.sync_ime(false, None);
         let Some(layer) = &self.layer else { return };
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
@@ -1347,7 +1386,7 @@ mod tests {
             true,
             42,
             &shift,
-            KeyMods { shift: true, ctrl: false, alt: false },
+            KeyMods { shift: true, ctrl: false, alt: false, logo: false },
             t0 + Duration::from_millis(20),
         ));
         assert_eq!(repeat.next_deadline(), Some(deadline));
@@ -1394,6 +1433,7 @@ mod tests {
             shift: true,
             ctrl: true,
             alt: false,
+            logo: false,
         };
         assert!(arm_repeat_if_active(&mut repeat, focused, true, 108, &down, mods, t0));
         assert!(repeat.next_deadline().is_some());

@@ -1,8 +1,8 @@
-//! The Config screen (`Audio`, `Display`, `Network`, `Power`, `Input`, `Away`) and read-only `Shortcuts` view.
+//! The Config screen (`Audio`, `Display`, `Network`, `Power`, `Input`, `Away`).
 //!
 //! The board, the title and `INFO_POS` are the game's; the list is measured on footage frame 7950: rows 78 apart from y = 201,
 //! names ending at x = 570, the white bar from the left edge to x = 687. An open group takes the place of the list and gives the
-//! screen its own title, as Sound Settings does in the game. The Shortcuts page follows the game's Tutorial list.
+//! screen its own title, as Sound Settings does in the game.
 
 use crate::art::*;
 use crate::root::SceneError;
@@ -676,57 +676,4 @@ pub fn config_scene(state: &ConfigState, data: &ConfigData) -> Result<Art, Scene
     };
     a.guide(question, keys);
     Ok(a)
-}
-
-/// Every session key here is checked against `session/p3r-niri.kdl` by a test.
-pub const SHORTCUT_BINDINGS: [(&str, &str); 14] = [
-    ("Super+Space / Super+D", "Camp menu / Search apps, windows, pages"),
-    ("Super+S / Super+Shift+V", "Sound, Bluetooth, brightness / Clipboard"),
-    ("Super+BackSpace", "Typing: English, Vietnamese, Japanese in turn"),
-    ("Super+Alt+Space / Super+Shift+Space", "Typing: straight to Vietnamese / Japanese"),
-    ("Super+W / Super+P", "Wi-Fi, WARP, Bluetooth / Screens"),
-    ("Super+N / Super+Shift+N", "Messages / Quiet: only count them"),
-    ("Super+Tab / Super+O / Super+Enter", "Floors / All windows / Terminal"),
-    ("Super+Q / Super+F / Super+V", "Close / Maximize / Float window"),
-    ("Super+Left / Super+Shift+Left", "Go to the window beside / Move this one"),
-    ("Super+1 / Super+Shift+1", "Go to workspace 1-9 / Take the window there"),
-    ("Super+Alt+S / Super+Escape", "Settings / Lock"),
-    ("Super+Slash / F1", "This page, from the desktop / In the menu"),
-    ("Arrows, Tab, 1-9, letters", "Move in the menu; letters start a search"),
-    ("Esc / Right-click", "Back, or straight back to your work"),
-];
-
-/// The keys of the session and the menu, drawn as keys. The board and the title that climbs along it are the Tutorial list's.
-pub fn shortcuts_scene() -> Art {
-    let mut a = Art::default();
-    a.under.push(Piece::Shape(poly("board", &[[0.0, 0.0], [1790.0, 0.0], [1140.0, 1080.0], [0.0, 1080.0]], [13, 20, 60, 242])));
-    a.under.push(Piece::Shape(poly("wedge", &[[0.0, 0.0], [170.0, 0.0], [0.0, 182.0]], WHITE)));
-    let word = "SHORTCUTS";
-    let w = Word { text: word, centre: [1545.0, 610.0], cap: [1230.0 / Word::width(word), 215.0], angle: -59.0 };
-    a.under.push(Piece::Shape(w.shape(format!("title:{word}"), TITLE_GREY)));
-    for (i, (keys, what)) in SHORTCUT_BINDINGS.iter().enumerate() {
-        let y = 88.0 + 63.0 * i as f32;
-        if i > 0 {
-            a.shapes.push(slab("rule", [110.0, y, 1090.0 - 5.0 * i as f32, 1.5], 0.0, [117, 205, 247, 60]));
-        }
-        let mut x = 110.0;
-        for (k, combo) in keys.split(" / ").flat_map(|k| k.split(", ")).enumerate() {
-            if k > 0 {
-                x += 20.0;
-            }
-            for (j, key) in combo.split('+').enumerate() {
-                if j > 0 {
-                    x += 5.0;
-                }
-                let w = (text_width(key, 23.0) + 24.0).max(42.0);
-                a.shapes.push(pill("cap_low", [x, y + 17.0, w, 40.0], 7.0, [92, 112, 176, 255]));
-                a.shapes.push(pill("cap", [x, y + 12.0, w, 40.0], 7.0, WHITE));
-                a.text("shortcut_key_centre", key, [x, y + 12.0, w, 40.0], 23.0, BLACK);
-                x += w;
-            }
-        }
-        a.text("shortcut_action", *what, [690.0, y, 620.0 - 6.0 * i as f32, 66.0], 27.0, CYAN);
-    }
-    a.guide("Which keys do what?", &[("Esc", "Back")]);
-    a
 }

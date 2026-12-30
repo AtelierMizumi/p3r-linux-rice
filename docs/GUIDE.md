@@ -2,7 +2,7 @@
 
 [Tiếng Việt](HUONG-DAN.md) · [README](../README.md) · [Every key](keybindings.md)
 
-`Super` is the key with the Windows sign. Whenever you forget a key, press **`Super+/`**: the SHORTCUTS page opens on the screen.
+`Super` is the key with the Windows sign. Whenever you forget a key, press **`Super+/`**: the SHORTCUTS page opens on the screen. To change one, choose it there, press `Enter` (or click it) and press the new keys; `Del` gives the usual ones back. If the keys belong to another line, the two change places.
 
 ## 1. Log in
 
@@ -167,6 +167,7 @@ All files are in `~/.config/p3r-desktop/`, and none is required.
 | File | For |
 |---|---|
 | `niri.kdl` | Your own keys, window rules and screen places |
+| `keys.kdl` | Written by the Shortcuts page; do not edit it |
 | `startup.sh` (executable) | Programs to start at login |
 | `keybindings.json` | Keys inside the menu, see [keybindings.md](keybindings.md) |
 | `quests.json` | Tasks: `[{"title": "Buy medicine", "detail": "Aohige Pharmacy", "done": false}]` |

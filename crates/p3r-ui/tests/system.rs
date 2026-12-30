@@ -392,27 +392,6 @@ fn shut_down_is_last_and_asks_first() {
 }
 
 #[test]
-fn the_shortcuts_page_names_only_keys_the_session_binds() {
-    let kdl = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../session/p3r-niri.kdl")).unwrap();
-    let bound = |key: &str| {
-        let key = key.replace("Super", "Mod").replace("Enter", "Return");
-        kdl.lines().any(|l| l.trim_start().split_whitespace().next() == Some(key.as_str()))
-    };
-    let mut seen = 0;
-    for (keys, _) in p3r_ui::config::SHORTCUT_BINDINGS {
-        for key in keys.split(" / ").filter(|k| k.starts_with("Super+")) {
-            assert!(bound(key), "{key} is not in p3r-niri.kdl");
-            seen += 1;
-        }
-    }
-    assert!(seen >= 10, "only {seen} session keys are listed");
-    for key in ["Super+Space", "Super+D", "Super+N", "Super+S", "Super+Tab", "Super+Escape"] {
-        let rows = p3r_ui::config::SHORTCUT_BINDINGS.iter().filter(|(k, _)| k.split(" / ").any(|k| k == key)).count();
-        assert_eq!(rows, 1, "{key}");
-    }
-}
-
-#[test]
 fn a_word_under_the_cursor_is_drawn_dark_where_the_white_covers_it() {
     let data = system_data(true);
     let sc = system_scene(&SystemState::new(), &data, &params()).unwrap();

@@ -29,6 +29,10 @@ impl Dispatch<ZwpVirtualKeyboardV1, ()> for St {
 /// evdev key codes used by the tests.
 pub mod key {
     pub const ESC: u32 = 1;
+    pub const G: u32 = 34;
+    pub const F1: u32 = 59;
+    pub const SUPER: u32 = 125;
+    pub const DELETE: u32 = 111;
     pub const BACKSPACE: u32 = 14;
     pub const ENTER: u32 = 28;
     pub const A: u32 = 30;
@@ -93,6 +97,16 @@ impl VirtualKeyboard {
         let t = self.t0.elapsed().as_millis() as u32;
         self.kbd.key(t, code, 0);
         self.queue.roundtrip(&mut St).unwrap();
+    }
+
+    /// Taps `code` while Super is down.
+    pub fn with_super(&mut self, code: u32) {
+        self.press(key::SUPER);
+        self.kbd.modifiers(1 << 6, 0, 0, 0);
+        self.tap(code);
+        self.kbd.modifiers(0, 0, 0, 0);
+        self.release(key::SUPER);
+        std::thread::sleep(Duration::from_millis(60));
     }
 
     /// Presses and releases `code`, giving the compositor a moment to deliver it.

@@ -121,6 +121,7 @@ Supported `"profile"` values: `"desktop_ergonomic"` (default) and `"p3r_game"`. 
 
 - `~/.config/p3r-desktop/input.kdl`: touchpad, mouse and key repeat, written by the Config page from `settings.json`; do not edit it. `niri.kdl` is read after it and has the last word.
 - `~/.config/p3r-desktop/niri.kdl`: workspaces, window rules and keys, included at the end of `p3r-niri.kdl`.
+- `~/.config/p3r-desktop/keys.kdl`: keys changed on the Shortcuts page, written from `keys` in `settings.json` and read last of all; do not edit it. A key that was moved away from is bound to nothing, because niri cannot unbind one.
 - `~/.config/p3r-desktop/startup.sh` (executable): programs to start at every login.
 
 New screens stand to the right of the laptop, tops level: only `eDP-1` has a fixed place, niri lines the others up.

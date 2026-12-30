@@ -504,7 +504,9 @@ fn run() -> Result<(), String> {
         0.0,
         1.8,
         &mut |_, _, _, _, under, items| {
-            let l = build_shortcuts_items(&config_data, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
+            let mut keys = p3r_ui::KeysState::default();
+            keys.set_rows(p3r_daemon::screens::key_rows(std::path::Path::new("/nonexistent/settings.json")));
+            let l = build_shortcuts_items(&keys, &config_data, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
             under.extend(l.under);
             items.extend(l.over);
             Ok(Some(l.specs))

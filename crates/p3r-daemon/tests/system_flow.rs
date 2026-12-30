@@ -336,3 +336,39 @@ fn makoto_and_the_words_are_gone_from_system_before_the_menu_may_rest() {
     assert!(!c.policy.wants_frame(empty + Duration::from_secs(1)), "then it rests");
     assert!(!open(MotionMode::Reduced).policy.wants_frame(t0 + Duration::from_secs(1)));
 }
+
+#[test]
+fn new_keys_are_taken_as_pressed_and_every_way_out_says_so() {
+    use p3r_ui::KeyRow;
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_shortcuts();
+    let row = |id, what: &str| KeyRow { id, keys: "Super+D".into(), what: what.into(), changed: false };
+    c.keys.set_rows(vec![row("search", "Search"), row("files", "Files")]);
+    let _ = c.take_cues();
+    assert!(!c.waits_for_keys());
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
+    assert!(c.waits_for_keys());
+    c.hover_keys(Some(1), t);
+    c.scroll_active(1, t);
+    assert!(c.waits_for_keys(), "a passing pointer does not end it");
+    assert_eq!(c.take_combo(Ok("Mod+G".into()), t), Action::SetKey("search", Some("Mod+G".into())));
+    assert!(!c.waits_for_keys(), "one press is enough");
+    c.told_key(Ok("Search is now on Super+G".into()), t);
+    assert_eq!(c.banner(t), Some("Search is now on Super+G"));
+
+    assert_eq!(c.click_keys(1, t), Action::None);
+    assert!(c.waits_for_keys() && c.keys.chosen() == 1, "a click chooses the row and asks at once");
+    let _ = c.take_cues();
+    assert_eq!(c.take_combo(Ok("Escape".into()), t), Action::None);
+    assert!(!c.waits_for_keys() && c.screen == Screen::Shortcuts && !c.take_cues().is_empty());
+    assert_eq!(c.key_at(Some(Intent::Delete), t), Action::SetKey("files", None));
+    c.key_at(Some(Intent::Confirm), t);
+    assert_eq!(c.take_combo(Err(()), t), Action::None);
+    assert!(c.banner(t).is_some_and(|b| b.contains("cannot be used")));
+    c.key_at(Some(Intent::Last), t);
+    let _ = c.take_cues();
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
+    assert!(!c.waits_for_keys() && !c.take_cues().is_empty(), "a key that stays is not silent");
+}

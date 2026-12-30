@@ -2,7 +2,7 @@
 
 [English](GUIDE.md) · [README](../README.vi.md) · [Danh sách phím đầy đủ](keybindings.md)
 
-`Super` là phím có biểu tượng Windows. Quên phím nào cứ bấm **`Super+/`**: trang SHORTCUTS hiện ra ngay trên màn hình.
+`Super` là phím có biểu tượng Windows. Quên phím nào cứ bấm **`Super+/`**: trang SHORTCUTS hiện ra ngay trên màn hình. Muốn đổi thì chọn dòng đó, bấm `Enter` (hoặc bấm chuột), rồi bấm tổ hợp mới; `Del` trả về phím cũ. Nếu tổ hợp đang thuộc dòng khác thì hai dòng đổi phím cho nhau.
 
 ## 1. Đăng nhập
 
@@ -170,6 +170,7 @@ Mọi file nằm trong `~/.config/p3r-desktop/`, không file nào bắt buộc.
 | File | Để |
 |---|---|
 | `niri.kdl` | Phím, luật cửa sổ, vị trí màn hình của riêng bạn |
+| `keys.kdl` | Do trang Shortcuts ghi ra, đừng sửa tay |
 | `startup.sh` (chạy được) | Ứng dụng mở cùng lúc đăng nhập |
 | `keybindings.json` | Phím bên trong menu, xem [keybindings.md](keybindings.md) |
 | `quests.json` | Việc cần làm: `[{"title": "Mua thuốc", "detail": "Hiệu Aohige", "done": false}]` |

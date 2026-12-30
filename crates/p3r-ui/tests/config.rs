@@ -4,7 +4,7 @@ use p3r_actions::settings::{
 };
 use p3r_data::{Plg, UiLayout};
 use p3r_ui::{
-    config_scene, shortcuts_scene, ConfigCommand, ConfigData, ConfigEvent, ConfigGroup,
+    config_scene, ConfigCommand, ConfigData, ConfigEvent, ConfigGroup,
     ConfigOutcome, ConfigState, SceneError,
 };
 
@@ -410,20 +410,6 @@ fn missing_game_data_is_an_error() {
     let state = ConfigState::new(ok_snapshot());
     assert_eq!(config_scene(&state, &config_data(false, true)).unwrap_err(), SceneError::MissingPolygon("CONFIG".into()));
     assert_eq!(config_scene(&state, &config_data(true, false)).unwrap_err(), SceneError::MissingRow("INFO_POS".into()));
-}
-
-#[test]
-fn the_shortcuts_page_draws_every_key_as_a_cap_inside_the_board() {
-    let sc = shortcuts_scene();
-    let caps = sc.texts.iter().filter(|t| t.role == "shortcut_key_centre").count();
-    let keys: usize = p3r_ui::config::SHORTCUT_BINDINGS.iter().map(|(k, _)| k.split(" / ").flat_map(|k| k.split('+')).flat_map(|k| k.split(", ")).count()).sum();
-    assert_eq!(caps, keys);
-    for (_, what) in p3r_ui::config::SHORTCUT_BINDINGS {
-        assert!(sc.texts.iter().any(|t| t.role == "shortcut_action" && t.text == what));
-    }
-    let actions = sc.texts.iter().find(|t| t.role == "shortcut_action").unwrap().x;
-    assert!(sc.texts.iter().filter(|t| t.role == "shortcut_key_centre").all(|t| t.x >= 60.0 && t.x + t.max_width < actions));
-    assert!(sc.under.iter().any(|p| matches!(p, p3r_ui::Piece::Shape(s) if s.name == "title:SHORTCUTS")));
 }
 
 #[test]

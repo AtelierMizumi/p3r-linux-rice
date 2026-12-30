@@ -256,3 +256,6 @@ include optional=true "~/.config/p3r-desktop/input.kdl"
 
 // The owner's own workspaces, window places and keys. Programs to start at login go into ~/.config/p3r-desktop/startup.sh.
 include optional=true "~/.config/p3r-desktop/niri.kdl"
+
+// Keys as changed on the Shortcuts page. Last, because they were chosen last.
+include optional=true "~/.config/p3r-desktop/keys.kdl"

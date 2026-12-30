@@ -52,6 +52,10 @@ use p3r_data::{
 use p3r_render::present::{PresentError, PresentTarget};
 use p3r_render::text::FontSet;
 use p3r_render::{BackdropPass, HeroPass, KeptUi, Policy, Renderer, UiItem};
+use p3r_actions::keys::{reset_key, set_key, write_for_niri};
+use crate::input::combo;
+use p3r_ui::key_row_at;
+use crate::screens::key_rows;
 use p3r_ui::{
     categories_from, CampCommand, CampScreenKind, CampSnapshot, CampState, ConfigCommand,
     ConfigData, ConfirmChoice, RootAnimClock, RootData, RootStatusText, SkillData, SkillState,
@@ -525,6 +529,10 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut apps: Vec<App> = Vec::new();
     let mut ctl = Controller::default();
     ctl.policy.set_motion_mode(load_motion_mode(&settings_path));
+    ctl.keys.set_rows(key_rows(&settings_path));
+    if let Err(e) = write_for_niri(&settings_path) {
+        eprintln!("p3r-daemon: keys: {e}");
+    }
     audio.set_percent(load_menu_sound(&settings_path));
     let mut present: Option<PresentTarget> = None;
     let mut snapshot: Option<(u64, Arc<Texture>)> = None;
@@ -617,6 +625,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         let leaving = closing.is_some() || should_skip_keys_for_pending_actions(&actions);
         if !leaving {
             for (k, mods) in wl.take_keys_with_mods() {
+                if ctl.waits_for_keys() {
+                    if let Some(keys) = combo(&k, mods) {
+                        actions.push(ctl.take_combo(keys, now));
+                    }
+                    continue;
+                }
                 let intent = keymap.intent_for(ctl.key_screen(), &k, mods);
                 if ime_committed && matches!(intent, Some(crate::input::Intent::Text(_))) {
                     continue;
@@ -625,7 +639,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             }
             if ctl.is_visible() {
                 for (k, mods) in wl.poll_repeats(now) {
-                    if !ctl.takes_repeats() {
+                    if !ctl.takes_repeats() || ctl.waits_for_keys() {
                         continue;
                     }
                     let intent = keymap.intent_for(ctl.key_screen(), &k, mods);
@@ -666,7 +680,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                             let hit = ctl.camp.as_ref().and_then(|c| hit_test_camp(canvas, c));
                                             ctl.hover_camp(hit, now);
                                         }
-                                        Screen::Shortcuts => {}
+                                        Screen::Shortcuts => ctl.hover_keys(key_row_at(&ctl.keys, canvas), now),
                                     }
                                 }
                             }
@@ -695,7 +709,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                             .as_ref()
                                             .and_then(|c| hit_test_camp(canvas, c))
                                             .map_or(Action::None, |h| ctl.click_camp(h, now)),
-                                        Screen::Shortcuts => Action::None,
+                                        Screen::Shortcuts => key_row_at(&ctl.keys, canvas).map_or(Action::None, |i| ctl.click_keys(i, now)),
                                     };
                                     if !matches!(act, Action::None) {
                                         actions.push(act);
@@ -722,6 +736,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             let _ = wl.take_pointer_events();
             let _ = wl.poll_repeats(now);
         }
+        wl.hold_shortcuts(ctl.waits_for_keys());
         if wl.take_resized() || wl.take_scale_changed() {
             if let (Some(t), Some((w, h))) = (present.as_mut(), wl.physical_size()) {
                 match t.resize(w, h) {
@@ -853,6 +868,14 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 }
                 Action::OpenShortcuts => {
                     ctl.open_shortcuts();
+                }
+                Action::SetKey(id, keys) => {
+                    let said = match keys {
+                        Some(k) => set_key(&settings_path, id, &k),
+                        None => reset_key(&settings_path, id),
+                    };
+                    ctl.keys.set_rows(key_rows(&settings_path));
+                    ctl.told_key(said, Instant::now());
                 }
                 Action::OpenCamp(kind) => {
                     let mut camp = open_camp_page(kind, &mut item_page, ctl.policy.motion_mode());
@@ -1261,7 +1284,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     let Some(cfg_state) = ctl.config.as_ref() else { break Err(missing("config")) };
                                     build_config_items(cfg_state, &config_data, &sheet, &icons.sheet, banner, &white, vp)?
                                 }
-                                Screen::Shortcuts => build_shortcuts_items(&config_data, &sheet, &icons.sheet, banner, &white, vp)?,
+                                Screen::Shortcuts => build_shortcuts_items(&ctl.keys, &config_data, &sheet, &icons.sheet, banner, &white, vp)?,
                                 _ => {
                                     let Some(camp_state) = ctl.camp.as_ref() else { break Err(missing("camp")) };
                                     build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?

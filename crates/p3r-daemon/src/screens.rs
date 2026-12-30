@@ -829,7 +829,14 @@ pub fn build_config_items(
     camp_layers(art, &data.plg, sheet, icons, None, banner, white, viewport)
 }
 
+/// The changeable keys as they are now, for the Shortcuts page.
+pub fn key_rows(settings: &std::path::Path) -> Vec<p3r_ui::KeyRow> {
+    let row = |k: p3r_actions::keys::SessionKey| p3r_ui::KeyRow { id: k.id, keys: p3r_actions::keys::shown(&k.key), what: k.what.into(), changed: k.key != k.usual };
+    p3r_actions::keys::load_keys(settings).into_iter().map(row).collect()
+}
+
 pub fn build_shortcuts_items(
+    keys: &p3r_ui::KeysState,
     data: &ConfigData,
     sheet: &Sheet,
     icons: &IconSheet,
@@ -837,7 +844,7 @@ pub fn build_shortcuts_items(
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
-    camp_layers(shortcuts_scene(), &data.plg, sheet, icons, None, banner, white, viewport)
+    camp_layers(shortcuts_scene(keys), &data.plg, sheet, icons, None, banner, white, viewport)
 }
 
 pub fn build_camp_items(
