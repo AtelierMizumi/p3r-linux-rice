@@ -8,6 +8,7 @@ use p3r_data::{
 };
 use crate::icon_sheet::IconSheet;
 use crate::sheet::Sheet;
+use crate::crisp::crisp;
 use p3r_render::text::{Align, TextSpec};
 use p3r_render::camp_light::{bake_water_light, shard_mask, shard_quad, shard_rows, shard_sheet, shard_window, ShardOn, ShardRow, ShardWindow, WATER_LIGHT_FRAMES};
 use p3r_render::{
@@ -252,7 +253,7 @@ fn shape_to_item(shape: &SceneItem, white: &Arc<Texture>, viewport: [f32; 4]) ->
 }
 
 fn shapes_to_items(shapes: &[SceneItem], white: &Arc<Texture>, viewport: [f32; 4]) -> Vec<UiItem> {
-    joined(shapes.iter().map(|s| shape_to_item(s, white, viewport)))
+    joined(crisp(shapes.iter().map(|s| (s.name.clone(), shape_to_item(s, white, viewport)))).into_iter())
 }
 
 /// Joins flat pieces drawn one after the other in the same way. Each item gets two buffers of its own in every frame, so
@@ -737,7 +738,7 @@ fn camp_layers(
     // The banner lies where the keys are.
     let covered = |s: &SceneItem| banner.is_some() && ["help", "key", "guide_l"].iter().any(|n| s.name.starts_with(n));
     let mut over: Vec<UiItem> = art.front.iter().map(sprite).collect::<Result<_, _>>()?;
-    over.extend(joined(art.shapes.iter().filter(|s| !covered(s)).map(|s| shape_to_item(s, white, viewport))));
+    over.extend(joined(crisp(art.shapes.iter().filter(|s| !covered(s)).map(|s| (s.name.clone(), shape_to_item(s, white, viewport)))).into_iter()));
     for s in &art.sprites {
         over.push(sprite(s)?);
     }

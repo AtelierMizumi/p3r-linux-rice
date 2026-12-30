@@ -602,7 +602,8 @@ impl Art {
     /// 400 and 560: both rows end at 1866, capitals are 30 and 25 high, the small word 12.
     pub fn guide_named(&mut self, label: &str, question: &str, keys: &[(&str, &str)]) {
         const RIGHT: f32 = 1866.0;
-        let left = RIGHT - GuideLine::width(question, 30.0);
+        // Every word and key begins on a whole pixel: the same word is then the same picture on every page, and sharp.
+        let left = (RIGHT - GuideLine::width(question, 30.0)).round();
         self.guide_line("guide", GuideLine { text: question, left, base: 973.0, cap: 30.0, upright: false }, GUIDE_DARK, 1.8, true);
         let line = left + GuideLine::upright_width(label, 12.0) + 3.0;
         self.shapes.push(slab("guide_line", [line, 984.0, 1920.0 - line, 6.0], 0.0, [GUIDE_DARK[0], GUIDE_DARK[1], GUIDE_DARK[2], 120]));
@@ -610,15 +611,15 @@ impl Art {
         self.guide_line("guide_label", GuideLine { text: label, left, base: 991.0, cap: 12.0, upright: true }, GUIDE_DARK, 1.5, false);
         let mut x = RIGHT;
         for (key, name) in keys.iter().rev() {
-            x -= GuideLine::width(name, 24.0);
+            x = (x - GuideLine::width(name, 24.0)).round();
             self.guide_line("help", GuideLine { text: name, left: x, base: 1045.0, cap: 24.0, upright: false }, KEY_EDGE, 2.4, false);
             let tw = GuideLine::upright_width(key, 15.0);
-            let kw = (tw + 22.0).max(34.0);
+            let kw = (tw + 22.0).max(34.0).ceil();
             x -= kw + 8.0;
-            self.shapes.push(pill("key_edge", [x - 2.5, 1013.5, kw + 5.0, 39.0], 19.5, KEY_EDGE));
+            self.shapes.push(pill("key_edge", [x - 3.0, 1013.0, kw + 6.0, 40.0], 20.0, KEY_EDGE));
             self.shapes.push(pill("key_ring", [x, 1016.0, kw, 34.0], 17.0, WHITE));
-            self.shapes.push(pill("key", [x + 2.5, 1018.5, kw - 5.0, 29.0], 14.5, KEY_NAVY));
-            let k = GuideLine { text: key, left: x + (kw - tw) / 2.0, base: 1040.5, cap: 15.0, upright: true };
+            self.shapes.push(pill("key", [x + 3.0, 1019.0, kw - 6.0, 28.0], 14.0, KEY_NAVY));
+            let k = GuideLine { text: key, left: x + (kw - tw) / 2.0, base: 1040.0, cap: 15.0, upright: true };
             self.shapes.push(k.shape(&GUIDE_LETTERS, format!("key_name:{key}"), k.strokes(), WHITE));
             x -= 20.0;
         }

@@ -18,6 +18,7 @@ pub mod link_watch;
 pub mod sheet;
 pub mod app;
 pub mod capture;
+pub mod crisp;
 pub mod gpucheck;
 pub mod wallpaper;
 pub mod wipe;

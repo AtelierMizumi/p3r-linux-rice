@@ -613,8 +613,8 @@ pub fn shortcuts_scene() -> Art {
                     x += 5.0;
                 }
                 let w = (text_width(key, 23.0) + 24.0).max(42.0);
-                a.shapes.push(pill("key_low", [x, y + 17.0, w, 40.0], 7.0, [92, 112, 176, 255]));
-                a.shapes.push(pill("key", [x, y + 12.0, w, 40.0], 7.0, WHITE));
+                a.shapes.push(pill("cap_low", [x, y + 17.0, w, 40.0], 7.0, [92, 112, 176, 255]));
+                a.shapes.push(pill("cap", [x, y + 12.0, w, 40.0], 7.0, WHITE));
                 a.text("shortcut_key_centre", key, [x, y + 12.0, w, 40.0], 23.0, BLACK);
                 x += w;
             }

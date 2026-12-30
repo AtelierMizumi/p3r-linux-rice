@@ -483,7 +483,8 @@ pub fn camp_contour(screen: &str) -> Option<OutlineParams> {
         // The table says [0.332, 0.543, 0.807]; the game multiplies it further. This is the line itself, sRGB
         // (94, 126, 153): drawn at the size of the Root footage it is as dark as the line on the white neck there.
         "Top" => ([0.112, 0.209, 0.319], 0.08, 0.65),
-        "Skill" => ([0.079888, 0.103164, 0.161458], 0.09, 0.6),
+        // The table says [0.079888, 0.103164, 0.161458] and the footage shows just that, (20, 26, 41), round the evoker.
+        "Skill" => ([0.00718, 0.010521, 0.02234], 0.09, 0.6),
         "Item" => ([0.027746, 0.082817, 0.255208], 0.06, 0.1),
         "Equip" => ([0.572086, 0.666188, 0.791667], 0.18, 0.1),
         "Status" => ([0.594618, 0.639159, 0.713542], 0.07, 0.1),

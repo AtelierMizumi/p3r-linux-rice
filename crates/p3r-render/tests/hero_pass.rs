@@ -181,6 +181,30 @@ fn evoker_bone_projects_inside_skill_canvas() {
 }
 
 #[test]
+fn the_evoker_is_as_dark_as_in_the_game() {
+    let Some((pack, r)) = setup() else { return };
+    let assets = HeroAssets::load(&pack).unwrap();
+    let cams = CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap()).unwrap();
+    let clip = Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0004_BASE_CampSkillLoop.glb").unwrap()).unwrap();
+    let mut pass = HeroPass::new(&r, &assets).unwrap();
+    let cam = HeroCamera::from_camp_row(cams.row("Skill").unwrap(), "Skill");
+    let ui_id = pass.render(&assets, Some(&clip), 0.0, &cam, None, None, &HeroBlitParams::default(), (1920, 1080)).unwrap();
+    let (vertices, indices) = quad(1920.0, 1080.0);
+    let item = UiItem {
+        vertices,
+        indices,
+        texture_id: Some(ui_id),
+        texture: Arc::new(Texture { width: 1920, height: 1080, srgb: false, rgba8: vec![] }),
+        blend: Blend::Alpha,
+        stencil: StencilMode::None,
+    };
+    let img = r.draw_ui(1920, 1080, [0.0, 0.0, 0.0, 1.0], &[item]).unwrap();
+    let count = |want: [f32; 3]| img.rgba.chunks_exact(4).filter(|p| (0..3).all(|k| (p[k] * 255.0 - want[k]).abs() <= 3.0)).count();
+    // (85,103,143) in footage frame 480; the same colour taken for light would be (156,171,198).
+    assert!(count([85.0, 103.0, 143.0]) > 5000, "{} pixels of the evoker's colour", count([85.0, 103.0, 143.0]));
+}
+
+#[test]
 fn the_hole_under_his_hand_on_status_shows_his_other_face() {
     let Some((pack, r)) = setup() else { return };
     let assets = HeroAssets::load(&pack).unwrap();

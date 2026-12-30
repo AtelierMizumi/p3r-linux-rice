@@ -229,8 +229,13 @@ void main() {
 
     // 2: CaFiOp unlit flat fill
     if (mode > 1.5 && mode < 2.5) {
-        vec3 flat_fill = u_mat.extra.x > 0.5 ? tex_sample.rgb * u_mat.fill_color.rgb : u_mat.fill_color.rgb;
-        out_color = vec4(clamp(flat_fill, 0.0, 1.0), 1.0);
+        // The colour of the material is what the screen shows, not light: the evoker is (86,105,145) in the asset and
+        // (85,103,143) in the footage.
+        vec3 flat_fill = srgb_to_linear(clamp(u_mat.fill_color.rgb, 0.0, 1.0));
+        if (u_mat.extra.x > 0.5) {
+            flat_fill *= tex_sample.rgb;
+        }
+        out_color = vec4(flat_fill, 1.0);
         return;
     }
 
