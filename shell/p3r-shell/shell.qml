@@ -6,6 +6,7 @@ import Quickshell.Wayland
 import Quickshell.Services.Pipewire
 import "Hud.js" as Hud
 import "Niri.js" as Niri
+import "Record.js" as Record
 import "Sound.js" as Sound
 
 ShellRoot {
@@ -128,6 +129,28 @@ ShellRoot {
         onNews: (title, body) => notes.tell("Network", title, body, () => Quickshell.execDetached([root.sessionBin, "--toggle", "commu"]))
     }
 
+    // The recording of the screen goes on without this shell; one that starts later asks for it.
+    property real recordingSince: 0
+    property bool recordingStops: false
+    function recordingNews(line) {
+        const n = Record.read(line);
+        if (!n)
+            return;
+        if (n.since !== undefined)
+            recordingSince = n.since;
+        recordingStops = n.stopping;
+        if (n.title)
+            notes.tell("Recording", n.title, n.body, () => {
+                if (n.file)
+                    Quickshell.execDetached(["xdg-open", n.file]);
+            });
+    }
+    Process {
+        command: [root.sessionBin, "--record", "status"]
+        running: true
+        stdout: SplitParser { onRead: since => root.recordingNews("record on " + since) }
+    }
+
     TrayMenu {
         id: trayMenu
         theme: theme
@@ -160,6 +183,8 @@ ShellRoot {
         memPct: root.memPct
         notes: notes
         net: net.now
+        recordingSince: root.recordingSince
+        recordingStops: root.recordingStops
         onTrayMenu: (item, x, screen) => {
             trayMenu.screen = screen;
             trayMenu.show(item, x);
@@ -500,6 +525,8 @@ ShellRoot {
                         root.pendingImeOsd = true;
                         statusPoll.running = false;
                         statusPoll.running = true;
+                    } else if (cmd.startsWith("record ")) {
+                        root.recordingNews(cmd);
                     } else if (cmd.startsWith("media ")) {
                         root.steerPlayer(cmd.split(" ")[1]);
                     } else if (/^osd-mic (on|off) \d+$/.test(cmd)) {

@@ -69,6 +69,7 @@ Cửa sổ xếp thành cột trên một dải ngang dài; workspace là các t
 | `Super+Tab` | Chọn tầng trên tháp (xem dưới) |
 | `Super+O` | Nhìn mọi cửa sổ cùng lúc, kéo thả được |
 | `Super+Shift+S` | Chụp một vùng màn hình |
+| `Super+Shift+R` | Quay màn hình; bấm lần nữa để dừng |
 
 **Tháp (`Super+Tab`):** mỗi workspace là một tầng, tầng cao nằm trên, kèm tên chương trình đang đứng trước. Mỗi màn hình là một
 block riêng, có vạch ngăn ở giữa. `↑` `↓` chọn tầng, `←` `→` chọn cửa sổ trong tầng, `Enter` để đi, `Esc` hoặc `Super+Tab` để
@@ -84,6 +85,11 @@ Khi không có cửa sổ, thanh lui đi, chỉ còn số tầng và ngày.
 - **EN / VI / JA:** bộ gõ đang dùng, bấm để đổi.
 - **Hai bảng số:** trên là CPU và pin, dưới là RAM và âm lượng. Số đỏ là đang nguy: CPU hoặc RAM từ 90%, pin dưới 20% mà chưa cắm sạc. `MAX` là pin đầy. Lăn chuột trên `VOL` để chỉnh âm lượng.
 - **Ngày và mặt trăng:** bấm để mở lịch. Mặt trăng là pha trăng thật của hôm nay.
+
+**Quay màn hình (`Super+Shift+R`):** quay trọn màn hình bạn đang dùng, kèm âm thanh đang phát ra loa lúc bắt đầu. Trong phim không
+có tiếng micro, nhưng có ô đỏ đếm giờ trên thanh; bấm vào ô đó cũng là dừng. Phim nằm trong thư mục Videos, tên
+`P3R-<ngày>_<giờ>.mkv`; bấm vào tin báo cuối cùng để mở. Rút màn hình hoặc đĩa còn dưới 500 MB thì tự dừng và giữ phần đã quay.
+Cần gói `wf-recorder`.
 
 ## 6. Tin nhắn
 

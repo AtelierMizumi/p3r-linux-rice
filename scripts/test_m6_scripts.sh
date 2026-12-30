@@ -662,6 +662,86 @@ else
   bad "a drive is opened, and let go only when nothing on it is in use"
 fi
 
+# Recording the screen: one key starts and ends it, and every end is told to the shell.
+REC="$W/rec"; mkdir -p "$REC/bin" "$REC/rt" "$REC/My Videos"
+cat > "$REC/bin/wf-recorder" <<'X'
+#!/bin/bash
+[[ "$1" != --help ]] || { echo "  --audio-backend  Specifies"; exit 0; }
+printf '%s\n' "$@" > "$REC/args"; echo start >> "$REC/starts"
+[[ ! -e "$REC/refuse" ]] || exit 1
+while [[ $# -gt 0 ]]; do [[ "$1" != -f ]] || out="$2"; shift; done
+echo film > "$out"
+# As the real one: on a still screen it hears the signal only when something is drawn.
+trap '[[ -e "$REC/still" ]] || exit 0; asked=1' TERM
+for _ in $(seq 400); do [[ -z "${asked:-}" || ! -e "$REC/drawn" ]] || exit 0; [[ ! -e "$REC/die" ]] || exit 1; sleep 0.05; done
+X
+cat > "$REC/bin/niri" <<'X'
+#!/bin/bash
+case "$*" in
+  *focused-output*) echo '{"name":"DP-9"}' ;;
+  *outputs*) [[ ! -e "$REC/gone" ]] || exit 1; echo '{"DP-9":{}}' ;;
+  *do-screen-transition*) touch "$REC/drawn" ;;
+esac
+X
+printf '#!/bin/bash\necho "$REC/My Videos"\n' > "$REC/bin/xdg-user-dir"
+cat > "$REC/bin/pactl" <<'X'
+#!/bin/bash
+case "$*" in
+  get-default-sink) echo speakers ;;
+  "list short sources") printf '1\tmicrophone\tx\n'; [[ -e "$REC/nosound" ]] || printf '2\tspeakers.monitor\tx\n' ;;
+esac
+X
+printf '#!/bin/bash\nexit 0\n' > "$REC/bin/notify-send"
+chmod +x "$REC/bin"/*
+cat > "$REC/listen.py" <<'PY'
+import os, socket, sys
+s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(8)
+while True:
+    c = s.accept()[0]
+    with open(sys.argv[2], "ab") as f: f.write(c.recv(400))
+PY
+python3 "$REC/listen.py" "$REC/rt/p3r-shell.sock" "$REC/told" & rec_listener=$!
+rec() { env REC="$REC" PATH="$REC/bin:$PATH" XDG_RUNTIME_DIR="$REC/rt" P3R_RECORD_LOOK=0.2 "$SESSION_SCRIPT" --record "$@"; }
+rec_wait() { local _; for _ in $(seq 80); do grep -q "$1" "$REC/told" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+rec_new() { rm -f "$REC"/{told,args,starts,still,drawn,die,gone,nosound,refuse} "$REC/My Videos"/*; }
+for _ in $(seq 50); do [[ -S "$REC/rt/p3r-shell.sock" ]] && break; sleep 0.1; done
+
+rec_new; rec & rec; wait $!; rec_wait '^record on [0-9]*$'; sleep 0.3
+since="$(rec status)"; rec; rec_wait '^record saved'; ended="$(rec status)"
+if [[ "$(wc -l < "$REC/starts")" == 1 && "$since" =~ ^[0-9]+$ && -z "$ended" ]] \
+  && grep -qx 'record stopping' "$REC/told" && grep -qE "^record saved [0-9]+ sound $REC/My Videos/P3R-[0-9_-]+\.mkv$" "$REC/told" \
+  && grep -qx -- '--audio=speakers.monitor' "$REC/args" && grep -qx DP-9 "$REC/args"; then
+  pass "one key starts one recording with the sound of the speakers, and ends it"
+else
+  cat "$REC/told" "$REC/args"; bad "one key starts one recording with the sound of the speakers, and ends it"
+fi
+rec_new; touch "$REC/still" "$REC/nosound"; rec; rec_wait '^record on'; rec
+if rec_wait '^record saved [0-9]* silent ' && ! grep -q audio "$REC/args"; then
+  pass "a recording of a still screen ends too, and never takes the microphone instead of the speakers"
+else
+  bad "a recording of a still screen ends too, and never takes the microphone instead of the speakers"
+fi
+rec_new; rec; rec_wait '^record on'; sleep 1.1; touch "$REC/die"; rec_wait '^record cut [0-9]* sound '; died=$?
+rec_new; rec; rec_wait '^record on'; sleep 1.1; touch "$REC/gone"; rec_wait '^record cut [0-9]* sound '; gone=$?
+if [[ "$died $gone" == "0 0" && -z "$(rec status)" ]] && ! pgrep -f "$REC/bin/wf-recorder" >/dev/null; then
+  pass "a recorder that ends by itself, or whose screen is gone, is told and leaves nothing running"
+else
+  bad "a recorder that ends by itself, or whose screen is gone, is told and leaves nothing running ($died $gone)"
+fi
+rec_new; sleep 60 & other=$!
+printf '%s\n%s\n' "$other" 1 > "$REC/rt/p3r-recording"; stale="$(rec status)"; rec; rec_wait '^record on'; rec; rec_wait '^record saved'; kept=$?
+kill -0 "$other" 2>/dev/null; alive=$?; kill "$other"
+rec_new; touch "$REC/refuse"; rec; rec_wait '^record failed start'; refused=$?
+mv "$REC/bin/wf-recorder" "$REC/wf-recorder"
+rec_new; REC_PATH="$(printf '%s' "$PATH" | tr ':' '\n' | while read -r d; do [[ -x "$d/wf-recorder" ]] || printf '%s:' "$d"; done)"
+PATH="$REC_PATH" rec; rec_wait '^record failed missing'; missing=$?
+if [[ -z "$stale" && "$kept $alive $refused $missing" == "0 0 0 0" && -z "$(ls "$REC/My Videos")" ]]; then
+  pass "an old note harms no other program; a recorder that fails or is not installed is told"
+else
+  bad "an old note harms no other program; a recorder that fails or is not installed is told ($stale $kept $alive $refused $missing)"
+fi
+kill "$rec_listener" 2>/dev/null
+
 # --shell restricts Quickshell to Mesa EGL + Intel ICD + P3R_WALLPAPER
 if P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" P3R_WALLPAPER="$W/given.png" \
   XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" \

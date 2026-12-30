@@ -29,6 +29,7 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 | `Super+1..9` / `Super+Shift+1..9` | Switch workspace / Move window to workspace |
 | `Super+Escape` | Lock screen (`p3r-niri-session --lock` → Quickshell PAM `WlSessionLock`) |
 | `Print` / `Super+Shift+S` | Interactive screenshot (`niri` screenshot) |
+| `Super+Shift+R` | Record the screen in use: start, stop (`wf-recorder`) |
 | `XF86AudioRaiseVolume` / `LowerVolume` / `Mute` | `wpctl` volume + `p3r-shell` OSD |
 | `XF86AudioMicMute` | Mute the microphone in use; a card says which way it went |
 | `XF86AudioPlay` / `Next` / `Prev` | Pause, next, previous of what is playing (else of the player steered last), with a card naming it |

@@ -7,7 +7,7 @@ use std::path::Path;
 const SESSION: &str = include_str!("../../../session/p3r-niri.kdl");
 
 /// Name in the settings, what it does, and the key `session/p3r-niri.kdl` gives it.
-const CHANGEABLE: [(&str, &str, &str); 27] = [
+const CHANGEABLE: [(&str, &str, &str); 28] = [
     ("menu", "Camp menu", "Mod+Space"),
     ("search", "Search apps, windows, pages", "Mod+D"),
     ("sound", "Sound, Bluetooth, brightness", "Mod+S"),
@@ -34,6 +34,7 @@ const CHANGEABLE: [(&str, &str, &str); 27] = [
     ("narrower", "Narrower window", "Mod+Minus"),
     ("wider", "Wider window", "Mod+Equal"),
     ("picture", "Picture of the screen", "Mod+Shift+S"),
+    ("record", "Record the screen: start, stop", "Mod+Shift+R"),
     ("lock", "Lock", "Mod+Escape"),
 ];
 

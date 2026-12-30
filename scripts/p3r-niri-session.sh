@@ -637,6 +637,112 @@ drive() {
   esac
 }
 
+RECORDING="${XDG_RUNTIME_DIR:-/tmp}/p3r-recording" # process, when it began, the film
+
+tell_record() {
+  send_shell_ipc "record $*" || case "$1" in
+    saved | cut) tell_owner "The recording is saved" "$4" ;;
+    failed) tell_owner "The recording did not start" "$2" ;;
+  esac
+}
+
+# The process of the recording under way. Its number may since belong to another program.
+recorder_pid() {
+  local pid=""
+  [[ -r "$RECORDING" ]] && IFS= read -r pid < "$RECORDING" || return 1
+  [[ "$pid" =~ ^[0-9]+$ && "$(cat "/proc/$pid/comm" 2>/dev/null)" == wf-recorder ]] || return 1
+  echo "$pid"
+}
+
+record() {
+  local pid
+  case "$1" in
+    "")
+      if pid="$(recorder_pid)"; then
+        stop_recording "$pid"
+      elif ! command -v wf-recorder >/dev/null 2>&1; then
+        tell_record failed missing
+      else
+        setsid -f "$0" --record run </dev/null >/dev/null 2>&1
+      fi
+      ;;
+    status) [[ -z "$(recorder_pid)" ]] || sed -n 2p "$RECORDING" ;;
+    run) run_recording ;;
+    *)
+      echo "usage: p3r-niri-session --record [status]" >&2
+      return 2
+      ;;
+  esac
+}
+
+stop_recording() {
+  local pid="$1" i
+  touch "$RECORDING.stop"
+  send_shell_ipc "record stopping" || true
+  kill -TERM "$pid" 2>/dev/null || return 0
+  # It hears that only once something is drawn. If nothing is, have niri draw all screens once more, as they are.
+  for i in $(seq 20); do
+    sleep 0.5
+    [[ "$(recorder_pid)" == "$pid" ]] || return 0
+    (( i % 4 != 2 )) || niri msg action do-screen-transition --delay-ms 0 >/dev/null 2>&1 || true
+  done
+  kill -KILL "$pid" 2>/dev/null || true # a Matroska file is good up to there
+}
+
+# Without its screen or without niri the recorder would write the last picture for ever; and a full disk stops everything.
+watch_recording() {
+  local pid="$1" output="$2" folder="$3"
+  while sleep "${P3R_RECORD_LOOK:-3}"; do
+    niri msg --json outputs 2>/dev/null | grep -qF "\"$output\"" && (( $(free_mb "$folder") > 500 )) && continue
+    kill -KILL "$pid" 2>/dev/null || true
+    return 0
+  done
+}
+
+free_mb() { df -Pm "$1" | awk 'NR == 2 { print $4 }'; }
+
+run_recording() {
+  local output folder file sink sound=silent pid watcher begun took how=cut code=0
+  local -a hear=()
+  # Two presses close together: only one of them records.
+  exec 9> "$RECORDING.lock"
+  flock -n 9 || return 0
+  rm -f "$RECORDING" "$RECORDING.stop"
+  output="$(niri msg --json focused-output | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')" \
+    || { tell_record failed start; return 1; }
+  folder="$(xdg-user-dir VIDEOS 2>/dev/null || true)"
+  [[ -n "$folder" && "${folder%/}" != "$HOME" ]] || folder="$HOME/Videos"
+  mkdir -p "$folder"
+  (( $(free_mb "$folder") > 1000 )) || { tell_record failed full; return 1; }
+  file="$folder/P3R-$(date +%Y-%m-%d_%H-%M-%S).mkv"
+  # What the speakers play. Left to itself the recorder may take the microphone.
+  sink="$(pactl get-default-sink 2>/dev/null || true)"
+  if [[ -n "$sink" ]] && pactl list short sources 2>/dev/null | cut -f2 | grep -qxF "$sink.monitor"; then
+    sound=sound
+    hear=("--audio=$sink.monitor")
+    ! wf-recorder --help 2>&1 | grep -q -- --audio-backend || hear+=(--audio-backend=pulse)
+  fi
+  wf-recorder -o "$output" -f "$file" -c libx264 -p preset=veryfast -p crf=20 -x yuv420p -r 60 "${hear[@]}" \
+    </dev/null >"$RECORDING.log" 2>&1 9>&- &
+  pid=$!
+  begun="$(date +%s)"
+  printf '%s\n' "$pid" "$begun" "$file" > "$RECORDING"
+  send_shell_ipc "record on $begun" || true
+  watch_recording "$pid" "$output" "$folder" 9>&- &
+  watcher=$!
+  wait "$pid" || code=$?
+  kill "$watcher" 2>/dev/null || true
+  took=$(( $(date +%s) - begun ))
+  [[ ! -e "$RECORDING.stop" ]] || how=saved
+  rm -f "$RECORDING" "$RECORDING.stop"
+  if [[ ! -s "$file" || ( "$how" == cut && "$code" != 0 && "$took" -lt 1 ) ]]; then
+    rm -f "$file"
+    tell_record failed start
+    return 1
+  fi
+  tell_record "$how" "$took" "$sound" "$file"
+}
+
 adjust_brightness() {
   local op="${1:-}"
   case "$op" in
@@ -858,6 +964,9 @@ case "${1:-}" in
   --drive)
     drive "${2:-}" "${3:-}"
     ;;
+  --record)
+    record "${2:-}"
+    ;;
   --media)
     case "${2:-}" in
       toggle | next | previous) send_shell_ipc "media $2" ;;
@@ -887,7 +996,7 @@ case "${1:-}" in
     launch_niri "$cfg"
     ;;
   *)
-    echo "usage: p3r-niri-session [--startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --space | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute|mic-mute | --media toggle|next|previous | --drive open|eject DEVICE | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
+    echo "usage: p3r-niri-session [--startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --space | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute|mic-mute | --media toggle|next|previous | --record [status] | --drive open|eject DEVICE | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
     exit 2
     ;;
 esac

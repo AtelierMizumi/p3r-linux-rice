@@ -27,6 +27,8 @@ Variants {
     required property var notes
     required property var net
     signal trayMenu(var item, real x, var screen)
+    property real recordingSince: 0
+    property bool recordingStops: false
     property bool darkHour: true
     property string art: ""
     property bool mayMove: true // false on battery or behind the lock: the water stands still
@@ -329,6 +331,13 @@ Variants {
                     readings: hud.batteryPct >= 0 ? [{ kind: "battery", label: "BAT", value: hud.batteryPct, charging: hud.batteryStatus === "Charging" || hud.batteryStatus === "Full", target: "status" }, sound] : [sound]
                     onChosen: target => hud.open(target)
                     onTurned: up => Quickshell.execDetached([hud.sessionBin, "--vol", up ? "+5%" : "-5%"])
+                }
+                // Last, beside the date: a message that slides in from the left does not reach it.
+                RecordPlate {
+                    theme: hud.theme
+                    since: hud.recordingSince
+                    stopping: hud.recordingStops
+                    onStopAsked: Quickshell.execDetached([hud.sessionBin, "--record"])
                 }
             }
 

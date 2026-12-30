@@ -66,6 +66,7 @@ Windows stand as columns on one long strip; workspaces are floors, shown at the 
 | `Super+Tab` | Choose a floor of the tower (below) |
 | `Super+O` | See all windows at once, and drag them |
 | `Super+Shift+S` | Picture of a part of the screen |
+| `Super+Shift+R` | Record the screen; once more to stop |
 
 **The tower (`Super+Tab`):** every workspace is a floor, the highest on top, with the program in front on it. Each screen is a block
 of its own, with a line between them. `↑` `↓` choose a floor, `←` `→` a window on it, `Enter` goes there, `Esc` or `Super+Tab`
@@ -80,7 +81,13 @@ Without windows the bar steps back and only the floor and the date stay.
 - **Envelope with a number:** unread messages.
 - **EN / VI / JA:** the typing language; click to change it.
 - **Two panels:** CPU and battery above, memory and volume below. A red number is a warning: CPU or memory from 90 %, battery at 20 % or less without a charger. `MAX` is a full battery. Turn the wheel over `VOL` for the volume.
+- **Red plate with a time:** the screen is being recorded; a click stops it (below).
 - **Date and moon:** click for the calendar. The moon shows today's real phase.
+
+**Recording (`Super+Shift+R`):** takes the screen you are on, whole, with the sound the speakers play at that moment. The
+microphone is not in it, and the red plate is. The film goes to your Videos folder as `P3R-<date>_<time>.mkv`; the message at
+the end opens it. It ends by itself when the screen is unplugged or less than 500 MB of room is left, and keeps what it has.
+Needs the package `wf-recorder`.
 
 ## 6. Messages
 

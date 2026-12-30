@@ -229,6 +229,7 @@ binds {
     Ctrl+Print  { screenshot-screen; }
     Alt+Print   { screenshot-window; }
     Mod+Shift+S { screenshot; }
+    Mod+Shift+R repeat=false hotkey-overlay-title="Record the screen: start, stop" { spawn "/usr/local/bin/p3r-niri-session" "--record"; }
 
     // Audio & Brightness (with P3R OSD)
     XF86AudioRaiseVolume allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "+5%"; }
