@@ -574,7 +574,7 @@ pub fn config_scene(state: &ConfigState, data: &ConfigData) -> Result<Art, Scene
 
 /// Every session key here is checked against `session/p3r-niri.kdl` by a test.
 pub const SHORTCUT_BINDINGS: [(&str, &str); 14] = [
-    ("Tap Super / Super+D", "Camp menu / Search apps, windows, pages"),
+    ("Super+Space / Super+D", "Camp menu / Search apps, windows, pages"),
     ("Super+S / Super+Shift+V", "Sound, Bluetooth, brightness / Clipboard"),
     ("Super+BackSpace", "Typing: English, Vietnamese, Japanese in turn"),
     ("Super+Alt+Space / Super+Shift+Space", "Typing: straight to Vietnamese / Japanese"),

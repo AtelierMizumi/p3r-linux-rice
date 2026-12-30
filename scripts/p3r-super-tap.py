@@ -4,7 +4,7 @@
 niri cannot bind a bare modifier, so this reads the keyboards directly (evdev, user in the input group).
 A tap is Super pressed and released with no other key pressed while it is held.
 Any other key cancels the tap. Repeats are ignored.
-usage: p3r-super-tap.py            (runs in the session; started by niri spawn-at-startup)
+usage: p3r-super-tap.py            (optional: nothing installs or starts it; the menu is on Super+Space)
 Privilege: reading /dev/input/event* needs the input group, and that group can read every keyboard.
 This is the cost of a bare-Super tap on niri. A udev rule for one device or a system helper would narrow it.
 """

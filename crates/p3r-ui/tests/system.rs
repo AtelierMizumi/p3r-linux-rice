@@ -406,7 +406,7 @@ fn the_shortcuts_page_names_only_keys_the_session_binds() {
         }
     }
     assert!(seen >= 10, "only {seen} session keys are listed");
-    for key in ["Tap Super", "Super+D", "Super+N", "Super+S", "Super+Tab", "Super+Escape"] {
+    for key in ["Super+Space", "Super+D", "Super+N", "Super+S", "Super+Tab", "Super+Escape"] {
         let rows = p3r_ui::config::SHORTCUT_BINDINGS.iter().filter(|(k, _)| k.split(" / ").any(|k| k == key)).count();
         assert_eq!(rows, 1, "{key}");
     }

@@ -140,7 +140,6 @@ run_or_print() {
 run_or_print install -d -m 0755 "$bin_dir" "$share_dir" "$share_dir/p3r-shell/shaders" "$share_dir/kitty" "$ws_dir"
 run_or_print install -m 0755 "$daemon_bin" "$bin_dir/p3r-daemon"
 run_or_print install -m 0755 "$ROOT/scripts/p3r-niri-session.sh" "$bin_dir/p3r-niri-session"
-run_or_print install -m 0755 "$ROOT/scripts/p3r-super-tap.py" "$bin_dir/p3r-super-tap"
 run_or_print install -m 0644 "$ROOT/session/p3r-niri.kdl" "$share_dir/p3r-niri.kdl"
 run_or_print install -m 0644 "$ROOT/session/p3r-mako.conf" "$share_dir/p3r-mako.conf"
 run_or_print install -m 0644 "$ROOT/session/p3r-kitty.conf" "$share_dir/p3r-kitty.conf"

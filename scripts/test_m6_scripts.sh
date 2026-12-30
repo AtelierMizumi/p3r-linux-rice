@@ -451,6 +451,7 @@ while IFS='|' read -r key want; do
     bad "key $key runs $want (got: $line)"
   fi
 done <<'X'
+Mod+Space|"--toggle" "root"
 XF86MenuKB|"--toggle" "root"
 Mod+D|"--toggle" "skill"
 Mod+S|"--toggle" "equip"

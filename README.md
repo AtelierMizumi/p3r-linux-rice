@@ -19,7 +19,7 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 | ![Login screen in the style of the game's Load screen: every session is a save slot](docs/screenshots/2026-12-login.jpg) | ![The app launcher with Makoto upside down beside the list](docs/screenshots/2026-12-skill.jpg) |
 | **Login.** Sessions are the save slots of the Load screen | **Skill.** Starts apps; just type to search |
 | ![Messages in the style of the game's TODAY'S MAIL screen](docs/screenshots/2026-12-mail.jpg) | ![The Camp Menu over the desktop](docs/screenshots/2026-12-menu.jpg) |
-| **Mail.** Notifications, on Super+N | **Camp Menu.** On a tap of Super |
+| **Mail.** Notifications, on Super+N | **Camp Menu.** On Super+Space |
 | ![Sound outputs and their volume on the Equip page](docs/screenshots/2026-12-equip.jpg) | ![Brightness, refresh rate, resolution, scaling and night light of two screens](docs/screenshots/2026-12-displays.jpg) |
 | **Equip.** Sound, displays and Bluetooth | **Displays.** Refresh rate, resolution, scaling, night light, and one brightness for all screens |
 | ![A Persona stands for the program of the chosen window](docs/screenshots/2026-12-persona.jpg) | ![Calendar with the moon phases and appointments](docs/screenshots/2026-12-calendar.jpg) |

@@ -228,7 +228,7 @@ sleep 1.0
 "$daemon_bin" capture "$capture_dir/desktop-clean.png"
 
 # 2. Busy desktop (P3R-themed Kitty terminal + fastfetch)
-"$tmp/session-wrapper-iso.sh" --terminal sh -c "command -v fastfetch >/dev/null && fastfetch -s OS:Kernel:WM:Terminal:CPU:Memory:Break:Colors || uname -sr; printf '\n[P3R Desktop (Niri)]  tap Super: Camp Menu   Mod+Return: Terminal\n'; sleep 120" >/dev/null 2>&1 &
+"$tmp/session-wrapper-iso.sh" --terminal sh -c "command -v fastfetch >/dev/null && fastfetch -s OS:Kernel:WM:Terminal:CPU:Memory:Break:Colors || uname -sr; printf '\n[P3R Desktop (Niri)]  Mod+Space: Camp Menu   Mod+Return: Terminal\n'; sleep 120" >/dev/null 2>&1 &
 term_pid=$!
 for _ in $(seq 1 80); do
   niri msg --json windows 2>/dev/null | grep -qi 'kitty' && break

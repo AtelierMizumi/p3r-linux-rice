@@ -12,7 +12,7 @@ Desktop Linux có giao diện và chuyển động như Camp Menu của *Persona
 
 | ![Camp Menu](docs/screenshots/2026-12-menu.jpg) | ![Trang Displays với hai màn hình](docs/screenshots/2026-12-displays.jpg) |
 |---|---|
-| **Camp Menu,** chạm `Super` | **Displays:** tần số quét, độ phân giải, scaling, night light, độ sáng chung |
+| **Camp Menu,** `Super+Space` | **Displays:** tần số quét, độ phân giải, scaling, night light, độ sáng chung |
 | ![Desktop ban đêm](docs/screenshots/2026-12-desktop.jpg) | ![Trang Persona](docs/screenshots/2026-12-persona.jpg) |
 | **Desktop** | **Persona:** mỗi chương trình có một Persona riêng |
 

@@ -20,7 +20,7 @@ Màn đăng nhập là trang Load của game, mỗi phiên làm việc là một
 
 | Phím | Việc |
 |---|---|
-| Chạm `Super` một mình | Mở menu |
+| `Super+Space` | Mở menu |
 | `Super+D` | Tìm và mở ứng dụng: gõ tên rồi `Enter` |
 | `Super+Enter` | Mở terminal |
 | `Super+Q` | Đóng cửa sổ |

@@ -6,7 +6,7 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 
 | Shortcut | Action |
 |---|---|
-| Tap `Super` alone | Camp Menu Root, from any screen; again closes. A key pressed while Super is held cancels the tap (`scripts/p3r-super-tap.py`, which runs `p3r-niri-session --toggle root`) |
+| `Super+Space` | Camp Menu Root, from any screen; again closes (`p3r-niri-session --toggle root`) |
 | `Super+D` | `SKILL`: search apps, open windows and desktop pages |
 | `Super+S` | `EQUIP`: sound, screens, Bluetooth |
 | `Super+Shift+V` | `ITEM`: clipboard and recent files |

@@ -20,7 +20,7 @@ The login screen is the game's Load screen, and every session is a save slot.
 
 | Key | What it does |
 |---|---|
-| Tap `Super` alone | Open the menu |
+| `Super+Space` | Open the menu |
 | `Super+D` | Find and start an app: type its name, press `Enter` |
 | `Super+Enter` | Terminal |
 | `Super+Q` | Close the window |
