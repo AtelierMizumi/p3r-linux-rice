@@ -512,6 +512,7 @@ fn while_a_screen_mode_waits_for_an_answer_a_held_key_and_the_mouse_do_nothing()
     let snap = EquipSnapshot {
         audio: Err("none".into()),
         sinks: vec![],
+        mics: vec![],
         display: Ok(DisplayState { brightness_pct: Some(50), ..Default::default() }),
         bluetooth: vec![],
     };

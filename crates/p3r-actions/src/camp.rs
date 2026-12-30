@@ -353,6 +353,8 @@ pub struct BluetoothDevice {
 pub struct EquipSnapshot {
     pub audio: Result<AudioState, String>,
     pub sinks: Vec<AudioSink>,
+    /// Microphones and other inputs, in the same words.
+    pub mics: Vec<AudioSink>,
     pub display: Result<DisplayState, String>,
     pub bluetooth: Vec<BluetoothDevice>,
 }
@@ -429,6 +431,8 @@ pub fn parse_wpctl_sinks(stdout: &str) -> Vec<AudioSink> {
 pub fn parse_pactl_sinks(json: &str, default: &str) -> Vec<AudioSink> {
     let all: Vec<Value> = serde_json::from_str(json).unwrap_or_default();
     all.iter()
+        // Each output is also an input that records what it plays; nobody speaks into that.
+        .filter(|s| s["properties"]["device.class"].as_str() != Some("monitor"))
         .filter_map(|s| {
             let id = s["properties"]["object.id"].as_str()?.parse().ok()?;
             let name = s["description"].as_str().or_else(|| s["name"].as_str())?;
@@ -457,15 +461,26 @@ fn friendly_sink_name(name: &str) -> String {
         if name.ends_with("Headphones") {
             return "Headphone jack".into();
         }
+        if name.ends_with("Digital Microphone") {
+            return "Laptop microphone".into();
+        }
+        if name.ends_with("Stereo Microphone") {
+            return "Headset jack microphone".into();
+        }
     }
     name.to_string()
 }
 
-fn read_sinks(runner: &dyn CmdRunner) -> Vec<AudioSink> {
+/// `kind` is "sink" or "source".
+fn read_pactl(kind: &str, runner: &dyn CmdRunner) -> Vec<AudioSink> {
     // In a locale with decimal commas pactl writes numbers that are not JSON.
     let pactl = |args: &[&str]| runner.run("env", &[&["LC_ALL=C", "pactl"], args].concat()).map(|o| o.stdout);
-    let default = pactl(&["get-default-sink"]).unwrap_or_default();
-    let sinks = pactl(&["--format=json", "list", "sinks"]).map(|j| parse_pactl_sinks(&j, default.trim())).unwrap_or_default();
+    let default = pactl(&[&format!("get-default-{kind}")]).unwrap_or_default();
+    pactl(&["--format=json", "list", &format!("{kind}s")]).map(|j| parse_pactl_sinks(&j, default.trim())).unwrap_or_default()
+}
+
+fn read_sinks(runner: &dyn CmdRunner) -> Vec<AudioSink> {
+    let sinks = read_pactl("sink", runner);
     if !sinks.is_empty() {
         return sinks;
     }
@@ -534,6 +549,7 @@ pub fn read_equip(runner: &dyn CmdRunner) -> EquipSnapshot {
     EquipSnapshot {
         audio,
         sinks,
+        mics: read_pactl("source", runner),
         display,
         bluetooth,
     }
@@ -544,6 +560,12 @@ pub fn set_default_sink(id: u32, runner: &dyn CmdRunner) -> Result<(), ActionErr
     let id_s = id.to_string();
     runner.run("wpctl", &["set-default", &id_s])?;
     runner.run("wpctl", &["set-mute", &id_s, "0"])?;
+    Ok(())
+}
+
+/// Listens to this microphone from now on. One that is muted stays muted: nobody should be heard by surprise.
+pub fn set_default_mic(id: u32, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner.run("wpctl", &["set-default", &id.to_string()])?;
     Ok(())
 }
 

@@ -30,6 +30,8 @@ On the real `P3R Desktop (Niri)` session, the primary modifier is `Super` (insid
 | `Super+Escape` | Lock screen (`p3r-niri-session --lock` → Quickshell PAM `WlSessionLock`) |
 | `Print` / `Super+Shift+S` | Interactive screenshot (`niri` screenshot) |
 | `XF86AudioRaiseVolume` / `LowerVolume` / `Mute` | `wpctl` volume + `p3r-shell` OSD |
+| `XF86AudioMicMute` | Mute the microphone in use; a card says which way it went |
+| `XF86AudioPlay` / `Next` / `Prev` | Pause, next, previous of what is playing (else of the player steered last), with a card naming it |
 | `XF86MonBrightnessUp` / `Down` | All screens by the same share (`p3r-daemon bright ±5%`: `brightnessctl`, `ddcutil`) + `p3r-shell` OSD |
 | `Super+Shift+/` / `Super+Shift+E` | Show Niri hotkey overlay / Quit session |
 
@@ -46,7 +48,7 @@ Inside the Root Camp Menu, all 9 entries map directly (`1–9` instant jump on R
 
 1. `SKILL` → Search and launcher (`fcitx5` IME + fuzzy ranking). From the first tab a search covers every application, open windows and desktop pages
 2. `ITEM` → Clipboard history (`cliphist` / `wl-paste`) & recent files (`recently-used.xbel`)
-3. `EQUIP` → Audio sinks (`wpctl`), screens (brightness, refresh rate, resolution, scaling, night light), motion & Bluetooth (`bluetoothctl`)
+3. `EQUIP` → Audio outputs and microphones (`pactl`, `wpctl`), screens (brightness, refresh rate, resolution, scaling, night light), motion & Bluetooth (`bluetoothctl`)
 4. `PERSONA` → Live Niri windows, workspaces & Overview switcher
 5. `STATUS` → System vitals (CPU, RAM, disk, battery, thermals) & ACPI power profile
 6. `QUEST` → Personal tasks (`quests.json`), user `systemd` services & Arch package telemetry
@@ -67,7 +69,7 @@ Inside the Root Camp Menu, all 9 entries map directly (`1–9` instant jump on R
 | Non-text menus (letters not on `Root`) | `g` / `G` (`Home` / `End`), `PageUp` / `PageDown` | Jump to first / last (or Today on `Calendar`) or page / month step |
 | Non-text menus | `1`–`9` | Instant select (`Root`: open entry `1..9`; M10 lists / `System` / `Config`: slot jump) |
 | Non-text menus (letters not on `Root`) | `r` / `F5` | Refresh live snapshot in-place (`Item`..`Calendar`, including Wi-Fi scan on `Commu`) |
-| `EQUIP`, Audio page | Left / Right, `Space` or `M`, `Enter` | Volume of the selected output, mute, choose it (and unmute). Arrows never leave the page: that is `Tab` |
+| `EQUIP`, Audio page | Left / Right, `Space` or `M`, `Enter` | Volume of the selected output or microphone, mute, choose it (an output is unmuted too, a microphone stays as it is). Arrows never leave the page: that is `Tab` |
 | `SOCIAL LINK` | `Enter`, `Delete` | Connect; on the Wi-Fi page the network in use asks once more before it disconnects. `Delete` twice forgets a saved profile |
 | `SOCIAL LINK`, password field | Printable keys, `Backspace`, `Ctrl+U`, `Tab`, `Enter`, `Escape` | Type, erase, erase all, show or hide, connect, close the field |
 | Non-text menus | `/` | Jump straight to `SKILL` application search |

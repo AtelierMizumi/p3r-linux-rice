@@ -604,6 +604,30 @@ else
   bad "the brightness keys dim all screens through p3r-daemon and show its number"
 fi
 
+# The microphone key and the media keys tell the shell, which shows a card for each.
+mkdir -p "$W/rt-media" "$W/mic-bin"
+cat > "$W/mic-bin/wpctl" <<'X'
+#!/usr/bin/env bash
+[[ "$1" != get-volume ]] || echo "Volume: 0.87 [MUTED]"
+X
+chmod +x "$W/mic-bin/wpctl"
+python3 - "$W/rt-media/p3r-shell.sock" "$W/media.told" <<'PY' &
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1]); s.listen(2); s.settimeout(10)
+open(sys.argv[2], "wb").write(b"".join(s.accept()[0].recv(100) for _ in range(2)))
+PY
+listener=$!
+for _ in $(seq 50); do [[ -S "$W/rt-media/p3r-shell.sock" ]] && break; sleep 0.1; done
+if PATH="$W/mic-bin:$PATH" XDG_RUNTIME_DIR="$W/rt-media" "$SESSION_SCRIPT" --vol mic-mute \
+  && XDG_RUNTIME_DIR="$W/rt-media" "$SESSION_SCRIPT" --media next && wait "$listener" \
+  && grep -qx 'osd-mic off 87' "$W/media.told" && grep -qx 'media next' "$W/media.told" \
+  && ! XDG_RUNTIME_DIR="$W/rt-media" "$SESSION_SCRIPT" --media louder 2>/dev/null; then
+  pass "the microphone key and the media keys tell the shell"
+else
+  bad "the microphone key and the media keys tell the shell"
+fi
+
 # --shell restricts Quickshell to Mesa EGL + Intel ICD + P3R_WALLPAPER
 if P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" P3R_WALLPAPER="$W/given.png" \
   XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" \

@@ -34,7 +34,7 @@ Trong menu: phím mũi tên để đi, `Enter` để chọn, `Tab` để sang tr
 |---|---|---|
 | **Skill** | Mở ứng dụng, tìm cửa sổ | `Super+D` |
 | **Item** | Lịch sử clipboard, file gần đây | `Super+Shift+V` |
-| **Equip** | Âm lượng, loa/tai nghe, màn hình, Bluetooth | `Super+S` |
+| **Equip** | Âm lượng, loa/tai nghe, micro, màn hình, Bluetooth | `Super+S` |
 | **Persona** | Các cửa sổ và workspace đang mở | |
 | **Stats** | CPU, RAM, pin, nhiệt độ, chế độ nguồn | |
 | **Quest** | Việc cần làm, dịch vụ, gói cập nhật | |
@@ -43,7 +43,8 @@ Trong menu: phím mũi tên để đi, `Enter` để chọn, `Tab` để sang tr
 | **System** | Khóa, ngủ, đăng xuất, khởi động lại, tắt máy | |
 | **Config** | Độ sáng, mạng, nguồn, bộ gõ, mức chuyển động | `Super+Alt+S` |
 
-Ở **Equip**: `←` `→` chỉnh âm lượng, `Space` tắt tiếng, `Enter` chọn loa.
+Ở **Equip**: `←` `→` chỉnh âm lượng, `Space` tắt tiếng, `Enter` chọn loa hoặc micro. Phím nhạc dừng, chuyển bài của thứ đang
+phát. Pin còn 20, 10 và 5 % thì có tin nhắc cắm sạc.
 
 Ở **Persona**: mỗi chương trình có một Persona đại diện, hiện theo cửa sổ đang chọn, hoặc theo cửa sổ đứng trước của workspace
 đang chọn. Một chương trình luôn gặp đúng một Persona; chỉ có 12 con nên hai chương trình có thể trùng nhau.

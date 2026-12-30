@@ -174,6 +174,34 @@ fn every_output_is_listed_equalizers_too_under_a_name_people_know() {
     assert_eq!(s.audio.unwrap().sink_name, "HDMI (VY249HGR)");
 }
 
+/// Trimmed from `pactl --format=json list sources` on the owner's machine.
+const PACTL_SOURCES: &str = r#"[
+ {"index":53,"name":"clean","description":"ES9280 Mic [RNNoise + Boost]","mute":false,"monitor_source":"","volume":{"mono":{"value_percent":"87%"}},"properties":{"object.id":"52"}},
+ {"index":54,"name":"ath_eq.monitor","description":"Monitor of ATH-M40x Neutral EQ (JM80E)","mute":false,"monitor_source":"ath_eq","volume":{"mono":{"value_percent":"100%"}},"properties":{"object.id":"53","device.class":"monitor"}},
+ {"index":79,"name":"jack","description":"600/700 Series Chipset On-Package HD Audio Stereo Microphone","mute":true,"monitor_source":"","volume":{"mono":{"value_percent":"100%"}},"properties":{"object.id":"78"}},
+ {"index":80,"name":"dmic","description":"600/700 Series Chipset On-Package HD Audio Digital Microphone","mute":false,"monitor_source":"","volume":{"mono":{"value_percent":"74%"}},"properties":{"object.id":"79"}}]"#;
+
+#[test]
+fn microphones_are_listed_without_the_echoes_of_the_outputs() {
+    let r = MapRunner::new(&[
+        ("wpctl get-volume @DEFAULT_AUDIO_SINK@", Ok("Volume: 0.55\n")),
+        ("env LC_ALL=C pactl --format=json list sources", Ok(PACTL_SOURCES)),
+        ("env LC_ALL=C pactl get-default-source", Ok("clean\n")),
+    ]);
+    let got: Vec<_> = read_equip(&r).mics.iter().map(|k| (k.id, k.name.clone(), k.volume_pct, k.muted, k.is_default)).collect();
+    assert_eq!(got, [
+        (52, "ES9280 Mic [RNNoise + Boost]".to_string(), Some(87), false, true),
+        (78, "Headset jack microphone".to_string(), Some(100), true, false),
+        (79, "Laptop microphone".to_string(), Some(74), false, false),
+    ]);
+}
+
+#[test]
+fn choosing_a_microphone_does_not_open_a_muted_one() {
+    let r = MapRunner::new(&[("wpctl set-default 78", Ok(""))]);
+    p3r_actions::camp::set_default_mic(78, &r).unwrap();
+}
+
 #[test]
 fn a_chosen_output_can_be_heard_and_each_output_has_its_own_volume() {
     let r = MapRunner::new(&[

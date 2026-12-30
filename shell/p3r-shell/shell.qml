@@ -1,8 +1,10 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import "Hud.js" as Hud
+import "Niri.js" as Niri
 import "Sound.js" as Sound
 
 ShellRoot {
@@ -29,6 +31,7 @@ ShellRoot {
     property int brightnessPct: -1
     property int batteryPct: -1
     property string batteryStatus: ""
+    property int batterySaid: 100 // the last level warned about
     property string imeEngine: ""
     readonly property string imeLabel: Hud.imeLabel(imeEngine)
     property date nowDate: now()
@@ -262,61 +265,6 @@ ShellRoot {
     }
 
     // Event-driven Niri IPC state sync (workspaces & windows)
-    // An event during a query means its answer may already be old: ask once more afterwards.
-    property bool askAgain: false
-    function refreshNiriState() {
-        if (wsQuery.running || winQuery.running) {
-            askAgain = true;
-            return;
-        }
-        askAgain = false;
-        wsQuery.running = true;
-        winQuery.running = true;
-    }
-    function queryDone() {
-        if (askAgain && !wsQuery.running && !winQuery.running)
-            Qt.callLater(refreshNiriState);
-    }
-
-    Process {
-        id: wsQuery
-        command: ["niri", "msg", "--json", "workspaces"]
-        onExited: root.queryDone()
-        running: true
-        stdout: SplitParser {
-            onRead: function(line) {
-                try {
-                    var parsed = JSON.parse(line);
-                    if (Array.isArray(parsed)) {
-                        root.workspaces = parsed;
-                        for (var i = 0; i < parsed.length; i++) {
-                            if (parsed[i].is_focused && parsed[i].output) {
-                                root.focusedOutput = parsed[i].output;
-                            }
-                        }
-                    }
-                } catch (e) {}
-            }
-        }
-    }
-
-    Process {
-        id: winQuery
-        command: ["niri", "msg", "--json", "windows"]
-        onExited: root.queryDone()
-        running: true
-        stdout: SplitParser {
-            onRead: function(line) {
-                try {
-                    var parsed = JSON.parse(line);
-                    if (Array.isArray(parsed)) {
-                        root.windows = parsed;
-                    }
-                } catch (e) {}
-            }
-        }
-    }
-
     Process {
         id: eventStream
         command: ["niri", "msg", "--json", "event-stream"]
@@ -325,12 +273,14 @@ ShellRoot {
             onRead: function(line) {
                 try {
                     var ev = JSON.parse(line);
-                    if (ev.WorkspacesChanged && ev.WorkspacesChanged.workspaces) {
-                        root.workspaces = ev.WorkspacesChanged.workspaces;
+                    // The stream begins with all windows and workspaces.
+                    const now = Niri.step({ workspaces: root.workspaces, windows: root.windows }, ev);
+                    if (now.windows !== root.windows)
+                        root.windows = now.windows;
+                    if (now.workspaces !== root.workspaces) {
+                        root.workspaces = now.workspaces;
                         const front = root.workspaces.find(w => w.is_focused);
                         root.focusedOutput = front && front.output || "";
-                    } else if (ev.WorkspaceActivated || ev.WorkspaceActiveWindowChanged || ev.WindowFocusChanged || ev.WindowsChanged || ev.WindowOpenedOrChanged || ev.WindowClosed || ev.WorkspaceUrgencyChanged) {
-                        root.refreshNiriState();
                     }
                 } catch (e) {}
             }
@@ -345,6 +295,31 @@ ShellRoot {
         interval: 2000
         repeat: false
         onTriggered: eventStream.running = true
+    }
+
+    // Media keys. The player answers a moment later, so the card waits for it.
+    property string lastPlayer: ""
+    function steerPlayer(what) {
+        const p = Hud.pickPlayer(Mpris.players.values, lastPlayer);
+        if (p) {
+            lastPlayer = p.dbusName;
+            if (what === "next" && p.canGoNext)
+                p.next();
+            else if (what === "previous" && p.canGoPrevious)
+                p.previous();
+            else if (what === "toggle" && p.canTogglePlaying)
+                p.togglePlaying();
+        }
+        playerAnswer.restart();
+    }
+    Timer {
+        id: playerAnswer
+        interval: 350
+        onTriggered: {
+            const p = Mpris.players.values.find(p => p.dbusName === root.lastPlayer) || null;
+            const card = Hud.playerCard(p);
+            osd.trigger(card.title, card.value, card.part, false);
+        }
     }
 
     // Lightweight single-shot status reader (audio, brightness, battery, IME)
@@ -385,6 +360,10 @@ ShellRoot {
                 var batVal = parseInt(parts[3], 10);
                 root.batteryPct = (!isNaN(batVal) && batVal >= 0) ? batVal : -1;
                 root.batteryStatus = parts[4].trim();
+                const low = Hud.batteryStep(root.batterySaid, root.batteryPct, root.batteryStatus === "Discharging");
+                root.batterySaid = low.said;
+                if (low.tell)
+                    notes.tell("Battery", "Battery at " + root.batteryPct + "%", "Plug the charger in.", () => {}, low.urgent);
 
                 root.imeEngine = parts[5].trim();
                 if (root.pendingImeOsd) {
@@ -486,6 +465,11 @@ ShellRoot {
                         root.pendingImeOsd = true;
                         statusPoll.running = false;
                         statusPoll.running = true;
+                    } else if (cmd.startsWith("media ")) {
+                        root.steerPlayer(cmd.split(" ")[1]);
+                    } else if (/^osd-mic (on|off) \d+$/.test(cmd)) {
+                        const mic = cmd.split(" ");
+                        osd.trigger("MICROPHONE", mic[1] === "on" ? mic[2] + "%" : "MUTED", parseInt(mic[2], 10) / 100.0, mic[1] !== "on");
                     } else if (cmd === "osd-vol") {
                         root.pendingVolOsd = true;
                         statusPoll.running = false;

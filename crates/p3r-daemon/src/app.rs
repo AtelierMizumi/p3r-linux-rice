@@ -34,7 +34,7 @@ use p3r_actions::camp::{
     open_recent_file, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
     read_persona, read_quests,
     read_status, pair_bluetooth, restart_user_service, search_bluetooth, set_bluetooth_connected, set_connection_active,
-    set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
+    set_default_mic, set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
 };
 use p3r_actions::displays::{default_displays_path, Displays};
 use p3r_actions::desktop::{scan, xdg_app_dirs, App};
@@ -281,6 +281,9 @@ fn execute_camp_command(
         }
         CampCommand::SetDefaultSink(id) => {
             (set_default_sink(*id, &OsRunner).map_err(|e| e.to_string()), false, false)
+        }
+        CampCommand::SetDefaultMic(id) => {
+            (set_default_mic(*id, &OsRunner).map_err(|e| e.to_string()), false, false)
         }
         CampCommand::SetSinkVolume { id, pct } => {
             (set_sink_volume(*id, *pct, &OsRunner).map_err(|e| e.to_string()), false, false)

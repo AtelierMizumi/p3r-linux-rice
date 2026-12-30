@@ -34,7 +34,7 @@ Arrow keys move, `Enter` chooses, `Tab` goes to the next page, `Escape` goes bac
 |---|---|---|
 | **Skill** | Starting apps, finding windows | `Super+D` |
 | **Item** | Clipboard history, recent files | `Super+Shift+V` |
-| **Equip** | Volume, outputs, displays, Bluetooth | `Super+S` |
+| **Equip** | Volume, outputs, microphones, displays, Bluetooth | `Super+S` |
 | **Persona** | Open windows and workspaces | |
 | **Stats** | CPU, memory, battery, heat, power profile | |
 | **Quest** | Tasks, services, package updates | |
@@ -43,7 +43,8 @@ Arrow keys move, `Enter` chooses, `Tab` goes to the next page, `Escape` goes bac
 | **System** | Lock, sleep, log out, restart, shut down | |
 | **Config** | Brightness, network, power, typing, motion | `Super+Alt+S` |
 
-On **Equip**, `←` `→` change the volume, `Space` mutes, `Enter` chooses the output.
+On **Equip**, `←` `→` change the volume, `Space` mutes, `Enter` chooses the output or the microphone. The media keys pause and
+skip whatever plays. At 20, 10 and 5 % of battery a message asks for the charger.
 
 On **Persona**, a Persona stands for the program of the chosen window, or the one in front on the chosen workspace. A program
 always gets the same one; there are twelve, so two programs may share.

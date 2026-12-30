@@ -588,8 +588,16 @@ adjust_volume() {
     +5%) wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+ ;;
     -5%) wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- ;;
     mute) wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
+    mic-mute)
+      wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+      local now state=on
+      now="$(wpctl get-volume @DEFAULT_AUDIO_SOURCE@)" # "Volume: 0.87 [MUTED]"
+      [[ "$now" != *MUTED* ]] || state=off
+      send_shell_ipc "osd-mic $state $(awk '{ printf "%d", $2 * 100 + 0.5 }' <<<"$now")" || true
+      return 0
+      ;;
     *)
-      echo "usage: p3r-niri-session --vol [+5% | -5% | mute]" >&2
+      echo "usage: p3r-niri-session --vol [+5% | -5% | mute | mic-mute]" >&2
       return 2
       ;;
   esac
@@ -814,6 +822,15 @@ case "${1:-}" in
   --vol)
     adjust_volume "${2:-}"
     ;;
+  --media)
+    case "${2:-}" in
+      toggle | next | previous) send_shell_ipc "media $2" ;;
+      *)
+        echo "usage: p3r-niri-session --media [toggle | next | previous]" >&2
+        exit 2
+        ;;
+    esac
+    ;;
   --ime)
     switch_ime "${2:-next}"
     ;;
@@ -834,7 +851,7 @@ case "${1:-}" in
     launch_niri "$cfg"
     ;;
   *)
-    echo "usage: p3r-niri-session [--startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --space | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
+    echo "usage: p3r-niri-session [--startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --space | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute|mic-mute | --media toggle|next|previous | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
     exit 2
     ;;
 esac

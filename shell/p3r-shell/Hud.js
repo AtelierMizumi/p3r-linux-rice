@@ -209,3 +209,28 @@ var DATE_LIFT = 36;
 function wordPlace(tuck) {
     return [-2 + 45 * tuck, 1 - 0.2 * tuck, 1];
 }
+
+/** Which player the media keys steer: one that plays, else the one steered last, else any. */
+function pickPlayer(players, last) {
+    const can = players.filter(p => p && p.canControl);
+    return can.find(p => p.isPlaying) || can.find(p => p.dbusName === last) || can[0] || null;
+}
+
+/** What the card says after a media key. */
+function playerCard(p) {
+    if (!p)
+        return { title: "Nothing to play", value: "", part: 0 };
+    return {
+        title: [p.trackTitle, p.trackArtist].filter(t => t).join(", ") || p.identity,
+        value: p.isPlaying ? "PLAYING" : "PAUSED",
+        part: p.lengthSupported && p.length > 0 ? Math.max(0, Math.min(1, p.position / p.length)) : 0
+    };
+}
+
+/** Whether to warn now. `said` is the last level told, 100 for none. */
+function batteryStep(said, pct, discharging) {
+    if (!discharging || pct < 0)
+        return { said: 100, tell: false, urgent: false };
+    const at = [5, 10, 20].find(l => pct <= l) || 100;
+    return at < said ? { said: at, tell: true, urgent: at <= 10 } : { said: said, tell: false, urgent: false };
+}

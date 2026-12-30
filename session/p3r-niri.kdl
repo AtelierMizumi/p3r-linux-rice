@@ -234,7 +234,11 @@ binds {
     XF86AudioRaiseVolume allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "+5%"; }
     XF86AudioLowerVolume allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "-5%"; }
     XF86AudioMute        allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "mute"; }
-    XF86AudioMicMute     allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle"; }
+    XF86AudioMicMute     allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "mic-mute"; }
+    XF86AudioPlay        allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--media" "toggle"; }
+    XF86AudioPause       allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--media" "toggle"; }
+    XF86AudioNext        allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--media" "next"; }
+    XF86AudioPrev        allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--media" "previous"; }
     XF86MonBrightnessUp   allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--bright" "+5%"; }
     XF86MonBrightnessDown allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--bright" "-5%"; }
 

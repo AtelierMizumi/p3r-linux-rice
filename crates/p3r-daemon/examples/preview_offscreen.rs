@@ -543,6 +543,7 @@ fn run() -> Result<(), String> {
                     AudioSink { id: 48, name: "Built-in Speakers (Tiger Lake)".into(), volume_pct: Some(60), muted: false, is_default: true },
                     AudioSink { id: 61, name: "Sony WH-1000XM5 Bluetooth".into(), volume_pct: Some(75), muted: false, is_default: false },
                 ],
+                mics: vec![AudioSink { id: 79, name: "Laptop microphone".into(), volume_pct: Some(74), muted: false, is_default: true }],
                 display: Ok(DisplayState { brightness_pct: Some(75), outputs: vec!["eDP-1 (1920x1080)".into()], ..Default::default() }),
                 bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: true, paired: true, battery: None }],
             }),

@@ -4,7 +4,7 @@ use crate::art::*;
 use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 use crate::root::SceneError;
 use crate::links::{warp_line, WARP};
-use p3r_actions::camp::{days_in_month, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot, WarpState};
+use p3r_actions::camp::{days_in_month, AudioSink, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot, WarpState};
 use p3r_actions::displays::Mode;
 use p3r_data::Plg;
 
@@ -115,14 +115,14 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
                 Err(e) => e.clone(),
             };
             let mut v = vec![row("Master volume", value, "", on, note)];
-            v.extend(s.sinks.iter().map(|k| {
-                let value = match (k.volume_pct, k.muted) {
-                    (_, true) => "Muted".to_string(),
-                    (Some(p), _) => format!("{p}%"),
-                    _ => String::new(),
-                };
-                row(&k.name, value, if k.is_default { "E" } else { "" }, k.is_default, if k.is_default { "Sound comes out here now. Left and Right change it, Space mutes it." } else { "Enter sends the sound here. Left and Right change its own volume." })
-            }));
+            let level = |k: &AudioSink| match (k.volume_pct, k.muted) {
+                (_, true) => "Muted".to_string(),
+                (Some(p), _) => format!("{p}%"),
+                _ => String::new(),
+            };
+            let tag = |k: &AudioSink| if k.is_default { "E" } else { "" };
+            v.extend(s.sinks.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Sound comes out here now. Left and Right change it, Space mutes it." } else { "Enter sends the sound here. Left and Right change its own volume." })));
+            v.extend(s.mics.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Programs hear you through this one. Left and Right change it, Space mutes it." } else { "Enter makes this the microphone. A muted one stays muted." })));
             let value = if state.menu_sound() == 0 { "Off".to_string() } else { format!("{}%", state.menu_sound()) };
             v.push(row("Menu sounds", value, "", false, "How loud this menu and its messages are. Left and Right change it, Space turns it off."));
             (v, "No sound devices")

@@ -230,6 +230,7 @@ pub enum CampCommand {
     CopyClipboard(ClipboardEntry),
     OpenFile(String),
     SetDefaultSink(u32),
+    SetDefaultMic(u32),
     SetVolume(u8),
     ToggleMute,
     SetSinkVolume { id: u32, pct: u8 },
@@ -609,7 +610,7 @@ impl CampState {
         match (&self.kind, &self.snapshot, self.tab) {
             (CampScreenKind::Item, CampSnapshot::Item(s), 0) => s.clipboard.len(),
             (CampScreenKind::Item, CampSnapshot::Item(s), t) => files_of(s, t).len(),
-            (CampScreenKind::Equip, CampSnapshot::Equip(s), 0) => 2 + s.sinks.len(),
+            (CampScreenKind::Equip, CampSnapshot::Equip(s), 0) => 2 + s.sinks.len() + s.mics.len(),
             (CampScreenKind::Equip, CampSnapshot::Equip(_), 1) => self.display_rows().len(),
             (CampScreenKind::Equip, CampSnapshot::Equip(_), _) => self.bluetooth_rows().len() + 1,
             (CampScreenKind::Persona, CampSnapshot::Persona(s), 0) => s.windows.len(),
@@ -895,7 +896,7 @@ impl CampState {
                             (_, CampEvent::Mute) => CampOutcome::Run(CampCommand::ToggleMute),
                             _ => CampOutcome::None,
                         }
-                    } else if self.selected == s.sinks.len() + 1 {
+                    } else if self.selected == s.sinks.len() + s.mics.len() + 1 {
                         let now = self.menu_sound;
                         let to = match ev {
                             CampEvent::Left => now.saturating_sub(5),
@@ -908,10 +909,11 @@ impl CampState {
                         self.menu_sound = to;
                         CampOutcome::Run(CampCommand::SetMenuSound(to))
                     } else {
-                        let Some(sink) = s.sinks.get(self.selected - 1) else { return CampOutcome::None };
+                        let Some(sink) = s.sinks.iter().chain(&s.mics).nth(self.selected - 1) else { return CampOutcome::None };
                         let id = sink.id;
                         let to = |pct: Option<u8>| pct.map_or(CampOutcome::None, |p| CampOutcome::Run(CampCommand::SetSinkVolume { id, pct: p.min(150) }));
                         match ev {
+                            CampEvent::Confirm if self.selected > s.sinks.len() => CampOutcome::Run(CampCommand::SetDefaultMic(id)),
                             CampEvent::Confirm => CampOutcome::Run(CampCommand::SetDefaultSink(id)),
                             CampEvent::Mute => CampOutcome::Run(CampCommand::ToggleSinkMute(id)),
                             CampEvent::Left => to(sink.volume_pct.map(|v| v.saturating_sub(5))),

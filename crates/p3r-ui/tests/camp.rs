@@ -78,6 +78,7 @@ fn sample_equip() -> EquipSnapshot {
                 is_default: false,
             },
         ],
+        mics: vec![AudioSink { id: 79, name: "Laptop microphone".into(), volume_pct: Some(74), muted: false, is_default: false }],
         display: Ok(DisplayState {
             brightness_pct: Some(70),
             outputs: vec!["eDP-1 (1920x1080)".into()],
@@ -758,4 +759,18 @@ fn an_item_page_that_is_still_reading_does_not_say_that_there_is_nothing() {
     assert_eq!(words(&st), ["Looking…"]);
     st.update_snapshot(CampSnapshot::Item(sample_item()));
     assert!(words(&st).is_empty());
+}
+
+#[test]
+fn a_microphone_is_chosen_muted_and_turned_up_like_an_output() {
+    let mut e = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip()), MotionMode::Full);
+    // Master volume, two outputs, the microphone, menu sounds.
+    for _ in 0..3 {
+        e.apply(CampEvent::Down);
+    }
+    assert_eq!(e.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::SetDefaultMic(79)));
+    assert_eq!(e.apply(CampEvent::Mute), CampOutcome::Run(CampCommand::ToggleSinkMute(79)));
+    assert_eq!(e.apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetSinkVolume { id: 79, pct: 79 }));
+    e.apply(CampEvent::Down);
+    assert!(matches!(e.apply(CampEvent::Left), CampOutcome::Run(CampCommand::SetMenuSound(_))));
 }

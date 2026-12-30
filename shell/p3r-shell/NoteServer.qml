@@ -44,10 +44,10 @@ Item {
 
     // Messages of the shell itself have ids below zero; one of a kind stands for all of it.
     property var own: ({})
-    function tell(app, title, body, act) {
+    function tell(app, title, body, act, urgent) {
         const id = -1 - Math.max(0, ["Network", "Battery"].indexOf(app));
         own[id] = act;
-        apply(Notes.accept(Notes.remove(state, id), { id: id, app: app, title: title, body: body, icon: "", photo: false, urgent: false, time: new Date() }, quiet || logOpen));
+        apply(Notes.accept(Notes.remove(state, id), { id: id, app: app, title: title, body: body, icon: "", photo: false, urgent: !!urgent, time: new Date() }, quiet || logOpen));
     }
 
     /// Runs the message's own default action (opens the chat, the file ...) and closes it.
