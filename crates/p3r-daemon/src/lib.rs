@@ -14,6 +14,7 @@ pub mod pointer;
 pub mod screens;
 pub mod icon_sheet;
 pub mod item_page;
+pub mod link_watch;
 pub mod sheet;
 pub mod app;
 pub mod capture;

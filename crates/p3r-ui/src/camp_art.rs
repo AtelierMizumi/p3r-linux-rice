@@ -163,13 +163,19 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
         ),
         (CampSnapshot::Commu(s), 0) => {
             let on = s.wifi_enabled == Some(true);
-            let mut v = vec![row("Wi-Fi", if on { "Radio is on" } else { "Radio is off" }, if on { "ON" } else { "OFF" }, on, "")];
-            v.extend(s.connections.iter().map(|c| row(&c.name, connection_type(&c.conn_type), if c.active { "ON" } else { "" }, c.active, "")));
-            v.extend(s.bluetooth.iter().map(|b| row(&b.name, "Bluetooth", if b.connected { "ON" } else { "" }, b.connected, "")));
+            let line = |i: usize, name: &str, usual: String| state.card_event(name, state.selected() == i).unwrap_or(usual);
+            let mut v = vec![row("Wi-Fi", line(0, "Wi-Fi", if on { "Radio is on" } else { "Radio is off" }.into()), if on { "ON" } else { "OFF" }, on, "")];
+            v.extend(s.connections.iter().enumerate().map(|(i, c)| row(&c.name, line(i + 1, &c.name, connection_type(&c.conn_type)), if c.active { "ON" } else { "" }, c.active, "")));
+            let first = v.len();
+            v.extend(s.bluetooth.iter().enumerate().map(|(i, b)| row(&b.name, line(first + i, &b.name, "Bluetooth".into()), if b.connected { "ON" } else { "" }, b.connected, "")));
             (v, "No saved networks")
         }
         (CampSnapshot::Commu(s), _) => (
-            s.wifi_aps.iter().map(|a| row(&a.ssid, if a.in_use { format!("Connected, {}", a.security) } else { a.security.clone() }, (a.signal as usize).div_ceil(10).clamp(1, 10).to_string(), a.in_use, "")).collect(),
+            s.wifi_aps
+                .iter()
+                .enumerate()
+                .map(|(i, a)| row(&a.ssid, state.card_event(&a.ssid, state.selected() == i).unwrap_or_else(|| state.wifi_line(a)), (a.signal as usize).div_ceil(10).clamp(1, 10).to_string(), a.in_use, ""))
+                .collect(),
             "No networks found",
         ),
         _ => (Vec::new(), ""),
@@ -634,6 +640,11 @@ fn commu(state: &CampState, a: &mut Art) {
     a.under.push(Piece::Sprite(SpriteAt { id: sprite::SOCIAL_LINK, pos: [1600.0, 640.0], pivot: None, scale: [1.05, 1.25], angle: -41.3, tint: TITLE_GREY }));
     tab_strip(a, state);
     a.sprite_at(sprite::LIST, [62.0, 166.0], 0.9, WHITE);
+    // What goes on right now, always in the same place.
+    let (now, failed) = state.link_line();
+    a.shapes.push(slab("link_now", [306.0, 178.0, 700.0, 56.0], 10.0, BLACK));
+    a.shapes.push(slab("link_now_edge", [296.0, 178.0, 10.0, 56.0], 10.0, if failed { EDGE_RED } else { CYAN }));
+    a.text("link_now", now, [336.0, 178.0, 650.0, 56.0], 30.0, WHITE);
     if l.rows.is_empty() {
         empty(a, l.empty, layout::row_rect(CampScreenKind::Commu, 0));
     }
@@ -663,8 +674,7 @@ fn commu(state: &CampState, a: &mut Art) {
         }
     }
     a.scrollbar([20.0, 420.0, 16.0, 380.0], 30.0, l.first, l.shown, l.rows.len());
-    let keys: &[(&str, &str)] = &[("Tab", "Page"), ("Enter", if state.tab() == 0 { "Switch" } else { "Connect" }), ("R", "Scan"), ("Esc", "Back")];
-    a.guide("Who do you want to connect with?", keys);
+    a.guide("Who do you want to connect with?", &state.link_keys());
 }
 
 /// The four phases fall on the day whose noon is nearest to them: name, sprite, tint on the calendar.

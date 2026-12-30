@@ -172,14 +172,18 @@ fn sample_commu() -> CommuSnapshot {
             conn_type: "802-11-wireless".into(),
             device: "wlan0".into(),
             active: true,
+            uuid: "u-home".into(),
         }],
         wifi_aps: vec![WifiAp {
             in_use: true,
             ssid: "HomeWiFi".into(),
             signal: 86,
             security: "WPA2".into(),
+            saved: Some("u-home".into()),
+            ..Default::default()
         }],
         bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None }],
+        ..Default::default()
     }
 }
 
@@ -592,7 +596,7 @@ fn bluetooth_lists_only_the_owners_devices_until_a_search() {
 
 #[test]
 fn what_waits_for_another_device_never_runs_in_the_drawing_loop() {
-    for c in [CampCommand::SetBluetooth { mac: "x".into(), connect: true }, CampCommand::ConnectWifi("x".into()), CampCommand::SetConnectionActive { name: "x".into(), up: true }, CampCommand::Refresh { rescan_wifi: true }] {
+    for c in [CampCommand::SetBluetooth { mac: "x".into(), connect: true }, CampCommand::Forget { name: "x".into(), uuid: "x".into() }, CampCommand::ConnectWifi(p3r_actions::camp::WifiJoin { ssid: "x".into(), security: "OPEN".into(), saved: None, password: None }), CampCommand::SetConnectionActive { name: "x".into(), up: true }, CampCommand::Refresh { rescan_wifi: true }] {
         assert!(c.is_slow(), "{c:?}");
     }
     assert!(!CampCommand::SetVolume(5).is_slow());

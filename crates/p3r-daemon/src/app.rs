@@ -4,6 +4,7 @@ use crate::audio::{build_audio_player, CuePlayer};
 use crate::ime::ime_should_be_active;
 use crate::input::{KeyMap, KeyMapError};
 use crate::item_page::{ItemPage, PATIENCE};
+use crate::link_watch::LinkWatch;
 use crate::keeper::{Chore, Keeper};
 use crate::ipc::{socket_path, DeepLinkTarget, IpcError, Listener};
 use crate::policy::{Action, Controller, Screen};
@@ -27,9 +28,9 @@ use crate::wallpaper::Wallpapers;
 use crate::surface::{Surface, SurfaceError, Wl};
 use crate::wipe::{Wipe, WipeArt, WipeKind};
 use p3r_actions::camp::{
-    connect_wifi_ssid, copy_clipboard_entry, ItemSnapshot, default_calendar_notes_path, default_quests_path,
+    forget_connection, join_wifi, copy_clipboard_entry, ItemSnapshot, default_calendar_notes_path, default_quests_path,
     default_item_folders, default_recent_fallback_dirs, default_xbel_path, focus_niri_window, focus_niri_workspace,
-    open_recent_file, read_calendar, read_commu, read_equip, read_items, read_niri_windows,
+    open_recent_file, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
     read_persona, read_quests,
     read_status, pair_bluetooth, restart_user_service, search_bluetooth, set_bluetooth_connected, set_connection_active,
     set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
@@ -247,7 +248,8 @@ fn run_slow(cmd: &CampCommand) -> Result<(), String> {
         CampCommand::RestartUserService(unit) => restart_user_service(unit, &OsRunner),
         CampCommand::SetWifi(on) => set_wifi(*on, &OsRunner),
         CampCommand::SetConnectionActive { name, up } => set_connection_active(name, *up, &OsRunner),
-        CampCommand::ConnectWifi(ssid) => connect_wifi_ssid(ssid, &OsRunner),
+        CampCommand::ConnectWifi(join) => join_wifi(join, &OsRunner),
+        CampCommand::Forget { uuid, .. } => forget_connection(uuid, &OsRunner),
         CampCommand::SyncCalendar { asked } => match sync_calendar(&calendar_script(), &OsRunner) {
             Err(e) if *asked => {
                 eprintln!("p3r-daemon: calendar: {e}");
@@ -502,6 +504,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut job: Option<CampCommand> = None;
     let mut keeper = Keeper::start(default_displays_path());
     let mut item_page = ItemPage::start(read_item_lists);
+    let mut link_watch = LinkWatch::new(|scan| read_links(&OsRunner, scan));
     if Displays::from_env(&OsRunner).night().on {
         keeper.ask(Chore::Night);
     }
@@ -607,7 +610,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         let leaving = closing.is_some() || should_skip_keys_for_pending_actions(&actions);
         if !leaving {
             for (k, mods) in wl.take_keys_with_mods() {
-                let intent = keymap.intent_for(ctl.screen, &k, mods);
+                let intent = keymap.intent_for(ctl.key_screen(), &k, mods);
                 if ime_committed && matches!(intent, Some(crate::input::Intent::Text(_))) {
                     continue;
                 }
@@ -618,7 +621,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     if !ctl.takes_repeats() {
                         continue;
                     }
-                    let intent = keymap.intent_for(ctl.screen, &k, mods);
+                    let intent = keymap.intent_for(ctl.key_screen(), &k, mods);
                     if ime_committed && matches!(intent, Some(crate::input::Intent::Text(_))) {
                         continue;
                     }
@@ -845,6 +848,14 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     ctl.open_camp(camp, Instant::now());
                     sync_if_old(&mut ctl, &mut job, &job_tx);
                 }
+                // A search must not keep a connection waiting, so it does not count as the one slow command.
+                Action::RunCamp(CampCommand::Refresh { rescan_wifi: true }) if ctl.screen == Screen::Camp(CampScreenKind::Commu) => {
+                    link_watch.ask();
+                    if let Some(camp) = ctl.camp.as_mut() {
+                        camp.set_scanning(true);
+                    }
+                    ctl.policy.mark_dirty();
+                }
                 Action::RunCamp(cmd) if cmd.is_slow() => start_job(cmd, &mut ctl, &mut job, &job_tx),
                 Action::RunCamp(cmd) if keeper_runs(&mut keeper, &cmd, &mut ctl) => {}
                 Action::RunCamp(cmd) => {
@@ -992,16 +1003,34 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             ctl.policy.mark_dirty();
         }
         if let Ok(done) = job_rx.try_recv() {
-            job = None;
+            let cmd = job.take();
+            let mut told = false;
             if let Some(camp) = ctl.camp.as_mut() {
                 camp.set_busy(None);
+                told = cmd.is_some_and(|c| camp.finish(&c, &done.result));
                 if let (true, Some(snap)) = (Some(camp.kind()) == done.kind, done.snapshot) {
-                    camp.update_snapshot(snap);
+                    camp.update_live(snap);
                 }
             }
             if ctl.is_visible() {
-                let _ = ctl.finish_action(done.result, false, now);
+                if told && matches!(ctl.screen, Screen::Camp(_)) {
+                    ctl.told_by_page(done.result.is_ok());
+                } else {
+                    let _ = ctl.finish_action(done.result, false, now);
+                }
                 drain_cues(&mut ctl, audio.as_ref());
+            }
+        }
+        let on_links = ctl.is_visible() && ctl.screen == Screen::Camp(CampScreenKind::Commu);
+        if let Some(links) = link_watch.tick(on_links, job.is_some(), now) {
+            if let Some(camp) = ctl.camp.as_mut() {
+                let before = camp.snapshot().clone();
+                let searched = !link_watch.is_searching();
+                camp.set_scanning(!searched);
+                camp.update_live(CampSnapshot::Commu(links));
+                if *camp.snapshot() != before || searched {
+                    ctl.policy.mark_dirty();
+                }
             }
         }
         if let Some(lists) = item_page.poll() {
@@ -1332,7 +1361,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         // Nothing else wakes the loop when the pictures are ready.
         let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting()).then_some(Duration::from_millis(30));
         let job_wake = (job.is_some() || keeper.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
-        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(icons_wake, job_wake));
+        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), link_watch.wake(now)));
         wl.wait(Some(listener.as_raw_fd()), timeout)?;
     }
 }

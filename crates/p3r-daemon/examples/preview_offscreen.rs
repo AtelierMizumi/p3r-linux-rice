@@ -613,14 +613,16 @@ fn run() -> Result<(), String> {
             CampSnapshot::Commu(CommuSnapshot {
                 wifi_enabled: Some(true),
                 connections: vec![
-                    SavedConnection { name: "Atelier-5G".into(), conn_type: "802-11-wireless".into(), device: "wlan0".into(), active: true },
-                    SavedConnection { name: "Office-VPN".into(), conn_type: "wireguard".into(), device: "".into(), active: false },
+                    SavedConnection { name: "Atelier-5G".into(), conn_type: "802-11-wireless".into(), device: "wlan0".into(), active: true, uuid: "Atelier-5G".into() },
+                    SavedConnection { name: "Office-VPN".into(), conn_type: "wireguard".into(), device: "".into(), active: false, uuid: "Office-VPN".into() },
                 ],
                 wifi_aps: vec![
-                    WifiAp { in_use: true, ssid: "Atelier-5G".into(), signal: 92, security: "WPA2".into() },
-                    WifiAp { in_use: false, ssid: "Cafe-Guest".into(), signal: 54, security: "WPA2".into() },
+                    WifiAp { in_use: true, ssid: "Atelier-5G".into(), signal: 92, security: "WPA2".into(), saved: Some("Atelier-5G".into()), freq_mhz: 5280 },
+                    WifiAp { in_use: false, ssid: "Cafe-Guest".into(), signal: 54, security: "WPA2".into(), ..Default::default() },
                 ],
         bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None }],
+                address: Some("192.168.1.5".into()),
+                ..Default::default()
             }),
             "m10-commu.png",
         ),
@@ -637,10 +639,29 @@ fn run() -> Result<(), String> {
         ),
     ];
 
-    for (i, (kind, snap, filename)) in m10_samples.into_iter().enumerate() {
+    // Social Link once more for each thing it can say.
+    let links = m10_samples.iter().find(|(k, ..)| *k == CampScreenKind::Commu).map(|(_, s, _)| s.clone()).ok_or("no Social Link sample")?;
+    let says = ["m10-commu-saved.png", "m10-commu-connecting.png", "m10-commu-failed.png", "m10-commu-password.png"];
+    let samples = m10_samples.into_iter().chain(says.map(|f| (CampScreenKind::Commu, links.clone(), f)));
+
+    for (i, (kind, snap, filename)) in samples.enumerate() {
         let mut st = CampState::new(kind, snap, MotionMode::Balanced);
-        if kind == CampScreenKind::Commu {
+        if kind == CampScreenKind::Commu && filename != says[0] {
             let _ = st.apply(p3r_ui::CampEvent::NextTab);
+        }
+        if says[1..].contains(&filename) {
+            let _ = st.apply(p3r_ui::CampEvent::Down);
+            let _ = st.apply(p3r_ui::CampEvent::Confirm);
+            st.type_text("not a real one");
+        }
+        if filename == says[1] || filename == says[2] {
+            if let p3r_ui::CampOutcome::Run(cmd) = st.apply(p3r_ui::CampEvent::Confirm) {
+                if filename == says[1] {
+                    st.set_busy(Some(cmd));
+                } else {
+                    st.finish(&cmd, &Err(p3r_actions::camp::WRONG_PASSWORD.into()));
+                }
+            }
         }
         if std::env::var_os("P3R_PREVIEW_SECOND").is_some() {
             // The other page of each screen, and a month of six weeks.

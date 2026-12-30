@@ -1279,21 +1279,86 @@ pub fn restart_user_service(unit: &str, runner: &dyn CmdRunner) -> Result<(), Ac
 // 6. COMMU (Social Link) — Network, Saved Connections & Wi-Fi Scan
 // ============================================================================
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WifiAp {
     pub in_use: bool,
     pub ssid: String,
     pub signal: u8,
     pub security: String,
+    /// The UUID of the profile that is kept for this network.
+    pub saved: Option<String>,
+    /// 0 when it is not known.
+    pub freq_mhz: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl WifiAp {
+    pub fn band(&self) -> Option<&'static str> {
+        match self.freq_mhz {
+            2400..=2500 => Some("2.4 GHz"),
+            4900..=5924 => Some("5 GHz"),
+            5925..=7125 => Some("6 GHz"),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SavedConnection {
     pub name: String,
     pub conn_type: String,
     pub device: String,
     pub active: bool,
+    pub uuid: String,
 }
+
+/// What it takes to join a network that is not saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WifiLock {
+    Open,
+    Password,
+    /// A company login or an old kind of key.
+    Other,
+}
+
+pub fn wifi_lock(security: &str) -> WifiLock {
+    if security.contains("802.1X") || security.contains("WEP") {
+        WifiLock::Other
+    } else if security.contains("WPA") {
+        WifiLock::Password
+    } else {
+        WifiLock::Open
+    }
+}
+
+/// A password. It never shows in a log.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+/// How to join a network: `saved` is its profile, `password` a new one that was typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WifiJoin {
+    pub ssid: String,
+    pub security: String,
+    pub saved: Option<String>,
+    pub password: Option<Secret>,
+}
+
+/// Whether a reading looks for networks again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scan {
+    No,
+    /// When the last search is half a minute old. Takes some seconds then.
+    Auto,
+    Yes,
+}
+
+pub const WRONG_PASSWORD: &str = "The password is not right.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CommuSnapshot {
@@ -1301,6 +1366,10 @@ pub struct CommuSnapshot {
     pub connections: Vec<SavedConnection>,
     pub wifi_aps: Vec<WifiAp>,
     pub bluetooth: Vec<BluetoothDevice>,
+    /// Of this machine in the Wi-Fi network in use.
+    pub address: Option<String>,
+    /// The network wants a sign-in on a web page first.
+    pub portal: bool,
 }
 
 pub fn parse_nmcli_wifi_list(stdout: &str) -> Vec<WifiAp> {
@@ -1327,6 +1396,8 @@ pub fn parse_nmcli_wifi_list(stdout: &str) -> Vec<WifiAp> {
             ssid: ssid.clone(),
             signal,
             security,
+            saved: None,
+            freq_mhz: fields.get(4).and_then(|f| f.split_whitespace().next()?.parse().ok()).unwrap_or(0),
         };
         match best_by_ssid.get(&ssid) {
             Some(prev) if prev.in_use || (!entry.in_use && prev.signal >= entry.signal) => {}
@@ -1345,7 +1416,32 @@ pub fn parse_nmcli_wifi_list(stdout: &str) -> Vec<WifiAp> {
     aps
 }
 
+/// The SSID of each saved Wi-Fi profile, with the profile. One in use comes first where several are for one network.
+fn saved_ssids(connections: &[SavedConnection], runner: &dyn CmdRunner) -> Vec<(String, String)> {
+    let wifi: Vec<&str> = connections.iter().filter(|c| c.conn_type == "802-11-wireless").map(|c| c.uuid.as_str()).collect();
+    if wifi.is_empty() {
+        return Vec::new();
+    }
+    let mut args = vec!["-g", "connection.uuid,802-11-wireless.ssid", "connection", "show"];
+    args.extend(wifi.iter().flat_map(|u| ["uuid", *u]));
+    let Ok(out) = runner.run("nmcli", &args) else { return Vec::new() };
+    let mut lines = out.stdout.lines();
+    let mut found = Vec::new();
+    while let Some(line) = lines.next() {
+        if wifi.contains(&line) {
+            if let Some(ssid) = lines.next().and_then(|l| split_nmcli_terse_line(l).into_iter().next()) {
+                found.push((ssid, line.to_string()));
+            }
+        }
+    }
+    found
+}
+
 pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
+    read_links(runner, if rescan { Scan::Yes } else { Scan::No })
+}
+
+pub fn read_links(runner: &dyn CmdRunner, scan: Scan) -> CommuSnapshot {
     let wifi_enabled = runner
         .run("nmcli", &["radio", "wifi"])
         .ok()
@@ -1370,13 +1466,14 @@ pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
     }
 
     let mut connections = Vec::new();
-    if let Ok(all) = runner.run("nmcli", &["-t", "-f", "NAME,TYPE", "connection", "show"]) {
+    if let Ok(all) = runner.run("nmcli", &["-t", "-f", "NAME,UUID,TYPE", "connection", "show"]) {
         for line in all.stdout.lines() {
             let f = split_nmcli_terse_line(line.trim_end());
             let Some(name) = f.first().filter(|n| !n.is_empty()) else {
                 continue;
             };
-            let conn_type = f.get(1).cloned().unwrap_or_default();
+            let uuid = f.get(1).cloned().unwrap_or_default();
+            let conn_type = f.get(2).cloned().unwrap_or_default();
             // Plumbing of containers and of the machine itself, nothing to connect with.
             if matches!(conn_type.as_str(), "bridge" | "loopback" | "veth") {
                 continue;
@@ -1388,19 +1485,24 @@ pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
                 conn_type,
                 device,
                 active,
+                uuid,
             });
         }
     }
     connections.sort_by(|a, b| b.active.cmp(&a.active).then_with(|| a.name.cmp(&b.name)));
 
-    let rescan_arg = if rescan { "yes" } else { "no" };
-    let wifi_aps = runner
+    let rescan_arg = match scan {
+        Scan::No => "no",
+        Scan::Auto => "auto",
+        Scan::Yes => "yes",
+    };
+    let mut wifi_aps = runner
         .run(
             "nmcli",
             &[
                 "-t",
                 "-f",
-                "IN-USE,SSID,SIGNAL,SECURITY",
+                "IN-USE,SSID,SIGNAL,SECURITY,FREQ",
                 "device",
                 "wifi",
                 "list",
@@ -1411,11 +1513,56 @@ pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
         .map(|o| parse_nmcli_wifi_list(&o.stdout))
         .unwrap_or_default();
 
+    let saved = saved_ssids(&connections, runner);
+    for ap in &mut wifi_aps {
+        ap.saved = saved.iter().find(|(ssid, _)| *ssid == ap.ssid).map(|(_, uuid)| uuid.clone());
+    }
+    let address = connections
+        .iter()
+        .find(|c| c.active && c.conn_type == "802-11-wireless" && !c.device.is_empty())
+        .and_then(|c| runner.run("nmcli", &["-g", "IP4.ADDRESS", "device", "show", &c.device]).ok())
+        .and_then(|o| o.stdout.trim().split('/').next().map(str::to_string))
+        .filter(|a| !a.is_empty());
+    // Only this answer is of use: "limited" also comes when a firewall or a VPN keeps the check from its server.
+    let portal = runner.run("nmcli", &["networking", "connectivity"]).is_ok_and(|o| o.stdout.trim() == "portal");
+
     CommuSnapshot {
+        address,
+        portal,
         wifi_enabled,
         connections,
         wifi_aps,
         bluetooth: read_bluetooth(runner).into_iter().filter(|d| d.paired || d.connected).collect(),
+    }
+}
+
+/// Waits for NetworkManager at most this long, in seconds.
+const LINK_WAIT: &str = "30";
+
+/// `nmcli` for something that takes its time. Its reasons are read here, so they must not be translated.
+fn nmcli_waiting(args: &[&str], runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner
+        .run_within(40, "env", &[&["LC_ALL=C", "nmcli", "-w", LINK_WAIT], args].concat())
+        .map(|_| ())
+        .map_err(|e| ActionError::Unavailable(link_error(&e).into()))
+}
+
+/// Why a connection failed, in words for the page. The text of `nmcli` itself is never shown.
+fn link_error(e: &ActionError) -> &'static str {
+    let ActionError::Failed { stderr, code, .. } = e else { return "No answer. Try again." };
+    let says = |words: &[&str]| words.iter().any(|w| stderr.contains(w));
+    if says(&["Secrets were required", "secrets", "psk"]) {
+        WRONG_PASSWORD
+    } else if says(&["could not be found", "No network with SSID", "No suitable device"]) {
+        "Out of reach."
+    } else if *code == Some(3) || says(&["Timeout expired"]) {
+        "No answer in 30 seconds."
+    } else if says(&["IP configuration"]) {
+        "It gave this machine no address."
+    } else if says(&["Not authorized", "Insufficient privileges", "not authorized"]) {
+        "You are not allowed to change this."
+    } else {
+        "It did not work."
     }
 }
 
@@ -1424,14 +1571,57 @@ pub fn set_connection_active(
     up: bool,
     runner: &dyn CmdRunner,
 ) -> Result<(), ActionError> {
-    let verb = if up { "up" } else { "down" };
-    runner.run("nmcli", &["connection", verb, name])?;
-    Ok(())
+    nmcli_waiting(&["connection", if up { "up" } else { "down" }, "id", name], runner)
 }
 
-pub fn connect_wifi_ssid(ssid: &str, runner: &dyn CmdRunner) -> Result<(), ActionError> {
-    runner.run("nmcli", &["device", "wifi", "connect", ssid])?;
-    Ok(())
+/// Deletes the profile, and the password with it.
+pub fn forget_connection(uuid: &str, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner
+        .run_within(10, "env", &["LC_ALL=C", "nmcli", "connection", "delete", "uuid", uuid])
+        .map(|_| ())
+        .map_err(|e| ActionError::Unavailable(link_error(&e).into()))
+}
+
+/// Joins a network. A password goes to `nmcli` through its standard input: the command line of a program can be read by
+/// every other one.
+pub fn join_wifi(join: &WifiJoin, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    let Some(password) = &join.password else {
+        return match &join.saved {
+            Some(uuid) => nmcli_waiting(&["connection", "up", "uuid", uuid], runner),
+            None => nmcli_waiting(&["device", "wifi", "connect", &join.ssid], runner),
+        };
+    };
+    // `nmcli` cuts such spaces off, and a line break would be a command to it.
+    if password.0.trim() != password.0 || password.0.chars().any(char::is_control) {
+        return Err(ActionError::Unavailable("Spaces at its ends do not work here.".into()));
+    }
+    let nmcli = |args: &[&str]| runner.run_within(10, "env", &[&["LC_ALL=C", "nmcli"], args].concat());
+    let uuid = match &join.saved {
+        Some(uuid) => uuid.clone(),
+        // Not joined by itself until it has worked once.
+        None => {
+            let key = if join.security.contains("WPA1") || join.security.contains("WPA2") { "wpa-psk" } else { "sae" };
+            let added = nmcli(&["connection", "add", "type", "wifi", "con-name", &join.ssid, "ssid", &join.ssid, "autoconnect", "no", "wifi-sec.key-mgmt", key])
+                .map_err(|e| ActionError::Unavailable(link_error(&e).into()))?;
+            added
+                .stdout
+                .rsplit(['(', ')'])
+                .find(|w| w.len() == 36 && w.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+                .map(str::to_string)
+                .ok_or_else(|| ActionError::Unavailable("It did not work.".into()))?
+        }
+    };
+    // Its exit code says nothing about whether the password was kept; going up does.
+    let _ = runner.run_typing(10, &format!("set wifi-sec.psk {}\nsave persistent\nquit\n", password.0), "nmcli", &["connection", "edit", "uuid", &uuid]);
+    let joined = nmcli_waiting(&["connection", "up", "uuid", &uuid], runner);
+    if join.saved.is_none() {
+        // A failure here leaves a network that works now and is not joined by itself later: no reason to say it failed.
+        let _ = match joined {
+            Ok(()) => nmcli(&["connection", "modify", "uuid", &uuid, "connection.autoconnect", "yes"]),
+            Err(_) => nmcli(&["connection", "delete", "uuid", &uuid]),
+        };
+    }
+    joined
 }
 
 // ============================================================================

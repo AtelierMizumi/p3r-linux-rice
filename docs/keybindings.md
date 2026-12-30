@@ -49,7 +49,7 @@ Inside the Root Camp Menu, all 9 entries map directly (`1–9` instant jump on R
 4. `PERSONA` → Live Niri windows, workspaces & Overview switcher
 5. `STATUS` → System vitals (CPU, RAM, disk, battery, thermals) & ACPI power profile
 6. `QUEST` → Personal tasks (`quests.json`), user `systemd` services & Arch package telemetry
-7. `SOCIAL LINK` (`COMMU`) → NetworkManager profiles, Wi-Fi radio & 10-pip signal scan
+7. `SOCIAL LINK` (`COMMU`) → NetworkManager profiles, Wi-Fi radio, networks in reach (join with a password, disconnect, forget) & paired Bluetooth devices, read again every 5 s
 8. `CALENDAR` → Interactive monthly grid, synodic Moon Phase countdown & daily agenda notes
 9. `SYSTEM` → Power & Config menu (`SHORTCUTS`, `CONFIG`, `LOCK`, `SLEEP`, `LOG OUT`, `RESTART`, `SHUT DOWN`)
 
@@ -67,6 +67,8 @@ Inside the Root Camp Menu, all 9 entries map directly (`1–9` instant jump on R
 | Non-text menus | `1`–`9` | Instant select (`Root`: open entry `1..9`; M10 lists / `System` / `Config`: slot jump) |
 | Non-text menus (letters not on `Root`) | `r` / `F5` | Refresh live snapshot in-place (`Item`..`Calendar`, including Wi-Fi scan on `Commu`) |
 | `EQUIP`, Audio page | Left / Right, `Space` or `M`, `Enter` | Volume of the selected output, mute, choose it (and unmute). Arrows never leave the page: that is `Tab` |
+| `SOCIAL LINK` | `Enter`, `Delete` | Connect; on the Wi-Fi page the network in use asks once more before it disconnects. `Delete` twice forgets a saved profile |
+| `SOCIAL LINK`, password field | Printable keys, `Backspace`, `Ctrl+U`, `Tab`, `Enter`, `Escape` | Type, erase, erase all, show or hide, connect, close the field |
 | Non-text menus | `/` | Jump straight to `SKILL` application search |
 | Non-text menus | `Escape` (`q` except on `Root`) | Back to previous screen, or to work after a direct open |
 | `SKILL` launcher | Printable keys | Append directly to fuzzy search filter (or `fcitx5` IME preedit) |

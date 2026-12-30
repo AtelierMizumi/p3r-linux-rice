@@ -249,6 +249,9 @@ pub enum Screen {
     Camp(CampScreenKind),
 }
 
+/// Two clicks on one place within this time are one.
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
 /// How long an error banner stays on screen.
 pub const BANNER_SECONDS: f32 = 4.0;
 /// Frames the crosshair's Loop motion (201 frames at 60 per second) runs after each input; at its end the motion is
@@ -270,6 +273,7 @@ pub struct Controller {
     last_input: Option<Instant>,
     pending_cues: Vec<UiCue>,
     needs_ime_reset: bool,
+    last_click: Option<(CampHit, Instant)>,
     /// The menu was opened straight onto a screen: leaving that screen goes back to work, not to Root.
     direct: bool,
     /// The screen under a Shortcuts page opened with F1; Escape goes back to it.
@@ -293,6 +297,7 @@ impl Default for Controller {
             last_input: None,
             pending_cues: Vec::new(),
             needs_ime_reset: false,
+            last_click: None,
             direct: false,
             help_from: None,
             pending_search: String::new(),
@@ -615,6 +620,9 @@ impl Controller {
         }
         let Some(intent) = intent else { return Action::None };
         self.policy.mark_activity(now);
+        if self.typing() {
+            return self.key_typing(intent);
+        }
         if intent == Intent::Help && self.screen != Screen::Shortcuts {
             self.pending_cues.push(UiCue::Confirm);
             let from = self.screen;
@@ -767,7 +775,7 @@ impl Controller {
                 SkillEvent::Filter(f)
             }
             Intent::Text(ref t) => SkillEvent::Filter(format!("{}{}", skill.filter(), t)),
-            Intent::QuickSearch | Intent::JumpSlot(_) | Intent::Refresh | Intent::Mute | Intent::Help => return Action::None,
+            Intent::QuickSearch | Intent::JumpSlot(_) | Intent::Refresh | Intent::Mute | Intent::Help | Intent::Delete => return Action::None,
         };
         let clock = self.opened.map_or(0.0, |o| now.saturating_duration_since(o).as_secs_f32());
         let outcome = skill.apply(event, clock);
@@ -844,6 +852,7 @@ impl Controller {
             | Intent::Refresh
             | Intent::Mute
             | Intent::Help
+            | Intent::Delete
             | Intent::JumpSlot(_) => return Action::None,
         };
         let outcome = system.apply(event);
@@ -1031,10 +1040,30 @@ impl Controller {
                     };
                     self.pending_cues.push(cue);
                     self.policy.mark_dirty();
+                } else if camp.kind() == CampScreenKind::Commu && matches!(ev, CampEvent::Confirm | CampEvent::Delete | CampEvent::Back | CampEvent::Refresh) {
+                    // A field opened, a question, or a word that something else is still running.
+                    self.pending_cues.push(if ev == CampEvent::Back { UiCue::Cancel } else { UiCue::Cursor });
+                    self.policy.mark_dirty();
                 }
                 Action::None
             }
         }
+    }
+
+    /// Keys while a password is typed. Those that would leave the row by accident do nothing.
+    fn key_typing(&mut self, intent: Intent) -> Action {
+        let Some(camp) = self.camp.as_mut() else { return Action::None };
+        match intent {
+            Intent::Text(t) => camp.type_text(&t),
+            Intent::Backspace => camp.erase(false),
+            Intent::ClearFilter | Intent::DeleteWord => camp.erase(true),
+            Intent::NextTab | Intent::PrevTab => camp.show_password(),
+            Intent::Confirm => return self.apply_camp_event(CampEvent::Confirm),
+            Intent::Cancel => return self.apply_camp_event(CampEvent::Back),
+            _ => return Action::None,
+        }
+        self.policy.mark_dirty();
+        Action::None
     }
 
     fn key_camp(&mut self, intent: Intent) -> Action {
@@ -1054,6 +1083,7 @@ impl Controller {
             Intent::Mute => CampEvent::Mute,
             Intent::Cancel => CampEvent::Back,
             Intent::Refresh => CampEvent::Refresh,
+            Intent::Delete => CampEvent::Delete,
             Intent::Backspace
             | Intent::Text(_)
             | Intent::QuickSearch
@@ -1230,14 +1260,31 @@ impl Controller {
     /// Whether a held key goes on counting. Not while a new screen mode waits for an answer: the Enter that tried it,
     /// held a moment too long, would also keep a picture that nobody can see.
     pub fn takes_repeats(&self) -> bool {
-        self.camp.as_ref().is_none_or(|c| c.trial().is_none())
+        self.camp.as_ref().is_none_or(|c| c.trial().is_none() && !c.asks_again())
+    }
+
+    fn typing(&self) -> bool {
+        matches!(self.screen, Screen::Camp(_)) && self.camp.as_ref().is_some_and(|c| c.typing())
+    }
+
+    /// The screen whose keys count. While a password is typed, letters are letters, as on the search screen.
+    pub fn key_screen(&self) -> Screen {
+        if self.typing() { Screen::Skill } else { self.screen }
+    }
+
+    /// A slow command has ended and the page itself says how: only the sound of a failure is left to make.
+    pub fn told_by_page(&mut self, ok: bool) {
+        if !ok {
+            self.pending_cues.push(UiCue::Error);
+        }
+        self.policy.mark_dirty();
     }
 
     pub fn hover_camp(&mut self, hit: Option<CampHit>, now: Instant) {
         if !matches!(self.screen, Screen::Camp(_)) {
             return;
         }
-        let Some(camp) = self.camp.as_mut() else {
+        let Some(camp) = self.camp.as_mut().filter(|c| !c.typing()) else {
             return;
         };
         if let Some(CampHit::Row(r)) = hit {
@@ -1258,6 +1305,11 @@ impl Controller {
             return Action::None;
         }
         self.policy.mark_activity(now);
+        // Many people click twice. On Social Link the second click would answer a question or undo the first.
+        let again = self.last_click.replace((hit, now)).is_some_and(|(h, t)| h == hit && now.saturating_duration_since(t) < DOUBLE_CLICK);
+        if again && self.screen == Screen::Camp(CampScreenKind::Commu) {
+            return Action::None;
+        }
         match hit {
             CampHit::Tab(t) => self.apply_camp_event(CampEvent::SelectTab(t)),
             CampHit::Day(d) => self.apply_camp_event(CampEvent::SelectCalendarDay(d)),
@@ -1273,7 +1325,7 @@ impl Controller {
     }
 
     pub fn scroll_active(&mut self, steps: i32, now: Instant) {
-        if !self.visible() || steps == 0 {
+        if !self.visible() || steps == 0 || self.typing() {
             return;
         }
         if self.screen == Screen::Camp(CampScreenKind::Calendar) {

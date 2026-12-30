@@ -27,6 +27,8 @@ pub enum Intent {
     Confirm,
     Cancel,
     Backspace,
+    /// Del: forgets the selected network.
+    Delete,
     /// Printable text typed by the user (the Skill search field).
     Text(String),
     NextTab,
@@ -104,6 +106,7 @@ pub fn map_key(keysym: u32) -> Option<Intent> {
         XK_RETURN | XK_KP_ENTER => Some(Intent::Confirm),
         XK_ESCAPE => Some(Intent::Cancel),
         XK_BACKSPACE => Some(Intent::Backspace),
+        XK_DELETE => Some(Intent::Delete),
         _ => None,
     }
 }
@@ -351,6 +354,7 @@ fn default_pc_aliases() -> Vec<AliasBinding> {
         (XK_F5, Intent::Refresh),
         (XK_F1, Intent::Help),
         (XK_BACKSPACE, Intent::Backspace),
+        (XK_DELETE, Intent::Delete),
     ]
     .into_iter()
     .map(|(keysym, intent)| AliasBinding {

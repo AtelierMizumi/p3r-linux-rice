@@ -1,6 +1,8 @@
 //! Native P3R Camp sub-screens for the 7 remaining Root entries:
 //! `ITEM`, `EQUIP`, `PERSONA`, `STATUS`, `QUEST`, `COMMU` (Social Link), and `CALENDAR`.
 
+use crate::links::Links;
+use p3r_actions::camp::WifiJoin;
 use crate::root::{RootEntry, SceneError};
 use p3r_actions::camp::{
     days_in_month, shift_days, shift_month, CalendarDate,
@@ -217,6 +219,8 @@ pub enum CampEvent {
     Confirm,
     /// Space on the Audio page; elsewhere the same as `Confirm`.
     Mute,
+    /// Forgets a saved network, on Social Link.
+    Delete,
     Refresh,
     Back,
 }
@@ -254,7 +258,9 @@ pub enum CampCommand {
     RestartUserService(String),
     SetWifi(bool),
     SetConnectionActive { name: String, up: bool },
-    ConnectWifi(String),
+    ConnectWifi(WifiJoin),
+    /// Deletes a saved profile.
+    Forget { name: String, uuid: String },
     Refresh { rescan_wifi: bool },
 }
 
@@ -270,6 +276,7 @@ impl CampCommand {
                 | Self::SetWifi(_)
                 | Self::SetConnectionActive { .. }
                 | Self::ConnectWifi(_)
+                | Self::Forget { .. }
                 | Self::SyncCalendar { .. }
                 | Self::Refresh { rescan_wifi: true }
         )
@@ -323,6 +330,7 @@ pub struct CampState {
     wish: Option<(Option<Mode>, u32)>,
     /// A new mode is being shown: the seconds left to keep it.
     trial: Option<u8>,
+    pub(crate) links: Links,
 }
 
 impl CampState {
@@ -349,6 +357,7 @@ impl CampState {
             screen: None,
             wish: None,
             trial: None,
+            links: Links::default(),
         }
     }
 
@@ -378,6 +387,10 @@ impl CampState {
 
     pub fn set_busy(&mut self, cmd: Option<CampCommand>) {
         self.searched |= cmd == Some(CampCommand::SearchBluetooth);
+        self.links.waiting = false;
+        if cmd.as_ref().is_some_and(|c| self.link_name(c).is_some()) {
+            self.links.forget_end();
+        }
         self.busy = cmd;
     }
 
@@ -610,6 +623,11 @@ impl CampState {
         }
     }
 
+    pub(crate) fn put_cursor(&mut self, row: usize) {
+        self.selected = row;
+        self.clamp_cursor();
+    }
+
     fn clamp_cursor(&mut self) {
         let len = self.row_count();
         if len == 0 {
@@ -653,10 +671,18 @@ impl CampState {
     }
 
     pub fn apply(&mut self, ev: CampEvent) -> CampOutcome {
-        match self.outcome(ev) {
-            CampOutcome::Run(cmd) if cmd.is_slow() && self.busy.is_some() => CampOutcome::None,
+        let before = (self.tab, self.selected);
+        let out = match self.outcome(ev) {
+            CampOutcome::Run(cmd) if cmd.is_slow() && self.busy.is_some() => {
+                self.links.waiting = true;
+                CampOutcome::None
+            }
             out => out,
+        };
+        if before != (self.tab, self.selected) {
+            self.links.left_row();
         }
+        out
     }
 
     fn outcome(&mut self, ev: CampEvent) -> CampOutcome {
@@ -669,7 +695,8 @@ impl CampState {
             };
         }
         if ev == CampEvent::Back {
-            return if self.cal_line.take().is_some() { CampOutcome::None } else { CampOutcome::Back };
+            let inner = self.cal_line.take().is_some() || self.links.entry.take().is_some();
+            return if inner { CampOutcome::None } else { CampOutcome::Back };
         }
         if ev == CampEvent::Refresh && self.kind == CampScreenKind::Calendar {
             return CampOutcome::Run(CampCommand::SyncCalendar { asked: true });
@@ -749,6 +776,8 @@ impl CampState {
                 }
                 CampOutcome::None
             }
+            CampEvent::Confirm | CampEvent::Delete if self.kind == CampScreenKind::Commu => self.apply_link(ev),
+            CampEvent::Delete => CampOutcome::None,
             CampEvent::Left | CampEvent::Right | CampEvent::Confirm | CampEvent::Mute => self.apply_action(ev),
             CampEvent::SelectCalendarDay(_) | CampEvent::Refresh | CampEvent::Back => CampOutcome::None,
         }
@@ -951,37 +980,7 @@ impl CampState {
                     .unwrap_or(CampOutcome::None),
                 _ => CampOutcome::None,
             },
-            (CampScreenKind::Commu, CampSnapshot::Commu(s)) => {
-                if self.tab == 0 && self.selected == 0 && ev == CampEvent::Confirm {
-                    return CampOutcome::Run(match s.wifi_enabled {
-                        Some(on) => CampCommand::SetWifi(!on),
-                        None => CampCommand::Refresh { rescan_wifi: true },
-                    });
-                }
-                if ev == CampEvent::Confirm {
-                    if self.tab == 0 {
-                        if let Some(b) = self.selected.checked_sub(1 + s.connections.len()).and_then(|i| s.bluetooth.get(i)) {
-                            return CampOutcome::Run(CampCommand::SetBluetooth { mac: b.mac.clone(), connect: !b.connected });
-                        }
-                        return s
-                            .connections
-                            .get(self.selected.saturating_sub(1))
-                            .map(|c| {
-                                CampOutcome::Run(CampCommand::SetConnectionActive {
-                                    name: c.name.clone(),
-                                    up: !c.active,
-                                })
-                            })
-                            .unwrap_or(CampOutcome::None);
-                    }
-                    return s
-                        .wifi_aps
-                        .get(self.selected)
-                        .map(|ap| CampOutcome::Run(CampCommand::ConnectWifi(ap.ssid.clone())))
-                        .unwrap_or(CampOutcome::None);
-                }
-                step_tab(self, ev)
-            }
+            (CampScreenKind::Commu, _) => step_tab(self, ev),
             _ => CampOutcome::None,
         }
     }

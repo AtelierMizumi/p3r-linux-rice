@@ -533,3 +533,58 @@ fn while_a_screen_mode_waits_for_an_answer_a_held_key_and_the_mouse_do_nothing()
     assert_eq!(c.camp.as_ref().unwrap().selected(), 1);
     assert_eq!(c.key_at(Some(Intent::Confirm), now), Action::RunCamp(p3r_ui::CampCommand::KeepScreen));
 }
+
+/// Social Link, Wi-Fi page: "Home" in use, "Cafe" new with a password.
+fn on_wifi_page(t: Instant) -> Controller {
+    use p3r_actions::camp::{CommuSnapshot, WifiAp};
+    let ap = |ssid: &str, in_use| WifiAp { in_use, ssid: ssid.into(), signal: 80, security: "WPA2".into(), ..Default::default() };
+    let snap = CommuSnapshot { wifi_enabled: Some(true), wifi_aps: vec![ap("Home", true), ap("Cafe", false)], ..Default::default() };
+    let mut c = Controller::default();
+    c.shown();
+    c.open_camp(CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(snap), MotionMode::Reduced), t);
+    c.click_camp(CampHit::Tab(1), t);
+    c
+}
+
+#[test]
+fn a_double_click_on_a_network_is_one_click() {
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    let mut c = on_wifi_page(t);
+    assert_eq!(c.click_camp(CampHit::Row(0), t + ms(600)), Action::None);
+    assert_eq!(c.click_camp(CampHit::Row(0), t + ms(750)), Action::None, "it must not disconnect");
+    assert!(c.camp.as_ref().unwrap().asks_again() && !c.takes_repeats(), "nor may a held Enter");
+    assert_eq!(c.click_camp(CampHit::Row(0), t + ms(2000)), Action::RunCamp(CampCommand::SetConnectionActive { name: "Home".into(), up: false }));
+}
+
+#[test]
+fn every_letter_of_a_password_is_a_letter_and_the_mouse_does_not_close_the_field() {
+    use p3r_daemon::input::{KeyMods, KeyPress};
+    let t = Instant::now();
+    let mut c = on_wifi_page(t);
+    let camp = Screen::Camp(CampScreenKind::Commu);
+    assert_eq!(c.key_screen(), camp);
+    c.click_camp(CampHit::Row(1), t);
+    assert!(c.camp.as_ref().unwrap().typing());
+    assert_eq!(c.key_screen(), Screen::Skill);
+    let ini: String = [("LU", "W"), ("LD", "S"), ("LL", "A"), ("LR", "D"), ("RR", "SpaceBar"), ("RD", "L"), ("RL", "K"), ("RU", "O"), ("L1", "Z"), ("R1", "M"), ("OPTION", "E"), ("TOUCH", "R")]
+        .map(|(a, k)| format!("+ActionMappings=(ActionName=\"PM_{a}\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key={k})\n"))
+        .concat();
+    let keys = p3r_daemon::input::KeyMap::from_pack_and_config(format!("[/Script/Engine.InputSettings]\n{ini}").as_bytes(), None).unwrap();
+    for ch in "qjkr /?1".chars() {
+        let press = KeyPress { keysym: ch as u32, text: Some(ch.to_string()) };
+        let intent = keys.intent_for(c.key_screen(), &press, KeyMods::default());
+        assert_eq!(c.key_at(intent, t), Action::None);
+    }
+    c.hover_camp(Some(CampHit::Row(0)), t);
+    c.scroll_active(1, t);
+    c.key_at(Some(Intent::Help), t);
+    c.key_at(Some(Intent::Down), t);
+    assert_eq!(c.screen, camp);
+    let Action::RunCamp(CampCommand::ConnectWifi(j)) = c.key_at(Some(Intent::Confirm), t) else { panic!() };
+    assert_eq!((j.ssid.as_str(), j.password.unwrap().0.as_str()), ("Cafe", "qjkr /?1"));
+
+    c.key_at(Some(Intent::Confirm), t);
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!((c.screen, c.camp.as_ref().unwrap().typing()), (camp, false), "Escape closes the field, not the page");
+}
