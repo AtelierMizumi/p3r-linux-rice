@@ -479,6 +479,8 @@ fn run() -> Result<(), String> {
         (Some(p3r_ui::ConfigGroup::Display), "m11-config-display.png"),
         (Some(p3r_ui::ConfigGroup::Network), "m11-config-network.png"),
         (Some(p3r_ui::ConfigGroup::Power), "m11-config-power.png"),
+        (Some(p3r_ui::ConfigGroup::Input), "m11-config-input.png"),
+        (Some(p3r_ui::ConfigGroup::Away), "m11-config-away.png"),
     ] {
         save_m7(
             Screen::Config,

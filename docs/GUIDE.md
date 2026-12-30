@@ -41,7 +41,7 @@ Arrow keys move, `Enter` chooses, `Tab` goes to the next page, `Escape` goes bac
 | **Social Link** | Wi-Fi, WARP, VPN and Bluetooth (`Super+W`): the bar at the top says what is connected, being connected or has failed | `Enter` connects; on the network in use, `Enter` twice disconnects. `Del` twice forgets a saved one, `R` searches. A new network asks for its password (`Tab` shows it) |
 | **Calendar** | Appointments, tasks, moon phases | |
 | **System** | Lock, sleep, log out, restart, shut down | |
-| **Config** | Brightness, network, power, typing, motion | `Super+Alt+S` |
+| **Config** | Brightness, network, power, touchpad, mouse, keys, motion; screens off and lock while you are away (both off until you choose a time) | `Super+Alt+S` |
 
 On **Equip**, `←` `→` change the volume, `Space` mutes, `Enter` chooses the output or the microphone. The media keys pause and
 skip whatever plays. At 20, 10 and 5 % of battery a message asks for the charger.

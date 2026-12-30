@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Mpris
+import Quickshell.Wayland
 import Quickshell.Services.Pipewire
 import "Hud.js" as Hud
 import "Niri.js" as Niri
@@ -295,6 +296,33 @@ ShellRoot {
         interval: 2000
         repeat: false
         onTriggered: eventStream.running = true
+    }
+
+    // Chosen on the Away page of Config; nothing by default. A film or a call that keeps the screen awake holds both off.
+    FileView {
+        id: settingsFile
+        path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/p3r-desktop/settings.json"
+        watchChanges: true
+        onFileChanged: reload()
+        printErrors: false
+    }
+    readonly property var away: Hud.away(settingsFile.text(), Number(Quickshell.env("P3R_FAKE_MINUTE")) || 60)
+    // Made anew for each choice: one that is switched on after it was made never tells (Quickshell 0.3.2).
+    Instantiator {
+        model: root.away.off > 0 ? [root.away.off] : []
+        IdleMonitor {
+            required property int modelData
+            timeout: modelData
+            onIsIdleChanged: if (isIdle) Quickshell.execDetached(["niri", "msg", "action", "power-off-monitors"]) // any input lights them
+        }
+    }
+    Instantiator {
+        model: root.away.lock > 0 ? [root.away.lock] : []
+        IdleMonitor {
+            required property int modelData
+            timeout: modelData
+            onIsIdleChanged: if (isIdle) lockScreen.lockNow()
+        }
     }
 
     // Media keys. The player answers a moment later, so the card waits for it.

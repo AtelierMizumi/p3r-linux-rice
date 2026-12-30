@@ -119,6 +119,7 @@ Supported `"profile"` values: `"desktop_ergonomic"` (default) and `"p3r_game"`. 
 
 ## 6. Owner Files of the Session
 
+- `~/.config/p3r-desktop/input.kdl`: touchpad, mouse and key repeat, written by the Config page from `settings.json`; do not edit it. `niri.kdl` is read after it and has the last word.
 - `~/.config/p3r-desktop/niri.kdl`: workspaces, window rules and keys, included at the end of `p3r-niri.kdl`.
 - `~/.config/p3r-desktop/startup.sh` (executable): programs to start at every login.
 

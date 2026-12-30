@@ -40,6 +40,7 @@ use p3r_actions::displays::{default_displays_path, Displays};
 use p3r_actions::desktop::{scan, xdg_app_dirs, App};
 use p3r_actions::recents::Recents;
 use p3r_actions::runner::{ActionError, CmdRunner, OsRunner};
+use p3r_actions::prefs::{load_prefs, save_prefs};
 use p3r_actions::settings::{
     default_settings_path, load_menu_backdrop, load_menu_sound, MenuBackdrop, load_motion_mode, save_menu_sound, read_all_settings, read_status_badge, save_motion_mode,
     read_display, set_brightness, set_power_profile, set_volume, set_wifi, toggle_mute, MotionMode,
@@ -138,7 +139,7 @@ fn run_config_command(
         ConfigCommand::SetVolume(pct) => set_volume(*pct, runner),
         ConfigCommand::ToggleMute => toggle_mute(runner),
         ConfigCommand::SetBrightness(pct) => set_brightness(*pct, runner),
-        ConfigCommand::SetMotionMode(_) => Ok(()),
+        ConfigCommand::SetMotionMode(_) | ConfigCommand::SetPrefs(_) => Ok(()),
         ConfigCommand::SetWifi(on) => set_wifi(*on, runner),
         ConfigCommand::SetPowerProfile(profile) => set_power_profile(sysfs_root, profile),
         ConfigCommand::Refresh => Ok(()),
@@ -785,6 +786,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     Action::OpenConfig(group) => {
                                         let cfg_snap = read_all_settings(&OsRunner, Path::new("/sys"));
                                         ctl.open_config(group, cfg_snap, now_show);
+                                        if let Some(cfg_state) = ctl.config.as_mut() {
+                                            cfg_state.set_prefs(load_prefs(&settings_path));
+                                        }
                                     }
                                     Action::OpenShortcuts => ctl.open_shortcuts(),
                                     Action::OpenCamp(kind) => {
@@ -842,6 +846,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 Action::OpenConfig(group) => {
                     let snap = read_all_settings(&OsRunner, Path::new("/sys"));
                     ctl.open_config(group, snap, Instant::now());
+                    if let Some(cfg_state) = ctl.config.as_mut() {
+                        cfg_state.set_prefs(load_prefs(&settings_path));
+                    }
                 }
                 Action::OpenShortcuts => {
                     ctl.open_shortcuts();
@@ -898,6 +905,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             cfg_state.set_motion_mode(mode);
                         }
                         save_motion_mode(&settings_path, mode)
+                    } else if let ConfigCommand::SetPrefs(prefs) = cmd {
+                        let saved = save_prefs(&settings_path, prefs);
+                        if let (Ok(()), Some(cfg_state)) = (&saved, ctl.config.as_mut()) {
+                            cfg_state.set_prefs(prefs);
+                        }
+                        saved
                     } else {
                         let out_res = match cmd {
                             ConfigCommand::SetBrightness(pct) => keeper.run(&CampCommand::SetBrightness(pct), &OsRunner, Instant::now()).unwrap_or(Ok(())),

@@ -633,7 +633,7 @@ pub fn load_menu_backdrop(path: &Path) -> MenuBackdrop {
 }
 
 /// Writes one setting and keeps the others.
-fn save_key(path: &Path, key: &str, value: Value) -> Result<(), String> {
+pub(crate) fn save_key(path: &Path, key: &str, value: Value) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }

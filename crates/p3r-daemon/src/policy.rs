@@ -948,7 +948,8 @@ impl Controller {
                     | ConfigCommand::SetBrightness(_)
                     | ConfigCommand::SetMotionMode(_)
                     | ConfigCommand::SetWifi(_)
-                    | ConfigCommand::SetPowerProfile(_) => UiCue::ConfigSwitch,
+                    | ConfigCommand::SetPowerProfile(_)
+                    | ConfigCommand::SetPrefs(_) => UiCue::ConfigSwitch,
                 };
                 self.pending_cues.push(cue);
                 Action::RunConfig(cmd)

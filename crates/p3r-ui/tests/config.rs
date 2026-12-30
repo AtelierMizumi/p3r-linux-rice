@@ -1,3 +1,4 @@
+use p3r_actions::prefs::Prefs;
 use p3r_actions::settings::{
     AudioState, DisplayState, InputState, NetworkState, PowerState, SettingsSnapshot,
 };
@@ -81,13 +82,13 @@ fn config_data(include_config_poly: bool, include_info_row: bool) -> ConfigData 
 }
 
 #[test]
-fn group_navigation_wraps_across_5_groups_and_escape_returns_back() {
+fn group_navigation_wraps_across_all_groups_and_escape_returns_back() {
     let mut state = ConfigState::new(ok_snapshot());
     assert_eq!(state.selected_group(), ConfigGroup::Audio);
     assert!(!state.in_detail());
 
     assert_eq!(state.apply(ConfigEvent::Up), ConfigOutcome::None);
-    assert_eq!(state.selected_group(), ConfigGroup::Input);
+    assert_eq!(state.selected_group(), ConfigGroup::Away);
 
     assert_eq!(state.apply(ConfigEvent::Down), ConfigOutcome::None);
     assert_eq!(state.selected_group(), ConfigGroup::Audio);
@@ -97,6 +98,7 @@ fn group_navigation_wraps_across_5_groups_and_escape_returns_back() {
         ConfigGroup::Network,
         ConfigGroup::Power,
         ConfigGroup::Input,
+        ConfigGroup::Away,
         ConfigGroup::Audio,
     ] {
         assert_eq!(state.apply(ConfigEvent::Down), ConfigOutcome::None);
@@ -316,7 +318,7 @@ fn the_list_of_groups_stands_where_the_game_has_it_and_shows_each_value() {
     assert_eq!(names, ["BlueBoard", "CONFIG"]);
 
     let rows: Vec<_> = sc.texts.iter().filter(|t| t.role == "config_row_right").collect();
-    assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["Audio", "Display", "Network", "Power", "Input"]);
+    assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["Audio", "Display", "Network", "Power", "Input", "Away"]);
     // Footage frame 7950: rows 78 apart, right-aligned at 570, the white bar from the left edge to 687.
     for (i, r) in rows.iter().enumerate() {
         assert_eq!((r.y, r.h, r.x + r.max_width), (201.0 + 78.0 * i as f32, 72.0, 570.0));
@@ -328,7 +330,7 @@ fn the_list_of_groups_stands_where_the_game_has_it_and_shows_each_value() {
     assert!(focus[0][0] <= 0.0 && (focus[0][2] - 687.0).abs() < 4.0);
     // What each group is set to can be read without opening it.
     let values: Vec<_> = sc.texts.iter().filter(|t| t.role == "config_value").collect();
-    assert_eq!(values.len(), 5);
+    assert_eq!(values.len(), 6);
     assert!(values.iter().all(|v| !v.text.is_empty() && v.x > 690.0));
     assert!(sc.texts.iter().any(|t| t.role == "config_info" && t.text == ConfigGroup::Audio.description()));
     assert!(sc.shapes.iter().any(|s| s.name.starts_with("guide:")));
@@ -337,7 +339,7 @@ fn the_list_of_groups_stands_where_the_game_has_it_and_shows_each_value() {
 #[test]
 fn an_open_group_shows_its_settings_as_rows_under_its_own_title() {
     let data = config_data(true, true);
-    for (g, n) in [(ConfigGroup::Audio, 2), (ConfigGroup::Display, 2), (ConfigGroup::Network, 1), (ConfigGroup::Power, 1)] {
+    for (g, n) in [(ConfigGroup::Audio, 2), (ConfigGroup::Display, 2), (ConfigGroup::Network, 1), (ConfigGroup::Power, 1), (ConfigGroup::Input, 7), (ConfigGroup::Away, 2)] {
         let mut st = ConfigState::open_group(ok_snapshot(), g);
         st.apply(ConfigEvent::Confirm);
         assert_eq!(st.editable_rows(), n, "{g:?}");
@@ -381,7 +383,8 @@ fn mute_has_a_row_and_a_click_on_a_track_sets_the_value() {
 #[test]
 fn a_group_that_cannot_be_read_says_why() {
     let data = config_data(true, true);
-    for g in ConfigGroup::ALL {
+    // What the page keeps itself (Away) needs nobody's answer.
+    for g in ConfigGroup::ALL.into_iter().filter(|g| *g != ConfigGroup::Away) {
         let mut st = ConfigState::open_group(err_snapshot(), g);
         let closed = config_scene(&st, &data).unwrap();
         assert_eq!(closed.texts.iter().filter(|t| t.role == "config_value" && t.text == "Not available").count(), 5);
@@ -445,4 +448,53 @@ fn display_motion_budget_cycles_without_breaking_brightness() {
     assert_eq!(chosen(&state), "Motion");
     assert_eq!(state.apply(ConfigEvent::Up), ConfigOutcome::None);
     assert_eq!(chosen(&state), "Brightness");
+}
+
+fn prefs_after(row: usize, e: ConfigEvent, g: ConfigGroup) -> Prefs {
+    let mut st = ConfigState::open_group(ok_snapshot(), g);
+    st.apply(ConfigEvent::Confirm);
+    st.apply(ConfigEvent::SelectRow(row));
+    match st.apply(e) {
+        ConfigOutcome::Run(ConfigCommand::SetPrefs(p)) => p,
+        other => panic!("{row} {e:?}: {other:?}"),
+    }
+}
+
+#[test]
+fn touchpad_mouse_and_keys_are_set_on_the_input_page() {
+    let (g, d) = (ConfigGroup::Input, Prefs::default());
+    assert_eq!(prefs_after(0, ConfigEvent::Right, g), Prefs { pad_speed: 10, ..d });
+    assert_eq!(prefs_after(0, ConfigEvent::SetLevel(0, 1.0), g), Prefs { pad_speed: 100, ..d });
+    assert_eq!(prefs_after(1, ConfigEvent::SetLevel(1, 0.0), g), Prefs { mouse_speed: -100, ..d });
+    for e in [ConfigEvent::Left, ConfigEvent::Right, ConfigEvent::Confirm] {
+        assert_eq!(prefs_after(2, e, g), Prefs { tap: false, ..d });
+        assert_eq!(prefs_after(3, e, g), Prefs { natural_scroll: false, ..d });
+        assert_eq!(prefs_after(4, e, g), Prefs { rest_while_typing: false, ..d });
+    }
+    assert_eq!(prefs_after(5, ConfigEvent::Right, g), Prefs { repeat_rate: 35, ..d });
+    assert_eq!(prefs_after(6, ConfigEvent::Left, g), Prefs { repeat_delay: 300, ..d });
+}
+
+#[test]
+fn enter_on_a_speed_goes_back_to_normal_and_speeds_have_ends() {
+    let mut st = ConfigState::open_group(ok_snapshot(), ConfigGroup::Input);
+    st.set_prefs(Prefs { pad_speed: 100, repeat_rate: 80, ..Prefs::default() });
+    st.apply(ConfigEvent::Confirm);
+    assert_eq!(st.apply(ConfigEvent::Right), ConfigOutcome::Run(ConfigCommand::SetPrefs(Prefs { pad_speed: 100, repeat_rate: 80, ..Prefs::default() })));
+    assert_eq!(st.apply(ConfigEvent::Confirm), ConfigOutcome::Run(ConfigCommand::SetPrefs(Prefs { repeat_rate: 80, ..Prefs::default() })));
+}
+
+#[test]
+fn nothing_happens_while_away_until_the_owner_wants_it() {
+    let (g, d) = (ConfigGroup::Away, Prefs::default());
+    assert_eq!((d.screens_off, d.lock), (0, 0));
+    assert_eq!(prefs_after(0, ConfigEvent::Right, g).screens_off, 1);
+    assert_eq!(prefs_after(1, ConfigEvent::Confirm, g).lock, 1);
+    assert_eq!(prefs_after(1, ConfigEvent::Left, g).lock, 60, "round the other way");
+    let mut st = ConfigState::open_group(ok_snapshot(), g);
+    st.set_prefs(Prefs { lock: 10, ..d });
+    st.apply(ConfigEvent::Confirm);
+    let sc = config_scene(&st, &config_data(true, true)).unwrap();
+    let values: Vec<_> = sc.texts.iter().filter(|t| t.role == "setting_value_centre").map(|t| t.text.as_str()).collect();
+    assert_eq!(values, ["Never", "10 minutes"]);
 }

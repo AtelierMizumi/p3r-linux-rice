@@ -5,6 +5,7 @@ pub mod displays;
 pub mod exec;
 pub mod icons;
 pub mod launch;
+pub mod prefs;
 pub mod recents;
 pub mod runner;
 pub mod settings;

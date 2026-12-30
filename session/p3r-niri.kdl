@@ -251,5 +251,8 @@ spawn-at-startup "/usr/local/bin/p3r-niri-session" "--startup-init"
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--shell"
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--supervise"
 
+// Touchpad, mouse and key repeat as chosen on the Config page.
+include optional=true "~/.config/p3r-desktop/input.kdl"
+
 // The owner's own workspaces, window places and keys. Programs to start at login go into ~/.config/p3r-desktop/startup.sh.
 include optional=true "~/.config/p3r-desktop/niri.kdl"

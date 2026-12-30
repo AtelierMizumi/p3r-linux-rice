@@ -1,4 +1,4 @@
-//! The Config screen (`Audio`, `Display`, `Network`, `Power`, `Input`) and read-only `Shortcuts` view.
+//! The Config screen (`Audio`, `Display`, `Network`, `Power`, `Input`, `Away`) and read-only `Shortcuts` view.
 //!
 //! The board, the title and `INFO_POS` are the game's; the list is measured on footage frame 7950: rows 78 apart from y = 201,
 //! names ending at x = 570, the white bar from the left edge to x = 687. An open group takes the place of the list and gives the
@@ -6,6 +6,7 @@
 
 use crate::art::*;
 use crate::root::SceneError;
+use p3r_actions::prefs::{Prefs, MINUTES};
 use p3r_actions::settings::{MotionMode, SettingsSnapshot};
 use p3r_data::{Plg, UiLayout};
 
@@ -29,7 +30,11 @@ pub mod layout {
 
     /// Where a click sets the value. `None` for rows without a track.
     pub fn track_rect(state: &ConfigState, i: usize) -> Option<[f32; 4]> {
-        let has = i == 0 && matches!(state.selected_group(), ConfigGroup::Audio | ConfigGroup::Display);
+        let has = match state.selected_group() {
+            ConfigGroup::Audio | ConfigGroup::Display => i == 0,
+            ConfigGroup::Input => i <= 1,
+            _ => false,
+        };
         has.then_some([640.0, ROW_Y + ROW_STEP * i as f32 + 28.0, 360.0, 16.0])
     }
 }
@@ -41,15 +46,17 @@ pub enum ConfigGroup {
     Network,
     Power,
     Input,
+    Away,
 }
 
 impl ConfigGroup {
-    pub const ALL: [ConfigGroup; 5] = [
+    pub const ALL: [ConfigGroup; 6] = [
         ConfigGroup::Audio,
         ConfigGroup::Display,
         ConfigGroup::Network,
         ConfigGroup::Power,
         ConfigGroup::Input,
+        ConfigGroup::Away,
     ];
 
     pub fn label(self) -> &'static str {
@@ -59,6 +66,7 @@ impl ConfigGroup {
             ConfigGroup::Network => "Network",
             ConfigGroup::Power => "Power",
             ConfigGroup::Input => "Input",
+            ConfigGroup::Away => "Away",
         }
     }
 
@@ -68,7 +76,8 @@ impl ConfigGroup {
             ConfigGroup::Display => "Brightness, motion of the menu, connected screens",
             ConfigGroup::Network => "Wi-Fi and what you are connected to",
             ConfigGroup::Power => "Speed against battery life",
-            ConfigGroup::Input => "Input method and keyboard layout",
+            ConfigGroup::Input => "Touchpad, mouse and keyboard",
+            ConfigGroup::Away => "What the computer does while nobody is there",
         }
     }
 }
@@ -96,6 +105,8 @@ pub enum ConfigCommand {
     SetMotionMode(MotionMode),
     SetWifi(bool),
     SetPowerProfile(String),
+    /// All of them, one changed.
+    SetPrefs(Prefs),
     Refresh,
 }
 
@@ -112,6 +123,7 @@ pub struct ConfigState {
     in_detail: bool,
     row: usize,
     motion_mode: MotionMode,
+    prefs: Prefs,
     snapshot: SettingsSnapshot,
 }
 
@@ -122,6 +134,7 @@ impl ConfigState {
             in_detail: false,
             row: 0,
             motion_mode: MotionMode::Balanced,
+            prefs: Prefs::default(),
             snapshot,
         }
     }
@@ -136,6 +149,7 @@ impl ConfigState {
             in_detail: false,
             row: 0,
             motion_mode: MotionMode::Balanced,
+            prefs: Prefs::default(),
             snapshot,
         }
     }
@@ -146,6 +160,14 @@ impl ConfigState {
 
     pub fn set_motion_mode(&mut self, mode: MotionMode) {
         self.motion_mode = mode;
+    }
+
+    pub fn prefs(&self) -> Prefs {
+        self.prefs
+    }
+
+    pub fn set_prefs(&mut self, prefs: Prefs) {
+        self.prefs = prefs;
     }
 
     pub fn update_snapshot(&mut self, snapshot: SettingsSnapshot) {
@@ -234,6 +256,10 @@ impl ConfigState {
                     (ConfigGroup::Display, SettingsSnapshot { display: Ok(d), .. }) if d.brightness_pct.is_some() => {
                         ConfigOutcome::Run(ConfigCommand::SetBrightness(to(100.0).max(1)))
                     }
+                    (ConfigGroup::Input, _) => {
+                        let speed = (at * 20.0).round() as i32 * 10 - 100;
+                        ConfigOutcome::Run(ConfigCommand::SetPrefs(if i == 0 { Prefs { pad_speed: speed, ..self.prefs } } else { Prefs { mouse_speed: speed, ..self.prefs } }))
+                    }
                     _ => ConfigOutcome::None,
                 };
             }
@@ -245,10 +271,7 @@ impl ConfigState {
             ConfigGroup::Display => self.apply_display(e),
             ConfigGroup::Network => self.apply_network(e),
             ConfigGroup::Power => self.apply_power(e),
-            ConfigGroup::Input => match e {
-                ConfigEvent::Confirm => ConfigOutcome::Run(ConfigCommand::Refresh),
-                _ => ConfigOutcome::None,
-            },
+            ConfigGroup::Input | ConfigGroup::Away => self.apply_prefs(e),
         }
     }
 
@@ -257,7 +280,8 @@ impl ConfigState {
         match self.selected_group() {
             ConfigGroup::Audio | ConfigGroup::Display => 2,
             ConfigGroup::Network | ConfigGroup::Power => 1,
-            ConfigGroup::Input => 0,
+            ConfigGroup::Input => 7,
+            ConfigGroup::Away => 2,
         }
     }
 
@@ -313,6 +337,35 @@ impl ConfigState {
             (_, ConfigEvent::Confirm) => ConfigOutcome::Run(ConfigCommand::Refresh),
             _ => ConfigOutcome::None,
         }
+    }
+
+    fn apply_prefs(&self, e: ConfigEvent) -> ConfigOutcome {
+        let step = match e {
+            ConfigEvent::Left => -1,
+            ConfigEvent::Right => 1,
+            ConfigEvent::Confirm => 0,
+            _ => return ConfigOutcome::None,
+        };
+        let (mut p, normal) = (self.prefs, Prefs::default());
+        // Enter takes a speed back to normal, turns a switch over, and goes on to the next number of minutes.
+        let range = |v: &mut i32, by: i32, low: i32, high: i32, normal: i32| *v = if step == 0 { normal } else { (*v + step * by).clamp(low, high) };
+        let minutes = |v: &mut i32| {
+            let n = MINUTES.len();
+            let at = MINUTES.iter().rposition(|m| m <= v).unwrap_or(0);
+            *v = MINUTES[(at + if step < 0 { n - 1 } else { 1 }) % n];
+        };
+        match (self.selected_group(), self.row) {
+            (ConfigGroup::Input, 0) => range(&mut p.pad_speed, 10, -100, 100, normal.pad_speed),
+            (ConfigGroup::Input, 2) => p.tap = !p.tap,
+            (ConfigGroup::Input, 3) => p.natural_scroll = !p.natural_scroll,
+            (ConfigGroup::Input, 4) => p.rest_while_typing = !p.rest_while_typing,
+            (ConfigGroup::Input, 1) => range(&mut p.mouse_speed, 10, -100, 100, normal.mouse_speed),
+            (ConfigGroup::Input, 5) => range(&mut p.repeat_rate, 5, 5, 80, normal.repeat_rate),
+            (ConfigGroup::Input, _) => range(&mut p.repeat_delay, 50, 100, 1000, normal.repeat_delay),
+            (_, 0) => minutes(&mut p.screens_off),
+            _ => minutes(&mut p.lock),
+        }
+        ConfigOutcome::Run(ConfigCommand::SetPrefs(p))
     }
 
     fn apply_network(&self, e: ConfigEvent) -> ConfigOutcome {
@@ -403,6 +456,15 @@ fn spoken(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
+fn minutes(m: i32) -> String {
+    match m {
+        0 => "Never".into(),
+        1 => "1 minute".into(),
+        60 => "1 hour".into(),
+        m => format!("{m} minutes"),
+    }
+}
+
 /// The rows of a group, those that can be changed first, and why it could not be read.
 fn settings(state: &ConfigState) -> (Vec<Setting>, Option<&str>) {
     let s = state.snapshot();
@@ -448,15 +510,42 @@ fn settings(state: &ConfigState) -> (Vec<Setting>, Option<&str>) {
             ),
             Err(e) => (vec![], Some(e)),
         },
-        ConfigGroup::Input => match &s.input {
-            Ok(i) => (vec![setting("Input method", spoken(&i.ime_status), None, ""), setting("Keyboard", &i.keyboard_layout, None, "")], None),
-            Err(e) => (vec![], Some(e)),
-        },
+        ConfigGroup::Input => {
+            let p = state.prefs();
+            let speed = |v: i32| if v == 0 { "Normal".to_string() } else { format!("{v:+} %") };
+            let track = |v: i32| Some((v + 100) as f32 / 200.0);
+            let mut v = vec![
+                setting("Touchpad speed", speed(p.pad_speed), track(p.pad_speed), "How far the pointer goes for the same stroke"),
+                setting("Mouse speed", speed(p.mouse_speed), track(p.mouse_speed), "How far the pointer goes for the same movement"),
+                setting("Tap to click", on_off(Some(p.tap)), None, "Off: the touchpad has to be pressed down"),
+                setting("Natural scrolling", on_off(Some(p.natural_scroll)), None, "The page follows the fingers, as on a phone"),
+                setting("Rest while typing", on_off(Some(p.rest_while_typing)), None, "The touchpad ignores the palm while keys are pressed"),
+                setting("Key repeat", format!("{} a second", p.repeat_rate), None, "How fast a held key repeats"),
+                setting("Before it repeats", format!("{} ms", p.repeat_delay), None, "How long a key is held until it repeats"),
+            ];
+            match &s.input {
+                Ok(i) => {
+                    v.push(setting("Keyboard", format!("{}, input method {}", i.keyboard_layout, i.ime_status), None, ""));
+                    (v, None)
+                }
+                Err(e) => (v, Some(e)),
+            }
+        }
+        ConfigGroup::Away => {
+            let p = state.prefs();
+            (
+                vec![
+                    setting("Screens off after", minutes(p.screens_off), None, "Any key or the mouse brings them back; a film keeps them on"),
+                    setting("Lock after", minutes(p.lock), None, "Asks for your password when you come back; a film holds it off"),
+                ],
+                None,
+            )
+        }
     }
 }
 
 /// What a closed group is set to.
-fn summary(s: &SettingsSnapshot, g: ConfigGroup) -> Option<String> {
+fn summary(s: &SettingsSnapshot, p: Prefs, g: ConfigGroup) -> Option<String> {
     match g {
         ConfigGroup::Audio => s.audio.as_ref().ok().map(|a| if a.muted { "Off".into() } else { percent(Some(a.volume_pct)) }),
         ConfigGroup::Display => s.display.as_ref().ok().and_then(|d| d.brightness_pct).map(|b| percent(Some(b))),
@@ -467,6 +556,11 @@ fn summary(s: &SettingsSnapshot, g: ConfigGroup) -> Option<String> {
         }),
         ConfigGroup::Power => s.power.as_ref().ok().and_then(|p| p.profile.as_deref()).map(spoken),
         ConfigGroup::Input => s.input.as_ref().ok().map(|i| i.keyboard_layout.clone()),
+        ConfigGroup::Away => Some(match (p.screens_off, p.lock) {
+            (0, 0) => "Stays on".into(),
+            (_, 0) => "Screens off".into(),
+            _ => "Locks".into(),
+        }),
     }
 }
 
@@ -521,7 +615,7 @@ pub fn config_scene(state: &ConfigState, data: &ConfigData) -> Result<Art, Scene
             }
             a.text("config_row_right", g.label(), [60.0, r[1], 510.0, r[3]], 35.0, if on { BLACK } else { CYAN });
             a.texts.last_mut().expect("just added").selected = on;
-            a.text("config_value", summary(state.snapshot(), *g).unwrap_or(NOT_AVAILABLE.into()), [730.0, r[1], 330.0, r[3]], 29.0, if on { WHITE } else { VALUE });
+            a.text("config_value", summary(state.snapshot(), state.prefs(), *g).unwrap_or(NOT_AVAILABLE.into()), [730.0, r[1], 330.0, r[3]], 29.0, if on { WHITE } else { VALUE });
         }
         a.guide("Which do you want to change?", &[("Enter", "Open"), ("Esc", "Back")]);
         return Ok(a);
@@ -539,7 +633,11 @@ pub fn config_scene(state: &ConfigState, data: &ConfigData) -> Result<Art, Scene
         a.texts.last_mut().expect("just added").selected = on;
         match (s.level, layout::track_rect(state, i)) {
             (Some(level), Some(t)) => {
-                track(&mut a, t, level, on, (group == ConfigGroup::Audio).then_some(100.0 / VOLUME_MAX));
+                track(&mut a, t, level, on, match group {
+                    ConfigGroup::Audio => Some(100.0 / VOLUME_MAX),
+                    ConfigGroup::Input => Some(0.5),
+                    _ => None,
+                });
                 a.text("setting_value_right", &s.value, [1020.0, r[1], 130.0, r[3]], 32.0, c);
             }
             _ if editable => {
@@ -553,20 +651,22 @@ pub fn config_scene(state: &ConfigState, data: &ConfigData) -> Result<Art, Scene
     }
     if let Some(e) = error {
         let y = layout::ROW_Y + layout::ROW_STEP * rows.len() as f32 + 16.0;
-        for (i, l) in wrap(&format!("{} could not be read: {e}", group.label()), 31.0, 860.0, 3).into_iter().enumerate() {
+        for (i, l) in wrap(&format!("{} could not be read: {e}", group.label()), 31.0, 860.0, (((846.0 - y) / 44.0) as usize).clamp(1, 3)).into_iter().enumerate() {
             a.text(if i == 0 { "detail_error" } else { "detail_error_more" }, l, [176.0, y + 44.0 * i as f32, 920.0, 44.0], 31.0, ERROR);
         }
     }
     let arrows = "\u{2190} \u{2192}";
     let (question, keys): (_, &[(&str, &str)]) = match (group, state.setting_row()) {
-        _ if error.is_some() && !(group == ConfigGroup::Display && state.setting_row() == 1) => ("Try again?", &[("Enter", "Try again"), ("Esc", "Back")]),
+        _ if error.is_some() && group != ConfigGroup::Input && !(group == ConfigGroup::Display && state.setting_row() == 1) => ("Try again?", &[("Enter", "Try again"), ("Esc", "Back")]),
         (ConfigGroup::Audio, 0) => ("How loud should it be?", &[(arrows, "Volume"), ("Enter", "Mute"), ("Esc", "Back")]),
         (ConfigGroup::Audio, _) => ("Do you want sound?", &[("Enter", "Switch"), ("Esc", "Back")]),
         (ConfigGroup::Display, 0) => ("How bright should it be?", &[(arrows, "Brightness"), ("Esc", "Back")]),
         (ConfigGroup::Display, _) => ("How much should move?", &[(arrows, "Motion"), ("Esc", "Back")]),
         (ConfigGroup::Network, _) => ("Do you want Wi-Fi?", &[("Enter", "Switch"), ("Esc", "Back")]),
         (ConfigGroup::Power, _) => ("Fast or quiet?", &[(arrows, "Profile"), ("Esc", "Back")]),
-        (ConfigGroup::Input, _) => ("How do you type?", &[("Enter", "Refresh"), ("Esc", "Back")]),
+        (ConfigGroup::Input, 2..=4) => ("How should it feel?", &[("Enter", "Switch"), ("Esc", "Back")]),
+        (ConfigGroup::Input, _) => ("How should it feel?", &[(arrows, "Adjust"), ("Enter", "Normal"), ("Esc", "Back")]),
+        (ConfigGroup::Away, _) => ("How long should it wait?", &[(arrows, "Time"), ("Esc", "Back")]),
     };
     a.guide(question, keys);
     Ok(a)

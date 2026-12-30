@@ -39,3 +39,12 @@ test("a charger starts the count again, a machine without a battery is never war
   const s = H.batteryStep(100, 7, true);
   assert.deepEqual([s.tell, s.said], [true, 10]);
 });
+
+test("the screens stay on and open unless the owner chose otherwise", () => {
+  const away = t => plain(H.away(t, 60));
+  assert.deepEqual(away(""), { off: 0, lock: 0 });
+  assert.deepEqual(away("{ half"), { off: 0, lock: 0 });
+  assert.deepEqual(away('{"menu_sound":3}'), { off: 0, lock: 0 });
+  assert.deepEqual(away('{"desk":{"screens_off":5,"lock":-2}}'), { off: 300, lock: 0 });
+  assert.deepEqual(away('{"desk":{"screens_off":"5","lock":10}}'), { off: 0, lock: 600 });
+});

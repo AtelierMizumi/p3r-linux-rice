@@ -234,3 +234,13 @@ function batteryStep(said, pct, discharging) {
     const at = [5, 10, 20].find(l => pct <= l) || 100;
     return at < said ? { said: at, tell: true, urgent: at <= 10 } : { said: said, tell: false, urgent: false };
 }
+
+/** Seconds without input until the screens go off and until the lock, 0 for never, from the text of settings.json. */
+function away(text, minute) {
+    let desk = {};
+    try {
+        desk = JSON.parse(text).desk || {};
+    } catch (e) {}
+    const seconds = m => typeof m === "number" && m > 0 ? m * minute : 0;
+    return { off: seconds(desk.screens_off), lock: seconds(desk.lock) };
+}
