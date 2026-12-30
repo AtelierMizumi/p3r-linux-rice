@@ -22,6 +22,8 @@ use p3r_ui::{
     CrosshairParams, RootAnimClock, RootBindings, RootCursorAnim, RootData, RootEntry, RootParams,
     RootStatusText, SceneItem, SkillData, SkillState, SystemData, SystemParams, SystemState,
     TextRun, };
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// UI canvas the layout tables are written for.
@@ -249,7 +251,20 @@ fn snap_upright(vertices: &mut [UiVertex]) {
 }
 
 fn shape_to_item(shape: &SceneItem, white: &Arc<Texture>, viewport: [f32; 4]) -> UiItem {
-    shape_to_item_stencil(shape, white, viewport, StencilMode::None)
+    // The large words of a menu are the same list in every frame once they stand.
+    if shape.vertices.len() < 300 {
+        return shape_to_item_stencil(shape, white, viewport, StencilMode::None);
+    }
+    type Known = HashMap<(usize, usize, [u32; 4]), (SceneItem, UiItem)>;
+    thread_local!(static KNOWN: RefCell<Known> = RefCell::default());
+    let key = (shape.vertices.address(), shape.indices.address(), viewport.map(f32::to_bits));
+    KNOWN.with_borrow_mut(|known| {
+        if known.len() > 60 {
+            known.clear();
+        }
+        // The shape is kept with it, so that its address stays its own.
+        known.entry(key).or_insert_with(|| (shape.clone(), shape_to_item_stencil(shape, white, viewport, StencilMode::None))).1.clone()
+    })
 }
 
 fn shapes_to_items(shapes: &[SceneItem], white: &Arc<Texture>, viewport: [f32; 4]) -> Vec<UiItem> {

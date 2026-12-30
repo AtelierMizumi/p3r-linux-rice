@@ -4,6 +4,7 @@
 
 use crate::letters::{Letter, GUIDE_HALO, GUIDE_LETTERS, LETTERS};
 use crate::root::{mul, unpack, ColourOrder, SceneError, SceneItem, SceneVertex};
+use crate::shared::Shared;
 use crate::skill::TextRun;
 use p3r_data::Plg;
 use std::cell::RefCell;
@@ -282,6 +283,8 @@ pub struct Word<'a> {
 /// Height of a capital in `LETTERS`.
 const CAP: f32 = 8000.0;
 
+type Cut = (Shared<SceneVertex>, Shared<u32>);
+
 impl Word<'_> {
     /// Width at a cap height of 1.
     pub fn width(text: &str) -> f32 {
@@ -314,7 +317,36 @@ impl Word<'_> {
     }
 
     pub fn shape(&self, name: impl Into<String>, rgba: Rgba) -> SceneItem {
-        mesh(name, self.triangles().iter().map(|t| t.as_slice()), rgba)
+        self.kept(name, &[], rgba, || {
+            let (s, c) = self.angle.to_radians().sin_cos();
+            let mut pen = -Word::width(self.text) / 2.0;
+            let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+            for (_, advance, pts, idx) in letters_of(self.text) {
+                let first = vertices.len() as u32;
+                vertices.extend(pts.iter().map(|&[x, y]| {
+                    let (x, y) = ((pen + x as f32 / CAP) * self.cap[0], (0.5 - y as f32 / CAP) * self.cap[1]);
+                    SceneVertex { pos: [self.centre[0] + x * c - y * s, self.centre[1] + x * s + y * c], uv: [0.0, 0.0], rgba }
+                }));
+                indices.extend(idx.iter().map(|i| first + u32::from(*i)));
+                pen += *advance as f32 / CAP;
+            }
+            (vertices.into(), indices.into())
+        })
+    }
+
+    /// What `make` gives, made once for the same word in the same place: a menu that stands still shows it in every frame.
+    fn kept(&self, name: impl Into<String>, plane: &[[f32; 2]], rgba: Rgba, make: impl FnOnce() -> Cut) -> SceneItem {
+        type Key = (String, Vec<u32>, Rgba);
+        thread_local!(static KEPT: RefCell<HashMap<Key, Cut>> = RefCell::default());
+        let place = self.centre.iter().chain(&self.cap).chain([&self.angle]).chain(plane.iter().flatten()).map(|v| v.to_bits()).collect();
+        let (vertices, indices) = KEPT.with_borrow_mut(|kept| {
+            // While the words come in, every frame has its own.
+            if kept.len() > 60 {
+                kept.clear();
+            }
+            kept.entry((self.text.to_string(), place, rgba)).or_insert_with(make).clone()
+        });
+        SceneItem { name: name.into(), vertices, indices }
     }
 
     /// The word seen through moving water: soft edges `blur` wide, lines that waver, and patches where the light takes it
@@ -370,8 +402,11 @@ impl Word<'_> {
 
     /// The part of the word that lies on a convex plane.
     pub fn shape_on(&self, name: impl Into<String>, plane: &[[f32; 2]], rgba: Rgba) -> SceneItem {
-        let parts: Vec<_> = self.triangles().iter().map(|t| clip(t, plane)).collect();
-        mesh(name, parts.iter().map(|p| p.as_slice()), rgba)
+        self.kept(name, plane, rgba, || {
+            let parts: Vec<_> = self.triangles().iter().map(|t| clip(t, plane)).collect();
+            let m = mesh("", parts.iter().map(|p| p.as_slice()), rgba);
+            (m.vertices, m.indices)
+        })
     }
 }
 

@@ -1,7 +1,7 @@
 //! Persistent Vulkan render pass that puts the picture behind the menu under the water of the game
 //!  (`RT_BackdropFinal`), kept strictly on the GPU and registered for `UiPass` / `HeroPass`.
 use crate::camp_light::water_light_frame;
-use crate::vk_util::{image_barrier, shader_module, submit_one_shot, upload_texture_2d, vk_err, OwnedImage};
+use crate::vk_util::{image_barrier, shader_module, submit_flying, upload_texture_2d, vk_err, Flew, OwnedImage};
 use crate::{RenderError, Renderer};
 use ash::vk;
 use p3r_data::Texture;
@@ -105,6 +105,7 @@ fn bytes_of<T: Copy>(v: &T) -> &[u8] {
 
 pub struct BackdropPass<'r> {
     r: &'r Renderer,
+    flew: Flew,
     clamp_sampler: vk::Sampler,
     repeat_sampler: vk::Sampler,
     pool: vk::DescriptorPool,
@@ -304,6 +305,7 @@ impl<'r> BackdropPass<'r> {
 
         Ok(Self {
             r,
+            flew: Flew::default(),
             clamp_sampler,
             repeat_sampler,
             pool,
@@ -347,6 +349,7 @@ impl<'r> BackdropPass<'r> {
         time_sec: f32,
         params: &BackdropParams,
     ) -> Result<u64, RenderError> {
+        self.r.settle_for(&self.flew)?;
         let extent = (extent.0.max(1), extent.1.max(1));
         let d = &self.r.device;
         let need_upload = match &self.snapshot_gpu {
@@ -365,6 +368,7 @@ impl<'r> BackdropPass<'r> {
         let need_rts = self.rt_mono.as_ref().is_none_or(|rt| rt.extent != extent)
             || self.rt_final.as_ref().is_none_or(|rt| rt.extent != extent);
         if need_rts {
+            self.r.settle()?;
             self.r.unregister_external_ui_view(BACKDROP_FINAL_UI_ID);
             if let Some(mut old) = self.rt_mono.take() {
                 old.destroy(d);
@@ -456,7 +460,7 @@ impl<'r> BackdropPass<'r> {
             light_shape: water_light_frame(time_sec) as f32,
         };
 
-        submit_one_shot(self.r, |cb| {
+        submit_flying(self.r, &self.flew, |cb| {
             use vk::ImageLayout as L;
             let vp = [vk::Viewport {
                 x: 0.0,

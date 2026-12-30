@@ -305,10 +305,64 @@ pub(crate) fn image_barrier(
     }
 }
 
-pub(crate) fn submit_one_shot(
-    r: &Renderer,
-    record: impl FnOnce(vk::CommandBuffer) -> Result<(), RenderError>,
-) -> Result<(), RenderError> {
+/// Work handed to the GPU that nobody has waited for yet. The passes of a frame follow each other on one queue, each
+/// ending in a barrier for the next, so only the last has to be waited for.
+#[derive(Default)]
+pub(crate) struct Flying {
+    work: std::cell::RefCell<Vec<(vk::Fence, vk::CommandBuffer)>>,
+    /// Counts the times everything was waited for.
+    round: std::cell::Cell<u64>,
+}
+
+/// In which round a pass was last handed over. Its buffers may only be written again in a later one.
+#[derive(Default)]
+pub(crate) struct Flew(std::cell::Cell<Option<u64>>);
+
+impl Renderer {
+    /// Waits for everything handed over and frees what recorded it.
+    pub(crate) fn settle(&self) -> Result<(), RenderError> {
+        let work = self.flying.work.take();
+        self.flying.round.set(self.flying.round.get() + 1);
+        if work.is_empty() {
+            return Ok(());
+        }
+        let fences: Vec<_> = work.iter().map(|w| w.0).collect();
+        let done = unsafe { self.device.wait_for_fences(&fences, true, u64::MAX) }.map_err(vk_err);
+        for (fence, cb) in work {
+            unsafe {
+                self.device.destroy_fence(fence, None);
+                self.device.free_command_buffers(self.pool, &[cb]);
+            }
+        }
+        done
+    }
+
+    /// Call before a pass writes anything the GPU may still read from its last turn.
+    pub(crate) fn settle_for(&self, pass: &Flew) -> Result<(), RenderError> {
+        if pass.0.get() == Some(self.flying.round.get()) { self.settle() } else { Ok(()) }
+    }
+}
+
+/// Hands the work over and goes on without waiting. What it uses has to live until `settle`.
+pub(crate) fn submit_flying(r: &Renderer, pass: &Flew, record: impl FnOnce(vk::CommandBuffer) -> Result<(), RenderError>) -> Result<(), RenderError> {
+    let work = submit(r, record)?;
+    r.flying.work.borrow_mut().push(work);
+    pass.0.set(Some(r.flying.round.get()));
+    Ok(())
+}
+
+pub(crate) fn submit_one_shot(r: &Renderer, record: impl FnOnce(vk::CommandBuffer) -> Result<(), RenderError>) -> Result<(), RenderError> {
+    let (fence, cb) = submit(r, record)?;
+    let d = &r.device;
+    unsafe {
+        let done = d.wait_for_fences(&[fence], true, u64::MAX).map_err(vk_err);
+        d.destroy_fence(fence, None);
+        d.free_command_buffers(r.pool, &[cb]);
+        done
+    }
+}
+
+fn submit(r: &Renderer, record: impl FnOnce(vk::CommandBuffer) -> Result<(), RenderError>) -> Result<(vk::Fence, vk::CommandBuffer), RenderError> {
     let d = &r.device;
     let cb = unsafe {
         d.allocate_command_buffers(
@@ -335,13 +389,14 @@ pub(crate) fn submit_one_shot(
             let cbs = [cb];
             d.queue_submit(r.queue, &[vk::SubmitInfo::default().command_buffers(&cbs)], fence)
                 .map_err(vk_err)?;
-            d.wait_for_fences(&[fence], true, u64::MAX).map_err(vk_err)?;
         }
         Ok(())
     })();
-    unsafe {
-        d.destroy_fence(fence, None);
-        d.free_command_buffers(r.pool, &[cb]);
+    if res.is_err() {
+        unsafe {
+            d.destroy_fence(fence, None);
+            d.free_command_buffers(r.pool, &[cb]);
+        }
     }
-    res
+    res.map(|()| (fence, cb))
 }

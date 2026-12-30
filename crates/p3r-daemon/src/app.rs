@@ -1202,10 +1202,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 vp,
                             )
                             .unwrap_or_else(|| placeholder_crosshair(&skill_data.param).anchor);
-                            let (clock, _) = ctl.skill_time(now);
-                            let l = build_skill_items(sk, &skill_data, &data.plg, &sheet, &icons.sheet, clock, banner, &white, vp)?;
-                            items.extend(l.under);
-                            items.extend(glass(ShardOn::Shapes));
+                            // First, so that the GPU draws him while the page is put together.
+                            let mut his = Vec::new();
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
@@ -1219,13 +1217,39 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 hero_look,
                                 mask_id,
                                 mask_tex,
-                                &mut items,
+                                &mut his,
                             )?;
+                            let (clock, _) = ctl.skill_time(now);
+                            let l = build_skill_items(sk, &skill_data, &data.plg, &sheet, &icons.sheet, clock, banner, &white, vp)?;
+                            items.extend(l.under);
+                            items.extend(glass(ShardOn::Shapes));
+                            items.extend(his);
                             items.extend(l.over);
                             Some(l.specs)
                         }
                         Screen::System | Screen::Config | Screen::Shortcuts | Screen::Camp(_) => {
                             let missing = |what: &str| PresentError::Other(format!("{what} screen without state"));
+                            // First, so that the GPU draws him while the page is put together.
+                            let mut his = Vec::new();
+                            if guests.takes_the_stage() {
+                                guests.draw(&mut hero_pass, &white, out, now, still, &mut his)?;
+                            } else {
+                                push_m7_hero(
+                                    &backdrop_pass,
+                                    &mut hero_pass,
+                                    &stage,
+                                    &white,
+                                    out,
+                                    hero_style(ctl.screen),
+                                    clip,
+                                    clip_t,
+                                    &hero_cam,
+                                    hero_look,
+                                    mask_id,
+                                    mask_tex,
+                                    &mut his,
+                                )?;
+                            }
                             let l = match ctl.screen {
                                 Screen::System => {
                                     let Some(sys) = ctl.system.as_ref() else { break Err(missing("system")) };
@@ -1245,25 +1269,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             };
                             items.extend(l.under);
                             items.extend(glass(ShardOn::Shapes));
-                            if guests.takes_the_stage() {
-                                guests.draw(&mut hero_pass, &white, out, now, still, &mut items)?;
-                            } else {
-                                push_m7_hero(
-                                    &backdrop_pass,
-                                    &mut hero_pass,
-                                    &stage,
-                                    &white,
-                                    out,
-                                    hero_style(ctl.screen),
-                                    clip,
-                                    clip_t,
-                                    &hero_cam,
-                                    hero_look,
-                                    mask_id,
-                                    mask_tex,
-                                    &mut items,
-                                )?;
-                            }
+                            items.extend(his);
                             items.extend(l.over);
                             Some(l.specs)
                         }

@@ -3,7 +3,7 @@
 //! plus exact skeletal bone-to-canvas projection for Evoker crosshair alignment.
 use crate::camp_light::ShardWindow;
 use crate::vk_util::{
-    image_barrier, shader_module, submit_one_shot, upload_texture_2d, vk_err, OwnedBuffer,
+    image_barrier, shader_module, submit_flying, upload_texture_2d, vk_err, Flew, OwnedBuffer,
     OwnedImage,
 };
 use crate::{RenderError, Renderer};
@@ -636,6 +636,7 @@ fn box_of(m: &SkinnedMesh) -> [Vec3; 2] {
 
 pub struct HeroPass<'r> {
     r: &'r Renderer,
+    flew: Flew,
     clamp_sampler: vk::Sampler,
     repeat_sampler: vk::Sampler,
     pool: vk::DescriptorPool,
@@ -1412,6 +1413,7 @@ impl<'r> HeroPass<'r> {
 
         let mut pass = Self {
             r,
+            flew: Flew::default(),
             clamp_sampler,
             repeat_sampler,
             pool,
@@ -1478,6 +1480,7 @@ impl<'r> HeroPass<'r> {
             return Ok(());
         }
         let next = upload_texture_2d(self.r, tex, false)?;
+        self.r.settle()?;
         if let Some((_, mut old)) = self.hero_mask.take() {
             old.destroy(&self.r.device);
         }
@@ -1522,6 +1525,7 @@ impl<'r> HeroPass<'r> {
         if self.rt_hero_final.as_ref().is_some_and(|rt| rt.extent == extent) && self.rt_hero_resolved.as_ref().is_some_and(|rt| rt.extent == drawn) {
             return Ok(false);
         }
+        self.r.settle()?;
         self.r.unregister_external_ui_view(HERO_FINAL_UI_ID);
         let d = &self.r.device;
         if let Some(mut old) = self.rt_hero_msaa.take() {
@@ -1588,6 +1592,7 @@ impl<'r> HeroPass<'r> {
         blit: &HeroBlitParams,
         extent: (u32, u32),
     ) -> Result<u64, RenderError> {
+        self.r.settle_for(&self.flew)?;
         let extent = (extent.0.max(1), extent.1.max(1));
         let factor = self.supersample.unwrap_or_else(|| supersample_for(extent));
         let largest = self.r.max_dim as f32;
@@ -1738,7 +1743,7 @@ impl<'r> HeroPass<'r> {
         let shown = |m: &&GpuMesh| !m.own_clips || camera.card.is_some();
         let use_msaa = self.samples != vk::SampleCountFlags::TYPE_1;
 
-        submit_one_shot(self.r, |cb| {
+        submit_flying(self.r, &self.flew, |cb| {
             let area = vk::Rect2D {
                 offset: vk::Offset2D::default(),
                 extent: vk::Extent2D {

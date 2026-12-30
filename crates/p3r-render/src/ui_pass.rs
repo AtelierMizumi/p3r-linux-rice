@@ -112,6 +112,43 @@ pub struct UiItem {
     pub stencil: StencilMode,
 }
 
+/// The part of the output, left top right bottom in canvas pixels, where the glass `item` asks for can lie. The quad is as
+/// large as the screen and the pieces are few. `None` when there is none of it.
+fn glass_box(item: &UiItem) -> Option<[f32; 4]> {
+    thread_local!(static PIECES: std::cell::RefCell<Vec<(Arc<Texture>, [Option<[f32; 4]>; 16])>> = const { std::cell::RefCell::new(Vec::new()) });
+    let [a, b, c] = [0, 1, 2].map(|k| item.vertices[item.indices[k] as usize]);
+    let boxes = PIECES.with_borrow_mut(|known| {
+        if let Some((_, b)) = known.iter().find(|(t, _)| Arc::ptr_eq(t, &item.texture)) {
+            return *b;
+        }
+        known.truncate(7);
+        let (w, h) = (item.texture.width as usize, item.texture.height as usize - 2);
+        let mut boxes = [None; 16];
+        for (i, texel) in item.texture.rgba8.chunks_exact(4).take(w * h).enumerate().filter(|(_, t)| (1..=16).contains(&t[1])) {
+            let (x, y) = ((i % w) as f32, (i / w) as f32);
+            let [l, t, r, d] = boxes[texel[1] as usize - 1].get_or_insert([x, y, x, y]);
+            (*l, *t, *r, *d) = (l.min(x), t.min(y), r.max(x), d.max(y));
+        }
+        // In parts of the picture, a texel more on each side.
+        let boxes = boxes.map(|b| b.map(|[l, t, r, d]: [f32; 4]| [(l - 1.0) / w as f32, (t - 1.0) / h as f32, (r + 2.0) / w as f32, (d + 2.0) / h as f32]));
+        known.insert(0, (item.texture.clone(), boxes));
+        boxes
+    });
+    let wanted = u32::from(a.rgba[2]) << 8 | u32::from(a.rgba[3]);
+    let [l, t, r, d] = boxes.iter().enumerate().filter(|(i, _)| wanted >> i & 1 == 1).filter_map(|(_, b)| *b).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
+    let (e, f) = ([b.uv[0] - a.uv[0], b.uv[1] - a.uv[1]], [c.uv[0] - a.uv[0], c.uv[1] - a.uv[1]]);
+    let det = e[0] * f[1] - e[1] * f[0];
+    if det == 0.0 {
+        return None;
+    }
+    let at = |u: f32, v: f32| {
+        let (u, v) = (u - a.uv[0], v - a.uv[1]);
+        let (s, t) = ((u * f[1] - v * f[0]) / det, (e[0] * v - e[1] * u) / det);
+        [0, 1].map(|k| a.pos[k] + s * (b.pos[k] - a.pos[k]) + t * (c.pos[k] - a.pos[k]))
+    };
+    Some([at(l, t), at(r, t), at(l, d), at(r, d)].into_iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |o, p| [o[0].min(p[0]), o[1].min(p[1]), o[2].max(p[0]), o[3].max(p[1])]))
+}
+
 pub(crate) struct UiPipelineCache {
     vsm: vk::ShaderModule,
     fsm: vk::ShaderModule,
@@ -642,6 +679,8 @@ impl Renderer {
         struct Prepared {
             blend: Blend,
             stencil: StencilMode,
+            /// Only there, when not everywhere.
+            within: Option<vk::Rect2D>,
             first_vertex: i32,
             first_index: u32,
             index_count: u32,
@@ -655,6 +694,10 @@ impl Renderer {
         let pool = unsafe { d.create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(items.len().max(1) as u32).pool_sizes(&pool_sizes), None) }.map_err(e)?;
         sc.pools.push(pool);
         let mut prepared: Vec<Prepared> = Vec::new();
+        let (canvas, vp) = match sink {
+            Sink::Readback | Sink::Keep(..) => ([width as f32, height as f32], [0.0, 0.0, width as f32, height as f32]),
+            Sink::Present(p) => (p.canvas, p.viewport),
+        };
         let mut pending: Vec<((u64, bool), CachedTexture)> = Vec::new();
         let drawn = || items.iter().filter(|i| !i.indices.is_empty());
         let stream = self.fill_stream(items)?;
@@ -663,6 +706,17 @@ impl Renderer {
             let (first_vertex, first_index) = (next_vertex, next_index);
             next_vertex += it.vertices.len() as i32;
             next_index += it.indices.len() as u32;
+            let mut within = None;
+            if matches!(it.blend, Blend::GlassShade | Blend::GlassLight) {
+                let Some(b) = glass_box(it) else { continue };
+                let on = |v: f32, k: usize, end: u32, pad: f32| (vp[k] + v / canvas[k] * vp[k + 2] + pad).clamp(0.0, end as f32) as u32;
+                let (l, t) = (on(b[0], 0, width, -1.0), on(b[1], 1, height, -1.0));
+                let (r, d) = (on(b[2], 0, width, 2.0), on(b[3], 1, height, 2.0));
+                if r <= l || d <= t {
+                    continue;
+                }
+                within = Some(vk::Rect2D { offset: vk::Offset2D { x: l as i32, y: t as i32 }, extent: vk::Extent2D { width: r - l, height: d - t } });
+            }
             let t = &it.texture;
             let key = it.texture_id.map(|id| (UI_NAMESPACE | id, false));
             let ext_view = it
@@ -721,6 +775,7 @@ impl Renderer {
             prepared.push(Prepared {
                 blend: it.blend,
                 stencil: it.stencil,
+                within,
                 first_vertex,
                 first_index,
                 index_count: it.indices.len() as u32,
@@ -843,17 +898,15 @@ impl Renderer {
                 .color_attachments(&catt)
                 .depth_attachment(&ds_att)
                 .stencil_attachment(&ds_att);
-            let (canvas, vp) = match sink {
-                Sink::Readback | Sink::Keep(..) => ([width as f32, height as f32], [0.0, 0.0, width as f32, height as f32]),
-                Sink::Present(p) => (p.canvas, p.viewport),
-            };
             let mut canvas_bytes = [0u8; 8];
             canvas_bytes[..4].copy_from_slice(&canvas[0].to_le_bytes());
             canvas_bytes[4..].copy_from_slice(&canvas[1].to_le_bytes());
             unsafe {
                 d.cmd_begin_rendering(cb, &ri);
                 d.cmd_set_viewport(cb, 0, &[vk::Viewport { x: vp[0], y: vp[1], width: vp[2], height: vp[3], min_depth: 0.0, max_depth: 1.0 }]);
-                d.cmd_set_scissor(cb, 0, &[vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width, height } }]);
+                let whole = vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width, height } };
+                d.cmd_set_scissor(cb, 0, &[whole]);
+                let mut last = whole;
                 d.cmd_push_constants(cb, layout, vk::ShaderStageFlags::VERTEX, 0, &canvas_bytes);
                 if let Some((buffer, indices_at)) = stream {
                     d.cmd_bind_vertex_buffers(cb, 0, &[buffer], &[0]);
@@ -861,6 +914,11 @@ impl Renderer {
                 }
                 for p in &prepared {
                     let pipe = pipelines.iter().find(|(k, _)| *k == (p.blend, p.stencil)).expect("pipeline per used blend/stencil").1;
+                    let area = p.within.unwrap_or(whole);
+                    if area != last {
+                        d.cmd_set_scissor(cb, 0, &[area]);
+                        last = area;
+                    }
                     d.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, pipe);
                     d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::GRAPHICS, layout, 0, &[p.set], &[]);
                     d.cmd_draw_indexed(cb, p.index_count, 1, p.first_index, p.first_vertex, 0);
@@ -901,6 +959,8 @@ impl Renderer {
             d.free_command_buffers(self.pool, &[cb]);
         }
         result?;
+        // Its fence stands for everything before it on the queue too.
+        self.settle()?;
         {
             let mut cache = self.resources.borrow_mut();
             for (k, t) in pending {
@@ -951,6 +1011,26 @@ mod tests {
         let img = r.draw_ui(4, 4, [0.0; 4], &[item(tex(0))]).unwrap();
         assert_eq!(r.resources.borrow().textures.len(), 1, "uploaded afresh after being forgotten");
         assert!(img.rgba[0..3].iter().all(|c| *c == 0.0), "the new bytes are used, not the freed texture");
+    }
+
+    #[test]
+    fn glass_is_only_looked_for_where_its_pieces_lie() {
+        let mut rgba8 = vec![0; 10 * 12 * 4];
+        for (x, y, piece) in [(2, 3, 1), (4, 3, 1), (7, 8, 2)] {
+            rgba8[(y * 10 + x) * 4 + 1] = piece;
+        }
+        let texture = Arc::new(Texture { width: 10, height: 12, srgb: false, rgba8 });
+        let v = |x: f32, y: f32, pieces| UiVertex { pos: [100.0 + x * 50.0, y * 100.0], uv: [x, y], rgba: [0, 0, 0, pieces] };
+        let glass = |p| UiItem { vertices: vec![v(0.0, 0.0, p), v(1.0, 0.0, p), v(0.0, 1.0, p), v(1.0, 1.0, p)], indices: vec![0, 1, 2, 2, 1, 3], texture: texture.clone(), texture_id: None, blend: Blend::GlassShade, stencil: StencilMode::None };
+        let near = |p, want: [f32; 4]| {
+            let got = glass_box(&glass(p)).expect("a piece is there");
+            assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.01), "{got:?}");
+        };
+        // A texel is 5 wide and 10 high here, and one more is left on each side.
+        near(1, [105.0, 20.0, 130.0, 50.0]);
+        near(2, [130.0, 70.0, 145.0, 100.0]);
+        near(3, [105.0, 20.0, 145.0, 100.0]);
+        assert_eq!((glass_box(&glass(0)), glass_box(&glass(4))), (None, None), "nothing asked for, or nothing there");
     }
 
     #[test]
