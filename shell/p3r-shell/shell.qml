@@ -132,6 +132,7 @@ ShellRoot {
     // The recording of the screen goes on without this shell; one that starts later asks for it.
     property real recordingSince: 0
     property bool recordingStops: false
+    RecordBeat { running: root.recordingSince > 0 }
     function recordingNews(line) {
         const n = Record.read(line);
         if (!n)

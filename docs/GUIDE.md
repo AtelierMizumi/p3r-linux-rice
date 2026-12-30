@@ -87,7 +87,7 @@ Without windows the bar steps back and only the floor and the date stay.
 **Recording (`Super+Shift+R`):** takes the screen you are on, whole, with the sound the speakers play at that moment. The
 microphone is not in it, and the red plate is. The film goes to your Videos folder as `P3R-<date>_<time>.mkv`; the message at
 the end opens it. It ends by itself when the screen is unplugged or less than 500 MB of room is left, and keeps what it has.
-Needs the package `wf-recorder`.
+Needs the package `wf-recorder`. A screen that stands still takes hardly any work; a moving one takes one to two processor cores.
 
 ## 6. Messages
 

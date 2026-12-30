@@ -670,17 +670,24 @@ cat > "$REC/bin/wf-recorder" <<'X'
 printf '%s\n' "$@" > "$REC/args"; echo start >> "$REC/starts"
 [[ ! -e "$REC/refuse" ]] || exit 1
 while [[ $# -gt 0 ]]; do [[ "$1" != -f ]] || out="$2"; shift; done
-echo film > "$out"
-# As the real one: on a still screen it hears the signal only when something is drawn.
-trap '[[ -e "$REC/still" ]] || exit 0; asked=1' TERM
-for _ in $(seq 400); do [[ -z "${asked:-}" || ! -e "$REC/drawn" ]] || exit 0; [[ ! -e "$REC/die" ]] || exit 1; sleep 0.05; done
+draws() { cat "$REC/told" 2>/dev/null | wc -l; }
+film() { echo film > "$out"; echo "Output #0, matroska" >&2; }
+# As the real one: on a still screen there is no picture, and the signal is not heard, until something is drawn. Here
+# that is when the shell is told something; the real one goes on drawing (RecordBeat.qml).
+trap '[[ -e "$REC/still" ]] || exit 0; asked=1; cp "$REC/told" "$REC/at-stop"' TERM
+[[ -e "$REC/still" ]] || film
+for _ in $(seq 400); do
+  [[ -s "$out" || "$(draws)" == 0 ]] || film
+  [[ -z "${asked:-}" ]] || ! grep -q stopping "$REC/told" || exit 0
+  [[ ! -e "$REC/die" ]] || exit 1
+  sleep 0.05
+done
 X
 cat > "$REC/bin/niri" <<'X'
 #!/bin/bash
 case "$*" in
   *focused-output*) echo '{"name":"DP-9"}' ;;
   *outputs*) [[ ! -e "$REC/gone" ]] || exit 1; echo '{"DP-9":{},'; sleep 0.1; echo '"DP-8":{}}'; echo ;;
-  *do-screen-transition*) touch "$REC/drawn" ;;
 esac
 X
 printf '#!/bin/bash\necho "$REC/My Videos"\n' > "$REC/bin/xdg-user-dir"
@@ -701,9 +708,9 @@ while True:
     with open(sys.argv[2], "ab") as f: f.write(c.recv(400))
 PY
 python3 "$REC/listen.py" "$REC/rt/p3r-shell.sock" "$REC/told" & rec_listener=$!
-rec() { env REC="$REC" PATH="$REC/bin:$PATH" XDG_RUNTIME_DIR="$REC/rt" P3R_RECORD_LOOK=0.2 "$SESSION_SCRIPT" --record "$@"; }
+rec() { /usr/bin/env REC="$REC" PATH="$REC/bin:$PATH" XDG_RUNTIME_DIR="$REC/rt" P3R_RECORD_LOOK=0.2 "$SESSION_SCRIPT" --record "$@"; }
 rec_wait() { local _; for _ in $(seq 80); do grep -q "$1" "$REC/told" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
-rec_new() { rm -f "$REC"/{told,args,starts,still,drawn,die,gone,nosound,refuse} "$REC/My Videos"/*; }
+rec_new() { rm -f "$REC"/{told,args,starts,still,at-stop,die,gone,nosound,refuse} "$REC/My Videos"/*; }
 for _ in $(seq 50); do [[ -S "$REC/rt/p3r-shell.sock" ]] && break; sleep 0.1; done
 
 rec_new; rec & rec; wait $!; rec_wait '^record on [0-9]*$'; sleep 1.2
@@ -711,16 +718,21 @@ since="$(rec status)"; rec; rec_wait '^record saved'; ended="$(rec status)"
 if [[ "$(wc -l < "$REC/starts")" == 1 && "$since" =~ ^[0-9]+$ && -z "$ended" ]] \
   && grep -qx 'record stopping' "$REC/told" && grep -qE "^record saved [0-9]+ sound $REC/My Videos/P3R-[0-9_-]+\.mkv$" "$REC/told" \
   && grep -qx -- '--audio=speakers.monitor' "$REC/args" && grep -qx DP-9 "$REC/args" \
-  && grep -qx -- '--audio-backend=pulse' "$REC/args"; then
+  && grep -qx -- '--audio-backend=pulse' "$REC/args" && grep -q 'out_range=pc:out_color_matrix=bt709' "$REC/args"; then
   pass "one key starts one recording with the sound of the speakers, and ends it"
 else
   cat "$REC/told" "$REC/args"; bad "one key starts one recording with the sound of the speakers, and ends it"
 fi
-rec_new; touch "$REC/still" "$REC/nosound"; rec; rec_wait '^record on'; rec
+rec_new; touch "$REC/still" "$REC/nosound"; rec; rec_wait '^record on'; sleep 0.3; rec
 if rec_wait '^record saved [0-9]* silent ' && ! grep -q audio "$REC/args"; then
   pass "a recording of a still screen ends too, and never takes the microphone instead of the speakers"
 else
   bad "a recording of a still screen ends too, and never takes the microphone instead of the speakers"
+fi
+if grep -qx 'record stopping' "$REC/at-stop" && ! grep -qx -- -r "$REC/args"; then
+  pass "the shell draws a last picture before the recorder is told to end"
+else
+  bad "the shell draws a last picture before the recorder is told to end"
 fi
 rec_new; rec; rec_wait '^record on'; sleep 1.1; touch "$REC/die"; rec_wait '^record cut [0-9]* sound '; died=$?
 rec_new; rec; rec_wait '^record on'; sleep 1.1; touch "$REC/gone"; rec_wait '^record cut [0-9]* sound '; gone=$?
@@ -734,8 +746,8 @@ printf '%s\n%s\n' "$other" 1 > "$REC/rt/p3r-recording"; stale="$(rec status)"; r
 kill -0 "$other" 2>/dev/null; alive=$?; kill "$other"
 rec_new; touch "$REC/refuse"; rec; rec_wait '^record failed start'; refused=$?
 mv "$REC/bin/wf-recorder" "$REC/wf-recorder"
-rec_new; REC_PATH="$(printf '%s' "$PATH" | tr ':' '\n' | while read -r d; do [[ -x "$d/wf-recorder" ]] || printf '%s:' "$d"; done)"
-PATH="$REC_PATH" rec; rec_wait '^record failed missing'; missing=$?
+mkdir "$REC/few"; for t in bash env cat dirname python3 sed setsid; do ln -s "$(command -v "$t")" "$REC/few/"; done
+rec_new; PATH="$REC/few" rec; rec_wait '^record failed missing'; missing=$?
 if [[ -z "$stale" && "$kept $alive $refused $missing" == "0 0 0 0" && -z "$(ls "$REC/My Videos")" ]]; then
   pass "an old note harms no other program; a recorder that fails or is not installed is told"
 else

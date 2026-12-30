@@ -89,7 +89,7 @@ Khi không có cửa sổ, thanh lui đi, chỉ còn số tầng và ngày.
 **Quay màn hình (`Super+Shift+R`):** quay trọn màn hình bạn đang dùng, kèm âm thanh đang phát ra loa lúc bắt đầu. Trong phim không
 có tiếng micro, nhưng có ô đỏ đếm giờ trên thanh; bấm vào ô đó cũng là dừng. Phim nằm trong thư mục Videos, tên
 `P3R-<ngày>_<giờ>.mkv`; bấm vào tin báo cuối cùng để mở. Rút màn hình hoặc đĩa còn dưới 500 MB thì tự dừng và giữ phần đã quay.
-Cần gói `wf-recorder`.
+Cần gói `wf-recorder`. Màn hình đứng yên thì gần như không tốn máy; cảnh động thì tốn khoảng một đến hai nhân CPU.
 
 ## 6. Tin nhắn
 

@@ -679,12 +679,13 @@ stop_recording() {
   local pid="$1" i
   touch "$RECORDING.stop"
   send_shell_ipc "record stopping" || true
+  # niri hands a picture to the recorder only when something has changed, and the recorder hears the signal only when one
+  # comes. RecordBeat.qml sees to it that they do; one more, now, gives the film its length.
+  sleep 0.6
   kill -TERM "$pid" 2>/dev/null || return 0
-  # It hears that only once something is drawn. If nothing is, have niri draw all screens once more, as they are.
   for i in $(seq 20); do
     sleep 0.5
     [[ "$(recorder_pid)" == "$pid" ]] || return 0
-    (( i % 4 != 2 )) || niri msg action do-screen-transition --delay-ms 0 >/dev/null 2>&1 || true
   done
   kill -KILL "$pid" 2>/dev/null || true # a Matroska file is good up to there
 }
@@ -726,7 +727,12 @@ run_recording() {
     help="$(wf-recorder --help 2>&1 || true)"
     [[ "$help" != *--audio-backend* ]] || hear+=(--audio-backend=pulse)
   fi
-  wf-recorder -o "$output" -f "$file" -c libx264 -p preset=veryfast -p crf=20 -x yuv420p -r 60 "${hear[@]}" \
+  # At most about 60 pictures a second (72 of 144). Not `-r 60`: that repeats the last picture for all the time a screen
+  # stood still, thousands at once, and the end of the film is late or lost.
+  # The recorder labels every film as full range, whatever is in it: without `scale` black is grey and all is pale.
+  wf-recorder -o "$output" -f "$file" -c libx264 -p preset=veryfast -p crf=20 -x yuv420p \
+    -F "select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.0125)',scale=out_range=pc:out_color_matrix=bt709,format=yuv420p" \
+    -p colorspace=bt709 -p color_primaries=bt709 -p color_trc=bt709 "${hear[@]}" \
     </dev/null >"$RECORDING.log" 2>&1 9>&- &
   pid=$!
   begun="$(date +%s)"
