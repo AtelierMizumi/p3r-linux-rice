@@ -24,7 +24,7 @@ inside() {
   ok "niri takes the session's file" niri validate -c /usr/local/share/p3r-desktop/p3r-niri.kdl
   # Sway without a screen or a graphics card stands in for niri, which needs one.
   shell_loads() {
-    case "$1" in arch) pacman -S --noconfirm --needed sway ;; fedora) dnf -q -y install sway ;; suse) zypper -q --non-interactive install sway ;; esac >/dev/null 2>&1
+    case "$1" in arch) pacman -S --noconfirm --needed sway ;; fedora) dnf -q -y install sway dbus-daemon ;; suse) zypper -q --non-interactive install sway dbus-1-daemon ;; esac >/dev/null 2>&1
     install -d -m 700 -o makoto /tmp/rt
     cp "$(command -v sway)" /tmp/sway # without the capability a container refuses
     echo 'exec sh -c "timeout 12 quickshell -p /usr/local/share/p3r-desktop/p3r-shell > /tmp/rt/shell.log 2>&1; swaymsg exit"' > /tmp/rt/sway
