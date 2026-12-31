@@ -2,33 +2,64 @@
 
 Desktop Linux có giao diện và chuyển động như Camp Menu của *Persona 3 Reload*, từ màn hình khởi động đến trình mở ứng dụng. Viết bằng Rust và Vulkan cho [niri](https://github.com/YaLTeR/niri).
 
-[![Đăng nhập, màn khóa, menu và Dark Hour](docs/screenshots/showcase.webp)](docs/videos/showcase.mp4)
+![Menu mở trên desktop rồi mở một ứng dụng, sau đó là trang chuyển cửa sổ, các workspace và màn hình khoá](docs/screenshots/2027-01-tour.webp)
 
-[Xem video đầy đủ](docs/videos/showcase.mp4) (1080p, không tiếng)
+[Cài đặt](#cài-đặt) · [Chơi thử menu trên web](https://p3r-menu.minhthuan.dev/) · [Toàn bộ ảnh](docs/SHOWCASE.md) · [Hướng dẫn sử dụng](docs/HUONG-DAN.md) · [Phím tắt](docs/keybindings.md) · [English](README.md)
 
-[English](README.md) · [Hướng dẫn sử dụng](docs/HUONG-DAN.md) · [Phím tắt](docs/keybindings.md) · [Chơi thử bản web của menu](https://p3r-menu.minhthuan.dev/)
+> [!IMPORTANT]
+> Bạn cần có bản Persona 3 Reload của riêng mình. Repo **không chứa file nào của game**; bạn tự dựng asset từ bản game đó. Đây là dự án fan không chính thức, không liên quan đến ATLUS, SEGA hay Microsoft.
 
-> Dự án fan không chính thức. Repo **không chứa asset của game**: bạn tự trích từ bản game mình sở hữu.
+## Desktop chạy theo giờ của game
 
-| ![Camp Menu](docs/screenshots/2026-12-menu.jpg) | ![Trang Displays với hai màn hình](docs/screenshots/2026-12-displays.jpg) |
+| ![Cửa sổ lớp học ban ngày, ngoài kia là cây anh đào](docs/screenshots/2026-12-day.jpg) | ![Cũng cửa sổ đó buổi tối, nhân vật chính đứng trước mặt trăng](docs/screenshots/2027-01-evening.jpg) | ![Cũng cửa sổ đó chuyển xanh lá trong Dark Hour](docs/screenshots/2027-01-dark-hour.jpg) |
+|---|---|---|
+| **Ban ngày,** từ 6 giờ đến 17 giờ, ngoài cửa sổ là cây anh đào | **Buổi tối** trăng lên sau lưng nhân vật chính | **Nửa đêm** là Dark Hour, kéo dài đến 1 giờ |
+
+## Menu dùng được thật
+
+Bấm <kbd>Super</kbd>+<kbd>Space</kbd>. Mỗi mục của Camp Menu là một phần của desktop.
+
+| | |
 |---|---|
-| **Camp Menu,** `Super+Space` | **Displays:** tần số quét, độ phân giải, scaling, night light, độ sáng chung |
-| ![Desktop ban đêm](docs/screenshots/2026-12-desktop.jpg) | ![Trang Persona](docs/screenshots/2026-12-persona.jpg) |
-| **Desktop** | **Persona:** mỗi chương trình có một Persona riêng |
+| ![Trình mở ứng dụng, Makoto lộn ngược bên cạnh danh sách](docs/screenshots/2026-12-skill.jpg) | **Skill mở ứng dụng.**<br>Gõ vài chữ trong tên rồi bấm Enter. |
+| **Equip chọn thiết bị.**<br>Loa, micro, Bluetooth và từng màn hình: tần số quét, độ phân giải, scaling, night light, độ sáng. | ![Độ sáng, tần số quét, độ phân giải và scaling của hai màn hình](docs/screenshots/2026-12-displays.jpg) |
+| ![Mỗi cửa sổ có một Persona đại diện](docs/screenshots/2026-12-persona.jpg) | **Persona chuyển cửa sổ.**<br>Mỗi chương trình có một Persona riêng. |
+| **Social Link là Wi-Fi.**<br>Mạng và VPN là những người bạn quen. Mạng mới thì hỏi mật khẩu. | ![Danh sách mạng dưới dạng Social Link](docs/screenshots/2026-12-social-link.jpg) |
+| ![Chọn workspace như chọn tầng của Tartarus](docs/screenshots/2026-12-space.jpg) | **Workspace là các tầng của Tartarus.**<br><kbd>Super</kbd>+<kbd>Tab</kbd> để leo tháp. |
 
-Xem thêm ảnh ở [Showcase](docs/SHOWCASE.md).
+`Item` là clipboard và file gần đây, `Calendar` đếm ngược tới đêm trăng tròn, `System` khoá, ngủ, tắt máy, `Config` chỉnh phần còn lại. Thông báo đến như thư trong game, màn hình khoá là màn hình tiêu đề, còn mỗi phiên ở màn hình đăng nhập là một ô save.
 
-- **Đồng bộ từ đầu đến cuối:** menu khởi động Limine, màn hình đăng nhập SDDM, hình nền, thanh trên, thông báo, khoá màn hình và menu.
-- **Menu dùng được thật:** `Skill` mở ứng dụng, gõ được tiếng Việt và tiếng Nhật; `Equip` chỉnh âm thanh và từng màn hình (tần số quét, độ phân giải, scaling, night light, độ sáng); `Config` chỉnh mạng, nguồn, bộ gõ; `System` khoá, ngủ, tắt máy.
-- **Dựng từ dữ liệu của game,** phần còn thiếu thì đo từ video.
-- **Mượt theo màn hình, rảnh thì không vẽ:** menu chạy theo tần số quét nếu card theo kịp (60 khung hình/giây trên màn 60 Hz với Intel Iris Xe), và ưu tiên GPU Intel hoặc AMD để card NVIDIA được ngủ.
-- **Là một phiên đăng nhập riêng,** không đụng tới Plasma hay `~/.config/niri`.
+## Nên biết
+
+- **Nằm cạnh desktop hiện tại của bạn.** Đây là một phiên đăng nhập riêng. Plasma và `~/.config/niri` giữ nguyên, và có một script gỡ sạch mọi thứ.
+- **Rảnh thì không vẽ.** Menu đóng thì không vẽ gì. Khi mở, menu đạt 60 khung hình/giây trên màn 60 Hz với Intel Iris Xe.
+- **Để card NVIDIA ngủ** trên laptop có thêm card Intel hoặc AMD.
+- **Dựng từ dữ liệu của game.** Bố cục, hình khối và chuyển động đọc từ file đã trích. Phần file không có thì đo từ video.
 
 ## Cài đặt
 
-Bạn cần asset dựng từ bản game của chính mình; repo không chứa asset nào.
+Dựng asset từ bản game của bạn theo [hướng dẫn asset](docs/install-assets.md). Đây là phần mất thời gian. Sau đó:
 
-**Máy mới, khi một máy khác của bạn đã chạy rice này:**
+```bash
+git clone https://github.com/AtelierMizumi/p3r-linux-rice
+cd p3r-linux-rice
+scripts/setup.sh
+```
+
+Đăng xuất rồi chọn **P3R Desktop (Niri)**.
+
+`setup.sh` cài gói, build menu và đổi giao diện màn hình đăng nhập. Script hỏi trước khi bắt đầu, và chỉ gọi `sudo` cho phần gói và phiên đăng nhập.
+
+| Tuỳ chọn | Tác dụng |
+|---|---|
+| `--check` | Cho biết còn thiếu gì, không thay đổi gì |
+| `--dry-run` | Chỉ in ra các lệnh, không chạy |
+| `--typing` | Cài thêm bộ gõ tiếng Việt và tiếng Nhật, khoảng 330 MB |
+| `--no-login-theme` | Giữ nguyên màn hình đăng nhập |
+| `--boot-menu` | Đổi luôn giao diện menu khởi động Limine |
+
+<details>
+<summary><b>Một máy khác của bạn đã chạy rice này</b></summary>
 
 ```bash
 # trên máy đang chạy
@@ -42,14 +73,12 @@ scripts/setup.sh --assets ~/p3r-assets.tar.gz
 
 File này chứa một phần của game: chỉ giữ cho riêng bạn.
 
-**Lần đầu tiên:** dựng asset từ game theo [docs/install-assets.md](docs/install-assets.md), rồi chạy `scripts/setup.sh`.
-
-`setup.sh` cài gói, build daemon và thêm **P3R Desktop (Niri)** vào màn hình đăng nhập. Script hỏi trước khi bắt đầu, và chỉ gọi `sudo` cho phần gói và phiên đăng nhập. `--dry-run` in ra từng lệnh, `--check` cho biết còn thiếu gì, `--login-theme` chọn màn đăng nhập P3R thay cho theme khác.
+</details>
 
 | Distro | Tình trạng |
 |---|---|
 | Arch, CachyOS và họ hàng | Đã thử từ container trắng; dùng hằng ngày trên CachyOS |
-| Fedora | Đã thử từ container trắng (Fedora 45), menu và desktop vẽ được ở đó dù không có card đồ họa |
+| Fedora | Đã thử từ container trắng (Fedora 45) |
 | openSUSE Tumbleweed | Đã thử từ container trắng, theo cùng cách |
 | Debian testing, Ubuntu | Kho không có `niri`: cài nó trước rồi chạy setup |
 | Khác | Tự cài các chương trình rồi dùng `--no-packages` |
