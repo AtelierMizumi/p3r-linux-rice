@@ -8,14 +8,14 @@ scripts/install-assets.sh --paks "/path/to/P3R/Content/Paks" --pack "$HOME/.loca
 ```
 
 Building the assets needs more programs than the desktop itself, so `scripts/setup.sh` does not install them. You can
-remove them again afterwards:
+remove them again afterwards. Blender draws the title scene only:
 
 | Distribution | Command |
 |---|---|
-| Arch | `sudo pacman -S --needed dotnet-sdk python-numpy python-pillow` |
-| Fedora | `sudo dnf install dotnet-sdk-10.0 python3-numpy python3-pillow` |
-| openSUSE | `sudo zypper install python3-numpy python3-Pillow`, and the .NET SDK from Microsoft |
-| Debian, Ubuntu | `sudo apt install python3-numpy python3-pil`, and the .NET SDK from Microsoft |
+| Arch | `sudo pacman -S --needed dotnet-sdk-10.0 python-numpy python-pillow python-fonttools blender` |
+| Fedora | `sudo dnf install dotnet-sdk-10.0 python3-numpy python3-pillow python3-fonttools blender` |
+| openSUSE | `sudo zypper install python313-numpy python313-Pillow python313-fonttools blender`, and the .NET SDK from Microsoft |
+| Debian, Ubuntu | `sudo apt install python3-numpy python3-pil python3-fonttools blender`, and the .NET SDK from Microsoft |
 
  The script extracts the assets listed in `data/pack-recipe.json`
 into a work dir under `$XDG_STATE_HOME/p3r-desktop/`, builds the pack with `p3r-pack`, and prints how many values in
