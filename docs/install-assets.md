@@ -7,7 +7,17 @@ export P3R_AES_KEY=...            # community-known pak key; read from the envir
 scripts/install-assets.sh --paks "/path/to/P3R/Content/Paks" --pack "$HOME/.local/share/p3r-desktop/pack-dev"
 ```
 
-Needs the .NET SDK and cargo at install time only. The script extracts the assets listed in `data/pack-recipe.json`
+Building the assets needs more programs than the desktop itself, so `scripts/setup.sh` does not install them. You can
+remove them again afterwards:
+
+| Distribution | Command |
+|---|---|
+| Arch | `sudo pacman -S --needed dotnet-sdk python-numpy python-pillow` |
+| Fedora | `sudo dnf install dotnet-sdk-10.0 python3-numpy python3-pillow` |
+| openSUSE | `sudo zypper install python3-numpy python3-Pillow`, and the .NET SDK from Microsoft |
+| Debian, Ubuntu | `sudo apt install python3-numpy python3-pil`, and the .NET SDK from Microsoft |
+
+ The script extracts the assets listed in `data/pack-recipe.json`
 into a work dir under `$XDG_STATE_HOME/p3r-desktop/`, builds the pack with `p3r-pack`, and prints how many values in
 `data/unknown.json` are still open. Do not point `--pack` at the pak directory; `p3r-extract` refuses output inside it.
 

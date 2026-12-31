@@ -165,9 +165,9 @@ export_session_env() {
   export XDG_SESSION_TYPE="wayland"
   # GTK takes the input method from Wayland. /etc/environment may set this for other desktops; here fcitx5 warns of it.
   unset GTK_IM_MODULE
-  export QT_IM_MODULE="${QT_IM_MODULE:-fcitx}"
-  export XMODIFIERS="${XMODIFIERS:-@im=fcitx}"
-  export SDL_IM_MODULE="${SDL_IM_MODULE:-fcitx}"
+  if command -v fcitx5 >/dev/null 2>&1; then
+    export QT_IM_MODULE="${QT_IM_MODULE:-fcitx}" XMODIFIERS="${XMODIFIERS:-@im=fcitx}" SDL_IM_MODULE="${SDL_IM_MODULE:-fcitx}"
+  fi
   export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
   export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
   # A kitty started from the menu looks like the one of Mod+Return, unless the owner has settings of their own.

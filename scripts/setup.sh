@@ -8,6 +8,9 @@ DATA="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop"
 # Everything under $DATA that is built from the game. pack-dev is the one the menu cannot start without.
 PARTS=(pack-dev title hud midnight day-change login space soul boot sounds)
 
+# The desktop starts without these, but something in it does nothing then.
+OPTIONAL=(sddm kitty wl-copy cliphist brightnessctl jq nmcli nmtui bluetoothctl wpctl pw-play xdg-open dbus-monitor notify-send xwayland-satellite)
+
 usage() {
   cat <<'EOF'
 usage: scripts/setup.sh [--assets FILE] [options]     install on this machine
@@ -212,7 +215,7 @@ check() {
   echo "distribution: ${family:-not known, install the programs yourself and use --no-packages}"
   absent="$(missing_programs cargo git python3 niri quickshell)"
   if [[ -n "$absent" ]]; then echo "missing, needed: $absent"; gap=1; else echo "programs: all needed ones are there"; fi
-  absent="$(missing_programs sddm kitty wl-copy cliphist brightnessctl jq nmcli nmtui bluetoothctl wpctl pw-play xdg-open dbus-monitor fcitx5 notify-send yazi ddcutil wlsunset wf-recorder xwayland-satellite)"
+  absent="$(missing_programs "${OPTIONAL[@]}" fcitx5 yazi ddcutil wlsunset wf-recorder)"
   [[ -z "$absent" ]] || echo "missing, optional: $absent"
   if [[ -d "$DATA/pack-dev" ]]; then echo "assets: $DATA"; else echo "assets: none, see docs/install-assets.md"; gap=1; fi
   if have p3r-daemon; then p3r-daemon gpu || gap=1; else echo "desktop: not installed yet"; gap=1; fi
@@ -296,4 +299,6 @@ fi
 
 say "Done"
 if [[ "$dry" -eq 0 ]]; then p3r-daemon gpu || warn "no usable graphics card found; see 'p3r-daemon gpu'"; fi
+absent=""; [[ "$action" != update || "$dry" -eq 1 ]] || absent="$(missing_programs "${OPTIONAL[@]}")"
+[[ -z "$absent" ]] || warn "used by this version, new since you installed or never there: ${absent% }. scripts/setup.sh without --update installs them"
 echo "Log out and choose 'P3R Desktop (Niri)'. If it is already running, log out and in again to get the new version."
