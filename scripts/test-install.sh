@@ -20,7 +20,12 @@ inside() {
   sudo -iu makoto p3r/scripts/setup.sh --yes $assets || { echo "FAIL setup.sh"; return 1; }
   local p bad=0
   ok() { if "${@:2}" >/tmp/out 2>&1; then echo "PASS $1"; else echo "FAIL $1"; tail -n 5 /tmp/out | sed 's/^/     /'; bad=1; fi; }
-  same_assets() { diff <(tar -tzf /assets.tar.gz | grep -v '/$' | sort) <(cd /home/makoto/.local/share/p3r-desktop && find */ -type f | sort); }
+  sums() { (cd "$1" && find */ -type f -exec sha256sum {} + | sort -k 2); }
+  same_assets() {
+    mkdir -p /tmp/assets; tar -xzf /assets.tar.gz -C /tmp/assets
+    sums /tmp/assets > /tmp/want; sums /home/makoto/.local/share/p3r-desktop > /tmp/got
+    wc -l /tmp/want; [[ -s /tmp/want && "$(< /tmp/want)" == "$(< /tmp/got)" ]]
+  }
   for p in p3r-daemon p3r-niri-session niri quickshell Xwayland xwayland-satellite kitty mako wl-copy wl-paste cliphist \
     brightnessctl nmcli nmtui bluetoothctl wpctl pw-play pw-record notify-send dbus-monitor jq python3 xdg-open sddm; do
     ok "$p is there" command -v "$p"
