@@ -178,6 +178,17 @@ else
   bad "p3r-niri-session exports the IME env to niri (rc=$rc)"
 fi
 
+# The typing programs are optional. An input method that is not there must not be named to every Qt and X11 program.
+mkdir -p "$W/bin-without-fcitx" "$W/plain-home"
+ln -s /usr/bin/* "$W/bin-without-fcitx/"; rm -f "$W/bin-without-fcitx/"fcitx5*
+env -u QT_IM_MODULE -u XMODIFIERS -u SDL_IM_MODULE HOME="$W/plain-home" PATH="$W/bin-without-fcitx" \
+  NIRI_ENV_LOG="$W/niri-plain.env" P3R_NIRI_BIN="$W/session-stub-bin/niri" "$SESSION_SCRIPT" >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 0 && -s "$W/niri-plain.env" ]] && ! grep -qE '^(QT_IM_MODULE|XMODIFIERS|SDL_IM_MODULE)=' "$W/niri-plain.env"; then
+  pass "p3r-niri-session names no input method where fcitx5 is not installed"
+else
+  bad "p3r-niri-session names no input method where fcitx5 is not installed (rc=$rc)"
+fi
+
 NIRI_ENV_LOG="$W/niri-safe.env" P3R_NIRI_BIN="$W/session-stub-bin/niri" "$SESSION_SCRIPT" --safe >/dev/null 2>&1; rc=$?
 if [[ $rc -eq 2 && ! -e "$W/niri-safe.env" ]]; then
   pass "p3r-niri-session has no safe mode"
