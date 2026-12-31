@@ -106,6 +106,7 @@ void main() {
       flood += (flooded() - flood) * (1 - Math.exp(-step * 9));
       if (ring >= 0) { ring += step * 1.1; if (ring > 1.7) ring = -1; }
     }
+    if (!fits) { canvas.width = Math.round(box.clientWidth * scale); canvas.height = Math.round(box.clientHeight * scale); fits = true; }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.uniform2f(u.size, canvas.width, canvas.height);
     gl.uniform1f(u.focus, innerWidth <= 832 ? 0.68 : 0.6);
@@ -116,16 +117,16 @@ void main() {
     box.classList.add("wet");
     // A machine that cannot keep up gets a coarser picture instead of a jerky one.
     slow = step > 0.028 ? slow + 1 : Math.max(0, slow - 1);
-    if (slow > 40 && scale > 0.5) { scale = Math.max(0.5, scale * 0.7); slow = 0; fit(); }
+    if (slow > 40 && scale > 0.5) { scale = Math.max(0.5, scale * 0.7); slow = 0; fits = false; }
     if (!calm.matches) ask();
   }
   function ask() { if (!asked && seen && !document.hidden) { asked = true; requestAnimationFrame(draw); } }
   const wake = () => { last = performance.now(); ask(); };
 
   let scale = Math.min(devicePixelRatio, 1.5), slow = 0;
-  const fit = () => {
-    canvas.width = Math.round(box.clientWidth * scale); canvas.height = Math.round(box.clientHeight * scale); wake();
-  };
+  // A new size empties the canvas, so it is set right before the next picture and never after one.
+  let fits = false;
+  const fit = () => { fits = false; wake(); };
   new ResizeObserver(fit).observe(box);
   new IntersectionObserver(e => { seen = e[0].isIntersecting; if (seen) wake(); }).observe(box);
   document.addEventListener("visibilitychange", wake);

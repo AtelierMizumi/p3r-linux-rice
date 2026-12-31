@@ -18,6 +18,7 @@
   <div class="window" aria-hidden="true">
     <picture>
       <img id="still" src="media/day.webp" width="1920" height="1080" alt="" fetchpriority="high">
+      <script>if (Hours.part(Hours.now()) !== "day") document.getElementById("still").src = "media/night.webp";</script>
     </picture>
     <canvas id="water"></canvas>
   </div>
@@ -46,7 +47,7 @@
   </header>
 
   <main id="menu" class="menu">
-    <h2>Every page of the menu does its job</h2>
+    <h2>The menu does real work</h2>
     <div class="pages">
       <div class="words" role="tablist" aria-label="Pages of the menu" aria-orientation="vertical" hidden>
         <button role="tab" id="t-skill" aria-controls="p-skill">Skill</button>
@@ -97,7 +98,7 @@ cd p3r-linux-rice</code></pre><button type="button" data-copy="c-get" hidden>Cop
       <p>Follow <a href="https://github.com/AtelierMizumi/p3r-linux-rice/blob/main/docs/install-assets.md">the assets guide</a>. If the desktop already runs on another machine of yours, export them there and skip this step here.</p></li>
     <li><h3>Run the setup</h3>
       <div class="code"><pre><code id="c-run">scripts/setup.sh</code></pre><button type="button" data-copy="c-run" hidden>Copy</button><span role="status"></span></div>
-      <p>It asks before it starts. Then log out and choose <b>P3R Desktop (Niri)</b>. Your current desktop stays where it is, and <a href="https://github.com/AtelierMizumi/p3r-linux-rice/blob/main/docs/install-session.md">one script removes everything again</a>.</p></li>
+      <p>It asks before it starts. Then log out and choose <b>P3R Desktop (Niri)</b>. Your current desktop stays where it is, and <a href="https://github.com/AtelierMizumi/p3r-linux-rice/blob/main/docs/install-session.md">one script removes the session again</a>.</p></li>
   </ol>
   <table>
     <caption>Where the setup was tried</caption>
