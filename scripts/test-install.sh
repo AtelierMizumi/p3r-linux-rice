@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the desktop on an empty system, in a container for each distribution, and tries what a login would need.
 # usage: scripts/test-install.sh [arch] [fedora] [suse]     (needs docker; about ten minutes and 6 GB for each)
+# ASSETS=FILE brings a file of setup.sh --export-assets along, as on the second machine of an owner.
 # Takes the last commit, not the files as they are. The logs stay in $LOGS.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,13 +15,20 @@ inside() {
   esac
   useradd -m makoto; echo 'makoto ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/makoto
   mkdir /home/makoto/p3r; tar -xf /src.tar -C /home/makoto/p3r; chown -R makoto /home/makoto/p3r
-  sudo -iu makoto p3r/scripts/setup.sh --yes --without-assets || { echo "FAIL setup.sh"; return 1; }
+  local assets=--without-assets
+  [[ ! -f /assets.tar.gz ]] || assets="--assets /assets.tar.gz"
+  sudo -iu makoto p3r/scripts/setup.sh --yes $assets || { echo "FAIL setup.sh"; return 1; }
   local p bad=0
   ok() { if "${@:2}" >/tmp/out 2>&1; then echo "PASS $1"; else echo "FAIL $1"; tail -n 5 /tmp/out | sed 's/^/     /'; bad=1; fi; }
+  same_assets() { diff <(tar -tzf /assets.tar.gz | grep -v '/$' | sort) <(cd /home/makoto/.local/share/p3r-desktop && find */ -type f | sort); }
   for p in p3r-daemon p3r-niri-session niri quickshell Xwayland xwayland-satellite kitty mako wl-copy wl-paste cliphist \
     brightnessctl nmcli nmtui bluetoothctl wpctl pw-play pw-record notify-send dbus-monitor jq python3 xdg-open sddm; do
     ok "$p is there" command -v "$p"
   done
+  if [[ -f /assets.tar.gz ]]; then
+    ok "every asset of the file is in place" same_assets
+    ok "setup.sh --check finds the assets" sudo -iu makoto sh -c 'p3r/scripts/setup.sh --check | grep "^assets: /home"'
+  fi
   ok "niri takes the session's file" niri validate -c /usr/local/share/p3r-desktop/p3r-niri.kdl
   # Sway without a screen or a graphics card stands in for niri, which needs one.
   shell_loads() {
@@ -61,7 +69,7 @@ git -C "$ROOT" archive -o "$src" HEAD; chmod 644 "$src"
 pid=() names=()
 for d in "$@"; do
   [[ -n "${image[$d]:-}" ]] || { echo "unknown: $d" >&2; exit 2; }
-  docker run --rm -v "$src:/src.tar:ro" -v "$ROOT/scripts/test-install.sh:/t.sh:ro" "${image[$d]}" bash /t.sh --inside "$d" > "$LOGS/$d.log" 2>&1 &
+  docker run --rm ${ASSETS:+-v "$(realpath "$ASSETS"):/assets.tar.gz:ro"} -v "$src:/src.tar:ro" -v "$ROOT/scripts/test-install.sh:/t.sh:ro" "${image[$d]}" bash /t.sh --inside "$d" > "$LOGS/$d.log" 2>&1 &
   pid[${#pid[@]}]=$!; names+=("$d")
 done
 bad=0
