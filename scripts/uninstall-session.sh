@@ -81,6 +81,17 @@ if [[ -d "$share_dir/p3r-shell" ]]; then
   fi
 fi
 
+fonts="$(dirname "$share_dir")/fonts/p3r-desktop"
+if [[ -d "$fonts" ]]; then
+  if [[ "$dry_run" -eq 1 ]]; then
+    printf '[dry-run] remove the fonts in %s\n' "$fonts"
+  else
+    find "$fonts" -mindepth 2 -maxdepth 2 -type f \( -name '*.ttf' -o -name 'OFL.txt' \) -delete
+    find "$fonts" -maxdepth 1 -name .uuid -delete
+    find "$fonts" -depth -type d -empty -delete
+  fi
+fi
+
 if [[ -d "$share_dir" && "$dry_run" -eq 0 ]]; then
   rmdir --ignore-fail-on-non-empty "$share_dir" 2>/dev/null || true
 fi

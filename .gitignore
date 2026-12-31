@@ -16,6 +16,8 @@
 *.utoc
 *.otf
 *.ttf
+# Open fonts of the interface, not from the game.
+!fonts/*/*.ttf
 *.wav
 # Synthesised by scripts/build-chime.py, not from the game.
 !shell/p3r-shell/chime.wav
