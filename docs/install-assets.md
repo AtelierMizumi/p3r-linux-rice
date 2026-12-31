@@ -7,17 +7,17 @@ export P3R_AES_KEY=...            # community-known pak key; read from the envir
 scripts/install-assets.sh --paks "/path/to/P3R/Content/Paks" --pack "$HOME/.local/share/p3r-desktop/pack-dev"
 ```
 
-Building the assets needs more programs than the desktop itself, so `scripts/setup.sh` does not install them. You can
-remove them again afterwards. Blender draws the title scene only:
+Building the assets needs these programs. `scripts/setup.sh` installs Rust and the compiler itself; the others are for
+this step only, and you can remove them again afterwards. Blender draws the title scene only:
 
 | Distribution | Command |
 |---|---|
-| Arch | `sudo pacman -S --needed dotnet-sdk-10.0 python-numpy python-pillow python-fonttools blender` |
-| Fedora | `sudo dnf install dotnet-sdk-10.0 python3-numpy python3-pillow python3-fonttools blender` |
-| openSUSE | `sudo zypper install python313-numpy python313-Pillow python313-fonttools blender`, and the .NET SDK from Microsoft |
-| Debian, Ubuntu | `sudo apt install python3-numpy python3-pil python3-fonttools blender`, and the .NET SDK from Microsoft |
+| Arch | `sudo pacman -S --needed gcc rust dotnet-sdk-10.0 python-numpy python-pillow blender` |
+| Fedora | `sudo dnf install gcc cargo dotnet-sdk-10.0 python3-numpy python3-pillow blender` |
+| openSUSE | `sudo zypper install gcc cargo python313-numpy python313-Pillow blender`, and the .NET SDK from Microsoft |
+| Debian, Ubuntu | `sudo apt install gcc cargo python3-numpy python3-pil blender`, and the .NET SDK from Microsoft |
 
- The script extracts the assets listed in `data/pack-recipe.json`
+The script extracts the assets listed in `data/pack-recipe.json`
 into a work dir under `$XDG_STATE_HOME/p3r-desktop/`, builds the pack with `p3r-pack`, and prints how many values in
 `data/unknown.json` are still open. Do not point `--pack` at the pak directory; `p3r-extract` refuses output inside it.
 

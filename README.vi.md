@@ -17,7 +17,7 @@ Desktop Linux có giao diện và chuyển động như Camp Menu của *Persona
 
 ## Menu dùng được thật
 
-Bấm <kbd>Super</kbd>+<kbd>Space</kbd>. Mỗi mục của Camp Menu là một phần của desktop.
+Bấm <kbd>Super</kbd>+<kbd>Space</kbd>. Các mục của Camp Menu mở ra từng phần của desktop.
 
 | | |
 |---|---|
@@ -31,20 +31,26 @@ Bấm <kbd>Super</kbd>+<kbd>Space</kbd>. Mỗi mục của Camp Menu là một p
 
 ## Nên biết
 
-- **Nằm cạnh desktop hiện tại của bạn.** Đây là một phiên đăng nhập riêng. Plasma và `~/.config/niri` giữ nguyên, và có một script gỡ sạch mọi thứ.
+- **Nằm cạnh desktop hiện tại của bạn.** Đây là một phiên đăng nhập riêng. Plasma và `~/.config/niri` giữ nguyên, và có một script gỡ phiên này đi. Gói đã cài và asset vẫn còn cho đến khi bạn tự xoá.
 - **Rảnh thì không vẽ.** Menu đóng thì không vẽ gì. Khi mở, menu đạt 60 khung hình/giây trên màn 60 Hz với Intel Iris Xe.
 - **Để card NVIDIA ngủ** trên laptop có thêm card Intel hoặc AMD.
 - **Dựng từ dữ liệu của game.** Bố cục, hình khối và chuyển động đọc từ file đã trích. Phần file không có thì đo từ video.
 
 ## Cài đặt
 
-Dựng asset từ bản game của bạn theo [hướng dẫn asset](docs/install-assets.md). Đây là phần mất thời gian. Sau đó:
+1. Tải mã nguồn:
 
-```bash
-git clone https://github.com/AtelierMizumi/p3r-linux-rice
-cd p3r-linux-rice
-scripts/setup.sh
-```
+   ```bash
+   git clone https://github.com/AtelierMizumi/p3r-linux-rice
+   cd p3r-linux-rice
+   ```
+
+2. Dựng asset từ bản game của bạn theo [hướng dẫn asset](docs/install-assets.md). Đây là phần mất thời gian.
+3. Cài desktop:
+
+   ```bash
+   scripts/setup.sh
+   ```
 
 Đăng xuất rồi chọn **P3R Desktop (Niri)**.
 

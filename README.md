@@ -17,7 +17,7 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 
 ## The menu does real work
 
-Press <kbd>Super</kbd>+<kbd>Space</kbd>. Every entry of the Camp Menu is a part of the desktop.
+Press <kbd>Super</kbd>+<kbd>Space</kbd>. The entries of the Camp Menu open the parts of the desktop.
 
 | | |
 |---|---|
@@ -31,20 +31,26 @@ Press <kbd>Super</kbd>+<kbd>Space</kbd>. Every entry of the Camp Menu is a part 
 
 ## Good to know
 
-- **It lives beside your current desktop.** It is a session of its own on the login screen. Plasma and `~/.config/niri` stay as they are, and one script removes everything.
+- **It lives beside your current desktop.** It is a session of its own on the login screen. Plasma and `~/.config/niri` stay as they are, and one script removes the session again. The packages and your assets stay until you delete them.
 - **It is quiet when idle.** A closed menu draws nothing. An open one reaches 60 frames a second on a 60 Hz screen with Intel Iris Xe.
 - **It leaves the NVIDIA card asleep** on laptops that also have an Intel or AMD one.
 - **It is built from the game's data.** Layouts, shapes and animation are read from the extracted files. What they don't say is measured from footage and written down in [`data/measured/`](data/measured/reference-frames.json); what is still unknown is in [`data/unknown.json`](data/unknown.json).
 
 ## Install
 
-Build the assets from your copy of the game with [the assets guide](docs/install-assets.md). That is the part that takes time. Then:
+1. Get the code:
 
-```bash
-git clone https://github.com/AtelierMizumi/p3r-linux-rice
-cd p3r-linux-rice
-scripts/setup.sh
-```
+   ```bash
+   git clone https://github.com/AtelierMizumi/p3r-linux-rice
+   cd p3r-linux-rice
+   ```
+
+2. Build the assets from your copy of the game with [the assets guide](docs/install-assets.md). This is the part that takes time.
+3. Install the desktop:
+
+   ```bash
+   scripts/setup.sh
+   ```
 
 Log out and choose **P3R Desktop (Niri)**.
 
