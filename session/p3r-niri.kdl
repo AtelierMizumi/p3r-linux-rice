@@ -119,7 +119,7 @@ window-rule {
 }
 
 window-rule {
-    match app-id=r#"^(org\.kde\.polkit-kde-authentication-agent-1|p3r-recovery)$"#
+    match app-id=r#"^(org\.kde\.polkit-kde-authentication-agent-1|polkit-mate-authentication-agent-1|p3r-recovery)$"#
     open-floating true
 }
 

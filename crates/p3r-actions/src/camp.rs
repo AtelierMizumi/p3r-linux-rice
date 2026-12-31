@@ -316,14 +316,19 @@ pub fn open_recent_file(path: &str, _runner: &dyn CmdRunner) -> Result<(), Actio
     start("xdg-open", path)
 }
 
-/// Plasma's page for all that Social Link leaves out: hidden networks, those with an account, DNS, VPN.
+/// NetworkManager's own editor, in the session's terminal, for all that Social Link leaves out: hidden networks,
+/// those with an account, DNS, WireGuard.
 pub fn open_network_settings() -> Result<(), ActionError> {
-    start("kcmshell6", "kcm_networkmanagement")
+    start_with("p3r-niri-session", &["--terminal", "nmtui"])
 }
 
 fn start(program: &str, arg: &str) -> Result<(), ActionError> {
+    start_with(program, &[arg])
+}
+
+fn start_with(program: &str, args: &[&str]) -> Result<(), ActionError> {
     let mut cmd = Command::new(program);
-    cmd.arg(arg)
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
