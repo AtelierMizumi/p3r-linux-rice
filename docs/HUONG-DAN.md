@@ -61,6 +61,12 @@ phát. Cắm USB hay thẻ nhớ thì có tin nhắn: bấm vào để mở, b�
 workspace riêng, đóng (có hỏi lại). `Space` ở **Social Link** mở trang riêng của một kết nối: lá bài, sóng hoặc pin thành rank 1
 đến 10, và những gì biết về nó. Ở cả hai trang, `←` `→` sang cái kế tiếp, `Esc` về danh sách.
 
+`i` ở **Equip** mở trang riêng của một thiết bị: loại, cách kết nối, âm lượng, định dạng và trạng thái; màn hình thì có độ phân giải và
+độ sáng, thiết bị Bluetooth thì có pin. `↑` `↓` sang thiết bị khác; `←` `→`, `Space` và `Enter` làm đúng việc như ở danh sách.
+`Space` ở **Item** cho xem bên trong một mục clipboard hoặc một file: ảnh (PNG và JPEG), những dòng đầu của văn bản, màu. Sau đó
+`Enter` để chép lại, mở link, lưu ảnh vào thư mục Pictures, mở file, hiện trong thư mục, chép file hoặc đường dẫn; `←` `→` sang mục
+kế tiếp.
+
 ## 4. Cửa sổ và workspace
 
 Cửa sổ xếp thành cột trên một dải ngang dài; workspace là các tầng, hiện ở góc trái (`1F`, `2F`…).

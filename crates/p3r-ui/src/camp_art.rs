@@ -114,7 +114,7 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
     match (state.snapshot(), state.tab()) {
         (CampSnapshot::Item(_), _) if state.loading() => (Vec::new(), "Looking…"),
         (CampSnapshot::Item(s), 0) => (
-            s.clipboard.iter().enumerate().map(|(i, c)| row(item_icon::clip_line(c), "", (i + 1).to_string(), i == 0, c.preview.clone()).icon(item_icon::of_clip(c).icon)).collect(),
+            s.clipboard.iter().enumerate().map(|(i, c)| row(item_icon::clip_line(c), "", (i + 1).to_string(), i == 0, item_icon::clip_line(c)).icon(item_icon::of_clip(c).icon)).collect(),
             "Nothing has been copied yet",
         ),
         (CampSnapshot::Item(s), t) => (

@@ -63,6 +63,12 @@ take a picture, give it a workspace of its own, close (it asks first). `Space` o
 connection: its card, its signal or battery as a rank from 1 to 10, and what is known about it. On both, `←` `→` turn to the
 next one and `Esc` goes back to the list.
 
+`i` on **Equip** opens the page of one device: what it is, how it is connected, its volume, format and state; a screen shows its
+resolution and brightness, a Bluetooth device its battery. `↑` `↓` go to the next one; `←` `→`, `Space` and `Enter` do what they do
+in the list. `Space` on **Item** shows what is in a clip or a file: pictures (PNG and JPEG), the first lines of a text, a colour.
+`Enter` then copies it again, opens the link, saves the picture to your Pictures folder, opens the file, shows it in its folder, or
+copies the file or its path; `←` `→` go to the next one.
+
 ## 4. Windows and workspaces
 
 Windows stand as columns on one long strip; workspaces are floors, shown at the left end of the bar (`1F`, `2F`…).
