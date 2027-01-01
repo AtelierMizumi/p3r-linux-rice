@@ -4,6 +4,7 @@
 //! the same edge. The letters (`FOT-SkipPro-E`), the white bar with its red edge and the colours are the game's.
 
 use crate::art::*;
+use crate::config_front::{front, player};
 use crate::config_preview::{preview, Live, PICTURE};
 use p3r_actions::desk::{Desk, Entry, Group, Id, Kind};
 
@@ -33,6 +34,11 @@ pub mod layout {
     pub const POPUP_ROWS: usize = 9;
     const POPUP_W: f32 = 320.0;
     const POPUP_H: f32 = 48.0;
+
+    /// The name of a page before one is open.
+    pub fn front_rect(slot: usize) -> [f32; 4] {
+        [0.0, 199.5 + 78.0 * slot as f32, 688.0, 74.5]
+    }
 
     pub fn group_rect(slot: usize) -> [f32; 4] {
         [0.0, NAV_Y + NAV_STEP * slot as f32, PANEL[0], NAV_H]
@@ -128,7 +134,10 @@ pub enum ConfigEvent {
     Right,
     NextGroup,
     PrevGroup,
+    /// The keys go to the name of a page.
     SelectGroup(usize),
+    /// A page is opened by its name, from the front or from inside another one.
+    OpenGroup(usize),
     /// A row of the open group, counted from its first.
     SelectRow(usize),
     /// A row of the open group and how far along its track (0 to 1).
@@ -173,21 +182,46 @@ pub struct ConfigState {
     turns: u32,
     /// Where the white bar comes from.
     bar_from: Option<f32>,
+    /// The same among the names of the pages.
+    pub(crate) front_from: Option<f32>,
+    /// How far the page has come over the front, from 0 to 1 and evenly in time. `None`: nobody counts the time.
+    open: Option<f32>,
     /// The open list of values, at this place.
     popup: Option<usize>,
 }
+
+/// Seconds until a page has come or gone.
+const SLIDE: f32 = 0.3;
 
 /// An `age` at which nothing moves any more.
 pub const AT_REST: f32 = 60.0;
 
 impl ConfigState {
     pub fn new(desk: Desk) -> Self {
-        Self { selected: 0, in_detail: false, row: 0, scroll: 0, desk, live: Live::default(), age: AT_REST, turns: 0, bar_from: None, popup: None }
+        Self { selected: 0, in_detail: false, row: 0, scroll: 0, desk, live: Live::default(), age: AT_REST, turns: 0, bar_from: None, front_from: None, open: None, popup: None }
     }
 
     /// With the page chosen and the keys still in the list of pages.
     pub fn at_group(desk: Desk, group: Group) -> Self {
         Self { selected: Group::ALL.iter().position(|g| *g == group).unwrap_or(0), ..Self::new(desk) }
+    }
+
+    /// `seconds` have gone by. The page goes on from where it is, also when it is sent back half way.
+    pub fn slide(&mut self, seconds: f32) {
+        let to = f32::from(u8::from(self.in_detail));
+        let at = self.open.unwrap_or(to);
+        let step = seconds / SLIDE;
+        self.open = Some(if at < to { (at + step).min(to) } else { (at - step).max(to) });
+    }
+
+    pub fn sliding(&self) -> bool {
+        self.open.is_some_and(|o| o != f32::from(u8::from(self.in_detail)))
+    }
+
+    /// How far the page stands over the front, slower at both ends.
+    pub fn openness(&self) -> f32 {
+        let t = self.open.unwrap_or(f32::from(u8::from(self.in_detail)));
+        t * t * (3.0 - 2.0 * t)
     }
 
     pub fn desk(&self) -> &Desk {
@@ -292,6 +326,7 @@ impl ConfigState {
     }
 
     fn turn_to(&mut self, group: usize) {
+        self.front_from = (!self.in_detail && group != self.selected).then(|| layout::front_rect(self.selected)[1]);
         self.selected = group;
         (self.row, self.scroll) = (0, 0);
         self.turns += 1;
@@ -306,6 +341,13 @@ impl ConfigState {
                 if i < groups {
                     self.turn_to(i);
                     self.in_detail = false;
+                }
+                return ConfigOutcome::None;
+            }
+            ConfigEvent::OpenGroup(i) => {
+                if i < groups && (i != self.selected || !self.in_detail) {
+                    self.turn_to(i);
+                    self.in_detail = true;
                 }
                 return ConfigOutcome::None;
             }
@@ -409,6 +451,10 @@ fn bar(a: &mut Art, [x, y, w, h]: [f32; 4]) {
     a.shapes.push(slab("focus", [x, y, w, h], 0.0, WHITE));
 }
 
+fn words_start(t: &crate::skill::TextRun) -> f32 {
+    if t.role.ends_with("_right") { t.max_width - text_width(&t.text, t.px).min(t.max_width) } else { 0.0 }
+}
+
 /// Where the words themselves end, not the room they have, counted from the left of that room.
 fn words_end(t: &crate::skill::TextRun) -> f32 {
     let w = text_width(&t.text, t.px).min(t.max_width);
@@ -422,7 +468,7 @@ fn words_end(t: &crate::skill::TextRun) -> f32 {
 }
 
 /// From 0 to 1 in `over` seconds, fast at first.
-fn settle(age: f32, over: f32) -> f32 {
+pub(crate) fn settle(age: f32, over: f32) -> f32 {
     1.0 - (1.0 - (age / over).clamp(0.0, 1.0)).powi(3)
 }
 
@@ -481,9 +527,33 @@ fn draw_control(a: &mut Art, desk: &Desk, e: &Entry, y: f32, on: bool, idle: boo
     }
 }
 
-/// The pages at the left, and the one that is chosen beside them: always both, as in the settings of a desktop.
+/// The front, as in the game, and the page that comes over it from the left.
 pub fn config_scene(state: &ConfigState) -> Art {
     let mut a = Art::default();
+    let open = state.openness();
+    player(&mut a, open);
+    if open < 1.0 {
+        front(&mut a, state, open);
+        // Words are drawn over all shapes: those that the page has reached go.
+        let edge = layout::PANEL[1] - (layout::PANEL[1] + 10.0) * (1.0 - open);
+        a.texts.retain(|t| t.x + words_start(t) >= edge);
+        a.sprites.retain(|s| s.pos[0] >= edge);
+    }
+    if open > 0.0 {
+        let mark = a.mark();
+        page(&mut a, state);
+        let dx = -(layout::PANEL[1] + 10.0) * (1.0 - open);
+        a.carry(mark, [dx, 0.0], 1.0);
+        if let Some(p) = &mut a.picture {
+            p.rect[0] += dx;
+        }
+    }
+    keys(&mut a, state);
+    a
+}
+
+/// The pages at the left, and the one that is chosen beside them, as in the settings of a desktop.
+fn page(a: &mut Art, state: &ConfigState) {
     let (group, desk) = (state.selected_group(), state.desk());
     let [from, to] = layout::PANEL;
     // Over the glass that floats through the water.
@@ -493,14 +563,12 @@ pub fn config_scene(state: &ConfigState) -> Art {
     a.shapes.push(slab("panel", [from, 0.0, to - from, 1080.0], 0.0, PANEL));
     for (i, g) in Group::ALL.iter().enumerate() {
         let r = layout::group_rect(i);
-        let (here, keys) = (*g == group, !state.in_detail());
-        if here && keys {
-            bar(&mut a, r);
-        } else if here {
+        let here = *g == group;
+        if here {
             a.shapes.push(slab("page_here", r, 0.0, CARD));
             a.shapes.push(slab("page_here", [0.0, r[1], 6.0, r[3]], 0.0, CYAN));
         }
-        a.text("config_row", g.label(), [layout::NAV_X, r[1], r[2] - layout::NAV_X - 12.0, r[3]], 32.0, if here && keys { BLACK } else { WHITE });
+        a.text("config_row", g.label(), [layout::NAV_X, r[1], r[2] - layout::NAV_X - 12.0, r[3]], 32.0, WHITE);
         a.texts.last_mut().expect("just added").selected = here;
     }
 
@@ -521,7 +589,7 @@ pub fn config_scene(state: &ConfigState) -> Art {
     let chosen = state.chosen();
     if let (Some(_), Some(l)) = (&chosen, lines.iter().find(|l| l.row == state.setting_row())) {
         let start = state.bar_from.unwrap_or(l.y);
-        bar(&mut a, layout::row_rect(start + (l.y - start) * settle(state.age, 0.12)));
+        bar(a, layout::row_rect(start + (l.y - start) * settle(state.age, 0.12)));
     }
     for l in &lines {
         let (e, y) = (&entries[l.row], l.y);
@@ -541,13 +609,13 @@ pub fn config_scene(state: &ConfigState) -> Art {
         if !info.is_empty() {
             a.text("setting_info", info, [layout::TEXT_X, y + 44.0, 480.0, 26.0], 21.0, small);
         }
-        draw_control(&mut a, desk, e, y, on, idle);
+        draw_control(a, desk, e, y, on, idle);
     }
     if let Some(last) = lines.last() {
         // On a page that scrolls it stays where it is.
         let under = if lines.len() < entries.len() { state.lines_end() } else { last.y + layout::ROW_H };
         if group == Group::Screens || lines.len() == entries.len() {
-            preview(&mut a, state, group, under + layout::GAP);
+            preview(a, state, group, under + layout::GAP);
         }
     }
 
@@ -568,12 +636,17 @@ pub fn config_scene(state: &ConfigState) -> Art {
                 a.shapes.push(slab("popup_now", [r[0] + 20.0, r[1] + 15.0, 10.0, 18.0], -6.0, if *marked { EDGE_RED } else { CYAN }));
             }
         }
-        a.keys(&[("Enter", "Choose"), ("Esc", "Cancel")]);
-        return a;
+    }
+}
+
+fn keys(a: &mut Art, state: &ConfigState) {
+    let (desk, chosen) = (state.desk(), state.chosen());
+    if !state.popup().is_empty() {
+        return a.keys(&[("Enter", "Choose"), ("Esc", "Cancel")]);
     }
     let mut keys = Vec::new();
     match &chosen {
-        None => keys.push(("Enter", "Open")),
+        None => return a.guide("Which do you want to change?", &[("Enter", "Open"), ("Esc", "Back")]),
         Some(e) if desk.locked(e.id) || !desk.enabled(e.id) => {}
         Some(e) => {
             match control(e) {
@@ -588,5 +661,4 @@ pub fn config_scene(state: &ConfigState) -> Art {
     }
     keys.push(("Esc", "Back"));
     a.keys(&keys);
-    a
 }

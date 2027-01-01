@@ -21,6 +21,7 @@ pub mod system;
 pub use system::{system_scene, ConfirmChoice, PendingConfirm, SystemData, SystemEntry, SystemEntryKind, SystemEvent, SystemOutcome, SystemParams, SystemState, SYSTEM_ENTRIES};
 
 pub mod config;
+mod config_front;
 pub mod config_preview;
 pub use keys::{key_row_at, shortcuts_scene, KeyRow, KeysEvent, KeysOutcome, KeysState};
 pub use config_preview::{warm_white, Live, BARS};

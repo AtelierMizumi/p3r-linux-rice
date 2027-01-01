@@ -93,18 +93,95 @@ fn enter_or_right_goes_into_the_page_and_escape_back_to_the_list() {
     assert_eq!(st.apply(ConfigEvent::Back), ConfigOutcome::Back);
 }
 
-/// As in the settings of a desktop: nothing has to be opened to see what a page holds.
+/// As in the game: first the names of the pages, here with what is set on them.
 #[test]
-fn the_list_of_pages_and_the_chosen_page_are_always_both_there() {
+fn first_come_the_names_of_the_pages_with_what_is_set() {
     for g in ConfigGroup::ALL {
-        let closed = ConfigState::at_group(Desk::default(), g);
-        for st in [closed, open(Desk::default(), g)] {
-            assert_eq!(texts(&st, "config_row"), ConfigGroup::ALL.map(|g| g.label()));
-            assert_eq!(texts(&st, "config_title"), [g.label()]);
-            assert_eq!(texts(&st, "setting").len(), st.lines().len());
-            assert_eq!(count(&st, "focus"), 1, "one place for the keys");
-        }
+        let st = ConfigState::at_group(Desk::default(), g);
+        assert_eq!(texts(&st, "front_row_right"), ConfigGroup::ALL.map(|g| g.label()));
+        let said = texts(&st, "front_value");
+        assert!(said.len() == ConfigGroup::ALL.len() && said.iter().all(|s| !s.is_empty()), "{said:?}");
+        assert_eq!(count(&st, "focus"), 1, "one place for the keys");
+        assert!(texts(&st, "setting").is_empty() && texts(&st, "config_title").is_empty() && config_scene(&st).picture.is_none());
     }
+}
+
+/// As in the settings of a desktop: inside, the other pages stay in reach.
+#[test]
+fn an_open_page_stands_beside_the_names_of_the_others() {
+    for g in ConfigGroup::ALL {
+        let st = open(Desk::default(), g);
+        assert_eq!(texts(&st, "config_row"), ConfigGroup::ALL.map(|g| g.label()));
+        assert_eq!(texts(&st, "config_title"), [g.label()]);
+        assert_eq!(texts(&st, "setting").len(), st.lines().len());
+        assert_eq!(count(&st, "focus"), 1);
+        assert!(texts(&st, "front_row_right").is_empty(), "the front is behind it");
+    }
+}
+
+#[test]
+fn a_click_opens_a_page_and_another_one_from_inside() {
+    let mut st = ConfigState::new(Desk::default());
+    st.apply(ConfigEvent::OpenGroup(2));
+    assert_eq!((st.selected_group(), st.in_detail()), (ConfigGroup::Screens, true));
+    st.apply(ConfigEvent::SelectRow(1));
+    st.apply(ConfigEvent::OpenGroup(4));
+    assert_eq!((st.selected_group(), st.in_detail(), st.setting_row()), (ConfigGroup::Keyboard, true, 0));
+    st.apply(ConfigEvent::OpenGroup(99));
+    assert_eq!(st.selected_group(), ConfigGroup::Keyboard);
+}
+
+/// Enter and Esc in quick turn: it goes on from where it is, never past its ends, and stands still at them.
+#[test]
+fn a_page_comes_and_goes_from_wherever_it_is() {
+    let mut st = ConfigState::new(Desk::default());
+    st.slide(0.0);
+    assert_eq!(st.openness(), 0.0);
+    st.apply(ConfigEvent::Confirm);
+    let mut last = 0.0;
+    for _ in 0..5 {
+        st.slide(0.016);
+        assert!(st.openness() > last && st.openness() < 1.0);
+        last = st.openness();
+    }
+    let sc = config_scene(&st);
+    assert!(sc.texts.iter().any(|t| t.role == "config_title") && !sc.under.is_empty(), "both are there on the way");
+    st.apply(ConfigEvent::Back);
+    st.slide(0.016);
+    assert!(st.openness() < last && st.openness() > last - 0.2, "turns round without a jump");
+    st.slide(5.0);
+    assert_eq!(st.openness(), 0.0);
+    assert!(!st.sliding());
+    st.apply(ConfigEvent::Confirm);
+    st.slide(5.0);
+    assert_eq!(st.openness(), 1.0);
+}
+
+#[test]
+fn power_tells_what_happens_while_away() {
+    let mut desk = Desk::default();
+    let told = |d: &Desk| (texts(&open(d.clone(), ConfigGroup::Away), "strip_centre"), texts(&open(d.clone(), ConfigGroup::Away), "strip_mark"));
+    assert_eq!(told(&desk), (vec!["On".to_string()], vec!["Now".to_string()]));
+    desk.put(Id::ScreensOff, 5);
+    desk.put(Id::Lock, 10);
+    assert_eq!(told(&desk).0, ["On", "Screen off", "Off and locked"]);
+    assert_eq!(told(&desk).1, ["Now", "5 minutes", "10 minutes"]);
+    desk.put(Id::Lock, 1);
+    assert_eq!(told(&desk).0, ["On", "Locked", "Off and locked"]);
+    desk.put(Id::Lock, 5);
+    assert_eq!(told(&desk).0, ["On", "Off and locked"]);
+}
+
+#[test]
+fn menu_tells_what_the_chosen_animation_does() {
+    let mut desk = Desk::default();
+    let mut seen = Vec::new();
+    for v in 0..3 {
+        desk.put(Id::Motion, v);
+        seen.push(texts(&open(desk.clone(), ConfigGroup::Desktop), "strip_centre"));
+    }
+    assert_eq!(seen.iter().map(Vec::len).collect::<Vec<_>>(), [1, 3, 1]);
+    assert!(seen[0] != seen[2]);
 }
 
 #[test]

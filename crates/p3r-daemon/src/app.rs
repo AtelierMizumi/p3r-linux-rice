@@ -816,6 +816,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     Action::OpenSystem => ctl.open_system(now_show),
                                     Action::OpenConfig(group) => {
                                         ctl.open_config(group, read_desk(&settings_path), now_show);
+                                        ctl.enter_config(group);
                                     }
                                     Action::OpenShortcuts => ctl.open_shortcuts(),
                                     Action::OpenCamp(kind) => {
@@ -871,6 +872,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 }
                 Action::OpenConfig(group) => {
                     ctl.open_config(group, read_desk(&settings_path), Instant::now());
+                    ctl.enter_config(group);
                 }
                 Action::OpenShortcuts => {
                     ctl.open_shortcuts();
@@ -1036,7 +1038,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             }
         }
         // The previews of Config: what is playing, and whether the screens are warm already.
-        let hears = ctl.is_visible() && ctl.config.as_ref().is_some_and(|c| c.selected_group() == Group::Sound);
+        let hears = ctl.is_visible() && ctl.config.as_ref().is_some_and(|c| c.in_detail() && c.selected_group() == Group::Sound);
         if !hears {
             listener_of_sound = None;
         } else if listener_of_sound.is_none() {
@@ -1238,6 +1240,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 if last_drawn > screen_entered_at && slept > Duration::from_millis(400) {
                     screen_entered_at += slept;
                 }
+                let since_last = now.saturating_duration_since(last_drawn).as_secs_f32();
                 last_drawn = now;
                 let hero_elapsed = if ctl.policy.motion_mode() == MotionMode::Reduced {
                     stage.steady_elapsed(ctl.screen)
@@ -1267,6 +1270,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         if config_moved.0 != c.turns() {
                             config_moved = (c.turns(), now);
                         }
+                        // The first frame after a rest is no long step.
+                        c.slide(if still { p3r_ui::config::AT_REST } else { since_last.min(0.05) });
                         c.age = if still { p3r_ui::config::AT_REST } else { now.duration_since(config_moved.1).as_secs_f32() };
                     }
                     if let Some(c) = ctl.camp.as_mut().filter(|_| ctl.screen == Screen::Camp(CampScreenKind::Status)) {
@@ -1408,7 +1413,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     &mut his,
                                 )?;
                             }
-                            stand_aside(&mut his, ctl.screen, vp);
+                            stand_aside(&mut his, ctl.config.as_ref().filter(|_| ctl.screen == Screen::Config).map_or(0.0, p3r_ui::ConfigState::openness), vp);
                             let l = match ctl.screen {
                                 Screen::System => {
                                     let Some(sys) = ctl.system.as_ref() else { break Err(missing("system")) };

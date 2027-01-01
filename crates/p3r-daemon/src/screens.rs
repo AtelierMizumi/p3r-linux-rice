@@ -670,7 +670,7 @@ fn align_of(role: &str) -> Align {
 
 /// The Config page of the game has heavier, narrower letters than its other lists (footage frame 7950).
 fn is_narrow(role: &str) -> bool {
-    ["config_", "setting", "preview_"].iter().any(|p| role.starts_with(p))
+    ["config_", "front_", "setting", "strip_", "preview_"].iter().any(|p| role.starts_with(p))
 }
 
 pub fn text_specs(
@@ -956,10 +956,10 @@ pub fn load_sheet(pack: &Pack, spr: &Spr) -> Result<Sheet, AppError> {
     })
 }
 
-/// On Config he stands further right than in the game: the pages and their controls need the room.
-pub fn stand_aside(his: &mut [UiItem], screen: Screen, viewport: [f32; 4]) {
-    if screen == Screen::Config {
-        let by = 380.0 * viewport[2] / CANVAS[0];
+/// An open page of Config needs the room: he goes further right than he lies in the game. `open` is how far it has come.
+pub fn stand_aside(his: &mut [UiItem], open: f32, viewport: [f32; 4]) {
+    if open > 0.0 {
+        let by = 380.0 * open * viewport[2] / CANVAS[0];
         his.iter_mut().flat_map(|i| i.vertices.iter_mut()).for_each(|v| v.pos[0] += by);
     }
 }
@@ -1461,7 +1461,7 @@ pub fn water_surface(screen: Screen) -> f32 {
         Screen::Camp(_) => 0.7,
         Screen::Skill | Screen::System | Screen::Shortcuts => 0.2,
         // Dark, as in the game: there the light comes from the player in his hand.
-        Screen::Config => -0.5,
+        Screen::Config => -1.0,
     }
 }
 

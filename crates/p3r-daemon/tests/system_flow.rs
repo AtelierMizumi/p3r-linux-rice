@@ -274,9 +274,11 @@ fn the_mouse_turns_pages_by_click_and_sets_values_at_once() {
     c.policy.after_present(t);
     let page = |c: &Controller| c.config.as_ref().unwrap().selected_group();
     c.hover_config(Some(ConfigHit::Group(3)), t);
-    assert_eq!(page(&c), ConfigGroup::Desktop, "the pointer only passes over the names");
+    assert_eq!((page(&c), c.config.as_ref().unwrap().in_detail()), (ConfigGroup::Pointer, false), "on the front the cursor follows");
     c.click_config(ConfigHit::Group(1), t);
-    assert_eq!(page(&c), ConfigGroup::Sound);
+    assert_eq!((page(&c), c.config.as_ref().unwrap().in_detail()), (ConfigGroup::Sound, true));
+    c.hover_config(Some(ConfigHit::Group(3)), t);
+    assert_eq!(page(&c), ConfigGroup::Sound, "inside, the pointer only passes over the names");
     c.click_config(ConfigHit::Group(0), t);
     c.hover_config(Some(ConfigHit::Row(1)), t);
     assert!(c.config.as_ref().unwrap().in_detail());
@@ -374,7 +376,7 @@ fn letters_go_to_the_field_of_the_keyboard_page_and_nowhere_else() {
     let press = |c: &mut Controller, sym: u32, text: &str| c.press(&map, &KeyPress { keysym: sym, text: Some(text.into()) }, KeyMods::default(), t);
     press(&mut c, 'e' as u32, "e");
     assert!(live(&c) == clean);
-    c.click_config(ConfigHit::Group(4), t);
+    c.hover_config(Some(ConfigHit::Group(4)), t);
     // In the list of pages the letters still move, as everywhere in the menu.
     press(&mut c, 'l' as u32, "l");
     assert!(c.config.as_ref().unwrap().in_detail() && live(&c) == clean);

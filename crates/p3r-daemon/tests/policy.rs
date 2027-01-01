@@ -235,6 +235,8 @@ fn deep_link_commands_show_switch_and_toggle_targets() {
     assert_eq!(c.camp.as_ref().map(|s| s.selected()), Some(0), "only the page that was asked for");
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Input)), Action::OpenConfig(Some(ConfigGroup::Pointer)));
     c.open_config(Some(ConfigGroup::Pointer), Desk::default(), Instant::now());
+    c.enter_config(Some(ConfigGroup::Pointer));
+    assert!(c.config.as_ref().unwrap().in_detail(), "on the page that was asked for, not before it");
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Input)), Action::Hide);
     // ShowTarget(Root) returns to Root cleanly.
     assert_eq!(c.command(Command::ShowTarget(DeepLinkTarget::Root)), Action::None);

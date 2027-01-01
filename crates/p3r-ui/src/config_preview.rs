@@ -109,6 +109,32 @@ pub(crate) fn preview(a: &mut Art, state: &ConfigState, group: Group, y: f32) {
                 a.text("preview_words", words, [x + pw + 28.0, top + 30.0, layout::RIGHT - x - pw - 28.0, 38.0], 26.0, WHITE);
             }
         }
+        Group::Desktop => {
+            title(a, "Since your last key");
+            // As `AnimationPolicy` in the daemon keeps it.
+            match desk.get(Id::Motion) {
+                0 => strip(a, y, &[("Still, only changes are drawn", FAINT)], &["Now".into()]),
+                1 => strip(a, y, &[("Smooth", CYAN), ("30 a second", BLUE), ("Still", FAINT)], &["Now".into(), "1.5 s".into(), "3 s".into()]),
+                _ => strip(a, y, &[("Always smooth", CYAN)], &["Now".into()]),
+            }
+        }
+        Group::Away => {
+            title(a, "While you are away");
+            let (off, lock) = (desk.get(Id::ScreensOff), desk.get(Id::Lock));
+            let mut at: Vec<i32> = [off, lock].into_iter().filter(|m| *m > 0).collect();
+            at.sort_unstable();
+            at.dedup();
+            let (mut parts, mut marks) = (vec![("On", CYAN)], vec!["Now".to_string()]);
+            for m in at {
+                parts.push(match (off > 0 && off <= m, lock > 0 && lock <= m) {
+                    (true, true) => ("Off and locked", FAINT),
+                    (true, false) => ("Screen off", FAINT),
+                    _ => ("Locked", BLUE),
+                });
+                marks.push(desk.shown_as(Id::Lock, m));
+            }
+            strip(a, y, &parts, &marks);
+        }
         Group::Keyboard => {
             title(a, "Try it");
             a.shapes.push(slab("field_edge", [x, y, w, 64.0], 0.0, FAINT));
@@ -118,6 +144,22 @@ pub(crate) fn preview(a: &mut Art, state: &ConfigState, group: Group, y: f32) {
             letters(a, desk, y + 88.0);
         }
         _ => {}
+    }
+}
+
+const BLUE: Rgba = [0, 100, 214, 255];
+
+/// What happens one after the other, in leaning pieces of the same length, and when each begins.
+fn strip(a: &mut Art, y: f32, parts: &[(&str, Rgba)], marks: &[String]) {
+    let (x, w) = (layout::BOX_X, layout::BOX_W);
+    a.shapes.push(slab("card", [x, y, w, 158.0], 0.0, CARD));
+    let (left, step) = (x + 40.0, (w - 68.0) / parts.len() as f32);
+    for (i, ((words, c), mark)) in parts.iter().zip(marks).enumerate() {
+        let at = left + step * i as f32;
+        a.shapes.push(slab("strip", [at, y + 28.0, step - 6.0, 62.0], -12.0, *c));
+        a.text("strip_centre", *words, [at, y + 28.0, step - 18.0, 62.0], 27.0, if *c == CYAN { BLACK } else { WHITE });
+        a.shapes.push(slab("strip_tick", [at - 13.0, y + 94.0, 3.0, 14.0], 0.0, LABEL));
+        a.text("strip_mark", mark, [at - 12.0, y + 108.0, step - 18.0, 32.0], 23.0, LABEL);
     }
 }
 

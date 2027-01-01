@@ -537,6 +537,13 @@ impl Controller {
         self.policy.mark_activity(now);
     }
 
+    /// Whoever asked for one page of Config stands on its first line; Esc leads to the front.
+    pub fn enter_config(&mut self, group: Option<ConfigGroup>) {
+        if let (Some(_), Some(c)) = (group, self.config.as_mut()) {
+            let _ = c.apply(ConfigEvent::Confirm);
+        }
+    }
+
     pub fn open_shortcuts(&mut self) {
         self.help_from = None;
         self.banner = None;
@@ -1337,7 +1344,7 @@ impl Controller {
             return;
         }
         let Some(cfg) = self.config.as_mut() else { return };
-        // A page is opened by a click: the pointer passes over their names on its way.
+        // Inside, a page is opened by a click only: the pointer passes over their names on its way.
         let event = match hit {
             Some(ConfigHit::Choice(_, v)) => {
                 if cfg.popup().iter().any(|p| p.0 == v && p.2) {
@@ -1346,6 +1353,7 @@ impl Controller {
                 ConfigEvent::Mark(v)
             }
             Some(ConfigHit::Row(i) | ConfigHit::Level(i, _) | ConfigHit::Press(i) | ConfigHit::Pick(i, _)) if !cfg.in_detail() || i != cfg.setting_row() => ConfigEvent::SelectRow(i),
+            Some(ConfigHit::Group(i)) if !cfg.in_detail() && ConfigGroup::ALL.get(i).is_some_and(|g| *g != cfg.selected_group()) => ConfigEvent::SelectGroup(i),
             _ => return,
         };
         let _ = cfg.apply(event);
@@ -1362,7 +1370,7 @@ impl Controller {
         self.policy.mark_activity(now);
         self.policy.mark_dirty();
         let event = match hit {
-            ConfigHit::Group(i) => ConfigEvent::SelectGroup(i),
+            ConfigHit::Group(i) => ConfigEvent::OpenGroup(i),
             ConfigHit::Row(i) => ConfigEvent::SelectRow(i),
             // Beside the open list: it closes, as with Esc.
             ConfigHit::Beside => return self.key_config(Intent::Cancel),

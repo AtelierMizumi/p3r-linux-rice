@@ -345,7 +345,7 @@ fn run() -> Result<(), String> {
                 &mut items,
             )
             .map_err(|e| e.to_string())?;
-            stand_aside(&mut items[before..], screen, vp);
+            stand_aside(&mut items[before..], if screen == Screen::Config { CONFIG_OPEN.get() } else { 0.0 }, vp);
             // His shadow goes behind the people of Social Link.
             if link.is_some() {
                 let shadow = items.remove(before);
@@ -512,6 +512,17 @@ fn run() -> Result<(), String> {
                 if let Some(age) = age {
                     st.age = age;
                 }
+                // P3R_CONFIG_SLIDE: seconds since Enter was pressed on the front.
+                if let Some(t) = std::env::var("P3R_CONFIG_SLIDE").ok().and_then(|v| v.parse().ok()) {
+                    let inside = st.in_detail();
+                    st.apply(ConfigEvent::Back);
+                    st.slide(0.0);
+                    if inside {
+                        st.apply(ConfigEvent::Confirm);
+                    }
+                    st.slide(t);
+                }
+                CONFIG_OPEN.set(st.openness());
                 let l = build_config_items(&st, &root_data.plg, classroom.as_ref(), &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
                 under.extend(l.under);
                 items.extend(l.over);
@@ -716,6 +727,8 @@ fn run() -> Result<(), String> {
             filename,
         )?;
     }
+
+thread_local!(static CONFIG_OPEN: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) });
 
     // The second layer of Persona and of Social Link, and with P3R_DETAIL_FRAMES each of its movements at 30 frames a second.
     {

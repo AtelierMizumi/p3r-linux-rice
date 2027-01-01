@@ -198,8 +198,12 @@ pub fn hit_test_config(canvas: [f32; 2], state: &ConfigState) -> Option<ConfigHi
     if !popup.is_empty() {
         return Some(popup.iter().find(|p| on(p.1)).map_or(ConfigHit::Beside, |p| ConfigHit::Choice(state.setting_row(), p.0)));
     }
-    if let Some(slot) = (0..ConfigGroup::ALL.len()).find(|slot| on(config_layout::group_rect(*slot))) {
+    let names = if state.in_detail() { config_layout::group_rect } else { config_layout::front_rect };
+    if let Some(slot) = (0..ConfigGroup::ALL.len()).find(|slot| on(names(*slot))) {
         return Some(ConfigHit::Group(slot));
+    }
+    if !state.in_detail() {
+        return None;
     }
     // The field to try a key: from there on letters are written in it.
     if state.field().is_some_and(on) {
@@ -421,6 +425,11 @@ mod tests {
         let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
         let mut cfg = ConfigState::at_group(Desk::default(), ConfigGroup::Pointer);
         for i in 0..ConfigGroup::ALL.len() {
+            assert_eq!(hit_test_config(mid(config_layout::front_rect(i)), &cfg), Some(ConfigHit::Group(i)));
+        }
+        assert_eq!(hit_test_config([1200.0, 240.0], &cfg), None, "no line of the page that is not there yet");
+        cfg.apply(p3r_ui::ConfigEvent::Confirm);
+        for i in 0..ConfigGroup::ALL.len() {
             assert_eq!(hit_test_config(mid(config_layout::group_rect(i)), &cfg), Some(ConfigHit::Group(i)));
         }
         assert_eq!(hit_test_config([1700.0, 300.0], &cfg), None, "Makoto");
@@ -436,12 +445,14 @@ mod tests {
         for l in cfg.lines() {
             assert_eq!(hit_test_config([500.0, l.y + 30.0], &cfg), Some(ConfigHit::Row(l.row)));
         }
-        let board = ConfigState::at_group(Desk::default(), ConfigGroup::Keyboard);
+        let mut board = ConfigState::at_group(Desk::default(), ConfigGroup::Keyboard);
+        assert_eq!(hit_test_config(mid(board.field().unwrap()), &board), None);
+        board.apply(p3r_ui::ConfigEvent::Confirm);
         assert_eq!(hit_test_config(mid(board.field().unwrap()), &board), Some(ConfigHit::Row(0)), "to write in the field");
         // An open list lies over the lines and takes every click.
         let mut away = ConfigState::at_group(Desk::default(), ConfigGroup::Away);
-        assert_eq!(hit_test_config(mid(config_layout::drop_rect(away.lines()[0].y)), &away), Some(ConfigHit::Press(0)));
         away.apply(p3r_ui::ConfigEvent::Confirm);
+        assert_eq!(hit_test_config(mid(config_layout::drop_rect(away.lines()[0].y)), &away), Some(ConfigHit::Press(0)));
         away.apply(p3r_ui::ConfigEvent::Confirm);
         for (v, r, _) in away.popup() {
             assert_eq!(hit_test_config(mid(r), &away), Some(ConfigHit::Choice(0, v)));
