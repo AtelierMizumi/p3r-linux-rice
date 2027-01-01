@@ -102,7 +102,7 @@ fn sample_persona() -> PersonaSnapshot {
             workspace_id: Some(1),
             is_focused: true,
             place: Some((1, 1)),
-            size: (952, 1008),
+            size: (952, 1008), pid: None,
         }],
         workspaces: vec![NiriWorkspace {
             id: 1,
@@ -504,7 +504,7 @@ fn every_month_fits_above_the_guide_line() {
 }
 
 fn window(id: u64, ws: u64, place: Option<(u16, u16)>) -> NiriWindow {
-    NiriWindow { id, title: format!("Window {id}"), app_id: "firefox".into(), workspace_id: Some(ws), is_focused: id == 1, place, size: (952, 1008) }
+    NiriWindow { id, title: format!("Window {id}"), app_id: "firefox".into(), workspace_id: Some(ws), is_focused: id == 1, place, size: (952, 1008), pid: None }
 }
 
 fn workspace(id: u64) -> NiriWorkspace {

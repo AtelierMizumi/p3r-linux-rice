@@ -9,7 +9,7 @@ use p3r_ui::{AppRef, CampCommand, CampScreenKind, Category, SkillState};
 use std::time::Instant;
 
 fn window(id: u64, title: &str) -> NiriWindow {
-    NiriWindow { id, title: title.into(), app_id: "libreoffice".into(), workspace_id: Some(1), is_focused: false, place: Some((1, 1)), size: (952, 1008) }
+    NiriWindow { id, title: title.into(), app_id: "libreoffice".into(), workspace_id: Some(1), is_focused: false, place: Some((1, 1)), size: (952, 1008), pid: None }
 }
 
 #[test]

@@ -1104,6 +1104,7 @@ impl Controller {
         let old_day = (camp.cal_view_year(), camp.cal_view_month(), camp.cal_selected_day());
         let old_line = camp.cal_line();
         let old_card = camp.stats().on_card();
+        let old_detail = (camp.detail().is_open(), camp.detail().act(), camp.detail().asks());
         let old_question = camp.asks_to_remove();
         let old_wish = (camp.wished(), camp.chosen_screen().map(|s| s.name.clone()));
         match camp.apply(ev) {
@@ -1141,8 +1142,18 @@ impl Controller {
                 self.policy.mark_dirty();
                 Action::None
             }
+            CampOutcome::None if camp.detail().is_open() != old_detail.0 || (old_detail.0 && camp.selected() != old_sel) => {
+                self.pending_cues.push(match (old_detail.0, camp.detail().is_open()) {
+                    (false, _) => UiCue::Confirm,
+                    (_, true) => UiCue::Page,
+                    _ => UiCue::Cancel,
+                });
+                self.policy.mark_dirty();
+                Action::None
+            }
             CampOutcome::None => {
                 let changed = camp.tab() != old_tab
+                    || (camp.detail().is_open(), camp.detail().act(), camp.detail().asks()) != old_detail
                     || camp.cal_line() != old_line
                     || old_wish != (camp.wished(), camp.chosen_screen().map(|s| s.name.clone()))
                     || camp.selected() != old_sel
@@ -1426,6 +1437,14 @@ impl Controller {
         let Some(camp) = self.camp.as_mut().filter(|c| !c.typing()) else {
             return;
         };
+        if let Some(CampHit::Act(n)) = hit {
+            if n != camp.detail().act() {
+                let _ = camp.apply(CampEvent::Choose(n));
+                self.pending_cues.push(UiCue::Cursor);
+                self.policy.mark_dirty();
+                self.policy.mark_activity(now);
+            }
+        }
         if let Some(CampHit::Row(r)) = hit {
             if r < camp.row_count() && r != camp.selected() {
                 let _ = camp.apply(CampEvent::SelectRow(r));
@@ -1452,6 +1471,13 @@ impl Controller {
         match hit {
             CampHit::Tab(t) => self.apply_camp_event(CampEvent::SelectTab(t)),
             CampHit::Turn(on) => self.apply_camp_event(if on { CampEvent::Right } else { CampEvent::Left }),
+            CampHit::Act(n) => {
+                // A second click is the answer to the question, so choosing the same one again must not take it back.
+                if self.camp.as_ref().is_some_and(|c| c.detail().act() != n) {
+                    let _ = self.apply_camp_event(CampEvent::Choose(n));
+                }
+                self.apply_camp_event(CampEvent::Confirm)
+            }
             CampHit::Day(d) => self.apply_camp_event(CampEvent::SelectCalendarDay(d)),
             CampHit::Row(r) => {
                 let _ = self.apply_camp_event(CampEvent::SelectRow(r));

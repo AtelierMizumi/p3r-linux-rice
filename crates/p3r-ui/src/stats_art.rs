@@ -59,40 +59,40 @@ const SHADOW: ([f32; 2], f32, f32) = ([562.0, -129.0], 1.48, 1024.0);
 
 /// The sheet the card lies on: turned about the middle of the screen, and moved along itself.
 #[derive(Clone, Copy)]
-struct Sheet {
-    by: [f32; 2],
+pub(crate) struct Sheet {
+    pub by: [f32; 2],
 }
 
-const SHEET_ANGLE: f32 = -11.45;
+pub const SHEET_ANGLE: f32 = -11.45;
 
 impl Sheet {
-    fn at(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+    pub fn at(&self, [x, y]: [f32; 2]) -> [f32; 2] {
         let (s, c) = SHEET_ANGLE.to_radians().sin_cos();
         let (x, y) = (x + self.by[0], y + self.by[1]);
         [960.0 + x * c - y * s, 540.0 + x * s + y * c]
     }
 
-    fn lay(&self, mut s: SceneItem) -> SceneItem {
+    pub fn lay(&self, mut s: SceneItem) -> SceneItem {
         s.vertices = s.vertices.iter().map(|v| crate::root::SceneVertex { pos: self.at(v.pos), ..*v }).collect::<Vec<_>>().into();
         s
     }
 
-    fn sprite(&self, id: usize, at: [f32; 2], pivot: Option<[f32; 2]>, scale: f32, tint: Rgba) -> SpriteAt {
+    pub fn sprite(&self, id: usize, at: [f32; 2], pivot: Option<[f32; 2]>, scale: f32, tint: Rgba) -> SpriteAt {
         SpriteAt { id, pos: self.at(at), pivot, scale: [scale; 2], angle: SHEET_ANGLE, tint }
     }
 }
 
-fn faded(c: Rgba, by: f32) -> Rgba {
+pub(crate) fn faded(c: Rgba, by: f32) -> Rgba {
     [c[0], c[1], c[2], (c[3] as f32 * by.clamp(0.0, 1.0)).round() as u8]
 }
 
 /// How far between `wait` and `wait + frames`.
-fn ramp(f: f32, wait: f32, frames: f32) -> f32 {
+pub(crate) fn ramp(f: f32, wait: f32, frames: f32) -> f32 {
     ((f - wait) / frames).clamp(0.0, 1.0)
 }
 
 /// The curves the game names CurveUp2, CurveUp3 and CurveDown2.
-fn up2(t: f32) -> f32 {
+pub(crate) fn up2(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(2)
 }
 fn up3(t: f32) -> f32 {
@@ -337,7 +337,7 @@ fn on_glass(name: &str, from: f32, to: f32, rgba: Rgba) -> SceneItem {
 fn picture(which: PartyPicture, from: f32, to: f32) -> Piece {
     let (([x, y], scale, side), alpha) = match which {
         PartyPicture::Portrait(_) => (PORTRAIT, 255),
-        PartyPicture::Shadow(_) => (SHADOW, 224),
+        _ => (SHADOW, 224),
     };
     let (r, b) = (x + side * scale, y + side * scale);
     let whole = [[x, y], [r, y], [r, b], [x, b]];

@@ -80,6 +80,11 @@ impl Soul {
     }
 
     /// The Persona of a program: always the same one.
+    /// The number of the arcana of the one that stands for a program, as the game counts them: the Fool is 1.
+    pub fn arcana_of(&self, app_id: &str) -> Option<usize> {
+        self.rows.get(self.who(app_id)).map(|r| r.arcana as usize).filter(|a| (1..=22).contains(a))
+    }
+
     pub fn who(&self, app_id: &str) -> usize {
         persona_of(app_id, self.rows.len())
     }
@@ -278,13 +283,19 @@ impl Guests {
         self.soul.iter().flat_map(|s| &s.rows).map(|r| r.arcana).filter(move |a| Some(*a) != now).map(|a| WORDS_ID_BASE + a as u64)
     }
 
+    pub fn arcana_of(&self, app_id: &str) -> Option<usize> {
+        self.soul.as_ref()?.arcana_of(app_id)
+    }
+
     /// Until when the entrance goes on.
     pub fn moving_until(&self) -> Option<Instant> {
         self.shown.as_ref().map(|s| s.since + ARRIVED)
     }
 
     /// The words of its arcana and over them the figure. The game has the words in front; the owner wants to see the Persona.
-    pub fn draw(&self, pass: &mut HeroPass<'_>, white: &Arc<Texture>, out: (u32, u32), now: Instant, still: bool, items: &mut Vec<UiItem>) -> Result<(), AppError> {
+    /// `near` is how far the page has gone over to its second layer, 0 to 1: the words leave and the figure steps back.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&self, pass: &mut HeroPass<'_>, white: &Arc<Texture>, out: (u32, u32), now: Instant, still: bool, near: f32, items: &mut Vec<UiItem>) -> Result<(), AppError> {
         let Some(s) = &self.shown else { return Ok(()) };
         let t = if still { 0.0 } else { now.saturating_duration_since(s.since).as_secs_f32() };
         let l = if still { THERE } else { look(s.arrival, t) };
@@ -295,8 +306,11 @@ impl Guests {
         let [x0, y0, w, _] = fit_viewport(out);
         let k = w / CANVAS[0];
         let mut figure = backdrop_item_cached(white, Some(id), out);
+        // The status page of the game shows it this much smaller, about this point.
+        let (size, [px, py]) = (1.0 + (1.0 / 1.11 - 1.0) * near, crate::screens::to_output([1400.0, 560.0], fit_viewport(out)));
         for v in &mut figure.vertices {
             v.pos[0] += (FIGURE_RIGHT + l.right) * k;
+            v.pos = [px + (v.pos[0] - px) * size, py + (v.pos[1] - py) * size];
             v.rgba[3] = (255.0 * l.alpha) as u8;
         }
         let [cx, cy, ww, wh] = WORDS;
@@ -304,7 +318,7 @@ impl Guests {
         let v = |u: f32, t: f32| UiVertex {
             pos: [x0 + (cx + (u - 0.5) * ww) * k, y0 + (cy + (t - 0.5) * wh) * k],
             uv: [u, t],
-            rgba: [r, g, b, (a as f32 * l.words) as u8],
+            rgba: [r, g, b, (a as f32 * l.words * (1.0 - near)) as u8],
         };
         items.push(UiItem {
             vertices: vec![v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)],
@@ -353,7 +367,7 @@ mod tests {
     }
 
     fn page() -> CampState {
-        let window = |id, ws, app: &str| NiriWindow { id, title: "t".into(), app_id: app.into(), workspace_id: Some(ws), is_focused: false, place: None, size: (1, 1) };
+        let window = |id, ws, app: &str| NiriWindow { id, title: "t".into(), app_id: app.into(), workspace_id: Some(ws), is_focused: false, place: None, size: (1, 1), pid: None };
         let floor = |id, front| NiriWorkspace { id, idx: id as u8, name: None, output: None, is_active: false, is_focused: false, window_count: 0, front };
         let s = PersonaSnapshot { windows: vec![window(1, 1, "kitty"), window(2, 1, "firefox")], workspaces: vec![floor(1, Some(2)), floor(2, None)] };
         CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(s))

@@ -1,6 +1,10 @@
 //! How the seven Camp sub-screens look. State and keys are in `camp.rs`.
 
 use crate::art::*;
+use crate::detail::Move;
+use crate::detail_art::layers;
+use crate::links::arcana_of;
+use crate::stats_art::{ramp, up2};
 use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 use crate::root::SceneError;
 use crate::links::{warp_line, MORE, WARP};
@@ -190,7 +194,7 @@ fn with_stop(s: &str) -> String {
     if s.is_empty() || s.ends_with('.') { s.to_string() } else { format!("{s}.") }
 }
 
-fn connection_type(t: &str) -> String {
+pub(crate) fn connection_type(t: &str) -> String {
     match t {
         "802-11-wireless" | "wifi" => "Wi-Fi".into(),
         "802-3-ethernet" | "ethernet" => "Cable".into(),
@@ -435,7 +439,11 @@ fn persona(state: &CampState, a: &mut Art) {
     }
     a.scrollbar([28.0, 330.0, 14.0, 420.0], 0.0, l.first, l.shown, l.rows.len());
     a.info(l.info(), [110.0, 868.0], 640.0, 3, CYAN);
-    let keys: &[(&str, &str)] = &[("Tab", "Page"), ("Enter", "Go there"), ("Esc", "Back")];
+    let keys: &[(&str, &str)] = if state.has_detail(l.selected) {
+        &[("Tab", "Page"), ("Enter", "Go there"), ("Space", "Look closer"), ("Esc", "Back")]
+    } else {
+        &[("Tab", "Page"), ("Enter", "Go there"), ("Esc", "Back")]
+    };
     a.guide(if state.tab() == 0 { "Which window do you want to go to?" } else { "Which workspace do you want to go to?" }, keys);
 }
 
@@ -598,6 +606,9 @@ fn commu(state: &CampState, a: &mut Art) {
     }
     for (slot, sel, r) in l.visible() {
         let [x, y, w, h] = layout::row_rect(CampScreenKind::Commu, slot);
+        // After the second layer they come back one after another.
+        let back = if state.detail().moved() == Move::Close { ramp(state.detail().frame(), 1.0 + 3.0 * slot as f32, 4.0) } else { 1.0 };
+        let mark = a.mark();
         if sel {
             a.shapes.push(slab("focus_edge", [x + 13.0, y - 5.0, w, h], 23.0, EDGE_RED));
         }
@@ -607,10 +618,7 @@ fn commu(state: &CampState, a: &mut Art) {
         let on_card = if sel { WHITE } else { CARD_CYAN };
         a.sprite(sprite::CARD_EDGE, [x + 52.0, y + 46.0], 1.0, on_card);
         a.sprite(sprite::CARD, [x + 52.0, y + 46.0], 1.0, if sel { BLACK } else { CARD_NAVY });
-        match l.first + slot {
-            n @ 0..=20 => a.sprite(sprite::ARCANA0 + n, [x + 52.0, y + 47.0], 1.0, on_card),
-            _ => a.text("card_centre", r.left.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), [x + 22.0, y + 22.0, 60.0, 46.0], 34.0, on_card),
-        }
+        a.sprite(sprite::ARCANA0 + arcana_of(l.first + slot), [x + 52.0, y + 47.0], 1.0, on_card);
         left_text(a, r.left.clone(), [x + 104.0, y + 12.0, 270.0, 64.0], 38.0, c, sel);
         a.text("card_sub_centre", &r.right, [x + 46.0, y + 82.0, 510.0, 46.0], 29.0, if sel { WHITE } else { INK });
         match r.tag.parse::<usize>() {
@@ -620,6 +628,7 @@ fn commu(state: &CampState, a: &mut Art) {
             }
             Err(_) => a.text("card_unit_right", &r.tag, [x + 420.0, y + 14.0, 136.0, 62.0], 42.0, c),
         }
+        a.carry(mark, [-60.0 * (1.0 - up2(back)), 0.0], back);
     }
     a.scrollbar([20.0, 420.0, 16.0, 380.0], 30.0, l.first, l.shown, l.rows.len());
     a.guide("Who do you want to connect with?", &state.link_keys());
@@ -839,8 +848,19 @@ pub(crate) fn scene(state: &CampState, plg: &Plg) -> Result<Art, SceneError> {
     match (state.kind(), state.snapshot()) {
         (CampScreenKind::Item, _) => item(state, &mut a),
         (CampScreenKind::Equip, _) => equip(state, &mut a),
-        (CampScreenKind::Persona, _) => persona(state, &mut a),
+        (CampScreenKind::Persona, CampSnapshot::Persona(s)) => {
+            let l = layers(state.kind(), state.detail());
+            if l.detail {
+                crate::detail_art::window(state, s, &mut a);
+            }
+            if l.list > 0.0 {
+                let mark = a.mark();
+                persona(state, &mut a);
+                a.carry(mark, [0.0, 0.0], l.list);
+            }
+        }
         (CampScreenKind::Quest, _) => quest(state, &mut a),
+        (CampScreenKind::Commu, _) if layers(state.kind(), state.detail()).detail => crate::detail_art::link(state, &mut a, plg)?,
         (CampScreenKind::Commu, _) => commu(state, &mut a),
         (_, CampSnapshot::Status(s)) => crate::stats_art::status(state, s, &mut a, plg)?,
         (_, CampSnapshot::Calendar(c)) => calendar(state, c, &mut a, plg)?,

@@ -44,11 +44,14 @@ pub enum Piece {
     Picture(PartyPicture, SceneItem),
 }
 
-/// The pictures of the Stats card, by the number of the member.
+/// The large pictures of people. Those of the Stats card go by the number of the member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PartyPicture {
     Portrait(usize),
     Shadow(usize),
+    /// Of a social link, by its arcana from 0, and the shade it throws.
+    Bust(usize),
+    BustShadow(usize),
 }
 
 /// A sprite of `SPR_UI_Camp` by index.
@@ -71,6 +74,18 @@ pub mod sprite {
     pub const PROFILES: [usize; 9] = [200, 201, 202, 203, 204, 209, 207, 205, 206];
     pub const PROFILE_CHOSEN: usize = 20;
     pub const LINE: usize = 261;
+    pub const LINK_ARROW: usize = 294;
+    pub const LINK_ARROW_EDGE: usize = 295;
+    /// "ARCANA" on the sheet of a Persona and on the page of a link.
+    pub const ARCANA: usize = 321;
+    pub const LINK_ARCANA: usize = 820;
+    /// The names of the arcana, 0..=21, from the Fool on.
+    pub const ARCANA_NAME0: usize = 755;
+    pub const SHEET_ARROW: usize = 351;
+    pub const SHEET_ARROW_EDGE: usize = 352;
+    pub const RANK_EDGE1: usize = 791;
+    pub const STAR: usize = 822;
+    pub const LINK_LIST: usize = 824;
     /// The card of the protagonist and the spark on it.
     pub const TAROT: usize = 355;
     pub const TAROT_SPARK: usize = 356;
@@ -126,6 +141,9 @@ pub mod sprite {
             COL_QUEST, COL_NAME, COL_STATUS, BOX, MOON_FULL, MOON_NEW, MOON_LAST, MOON_FIRST, TRIANGLE, NOTE_DOT, TODAY, CALENDAR,
         ];
         v.extend([LINE, TAROT, TAROT_SPARK, PAGE_ARROW, PAGE_ARROW_EDGE, PAGE_DOT, TALL_SLASH, PIERCE, STRIKE, SLASHING]);
+        v.extend([LINK_ARROW, LINK_ARROW_EDGE, ARCANA, LINK_ARCANA, SHEET_ARROW, SHEET_ARROW_EDGE, STAR, LINK_LIST]);
+        v.extend(ARCANA_NAME0..ARCANA_NAME0 + 22);
+        v.extend(RANK_EDGE1..RANK_EDGE1 + 10);
         v.extend(PROFILES.iter().flat_map(|p| [*p, *p + PROFILE_CHOSEN]));
         v.extend(DIGIT0..DIGIT0 + 10);
         v.extend(RANK1..RANK1 + 10);
@@ -619,6 +637,41 @@ impl Art {
         let edge = if glow { [edge[0], edge[1], edge[2], 100] } else { edge };
         self.shapes.push(line.shape(&GUIDE_HALO, format!("{role}_edge"), &around(width), edge));
         self.shapes.push(line.shape(&GUIDE_LETTERS, format!("{role}:{}", line.text), line.strokes(), WHITE));
+    }
+
+    /// How much there is of each kind, for [`Self::carry`].
+    pub(crate) fn mark(&self) -> [usize; 6] {
+        [self.under.len(), self.front.len(), self.shapes.len(), self.sprites.len(), self.icons.len(), self.texts.len()]
+    }
+
+    /// Moves what was added since `mark` and lets it fade.
+    pub(crate) fn carry(&mut self, mark: [usize; 6], [dx, dy]: [f32; 2], alpha: f32) {
+        if dx == 0.0 && dy == 0.0 && alpha >= 1.0 {
+            return;
+        }
+        let [under, front, shapes, sprites, icons, texts] = mark;
+        let thin = |c: Rgba| [c[0], c[1], c[2], (c[3] as f32 * alpha.clamp(0.0, 1.0)).round() as u8];
+        let shape = |s: &mut SceneItem| s.vertices = s.vertices.iter().map(|v| SceneVertex { pos: [v.pos[0] + dx, v.pos[1] + dy], rgba: thin(v.rgba), ..*v }).collect::<Vec<_>>().into();
+        let sprite = |s: &mut SpriteAt| (s.pos, s.tint) = ([s.pos[0] + dx, s.pos[1] + dy], thin(s.tint));
+        for p in &mut self.under[under..] {
+            match p {
+                Piece::Plate(s) | Piece::Shape(s) | Piece::OnPlate(s) | Piece::Picture(_, s) => shape(s),
+                Piece::Sprite(s) => sprite(s),
+                Piece::Plg { pos, tint, .. } => (*pos, *tint) = ([pos[0] + dx, pos[1] + dy], thin(*tint)),
+            }
+        }
+        self.front[front..].iter_mut().chain(&mut self.sprites[sprites..]).for_each(sprite);
+        self.shapes[shapes..].iter_mut().for_each(shape);
+        let text = |t: &mut TextRun| (t.x, t.y, t.color) = (t.x + dx, t.y + dy, thin(t.color));
+        for i in &mut self.icons[icons..] {
+            i.centre = [i.centre[0] + dx, i.centre[1] + dy];
+            text(&mut i.letter);
+        }
+        // The pictures of programs cannot fade: they go half way.
+        if alpha < 0.5 {
+            self.icons.truncate(icons);
+        }
+        self.texts[texts..].iter_mut().for_each(text);
     }
 
     pub fn sprite(&mut self, id: usize, centre: [f32; 2], scale: f32, tint: Rgba) {

@@ -350,6 +350,9 @@ impl KeyMap {
                 if matches!(screen, Screen::Camp(p3r_ui::CampScreenKind::Equip) | Screen::Config) && (keysym == b' ' as u32 || keysym == b'm' as u32) {
                     return Some(Intent::Mute);
                 }
+                if matches!(screen, Screen::Camp(p3r_ui::CampScreenKind::Persona | p3r_ui::CampScreenKind::Commu)) && keysym == b' ' as u32 {
+                    return Some(Intent::Mute);
+                }
                 if keysym == b'?' as u32 {
                     return Some(Intent::Help);
                 }

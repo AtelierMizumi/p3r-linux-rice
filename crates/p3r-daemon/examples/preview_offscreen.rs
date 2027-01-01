@@ -579,12 +579,12 @@ fn run() -> Result<(), String> {
             CampScreenKind::Persona,
             CampSnapshot::Persona(PersonaSnapshot {
                 windows: vec![
-                    NiriWindow { id: 101, title: "p3r-desktop-fresh — Antigravity".into(), app_id: "kitty".into(), workspace_id: Some(1), is_focused: true, place: Some((1, 1)), size: (952, 1008) },
-                    NiriWindow { id: 102, title: "ArchWiki — Niri & Wayland IPC".into(), app_id: "firefox".into(), workspace_id: Some(1), is_focused: false, place: Some((2, 1)), size: (952, 1008) },
-                    NiriWindow { id: 103, title: "btop — Intel Iris Xe iGPU Monitor".into(), app_id: "kitty".into(), workspace_id: Some(2), is_focused: false, place: Some((3, 1)), size: (952, 1008) },
-                    NiriWindow { id: 104, title: "Persona 3 Reload Original Soundtrack".into(), app_id: "spotify".into(), workspace_id: Some(3), is_focused: false, place: Some((4, 1)), size: (952, 1008) },
-                    NiriWindow { id: 105, title: "camp_art.rs - p3r-desktop-fresh - Visual Studio Code".into(), app_id: "code".into(), workspace_id: Some(1), is_focused: false, place: Some((5, 1)), size: (952, 1008) },
-                    NiriWindow { id: 106, title: "Documents".into(), app_id: "org.kde.dolphin".into(), workspace_id: Some(2), is_focused: false, place: Some((6, 1)), size: (952, 1008) },
+                    NiriWindow { id: 101, title: "p3r-desktop-fresh — Antigravity".into(), app_id: "kitty".into(), workspace_id: Some(1), is_focused: true, place: Some((1, 1)), size: (952, 1008), pid: None },
+                    NiriWindow { id: 102, title: "ArchWiki — Niri & Wayland IPC".into(), app_id: "firefox".into(), workspace_id: Some(1), is_focused: false, place: Some((2, 1)), size: (952, 1008), pid: None },
+                    NiriWindow { id: 103, title: "btop — Intel Iris Xe iGPU Monitor".into(), app_id: "kitty".into(), workspace_id: Some(2), is_focused: false, place: Some((3, 1)), size: (952, 1008), pid: None },
+                    NiriWindow { id: 104, title: "Persona 3 Reload Original Soundtrack".into(), app_id: "spotify".into(), workspace_id: Some(3), is_focused: false, place: Some((4, 1)), size: (952, 1008), pid: None },
+                    NiriWindow { id: 105, title: "camp_art.rs - p3r-desktop-fresh - Visual Studio Code".into(), app_id: "code".into(), workspace_id: Some(1), is_focused: false, place: Some((5, 1)), size: (952, 1008), pid: None },
+                    NiriWindow { id: 106, title: "Documents".into(), app_id: "org.kde.dolphin".into(), workspace_id: Some(2), is_focused: false, place: Some((6, 1)), size: (952, 1008), pid: None },
                 ],
                 workspaces: vec![
                     NiriWorkspace { id: 1, idx: 1, name: Some("Code".into()), output: Some("eDP-1".into()), is_active: true, is_focused: true, window_count: 2, front: None },

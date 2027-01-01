@@ -654,6 +654,8 @@ pub struct NiriWindow {
     pub place: Option<(u16, u16)>,
     /// Width and height in logical pixels.
     pub size: (u32, u32),
+    /// Of the program, or of the bridge that brings windows of X11.
+    pub pid: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -723,6 +725,7 @@ pub fn parse_niri_windows(json: &str) -> Result<Vec<NiriWindow>, ActionError> {
             is_focused,
             place,
             size,
+            pid: item.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()),
         });
     }
     windows.sort_by(|a, b| b.is_focused.cmp(&a.is_focused).then_with(|| a.id.cmp(&b.id)));
@@ -796,6 +799,44 @@ pub fn focus_niri_window(id: u64, runner: &dyn CmdRunner) -> Result<(), ActionEr
     let id_s = id.to_string();
     runner.run("niri", &["msg", "action", "focus-window", "--id", &id_s])?;
     Ok(())
+}
+
+/// Something done to one window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowAct {
+    /// To this workspace, and the keyboard with it.
+    Bring(u8),
+    /// To this workspace, while the keyboard stays.
+    SendTo(u8),
+    FullScreen,
+    Float,
+    Centre,
+    Picture,
+    Close,
+}
+
+impl WindowAct {
+    /// What it does is to be seen on the desktop, so the menu makes room.
+    pub fn leaves_menu(self) -> bool {
+        matches!(self, Self::Bring(_) | Self::FullScreen | Self::Float | Self::Centre)
+    }
+}
+
+pub fn act_on_window(id: u64, act: WindowAct, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    if !read_niri_windows(runner)?.iter().any(|w| w.id == id) {
+        return Err(ActionError::Unavailable("That window is already closed".into()));
+    }
+    let id = id.to_string();
+    let run = |args: &[&str]| runner.run("niri", &[&["msg", "action"], args].concat()).map(|_| ());
+    match act {
+        WindowAct::Bring(to) | WindowAct::SendTo(to) => run(&["move-window-to-workspace", "--window-id", &id, "--focus", "false", &to.to_string()])?,
+        WindowAct::FullScreen => run(&["fullscreen-window", "--id", &id])?,
+        WindowAct::Float => run(&["toggle-window-floating", "--id", &id])?,
+        WindowAct::Centre => run(&["center-window", "--id", &id])?,
+        WindowAct::Picture => run(&["screenshot-window", "--id", &id])?,
+        WindowAct::Close => run(&["close-window", "--id", &id])?,
+    }
+    if act.leaves_menu() { run(&["focus-window", "--id", &id]) } else { Ok(()) }
 }
 
 pub fn focus_niri_workspace(idx: u8, runner: &dyn CmdRunner) -> Result<(), ActionError> {

@@ -1,7 +1,7 @@
-//! The portraits of the Stats card. Each is several megabytes, so only those one key away are kept.
+//! The portraits of the Stats card and of Social Link. Each is several megabytes, so only those one key away are kept.
 use p3r_data::{Pack, Texture};
 use p3r_ui::stats::{Move, StatsPage, VITALS};
-use p3r_ui::{PartyPicture, MEMBERS};
+use p3r_ui::{CampState, PartyPicture, MEMBERS};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -9,6 +9,9 @@ use std::sync::Arc;
 
 /// Two for each member follow each other from here.
 const PARTY_ID_BASE: u64 = 300;
+/// Members are numbered from 0, the faces of Social Link from here by their arcana.
+const LINKS: usize = 100;
+const BUSTS: &str = "Xrd777/UI/Camp/Commu/Textures/T_UI_Camp_Commu_Bustup_";
 const FOLDER: &str = "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_";
 /// What the glass never shows of the portrait and of its shadow, in their own pixels: left and top.
 const HIDDEN: [[u32; 2]; 2] = [[330, 240], [170, 0]];
@@ -19,6 +22,8 @@ pub struct Cut {
     pub texture: Arc<Texture>,
     pub id: u64,
     pub from: [f32; 2],
+    /// How many pixels of the whole picture one of these covers.
+    pub scale: f32,
 }
 
 #[derive(Default)]
@@ -53,13 +58,33 @@ fn cut(t: &Texture, from: [u32; 2]) -> (Texture, [f32; 2]) {
     (Texture { width: cw, height: ch, srgb: t.srgb, rgba8 }, [x0 as f32 - 1.0, y0 as f32 - 1.0])
 }
 
+/// Which picture stands for an arcana. The Fool is the club, whose first picture shows nobody.
+fn bust_name(arcana: usize) -> String {
+    format!("{BUSTS}{:04}", if arcana == 0 { 105 } else { (arcana + 1) * 100 })
+}
+
+/// The outline of a picture alone, at half its size: the shade it throws.
+fn shade(t: &Texture) -> Texture {
+    let (w, h) = (t.width / 2, t.height / 2);
+    let rgba8 = (0..h).flat_map(|y| (0..w).flat_map(move |x| [255, 255, 255, t.rgba8[((y * 2 * t.width + x * 2) * 4 + 3) as usize]])).collect();
+    Texture { width: w, height: h, srgb: t.srgb, rgba8 }
+}
+
 fn load(pack: &Path, who: usize) -> Option<[Cut; 2]> {
     let pack = Pack::open(pack).ok()?;
+    if let Some(arcana) = who.checked_sub(LINKS) {
+        let stem = bust_name(arcana);
+        let t = Texture::from_png_and_meta(&pack.read(&format!("{stem}.png")).ok()?, &pack.read(&format!("{stem}.tex.json")).ok()?).ok()?;
+        let (t, from) = cut(&t, [0, 0]);
+        let id = PARTY_ID_BASE + (who * 2) as u64;
+        let dark = Cut { texture: Arc::new(shade(&t)), id: id + 1, from, scale: 2.0 };
+        return Some([Cut { texture: Arc::new(t), id, from, scale: 1.0 }, dark]);
+    }
     let one = |k: usize, name: &str| {
         let stem = format!("{FOLDER}{name}{:04}", MEMBERS[who]);
         let t = Texture::from_png_and_meta(&pack.read(&format!("{stem}.png")).ok()?, &pack.read(&format!("{stem}.tex.json")).ok()?).ok()?;
         let (t, from) = cut(&t, HIDDEN[k]);
-        Some(Cut { texture: Arc::new(t), id: PARTY_ID_BASE + (who * 2 + k) as u64, from })
+        Some(Cut { texture: Arc::new(t), id: PARTY_ID_BASE + (who * 2 + k) as u64, from, scale: 1.0 })
     };
     Some([one(0, "")?, one(1, "Shadow_")?])
 }
@@ -77,6 +102,22 @@ pub fn wanted(page: &StatsPage, chosen: usize) -> Vec<usize> {
         }
     }
     v
+}
+
+/// The faces of Social Link that may be seen next: the one shown, or the one that Space would show, and its neighbours.
+pub fn wanted_links(state: &CampState) -> Vec<usize> {
+    let here = state.selected();
+    let Some(first) = state.link_arcana(here) else { return Vec::new() };
+    let d = state.detail();
+    let mut v = vec![first];
+    if d.is_open() {
+        let n = state.row_count();
+        v.extend([here + 1, here + n - 1].iter().filter_map(|r| state.link_arcana(r % n)));
+        if let p3r_ui::detail::Move::Turn { from, .. } = d.moved() {
+            v.extend(state.link_arcana(from));
+        }
+    }
+    v.into_iter().map(|a| LINKS + a).collect()
 }
 
 impl Party {
@@ -124,6 +165,8 @@ impl Party {
         let (who, k) = match which {
             PartyPicture::Portrait(w) => (w, 0),
             PartyPicture::Shadow(w) => (w, 1),
+            PartyPicture::Bust(a) => (LINKS + a, 0),
+            PartyPicture::BustShadow(a) => (LINKS + a, 1),
         };
         self.here.get(&who).map(|two| &two[k])
     }

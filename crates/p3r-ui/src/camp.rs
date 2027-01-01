@@ -213,8 +213,10 @@ pub enum CampEvent {
     SelectRow(usize),
     SelectCalendarDay(u8),
     JumpSlot(usize),
+    /// One of the things that can be done with the window shown large.
+    Choose(usize),
     Confirm,
-    /// Space on the Audio page; elsewhere the same as `Confirm`.
+    /// Space: mutes on the Audio page, opens what there is to tell about a window or a connection, elsewhere `Confirm`.
     Mute,
     /// Forgets a saved network, on Social Link.
     Delete,
@@ -247,6 +249,7 @@ pub enum CampCommand {
     SearchBluetooth,
     PairBluetooth(String),
     FocusWindow(u64),
+    Window { id: u64, act: crate::detail::WindowAct },
     FocusWorkspace(u8),
     ToggleOverview,
     SetPowerProfile(String),
@@ -333,6 +336,7 @@ pub struct CampState {
     removing: Option<String>,
     pub(crate) links: Links,
     stats: StatsPage,
+    pub(crate) detail: crate::detail::Detail,
 }
 
 impl CampState {
@@ -360,6 +364,7 @@ impl CampState {
             removing: None,
             links: Links::default(),
             stats: StatsPage::default(),
+            detail: Default::default(),
         }
     }
 
@@ -595,8 +600,16 @@ impl CampState {
         if let (CampSnapshot::Status(old), CampSnapshot::Status(_)) = (&self.snapshot, &snapshot) {
             self.stats.read_again(old);
         }
+        // Shown large, a window stays the one shown, wherever it stands in the list now.
+        let shown = self.chosen_window().map(|w| w.id).filter(|_| self.detail.is_open());
         self.snapshot = snapshot;
         self.loading = false;
+        if let (Some(id), CampSnapshot::Persona(s)) = (shown, &self.snapshot) {
+            match s.windows.iter().position(|w| w.id == id) {
+                Some(at) => self.selected = at,
+                None => self.shut_detail(),
+            }
+        }
         let n = self.cal_entries().len();
         self.cal_line = self.cal_line.filter(|_| n > 0).map(|l| l.min(n - 1));
         self.clamp_cursor();
@@ -712,6 +725,9 @@ impl CampState {
                 return CampOutcome::None;
             }
         }
+        if let Some(out) = self.key_detail(ev) {
+            return out;
+        }
         // Any other key takes the question back.
         let asked = self.removing.take();
         if ev == CampEvent::Back {
@@ -811,7 +827,7 @@ impl CampState {
                 }
             }
             CampEvent::Left | CampEvent::Right | CampEvent::Confirm | CampEvent::Mute => self.apply_action(ev),
-            CampEvent::SelectCalendarDay(_) | CampEvent::Refresh | CampEvent::Back => CampOutcome::None,
+            CampEvent::SelectCalendarDay(_) | CampEvent::Choose(_) | CampEvent::Refresh | CampEvent::Back => CampOutcome::None,
         }
     }
 

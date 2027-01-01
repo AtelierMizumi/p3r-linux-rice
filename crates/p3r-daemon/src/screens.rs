@@ -692,6 +692,8 @@ pub fn text_specs(
                 marquee_t: marquee_clock.filter(|_| t.role == "row" && t.selected),
                 align: align_of(t.role),
                 narrow: is_narrow(t.role),
+                // On the sheet of a Persona the lines lie as the sheet does.
+                angle: if t.role.starts_with("tilt_") { p3r_ui::SHEET_ANGLE } else { 0.0 },
             }
         })
         .collect();
@@ -707,6 +709,7 @@ pub fn text_specs(
             marquee_t: None,
             align: Align::Left,
             narrow: false,
+            angle: 0.0,
         });
     }
     v
@@ -764,7 +767,7 @@ fn camp_layers(
                 let mut i = shape_to_item_stencil(s, white, viewport, StencilMode::None);
                 // Not the corners `reach_the_rim` may have moved: the picture would be stretched.
                 for (v, from) in i.vertices.iter_mut().zip(s.vertices.iter()) {
-                    *v = UiVertex { pos: to_output(from.pos, viewport), uv: [0, 1].map(|k| (from.uv[k] - c.from[k]) / size[k]), rgba: from.rgba };
+                    *v = UiVertex { pos: to_output(from.pos, viewport), uv: [0, 1].map(|k| (from.uv[k] - c.from[k]) / c.scale / size[k]), rgba: from.rgba };
                 }
                 (i.texture, i.texture_id) = (Arc::clone(&c.texture), Some(c.id));
                 i
