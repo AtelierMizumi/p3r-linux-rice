@@ -91,12 +91,12 @@ pub(crate) fn ramp(f: f32, wait: f32, frames: f32) -> f32 {
     ((f - wait) / frames).clamp(0.0, 1.0)
 }
 
-/// The curves the game names CurveUp2, CurveUp3 and CurveDown2.
 /// The curve most movements of the game have.
 pub fn ease_out(t: f32) -> f32 {
     up2(t)
 }
 
+/// The curves the game names CurveUp2, CurveUp3 and CurveDown2.
 pub(crate) fn up2(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(2)
 }

@@ -35,10 +35,10 @@ Arrow keys move, `Enter` chooses, `Tab` goes to the next page, `Escape` goes bac
 | **Skill** | Starting apps, finding windows | `Super+D` |
 | **Item** | Clipboard history, recent files | `Super+Shift+V` |
 | **Equip** | Volume, outputs, microphones, displays, Bluetooth | `Super+S` |
-| **Persona** | Open windows and workspaces | |
+| **Persona** | Open windows and workspaces | `Enter` goes there, `Space` looks closer at one window |
 | **Stats** | Processor, memory, heat, graphics, storage, network, battery, swap; the power profile on the last row | `Enter` opens the card of a row, arrows turn to the next one, `Esc` goes back to the list |
 | **Quest** | Tasks, services, package updates | `Enter` ticks a task, `Del` twice removes it |
-| **Social Link** | Wi-Fi, WARP, VPN and Bluetooth (`Super+W`): the bar at the top says what is connected, being connected or has failed | `Enter` connects; on the network in use, `Enter` twice disconnects. `Del` twice forgets a saved one, `R` searches. A new network asks for its password (`Tab` shows it) |
+| **Social Link** | Wi-Fi, WARP, VPN and Bluetooth (`Super+W`): the bar at the top says what is connected, being connected or has failed | `Enter` connects; on the network in use, `Enter` twice disconnects. `Del` twice forgets a saved one, `R` searches. `Space` looks closer at one. A new network asks for its password (`Tab` shows it) |
 | **Calendar** | Appointments, tasks, moon phases | |
 | **System** | Lock, sleep, log out, restart, shut down | |
 | **Config** | What stays as you choose it: motion, sounds, night light, touchpad, mouse, keyboard, screens off and lock while you are away (both off until you choose a time) | `Super+Alt+S` |
@@ -56,6 +56,12 @@ you pull it out (`Super+N` finds it again). At 20, 10 and 5 % of battery a messa
 
 On **Persona**, a Persona stands for the program of the chosen window, or the one in front on the chosen workspace. A program
 always gets the same one; there are twelve, so two programs may share.
+
+`Space` on **Persona** opens the page of one window: the memory, processor time, swap, open files and age of its program, and
+eight things to do with it. `↑` `↓` choose one and `Enter` does it: go there, bring it here, full screen, float or tile, centre,
+take a picture, give it a workspace of its own, close (it asks first). `Space` on **Social Link** opens the page of one
+connection: its card, its signal or battery as a rank from 1 to 10, and what is known about it. On both, `←` `→` turn to the
+next one and `Esc` goes back to the list.
 
 ## 4. Windows and workspaces
 

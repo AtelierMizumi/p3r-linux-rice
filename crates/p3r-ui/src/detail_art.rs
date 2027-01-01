@@ -10,6 +10,17 @@ use crate::stats_art::{faded, ramp, up2, Sheet};
 use p3r_actions::camp::PersonaSnapshot;
 use p3r_data::Plg;
 
+/// Where the letters of each name of an arcana end in its sprite of 350, measured in the texture (from the Fool on).
+const NAME_ENDS: [f32; 22] = [183.0, 295.0, 324.0, 299.0, 297.0, 349.0, 272.0, 297.0, 299.0, 284.0, 298.0, 320.0, 294.0, 239.0, 337.0, 205.0, 265.0, 192.0, 231.0, 173.0, 348.0, 219.0];
+const NAME_SCALE: f32 = 0.94;
+const NAME_X: f32 = -500.0;
+
+/// The name of the program stands where the game has the name of the Persona, or further on behind a long arcana.
+fn program_x(arcana: Option<usize>) -> f32 {
+    let end = arcana.and_then(|n| NAME_ENDS.get(n.checked_sub(1)?)).map_or(f32::MIN, |e| NAME_X + (e - 175.0) * NAME_SCALE);
+    (end + 24.0).max(-441.0)
+}
+
 const NAVY: Rgba = [0, 0, 57, 255];
 const BLUE: Rgba = [0, 18, 206, 255];
 const STRIPE: Rgba = [43, 46, 99, 255];
@@ -124,7 +135,7 @@ pub(crate) fn window(state: &CampState, s: &PersonaSnapshot, a: &mut Art) {
     let under = |a: &mut Art, id: usize, at: [f32; 2], pivot: Option<[f32; 2]>, scale: f32, c: Rgba| a.under.push(Piece::Sprite(sheet.sprite(id, at, pivot, scale, c)));
     under(a, sprite::ARCANA, [-635.0 + kick, -540.0], Some([0.0, 0.0]), 1.0, WORD_GREY);
     if let Some(n) = d.arcana {
-        under(a, sprite::ARCANA_NAME0 + n - 1, [-500.0 + kick, -478.0], None, 0.94, WORD_GREY);
+        under(a, sprite::ARCANA_NAME0 + n - 1, [NAME_X + kick, -478.0], None, NAME_SCALE, WORD_GREY);
     }
     let say = |a: &mut Art, role: &'static str, text: String, [x, y]: [f32; 2], w: f32, px: f32, c: Rgba| {
         let [x, y] = sheet.at([x, y]);
@@ -133,7 +144,7 @@ pub(crate) fn window(state: &CampState, s: &PersonaSnapshot, a: &mut Art) {
     let floor = s.workspaces.iter().find(|f| Some(f.id) == w.workspace_id);
     let place = floor.map_or("On no workspace".into(), |f| f.name.clone().unwrap_or_else(|| format!("Workspace {}", f.idx)));
     say(a, "tilt_floor_centre", place, [-800.0 + kick, -618.0], 400.0, 37.0, SHEET_CYAN);
-    say(a, "tilt_program", program(&w.app_id), [-385.0 + kick, -486.0], 400.0, 42.0, BLACK);
+    say(a, "tilt_program", program(&w.app_id), [program_x(d.arcana) + kick, -486.0], 400.0, 42.0, BLACK);
     say(a, "tilt_title", w.title.clone(), [-626.0 + kick, -412.0], 760.0, 40.0, BLACK);
     for (k, at) in ARROWS.iter().enumerate() {
         let turn = if k == 0 { 1.0 } else { -1.0 };
@@ -208,7 +219,7 @@ pub(crate) fn window(state: &CampState, s: &PersonaSnapshot, a: &mut Art) {
     }
     let note = match d.program() {
         _ if d.unknown => "An X11 window does not say which program it belongs to.".to_string(),
-        Some(p) if p.processes > 1 => format!("Counted with the {} it has started", if p.processes == 2 { "one process".into() } else { format!("{} processes", p.processes - 1) }),
+        Some(p) if p.processes > 1 => format!("Includes {} child process{}", p.processes - 1, if p.processes == 2 { "" } else { "es" }),
         _ => String::new(),
     };
     if !note.is_empty() {
@@ -379,4 +390,19 @@ pub fn turn_at(state: &CampState, [x, y]: [f32; 2]) -> Option<bool> {
     let persona = matches!(state.snapshot(), CampSnapshot::Persona(_));
     let places = if persona { ARROWS.map(|p| Sheet { by: [0.0; 2] }.at(p)) } else { LINK_ARROWS };
     places.iter().position(|p| (p[0] - x).abs() < 60.0 && (p[1] - y).abs() < 52.0).map(|k| k == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_program_never_stands_on_the_name_of_the_arcana() {
+        assert_eq!((program_x(None), program_x(Some(1)), program_x(Some(0))), (-441.0, -441.0, -441.0));
+        for n in 1..=22 {
+            let end = NAME_X + (NAME_ENDS[n - 1] - 175.0) * NAME_SCALE;
+            let x = program_x(Some(n));
+            assert!(x >= end + 24.0 && x < -300.0, "arcana {n}: {x}");
+        }
+    }
 }

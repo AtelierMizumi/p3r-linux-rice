@@ -35,10 +35,10 @@ Trong menu: phím mũi tên để đi, `Enter` để chọn, `Tab` để sang tr
 | **Skill** | Mở ứng dụng, tìm cửa sổ | `Super+D` |
 | **Item** | Lịch sử clipboard, file gần đây | `Super+Shift+V` |
 | **Equip** | Âm lượng, loa/tai nghe, micro, màn hình, Bluetooth | `Super+S` |
-| **Persona** | Các cửa sổ và workspace đang mở | |
+| **Persona** | Các cửa sổ và workspace đang mở | `Enter` để tới đó, `Space` để xem kỹ một cửa sổ |
 | **Stats** | CPU, RAM, nhiệt độ, đồ họa, ổ đĩa, mạng, pin, swap; chế độ nguồn ở dòng cuối | `Enter` mở thẻ chi tiết của dòng đang chọn, mũi tên sang thẻ kế, `Esc` về danh sách |
 | **Quest** | Việc cần làm, dịch vụ, gói cập nhật | `Enter` đánh dấu xong, `Del` hai lần để xoá |
-| **Social Link** | Wi-Fi, WARP, VPN và Bluetooth (`Super+W`): thanh trên cùng cho biết đang nối, đã nối hay nối lỗi | `Enter` để nối; trên mạng đang dùng, `Enter` hai lần để ngắt. `Del` hai lần để quên mạng đã lưu, `R` để quét. Mạng mới sẽ hỏi mật khẩu (`Tab` để hiện) |
+| **Social Link** | Wi-Fi, WARP, VPN và Bluetooth (`Super+W`): thanh trên cùng cho biết đang nối, đã nối hay nối lỗi | `Enter` để nối; trên mạng đang dùng, `Enter` hai lần để ngắt. `Del` hai lần để quên mạng đã lưu, `R` để quét, `Space` để xem kỹ. Mạng mới sẽ hỏi mật khẩu (`Tab` để hiện) |
 | **Calendar** | Lịch, việc trong ngày, pha trăng | |
 | **System** | Khóa, ngủ, đăng xuất, khởi động lại, tắt máy | |
 | **Config** | Những thứ đặt một lần rồi giữ: chuyển động, tiếng, ánh sáng ấm, touchpad, chuột, bàn phím, lúc rời máy | `Super+Alt+S` |
@@ -55,6 +55,11 @@ phát. Cắm USB hay thẻ nhớ thì có tin nhắn: bấm vào để mở, b�
 
 Ở **Persona**: mỗi chương trình có một Persona đại diện, hiện theo cửa sổ đang chọn, hoặc theo cửa sổ đứng trước của workspace
 đang chọn. Một chương trình luôn gặp đúng một Persona; chỉ có 12 con nên hai chương trình có thể trùng nhau.
+
+`Space` ở **Persona** mở trang riêng của một cửa sổ: bộ nhớ, CPU, swap, số file đang mở và tuổi của chương trình, cùng tám việc làm
+được với nó. `↑` `↓` chọn, `Enter` làm: tới đó, đưa về đây, toàn màn hình, thả nổi hoặc xếp lại, đưa ra giữa, chụp ảnh, cho một
+workspace riêng, đóng (có hỏi lại). `Space` ở **Social Link** mở trang riêng của một kết nối: lá bài, sóng hoặc pin thành rank 1
+đến 10, và những gì biết về nó. Ở cả hai trang, `←` `→` sang cái kế tiếp, `Esc` về danh sách.
 
 ## 4. Cửa sổ và workspace
 
