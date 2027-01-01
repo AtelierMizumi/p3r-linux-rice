@@ -138,13 +138,14 @@ pub mod sprite {
     pub const ITEM_ICON: usize = 10_000;
     /// The round mark with an E on what is worn, for the same place as the picture.
     pub const WORN: usize = 1117;
+    pub const CROSSHAIR: usize = 1069;
 
     pub fn all() -> Vec<usize> {
         let mut v = vec![
             STREAK_ACROSS, STREAK_UP, STREAK_LONG, INFO, SLASH, NEW, DOT, DOT_RING, CARD, CARD_EDGE, RANK, LIST, SOCIAL_LINK, COL_NO,
             COL_QUEST, COL_NAME, COL_STATUS, BOX, MOON_FULL, MOON_NEW, MOON_LAST, MOON_FIRST, TRIANGLE, NOTE_DOT, TODAY, CALENDAR,
         ];
-        v.extend([WORN, LINE, TAROT, TAROT_SPARK, PAGE_ARROW, PAGE_ARROW_EDGE, PAGE_DOT, TALL_SLASH, PIERCE, STRIKE, SLASHING]);
+        v.extend([WORN, CROSSHAIR, LINE, TAROT, TAROT_SPARK, PAGE_ARROW, PAGE_ARROW_EDGE, PAGE_DOT, TALL_SLASH, PIERCE, STRIKE, SLASHING]);
         v.extend([LINK_ARROW, LINK_ARROW_EDGE, ARCANA, LINK_ARCANA, SHEET_ARROW, SHEET_ARROW_EDGE, STAR, LINK_LIST]);
         v.extend(ARCANA_NAME0..ARCANA_NAME0 + 22);
         v.extend(RANK_EDGE1..RANK_EDGE1 + 10);

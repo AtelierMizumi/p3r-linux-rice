@@ -1,6 +1,8 @@
-//! The second layer of Persona and Social Link: the chosen row large, with what there is to tell about it. Space opens it.
+//! The second layer of Persona, Social Link, Equip and Item: the chosen row large, with what there is to tell about it.
+//! I opens it, and Space where it does nothing else.
 use crate::camp::{CampCommand, CampEvent, CampOutcome, CampScreenKind, CampSnapshot, CampState};
 pub use p3r_actions::camp::WindowAct;
+use p3r_actions::peek::Look;
 use p3r_actions::program::{Meter, ProgramUse};
 
 /// More seconds than any movement lasts.
@@ -66,11 +68,15 @@ pub struct Detail {
     readings: u32,
     /// The arcana of the Persona that stands for the program, if one does.
     pub arcana: Option<usize>,
+    /// What is in the clip or file, once it has been looked at.
+    pub look: Option<Look>,
+    /// The size of its picture as it is shown, in the pixels of the canvas.
+    pub picture: Option<[f32; 2]>,
 }
 
 impl Default for Detail {
     fn default() -> Self {
-        Self { open: false, moved: Move::Enter, turns: 0, age: AT_REST, read_age: AT_REST, open_for: None, act: 0, ask: false, program: None, unknown: false, before: ProgramUse::default(), readings: 0, arcana: None }
+        Self { open: false, moved: Move::Enter, turns: 0, age: AT_REST, read_age: AT_REST, open_for: None, act: 0, ask: false, program: None, unknown: false, before: ProgramUse::default(), readings: 0, arcana: None, look: None, picture: None }
     }
 }
 
@@ -122,7 +128,7 @@ impl Detail {
         self.age * 60.0
     }
 
-    fn go(&mut self, m: Move) {
+    pub(crate) fn go(&mut self, m: Move) {
         if m == Move::Close {
             // What it said stays on it until it is out of sight.
             (self.moved, self.turns, self.ask) = (m, self.turns.wrapping_add(1), false);
@@ -136,6 +142,7 @@ impl Detail {
         (self.moved, self.turns) = (m, self.turns.wrapping_add(1));
         (self.age, self.read_age) = (0.0, 0.0);
         (self.act, self.ask, self.program, self.unknown) = (0, false, None, false);
+        (self.look, self.picture) = (None, None);
     }
 
     /// A new reading, for the window that is shown.
@@ -145,6 +152,12 @@ impl Detail {
         self.program = now;
         self.readings = self.readings.wrapping_add(1);
         self.read_age = 0.0;
+    }
+
+    /// It has been looked at; `picture` is the size its picture is shown in.
+    pub fn saw(&mut self, look: Look, picture: Option<[f32; 2]>) {
+        (self.look, self.picture, self.read_age) = (Some(look), picture, 0.0);
+        self.readings = self.readings.wrapping_add(1);
     }
 
     /// How far each line goes, on its way from the last reading to this one. The times are those of the game's numbers.
@@ -180,6 +193,7 @@ impl CampState {
             // The last row of the first page leads to the settings of the system.
             (CampScreenKind::Commu, 0) => row + 1 < self.row_count(),
             (CampScreenKind::Commu, _) => row < self.row_count(),
+            (CampScreenKind::Equip | CampScreenKind::Item, _) => self.thing_at(row).is_some(),
             _ => false,
         }
     }
@@ -203,9 +217,12 @@ impl CampState {
     pub(crate) fn key_detail(&mut self, ev: CampEvent) -> Option<CampOutcome> {
         let from = self.selected();
         if !self.detail.open {
-            if ev != CampEvent::Mute || !self.has_detail(from) {
-                return None;
+            // On Equip Space mutes, as it does in the list of sounds.
+            let opens = ev == CampEvent::Info || ev == CampEvent::Mute && self.kind() != CampScreenKind::Equip;
+            if !opens || !self.has_detail(from) {
+                return (ev == CampEvent::Info).then_some(CampOutcome::None);
             }
+            self.open_worn();
             self.detail.open = true;
             self.detail.go(Move::Open);
             return Some(CampOutcome::None);
@@ -214,7 +231,11 @@ impl CampState {
         if self.typing() {
             return if matches!(ev, CampEvent::Confirm | CampEvent::Back) { None } else { Some(CampOutcome::None) };
         }
+        if self.kind() == CampScreenKind::Equip {
+            return self.key_worn(ev);
+        }
         let windows = self.kind() == CampScreenKind::Persona;
+        let acts = if windows { ACTS.len() } else { self.item_acts().len() };
         let asked = std::mem::take(&mut self.detail.ask);
         let step = |on: bool| {
             let n = self.row_count();
@@ -223,15 +244,14 @@ impl CampState {
         let to = match ev {
             CampEvent::Right | CampEvent::NextTab => step(true),
             CampEvent::Left | CampEvent::PrevTab => step(false),
-            CampEvent::Up | CampEvent::Down if windows => {
-                let n = ACTS.len();
-                self.detail.act = (self.detail.act + if ev == CampEvent::Down { 1 } else { n - 1 }) % n;
+            CampEvent::Up | CampEvent::Down if acts > 0 => {
+                self.detail.act = (self.detail.act + if ev == CampEvent::Down { 1 } else { acts - 1 }) % acts;
                 None
             }
             CampEvent::Down => step(true),
             CampEvent::Up => step(false),
             CampEvent::Choose(n) => {
-                if windows && n < ACTS.len() {
+                if n < acts {
                     self.detail.act = n;
                 }
                 None
@@ -239,11 +259,12 @@ impl CampState {
             CampEvent::First | CampEvent::PageUp => Some((0, false)),
             CampEvent::Last | CampEvent::PageDown => (0..self.row_count()).rev().find(|r| self.has_detail(*r)).map(|r| (r, true)),
             CampEvent::SelectRow(r) | CampEvent::JumpSlot(r) => Some((r, r > from)),
-            CampEvent::Back | CampEvent::Mute => {
+            CampEvent::Back | CampEvent::Mute | CampEvent::Info => {
                 self.shut_detail();
                 return Some(CampOutcome::None);
             }
             CampEvent::Confirm if windows => return Some(self.run_act(asked)),
+            CampEvent::Confirm if acts > 0 => return Some(self.run_item_act()),
             CampEvent::Confirm | CampEvent::Delete | CampEvent::Refresh => return None,
             CampEvent::SelectTab(_) | CampEvent::SelectCalendarDay(_) => None,
         };

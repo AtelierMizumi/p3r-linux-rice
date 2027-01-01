@@ -44,6 +44,8 @@ pub enum Intent {
     Refresh,
     /// Space or M on Equip: mute, so that Enter only ever chooses.
     Mute,
+    /// I: what there is to tell about the chosen row.
+    Info,
     /// F1 or ?: the page with every key.
     Help,
 }
@@ -350,8 +352,12 @@ impl KeyMap {
                 if matches!(screen, Screen::Camp(p3r_ui::CampScreenKind::Equip) | Screen::Config) && (keysym == b' ' as u32 || keysym == b'm' as u32) {
                     return Some(Intent::Mute);
                 }
-                if matches!(screen, Screen::Camp(p3r_ui::CampScreenKind::Persona | p3r_ui::CampScreenKind::Commu)) && keysym == b' ' as u32 {
+                use p3r_ui::CampScreenKind::{Commu, Equip, Item, Persona};
+                if matches!(screen, Screen::Camp(Persona | Commu | Item)) && keysym == b' ' as u32 {
                     return Some(Intent::Mute);
+                }
+                if matches!(screen, Screen::Camp(Persona | Commu | Item | Equip)) && keysym == b'i' as u32 {
+                    return Some(Intent::Info);
                 }
                 if keysym == b'?' as u32 {
                     return Some(Intent::Help);
@@ -693,6 +699,7 @@ mod tests {
         let equip = Screen::Camp(p3r_ui::CampScreenKind::Equip);
         let space = kp(b' ' as u32, Some(" "));
         assert_eq!(km.intent_for(equip, &space, nomod), Some(Intent::Mute));
+        assert_eq!(km.intent_for(equip, &kp(b'i' as u32, Some("i")), nomod), Some(Intent::Info));
         for kind in [p3r_ui::CampScreenKind::Persona, p3r_ui::CampScreenKind::Commu] {
             let list = Screen::Camp(kind);
             assert_eq!(km.intent_for(list, &space, nomod), Some(Intent::Mute), "it looks closer");

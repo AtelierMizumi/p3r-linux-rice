@@ -706,7 +706,7 @@ fn run() -> Result<(), String> {
             elapsed,
             1.1 + i as f32 * 0.25,
             &mut |_, _, _, _, under, items| {
-                let l = build_camp_items(&st, &root_data.plg, &sheet, &icons, None, None, &white, vp).map_err(|e| e.to_string())?;
+                let l = build_camp_items(&st, &root_data.plg, &sheet, &icons, None, None, None, &white, vp).map_err(|e| e.to_string())?;
                 under.extend(l.under);
                 items.extend(l.over);
                 Ok(Some(l.specs))
@@ -741,7 +741,7 @@ fn run() -> Result<(), String> {
                 stage.steady_elapsed(screen),
                 2.35,
                 &mut |_, _, _, _, under, items| {
-                    let l = build_camp_items(st, &root_data.plg, &sheet, &icons, None, Some(&party), &white, vp).map_err(|e| e.to_string())?;
+                    let l = build_camp_items(st, &root_data.plg, &sheet, &icons, None, Some(&party), None, &white, vp).map_err(|e| e.to_string())?;
                     under.extend(l.under);
                     items.extend(l.over);
                     Ok(Some(l.specs))
@@ -795,7 +795,98 @@ fn run() -> Result<(), String> {
                 }
             }
         }
+        // Equip and Item, with made-up devices and a picture that is only colours.
+        use p3r_actions::displays::{Mode as ScreenMode, Screen as Monitor};
+        use p3r_actions::peek::Look;
+        use p3r_ui::CampEvent::{Info, SelectTab};
         *link_look.borrow_mut() = None;
+        let sound = |id, name: &str, pct, on, via, state, worn| AudioSink { id, name: name.into(), volume_pct: Some(pct), muted: false, is_default: on, more: p3r_actions::camp::SoundMore { via, channels: 2, hertz: 48_000, state, worn } };
+        let bt = |mac: &str, name: &str, on: bool, paired, sort: &str| BluetoothDevice { mac: mac.into(), name: name.into(), connected: on, paired, battery: on.then_some(80), sort: sort.into() };
+        let mode = |w, h, mhz| ScreenMode { width: w, height: h, mhz };
+        let monitor = |name: &str, label: &str, m: ScreenMode, level| Monitor { name: name.into(), label: label.into(), id: name.into(), modes: vec![m], mode: Some(m), scale: 125, pos: (0, 0), width: m.width, level, vrr: None };
+        let gear = CampSnapshot::Equip(EquipSnapshot {
+            audio: Ok(AudioState { volume_pct: 60, muted: false, sink_name: "Laptop speakers".into() }),
+            sinks: vec![
+                sound(1, "Laptop speakers", 60, true, "Built in", "Playing", false), sound(2, "Headphones", 75, false, "Bluetooth", "Asleep", true),
+                sound(3, "USB DAC", 40, false, "USB", "Asleep", false), sound(4, "TV in the lounge", 100, false, "HDMI", "Asleep", false), sound(5, "Night equalizer", 50, false, "Software", "Quiet", false),
+            ],
+            mics: vec![sound(9, "Laptop microphone", 74, true, "Built in", "Listening", false)],
+            display: Ok(DisplayState { brightness_pct: Some(70), screens: vec![monitor("eDP-1", "Laptop screen", mode(1920, 1200, 165_000), Some(70_000)), monitor("HDMI-A-1", "Desk monitor", mode(2560, 1440, 75_000), None)], ..Default::default() }),
+            bluetooth: vec![bt("1", "Headphones", true, true, "audio-headset"), bt("2", "Keyboard", false, true, "input-keyboard"), bt("3", "Gamepad", false, true, "input-gaming"), bt("4", "Phone", false, true, "phone")],
+        });
+        let file = |n: &str, kb: u64| RecentFile { name: n.into(), path: format!("/home/u/Downloads/{n}"), folder: "Downloads".into(), size: Some(kb * 1000) };
+        let clip = |id: &str, t: &str| ClipboardEntry { id: id.into(), preview: t.into() };
+        let things = CampSnapshot::Item(ItemSnapshot {
+            clipboard: vec![clip("1", "https://persona.atlus.com/p3r/"), clip("2", "#2df0ff"), clip("3", "fn main() {"), clip("4", "[[ binary data 212 KiB png 1600x900 ]]"), clip("5", "Memento mori")],
+            recent_files: ["Gekkoukan.png", "Timetable.pdf", "notes.md", "theme.flac", "dorm.mkv", "backup.tar.zst", "main.rs", "arch.iso", "setup.AppImage"].iter().enumerate().map(|(i, n)| file(n, 340 * (i as u64 + 1))).collect(),
+            ..Default::default()
+        });
+        let sky = Arc::new(Texture { width: 716, height: 403, srgb: false, rgba8: (0..403u32).flat_map(|y| (0..716u32).flat_map(move |x| [(x / 4) as u8, (y / 2) as u8 + 40, 220, 255])).collect() });
+        let code = "fn main() {\n    let moon = Moon::full();\n    for night in moon.nights() {\n        println!(\"{night} until the next trial\");\n    }\n}";
+        let mut shoot = |st: &CampState, file: &str| {
+            let screen = Screen::Camp(st.kind());
+            save_m7(
+                screen,
+                stage.steady_elapsed(screen),
+                2.35,
+                &mut |_, _, _, _, under, items| {
+                    let l = build_camp_items(st, &root_data.plg, &sheet, &icons, None, None, Some((&sky, 9001)), &white, vp).map_err(|e| e.to_string())?;
+                    under.extend(l.under);
+                    items.extend(l.over);
+                    Ok(Some(l.specs))
+                },
+                file,
+            )
+        };
+        let looked = |st: &mut CampState, row: usize| {
+            let d = st.detail_mut();
+            d.look = Some(Look { size: Some(212_000), changed: "3 hours ago".into(), ..Default::default() });
+            match row {
+                0 | 3 => d.picture = Some([716.0, 403.0]),
+                _ => d.look.as_mut().unwrap().lines = code.lines().map(String::from).collect(),
+            }
+        };
+        let open = |kind, tab, row, rested: bool| {
+            let mut st = CampState::new(kind, if kind == CampScreenKind::Equip { gear.clone() } else { things.clone() });
+            [SelectTab(tab), SelectRow(row), Info].into_iter().for_each(|k| drop(st.apply(k)));
+            if rested {
+                looked(&mut st, if kind == CampScreenKind::Item && tab == 0 && row == 0 { 9 } else { row });
+                rest(&mut st);
+            }
+            st
+        };
+        for (kind, tab, row) in [(CampScreenKind::Equip, 0, 1), (CampScreenKind::Equip, 0, 2), (CampScreenKind::Equip, 1, 0), (CampScreenKind::Equip, 2, 0), (CampScreenKind::Item, 0, 0), (CampScreenKind::Item, 0, 1), (CampScreenKind::Item, 1, 0), (CampScreenKind::Item, 1, 6)] {
+            shoot(&open(kind, tab, row, true), &format!("thing-{}-{tab}-{row}.png", kind.camera_key().to_lowercase()))?;
+        }
+        for tab in 0..3 {
+            let mut st = CampState::new(CampScreenKind::Equip, gear.clone());
+            let _ = st.apply(SelectTab(tab));
+            shoot(&st, &format!("thing-list-equip-{tab}.png"))?;
+        }
+        let mut st = CampState::new(CampScreenKind::Item, things.clone());
+        let _ = st.apply(SelectTab(1));
+        shoot(&st, "thing-list-item-1.png")?;
+        if std::env::var_os("P3R_DETAIL_FRAMES").is_some() {
+            for (kind, row) in [(CampScreenKind::Equip, 1), (CampScreenKind::Item, 0)] {
+                for (what, key) in [("open", None), ("change", Some(Down)), ("close", Some(Back)), ("flash", None)] {
+                    if what == "flash" && kind == CampScreenKind::Item {
+                        continue;
+                    }
+                    let key = key.map(|k| if kind == CampScreenKind::Item && k == Down { Right } else { k });
+                    let mut st = open(kind, (kind == CampScreenKind::Item) as usize, row, what != "open");
+                    key.into_iter().for_each(|k| drop(st.apply(k)));
+                    for f in 0..=28 {
+                        let t = f as f32 / 30.0;
+                        if what == "flash" {
+                            st.equipped_age = t;
+                        } else {
+                            st.detail_mut().age = t;
+                        }
+                        shoot(&st, &format!("thing-frames-{}-{what}-{f:02}.png", kind.camera_key().to_lowercase()))?;
+                    }
+                }
+            }
+        }
     }
 
     // Stats: the list, every card, a machine that says little and one in trouble, and with P3R_STATS_FRAMES each of its
@@ -839,7 +930,7 @@ fn run() -> Result<(), String> {
                 stage.steady_elapsed(Screen::Camp(CampScreenKind::Status)),
                 2.35,
                 &mut |_, _, _, _, under, items| {
-                    let l = build_camp_items(st, &root_data.plg, &sheet, &icons, None, Some(&party), &white, vp).map_err(|e| e.to_string())?;
+                    let l = build_camp_items(st, &root_data.plg, &sheet, &icons, None, Some(&party), None, &white, vp).map_err(|e| e.to_string())?;
                     under.extend(l.under);
                     items.extend(l.over);
                     Ok(Some(l.specs))

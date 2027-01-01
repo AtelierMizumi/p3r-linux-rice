@@ -6,7 +6,7 @@ use p3r_ui::config::{layout as config_layout, control, Control};
 use p3r_ui::system::{confirm_rects, words};
 use p3r_ui::skill::layout as skill_layout;
 use p3r_ui::detail::ACTS;
-use p3r_ui::{act_rect, turn_at};
+use p3r_ui::{act_rect, beside_at, item_act_rect, turn_at};
 use p3r_ui::{
     neighbour_at, CampScreenKind, CampSnapshot, CampState, ConfigGroup, ConfigState, RootData, RootEntry, SkillState,
     SystemData, SystemParams, SystemState,
@@ -88,6 +88,8 @@ pub enum CampHit {
     Turn(bool),
     /// One of the things to do with the window shown large.
     Act(usize),
+    /// One of the names at the left of the page of Equip.
+    Beside(usize),
 }
 
 /// Converts surface-local logical coordinates `(x, y)` to `1920x1080` canvas coordinates.
@@ -224,11 +226,15 @@ pub fn hit_test_camp(canvas: [f32; 2], state: &CampState) -> Option<CampHit> {
     let hit = |r: [f32; 4]| in_rect(canvas, r[0], r[1], r[2], r[3]);
     let kind = state.kind();
     if state.detail().is_open() {
-        if let Some(on) = turn_at(state, canvas) {
+        if let Some(on) = turn_at(state, canvas).filter(|_| matches!(kind, CampScreenKind::Persona | CampScreenKind::Commu)) {
             return Some(CampHit::Turn(on));
         }
-        let acts = if kind == CampScreenKind::Persona { ACTS.len() } else { 0 };
-        return (0..acts).find(|i| hit(act_rect(*i))).map(CampHit::Act);
+        return match kind {
+            CampScreenKind::Persona => (0..ACTS.len()).find(|i| hit(act_rect(*i))).map(CampHit::Act),
+            CampScreenKind::Item => (0..state.item_acts().len()).find(|i| hit(item_act_rect(*i))).map(CampHit::Act),
+            CampScreenKind::Equip => beside_at(state, canvas).map(CampHit::Beside),
+            _ => None,
+        };
     }
     let tabs = state.tabs().len();
     if tabs > 1 {

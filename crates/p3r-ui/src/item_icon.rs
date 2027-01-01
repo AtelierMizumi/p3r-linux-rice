@@ -19,9 +19,12 @@ pub const RATE: usize = 65;
 pub const SIZE: usize = 61;
 pub const SCALE: usize = 72;
 pub const SEARCH: usize = 27;
+pub const POWER: usize = 56;
+pub const OURS: usize = 42;
+pub const LINKED: usize = 78;
 
 /// All that the menu uses: only these are cut out of the atlas.
-pub const USED: [usize; 25] = [4, 6, 7, 9, 11, 12, 13, 14, 16, 17, 18, 27, 41, 43, 53, 58, 61, 63, 65, 66, 72, 73, 78, 80, 147];
+pub const USED: [usize; 27] = [4, 6, 7, 9, 11, 12, 13, 14, 16, 17, 18, 27, 41, 42, 43, 53, 56, 58, 61, 63, 65, 66, 72, 73, 78, 80, 147];
 
 const fn kind(icon: usize, word: &'static str) -> Kind {
     Kind { icon, word }
@@ -151,7 +154,7 @@ mod tests {
         let clips = ["https://a", "#fff", "/a", "git a", "b", "[[ binary data 1 B ]]"].map(|t| of_clip(&clip(t)));
         let sorts = ["audio-headset", "audio-card", "input-keyboard", "input-mouse", "input-gaming", "phone", "computer", "camera-photo", "printer", ""];
         let sorts = sorts.map(|s| of_bluetooth(&BluetoothDevice { mac: String::new(), name: String::new(), connected: false, paired: true, battery: None, sort: s.into() }));
-        let used: Vec<usize> = names.chain(clips).chain(sorts).map(|k| k.icon).chain([PLATE, MOON, SOUND, LIGHT, SCREEN, RATE, SIZE, SCALE, SEARCH, 18, 41, 14]).collect();
+        let used: Vec<usize> = names.chain(clips).chain(sorts).map(|k| k.icon).chain([PLATE, MOON, SOUND, LIGHT, SCREEN, RATE, SIZE, SCALE, SEARCH, POWER, OURS, LINKED, 18, 41, 14]).collect();
         assert!(used.iter().all(|i| USED.contains(i)), "{used:?}");
         assert!(USED.iter().all(|i| used.contains(i)), "nothing is cut out for nothing");
     }

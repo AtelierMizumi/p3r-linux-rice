@@ -920,11 +920,31 @@ pub fn build_camp_items(
     icons: &IconSheet,
     banner: Option<&str>,
     party: Option<&Party>,
+    preview: Option<(&Arc<Texture>, u64)>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
     let art = camp_scene(state, plg).map_err(|e| AppError::Render(e.to_string()))?;
-    camp_layers(art, plg, sheet, icons, None, banner, party, white, viewport)
+    let at = art.picture;
+    let mut l = camp_layers(art, plg, sheet, icons, None, banner, party, white, viewport)?;
+    if let (Some(p), Some((t, id))) = (at, preview) {
+        let [x, y, w, h] = p.rect;
+        // On whole pixels: the picture was made small for just this place.
+        let [x0, y0] = to_output([x, y], viewport).map(f32::round);
+        let k = viewport[2] / CANVAS[0];
+        let (x1, y1) = (x0 + (w * k).round(), y0 + (h * k).round());
+        let c = p.light.map(|c| (c * 255.0) as u8);
+        let v = |pos, uv| UiVertex { pos, uv, rgba: [c[0], c[1], c[2], 255] };
+        l.over.push(UiItem {
+            vertices: vec![v([x0, y0], [0.0, 0.0]), v([x1, y0], [1.0, 0.0]), v([x0, y1], [0.0, 1.0]), v([x1, y1], [1.0, 1.0])],
+            indices: vec![0, 1, 2, 2, 1, 3],
+            texture: Arc::clone(t),
+            texture_id: Some(id),
+            blend: Blend::Alpha,
+            stencil: StencilMode::None,
+        });
+    }
+    Ok(l)
 }
 
 /// The sprite sheet of the sub-screens.

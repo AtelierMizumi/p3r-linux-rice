@@ -790,7 +790,7 @@ impl Controller {
                 SkillEvent::Filter(f)
             }
             Intent::Text(ref t) => SkillEvent::Filter(format!("{}{}", skill.filter(), t)),
-            Intent::QuickSearch | Intent::JumpSlot(_) | Intent::Refresh | Intent::Mute | Intent::Help | Intent::Delete => return Action::None,
+            Intent::QuickSearch | Intent::JumpSlot(_) | Intent::Refresh | Intent::Mute | Intent::Info | Intent::Help | Intent::Delete => return Action::None,
         };
         let clock = self.opened.map_or(0.0, |o| now.saturating_duration_since(o).as_secs_f32());
         let outcome = skill.apply(event, clock);
@@ -866,6 +866,7 @@ impl Controller {
             | Intent::PageDown
             | Intent::Refresh
             | Intent::Mute
+            | Intent::Info
             | Intent::Help
             | Intent::Delete
             | Intent::JumpSlot(_) => return Action::None,
@@ -1210,6 +1211,7 @@ impl Controller {
             Intent::JumpSlot(slot) => CampEvent::JumpSlot(slot),
             Intent::Confirm => CampEvent::Confirm,
             Intent::Mute => CampEvent::Mute,
+            Intent::Info => CampEvent::Info,
             Intent::Cancel => CampEvent::Back,
             Intent::Refresh => CampEvent::Refresh,
             Intent::Delete => CampEvent::Delete,
@@ -1470,6 +1472,7 @@ impl Controller {
         }
         match hit {
             CampHit::Tab(t) => self.apply_camp_event(CampEvent::SelectTab(t)),
+            CampHit::Beside(n) => self.apply_camp_event(CampEvent::Choose(n)),
             CampHit::Turn(on) => self.apply_camp_event(if on { CampEvent::Right } else { CampEvent::Left }),
             CampHit::Act(n) => {
                 // A second click is the answer to the question, so choosing the same one again must not take it back.

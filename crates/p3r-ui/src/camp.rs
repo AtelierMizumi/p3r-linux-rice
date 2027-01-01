@@ -218,6 +218,8 @@ pub enum CampEvent {
     Confirm,
     /// Space: mutes on the Audio page, opens what there is to tell about a window or a connection, elsewhere `Confirm`.
     Mute,
+    /// I: opens and closes what there is to tell about the chosen row.
+    Info,
     /// Forgets a saved network, on Social Link.
     Delete,
     Refresh,
@@ -228,6 +230,11 @@ pub enum CampEvent {
 pub enum CampCommand {
     CopyClipboard(ClipboardEntry),
     OpenFile(String),
+    ShowInFolder(String),
+    CopyFile(String),
+    CopyPath(String),
+    OpenClipLink(ClipboardEntry),
+    SaveClipPicture(ClipboardEntry),
     SetDefaultSink(u32),
     SetDefaultMic(u32),
     SetVolume(u8),
@@ -339,6 +346,10 @@ pub struct CampState {
     pub(crate) links: Links,
     stats: StatsPage,
     pub(crate) detail: crate::detail::Detail,
+    /// Goes up when a reading shows that something else is in use now.
+    equipped: u32,
+    /// Seconds since then. The daemon sets it before it draws.
+    pub equipped_age: f32,
 }
 
 impl CampState {
@@ -367,11 +378,17 @@ impl CampState {
             links: Links::default(),
             stats: StatsPage::default(),
             detail: Default::default(),
+            equipped: 0,
+            equipped_age: crate::detail::AT_REST,
         }
     }
 
     pub fn kind(&self) -> CampScreenKind {
         self.kind
+    }
+
+    pub fn equipped(&self) -> u32 {
+        self.equipped
     }
 
     /// Del was pressed once: the next one removes the task under the cursor.
@@ -423,9 +440,11 @@ impl CampState {
 
     /// A new reading of the screens alone; asking for sound and Bluetooth again takes too long for an arrow key.
     pub fn set_display(&mut self, display: Result<DisplayState, String>) {
+        let shown = self.shown_thing();
         if let CampSnapshot::Equip(s) = &mut self.snapshot {
             s.display = display;
             self.clamp_cursor();
+            self.find_again(shown);
         }
     }
 
@@ -471,8 +490,19 @@ impl CampState {
         self.trial.is_none() && self.wish.is_some_and(|w| self.chosen_screen().is_some_and(|s| w != (s.mode, s.scale)))
     }
 
+    pub(crate) fn show_screen(&mut self, name: String) {
+        if self.chosen_screen().is_some_and(|s| s.name != name) {
+            self.wish = None;
+        }
+        self.screen = Some(name);
+    }
+
     fn key_displays(&mut self, ev: CampEvent) -> CampOutcome {
         let Some(row) = self.display_rows().get(self.selected).copied() else { return CampOutcome::None };
+        self.key_display_row(row, ev)
+    }
+
+    pub(crate) fn key_display_row(&mut self, row: DisplayRow, ev: CampEvent) -> CampOutcome {
         let step: isize = match ev {
             CampEvent::Left => -1,
             CampEvent::Right => 1,
@@ -602,15 +632,15 @@ impl CampState {
         if let (CampSnapshot::Status(old), CampSnapshot::Status(_)) = (&self.snapshot, &snapshot) {
             self.stats.read_again(old);
         }
-        // Shown large, a window stays the one shown, wherever it stands in the list now.
-        let shown = self.chosen_window().map(|w| w.id).filter(|_| self.detail.is_open());
+        // Shown large, it stays the one shown, wherever it stands in the list now.
+        let shown = self.shown_thing();
+        let worn = self.worn();
+        let known = matches!(&self.snapshot, CampSnapshot::Equip(s) if !s.sinks.is_empty() || !s.bluetooth.is_empty());
         self.snapshot = snapshot;
         self.loading = false;
-        if let (Some(id), CampSnapshot::Persona(s)) = (shown, &self.snapshot) {
-            match s.windows.iter().position(|w| w.id == id) {
-                Some(at) => self.selected = at,
-                None => self.shut_detail(),
-            }
+        self.find_again(shown);
+        if known && self.worn().iter().any(|t| !worn.contains(t)) {
+            self.equipped = self.equipped.wrapping_add(1);
         }
         let n = self.cal_entries().len();
         self.cal_line = self.cal_line.filter(|_| n > 0).map(|l| l.min(n - 1));
@@ -829,7 +859,7 @@ impl CampState {
                 }
             }
             CampEvent::Left | CampEvent::Right | CampEvent::Confirm | CampEvent::Mute => self.apply_action(ev),
-            CampEvent::SelectCalendarDay(_) | CampEvent::Choose(_) | CampEvent::Refresh | CampEvent::Back => CampOutcome::None,
+            CampEvent::SelectCalendarDay(_) | CampEvent::Choose(_) | CampEvent::Refresh | CampEvent::Back | CampEvent::Info => CampOutcome::None,
         }
     }
 

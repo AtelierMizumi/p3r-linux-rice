@@ -6,6 +6,7 @@ use crate::detail_art::layers;
 use crate::item_icon;
 use crate::links::arcana_of;
 use crate::stats_art::{ramp, up2};
+use crate::thing_art;
 use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 use crate::root::SceneError;
 use crate::links::{warp_line, MORE, WARP};
@@ -42,7 +43,8 @@ impl Row {
     }
 }
 
-fn bluetooth_row(b: &BluetoothDevice, busy: Option<&CampCommand>) -> Row {
+/// `twin` says that another one bears the same name: only then is the address worth showing to everybody who looks on.
+fn bluetooth_row(b: &BluetoothDevice, twin: bool, busy: Option<&CampCommand>) -> Row {
     let doing = match busy {
         Some(CampCommand::SetBluetooth { mac, connect }) if *mac == b.mac => Some(if *connect { "Connecting…" } else { "Disconnecting…" }),
         Some(CampCommand::PairBluetooth(mac)) if *mac == b.mac => Some("Pairing…"),
@@ -55,7 +57,9 @@ fn bluetooth_row(b: &BluetoothDevice, busy: Option<&CampCommand>) -> Row {
     } else {
         ("New".to_string(), "Not one of your devices yet. Enter pairs and connects it.")
     };
-    row(&b.name, doing.map_or(value, str::to_string), if b.connected { "E" } else { "" }, b.connected, format!("{} {}", if doing.is_some() { "You can go on using the menu." } else { info }, b.mac))
+    let info = if doing.is_some() { "You can go on using the menu." } else { info };
+    let info = if twin { format!("{info} {}", b.mac) } else { info.to_string() };
+    row(&b.name, doing.map_or(value, str::to_string), if b.connected { "E" } else { "" }, b.connected, info)
 }
 
 /// 1.25 is written so, 1.5 without a useless nought.
@@ -156,7 +160,7 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
             display_row(state, s, r).icon(icon)
         }).collect(), "No screens"),
         (CampSnapshot::Equip(_), _) => {
-            let mut v: Vec<Row> = state.bluetooth_rows().iter().map(|b| bluetooth_row(b, state.busy()).icon(item_icon::of_bluetooth(b).icon)).collect();
+            let mut v: Vec<Row> = state.bluetooth_rows().iter().map(|b| bluetooth_row(b, state.bluetooth_rows().iter().filter(|o| o.name == b.name).count() > 1, state.busy()).icon(item_icon::of_bluetooth(b).icon)).collect();
             let looking = state.busy() == Some(&CampCommand::SearchBluetooth);
             v.push(row("Look for new devices", if looking { "Searching…" } else { "" }, "", false, "Put the device in pairing mode, then press Enter. It takes 8 seconds.").icon(item_icon::SEARCH));
             (v, "")
@@ -288,7 +292,15 @@ fn item(state: &CampState, a: &mut Art) {
     a.under.push(Piece::Plate(poly("header", &[[0.0, 0.0], [1920.0, 0.0], [1920.0, 203.0], [0.0, 203.0]], WHITE)));
     a.under.push(Piece::Plg { name: "Item", pos: [339.0, 91.0], scale: 1.0, angle: 0.97, tint: TITLE_GREY });
 
-    for (i, label) in state.tabs().iter().enumerate() {
+    // Behind the page of one item the list stays, dimmer, as while an item is given to somebody.
+    let [open, folders] = thing_art::opened(state.detail());
+    if open > 0.0 {
+        let mark = a.mark();
+        thing_art::item_page(state, a);
+        a.carry(mark, [0.0, 0.0], if state.detail().is_open() { 1.0 } else { open });
+    }
+    let mark = a.mark();
+    for (i, label) in state.tabs().iter().enumerate().filter(|_| folders > 0.0) {
         let sel = i == state.tab();
         let y = layout::tab_rect(CampScreenKind::Item, i)[1];
         a.left_row(format!("tab_{i}"), y, WEDGES[i % WEDGES.len()], label, sel, "camp_tab");
@@ -299,6 +311,7 @@ fn item(state: &CampState, a: &mut Art) {
         };
         left_count(a, n, y, sel, if i == 0 { "CLIPS" } else { "FILES" });
     }
+    a.carry(mark, [0.0, 0.0], folders);
     a.chevrons([1048.0, 122.0], [1868.0, 122.0], 0.8);
     a.text("page_centre", state.tabs()[state.tab()], [1150.0, 84.0, 616.0, 50.0], 34.0, BLACK);
     let n = state.tabs().len();
@@ -315,7 +328,11 @@ fn item(state: &CampState, a: &mut Art) {
     }
     for (slot, sel, r) in l.visible() {
         let b = layout::row_rect(CampScreenKind::Item, slot);
-        if sel {
+        let mark = a.mark();
+        if sel && open > 0.5 {
+            a.shapes.push(slab("chosen_edge", [b[0] - 9.0, b[1] - 9.0, 1960.0 - b[0], 20.0], 0.0, [61, 138, 194, 158]));
+            a.shapes.push(slab("chosen", [b[0] - 14.0, b[1] - 5.0, 1960.0 - b[0], b[3] + 11.0], 0.0, [28, 59, 107, 199]));
+        } else if sel {
             a.focus([b[0] - 14.0, b[1] - 5.0, 1960.0 - b[0], b[3] + 11.0], 0.0);
         }
         let x = 1112.0 - 9.0 * slot as f32;
@@ -325,15 +342,23 @@ fn item(state: &CampState, a: &mut Art) {
             a.sprite_at(sprite::NEW, [1024.0, b[1] - 8.0], 1.0, WHITE);
         }
         let w = if folder { 390.0 } else { 1836.0 - x - 133.0 };
-        left_text(a, r.left.clone(), [x + 133.0, b[1], w, b[3]], 33.0, if sel { BLACK } else { CYAN }, sel);
+        left_text(a, r.left.clone(), [x + 133.0, b[1], w, b[3]], 33.0, if sel && open > 0.5 { [199, 240, 255, 230] } else if sel { BLACK } else { CYAN }, sel);
         if folder {
             a.shapes.push(pill("folder", [x + 540.0, b[1] + 9.0, 240.0, 40.0], 14.0, BLACK));
             a.text("camp_row_value_centre", &r.right, [x + 552.0, b[1] + 9.0, 216.0, 40.0], 24.0, WHITE);
         }
+        if !sel {
+            a.carry(mark, [0.0, 0.0], 1.0 - 0.48 * open);
+        }
     }
     a.scrollbar([1888.0, 300.0, 14.0, 330.0], -40.0, l.first, l.shown, l.rows.len());
+    if state.detail().is_open() {
+        a.info(&thing_art::item_words(state), [1150.0, 752.0], 540.0, 4, CYAN);
+        a.guide("What do you want to do with it?", &[("\u{2190} \u{2192}", "Next"), ("Enter", "Do it"), ("Esc", "Back")]);
+        return;
+    }
     a.info(l.info(), [1150.0, 752.0], 540.0, 4, CYAN);
-    let keys: &[(&str, &str)] = if state.tab() == 0 { &[("Tab", "Page"), ("Enter", "Copy again"), ("Esc", "Back")] } else { &[("Tab", "Page"), ("Enter", "Open"), ("Esc", "Back")] };
+    let keys: &[(&str, &str)] = if state.tab() == 0 { &[("Tab", "Page"), ("Space", "Look closer"), ("Enter", "Copy again"), ("Esc", "Back")] } else { &[("Tab", "Page"), ("Space", "Look closer"), ("Enter", "Open"), ("Esc", "Back")] };
     a.guide(if state.tab() == 0 { "What do you want to paste?" } else { "Which file do you want to open?" }, keys);
 }
 
@@ -346,13 +371,32 @@ pub(crate) fn left_count(a: &mut Art, n: usize, y: f32, selected: bool, unit: &'
 }
 
 fn equip(state: &CampState, a: &mut Art) {
-    let l = Listing::of(state);
+    let [paper, list, page] = thing_art::sweep(state.detail());
+    equip_board(a);
+    thing_art::paper(paper, a);
+    if list > 0.0 {
+        let mark = a.mark();
+        equip_list(state, a);
+        a.carry(mark, [0.0, 0.0], list);
+    }
+    if page > 0.0 {
+        let mark = a.mark();
+        thing_art::worn_page(state, a);
+        a.carry(mark, [0.0, 0.0], page);
+    }
+    thing_art::flash(state.equipped_age, a);
+}
+
+fn equip_board(a: &mut Art) {
     a.under.push(Piece::Plate(poly("flap", &[[1505.0, 0.0], [1858.0, 0.0], [1840.0, 232.0], [1735.0, 170.0], [1590.0, 70.0]], WHITE)));
     a.under.push(Piece::Plate(poly("strip", &[[850.0, 0.0], [1185.0, 0.0], [1890.0, 705.0], [1890.0, 1040.0]], WHITE)));
     // His head and ribbon throw their shadow on the board too (footage 4d6x1CIgLSc, frames 9000 and 9060).
     a.under.push(Piece::Plate(poly("board", &[[450.0, 0.0], [850.0, 0.0], [1890.0, 1040.0], [1890.0, 1080.0], [0.0, 1080.0], [0.0, 450.0]], [12, 31, 91, 255])));
     a.under.push(Piece::Plg { name: "Equip", pos: [691.0, 937.0], scale: 1.0, angle: 0.0, tint: [0, 0, 0, 77] });
+}
 
+fn equip_list(state: &CampState, a: &mut Art) {
+    let l = Listing::of(state);
     // What is in use now, in the black bar the game shows the worn weapon in.
     let (now, value) = match (state.snapshot(), state.tab()) {
         (CampSnapshot::Equip(s), 0) => match &s.audio {
@@ -402,12 +446,13 @@ fn equip(state: &CampState, a: &mut Art) {
     a.scrollbar([60.0, 356.0, 14.0, 330.0], 0.0, l.first, l.shown, l.rows.len());
     a.info(l.info(), [196.0, 826.0], 480.0, 3, CYAN);
     let keys: &[(&str, &str)] = match state.tab() {
-        0 => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Volume"), ("Space", "Mute"), ("Enter", "Choose"), ("Esc", "Back")],
+        0 if state.has_detail(state.selected()) => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Volume"), ("Space", "Mute"), ("I", "Info"), ("Enter", "Choose"), ("Esc", "Back")],
+        0 => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Volume"), ("Space", "Mute"), ("Esc", "Back")],
         1 if state.trial().is_some() => &[("Enter", "Keep"), ("Esc", "Go back")],
         1 => match state.display_rows().get(state.selected()) {
-            Some(DisplayRow::Rate | DisplayRow::Size | DisplayRow::Scale) => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Enter", "Try"), ("Esc", "Back")],
-            Some(DisplayRow::Night) => &[("Tab", "Page"), ("Enter", "Switch"), ("Esc", "Back")],
-            _ => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Esc", "Back")],
+            Some(DisplayRow::Rate | DisplayRow::Size | DisplayRow::Scale) => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("I", "Info"), ("Enter", "Try"), ("Esc", "Back")],
+            Some(DisplayRow::Night) => &[("Tab", "Page"), ("I", "Info"), ("Enter", "Switch"), ("Esc", "Back")],
+            _ => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("I", "Info"), ("Esc", "Back")],
         },
         _ => {
             let rows = state.bluetooth_rows();
@@ -417,7 +462,9 @@ fn equip(state: &CampState, a: &mut Art) {
                 Some(_) => "Pair",
                 None => "Search",
             };
-            a.guide("What will you equip?", &[("Tab", "Page"), ("Enter", does), ("Esc", "Back")]);
+            let info = state.has_detail(state.selected());
+            let all = [("Tab", "Page"), ("I", "Info"), ("Enter", does), ("Esc", "Back")];
+            a.guide("What will you equip?", &all.into_iter().filter(|k| info || k.0 != "I").collect::<Vec<_>>());
             return;
         }
     };

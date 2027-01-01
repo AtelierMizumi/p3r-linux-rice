@@ -27,6 +27,7 @@ use crate::icon_sheet::Icons;
 use crate::wallpaper::Wallpapers;
 use crate::screens::{link_fronts, put_under_people};
 use crate::party::{wanted, wanted_links, Party};
+use crate::preview::Preview;
 use crate::program_watch::ProgramWatch;
 use crate::stats_watch::StatsWatch;
 use crate::surface::{Surface, SurfaceError, Wl};
@@ -36,7 +37,7 @@ use p3r_actions::camp::{
     set_warp,
     forget_connection, join_wifi, copy_clipboard_entry, ItemSnapshot, default_calendar_notes_path, default_quests_path,
     default_item_folders, default_recent_fallback_dirs, default_xbel_path, focus_niri_window, focus_niri_workspace,
-    open_recent_file, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
+    copy_file, copy_path, open_clip_link, open_recent_file, save_clip_picture, show_in_folder, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
     read_persona, read_quests,
     read_status, pair_bluetooth, restart_user_service, search_bluetooth, set_bluetooth_connected, set_connection_active,
     open_network_settings, set_default_mic, set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, remove_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
@@ -271,6 +272,11 @@ fn execute_camp_command(
         CampCommand::OpenFile(path) => {
             (open_recent_file(path, &OsRunner).map_err(|e| e.to_string()), true, false)
         }
+        CampCommand::ShowInFolder(path) => (show_in_folder(path).map_err(|e| e.to_string()), true, false),
+        CampCommand::CopyFile(path) => (copy_file(path).map_err(|e| e.to_string()), true, false),
+        CampCommand::CopyPath(path) => (copy_path(path).map_err(|e| e.to_string()), true, false),
+        CampCommand::OpenClipLink(entry) => (open_clip_link(entry).map_err(|e| e.to_string()), true, false),
+        CampCommand::SaveClipPicture(entry) => (save_clip_picture(entry, &default_item_folders()[1]).and_then(|p| show_in_folder(&p.to_string_lossy())).map_err(|e| e.to_string()), true, false),
         CampCommand::SetDefaultSink(id) => {
             (set_default_sink(*id, &OsRunner).map_err(|e| e.to_string()), false, false)
         }
@@ -505,6 +511,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut stats_watch = StatsWatch::default();
     let mut program_watch = ProgramWatch::default();
     let mut party = Party::new(&cfg.pack);
+    let mut preview = Preview::default();
+    let mut equipped = (0u32, Instant::now());
     // What the ages of `StatsPage` are counted from: its last move and its last reading.
     let (mut detail_moved, mut detail_read, mut detail_opened) = ((0u32, Instant::now()), (0u32, Instant::now()), Instant::now());
     let (mut stats_moved, mut stats_read) = ((0u32, Instant::now()), (0u32, Instant::now()));
@@ -1147,7 +1155,24 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 ctl.policy.mark_dirty();
             }
         }
-        if let Some(camp) = ctl.camp.as_mut().filter(|c| matches!(c.kind(), CampScreenKind::Persona | CampScreenKind::Commu)) {
+        {
+            let want = ctl.camp.as_ref().filter(|_| ctl.is_visible()).and_then(|c| c.shown_thing());
+            // So many pixels as the screen has for it.
+            let k = present.as_ref().map_or(1.0, |t| fit_viewport(t.extent())[2] / 1920.0);
+            let (old, news) = preview.tick(want, [(p3r_ui::FRAME[2] * k) as u32, (p3r_ui::FRAME[3] * k) as u32], now);
+            old.into_iter().for_each(|id| renderer.forget_ui_texture(id));
+            if let (Some(n), Some(c)) = (news, ctl.camp.as_mut()) {
+                c.detail_mut().saw(n.look, n.size.map(|s| s.map(|v| v as f32 / k)));
+                ctl.policy.mark_dirty();
+            }
+        }
+        if let Some(n) = ctl.camp.as_ref().map(|c| c.equipped()).filter(|n| *n != equipped.0) {
+            equipped = (n, now);
+            if n > 0 {
+                ctl.policy.animate_until(now + Duration::from_secs_f32(p3r_ui::FLASH_SECONDS));
+            }
+        }
+        if let Some(camp) = ctl.camp.as_mut().filter(|c| matches!(c.kind(), CampScreenKind::Persona | CampScreenKind::Commu | CampScreenKind::Equip | CampScreenKind::Item)) {
             let arcana = camp.chosen_window().and_then(|w| guests.arcana_of(&w.app_id));
             let d = camp.detail_mut();
             d.arcana = arcana;
@@ -1252,6 +1277,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     if let Some(c) = ctl.camp.as_mut() {
                         let since = |t: Instant| if still { p3r_ui::detail::AT_REST } else { now.saturating_duration_since(t).as_secs_f32() };
                         let arcana = link_fronts(c);
+                        c.equipped_age = if c.equipped() == 0 { p3r_ui::detail::AT_REST } else { since(equipped.1) };
                         let d = c.detail_mut();
                         (d.age, d.read_age) = (since(detail_moved.1), since(detail_read.1));
                         d.open_for = (d.is_open() && !still).then(|| since(detail_opened));
@@ -1396,7 +1422,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 Screen::Shortcuts => build_shortcuts_items(&ctl.keys, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?,
                                 _ => {
                                     let Some(camp_state) = ctl.camp.as_ref() else { break Err(missing("camp")) };
-                                    build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, Some(&party), &white, vp)?
+                                    build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, Some(&party), preview.picture(), &white, vp)?
                                 }
                             };
                             let mut under = l.under;
@@ -1526,7 +1552,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             None
         };
         // Nothing else wakes the loop when the pictures are ready.
-        let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting() || party.is_waiting()).then_some(Duration::from_millis(30));
+        let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting() || party.is_waiting() || preview.is_waiting()).then_some(Duration::from_millis(30));
         let hear_wake = listener_of_sound.as_ref().filter(|l| l.0.is_some()).map(|l| (l.1 + HEAR).saturating_duration_since(now));
         let job_wake = (job.is_some() || keeper.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
         let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(opt_min(link_watch.wake(now), opt_min(stats_watch.wake(now), program_watch.wake(now))), hear_wake)));
