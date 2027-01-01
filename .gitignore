@@ -46,3 +46,4 @@ tools/**/bin/
 out/
 # Recordings of the running desktop for the showcase page.
 !site/media/*.mp4
+.wrangler/

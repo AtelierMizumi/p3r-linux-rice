@@ -4,7 +4,7 @@ A Linux desktop that looks and moves like the *Persona 3 Reload* Camp Menu, from
 
 ![The menu opens over the desktop and starts an app, then the window switcher, the workspaces and the lock screen](docs/screenshots/2027-01-tour.webp)
 
-[Install](#install) · [Play the menu in your browser](https://p3r-menu.minhthuan.dev/) · [All the pictures](docs/SHOWCASE.md) · [User guide](docs/GUIDE.md) · [Keybindings](docs/keybindings.md) · [Tiếng Việt](README.vi.md)
+[Website](https://p3r.minhthuan.dev/) · [Install](#install) · [Play the menu in your browser](https://p3r-menu.minhthuan.dev/) · [All the pictures](docs/SHOWCASE.md) · [User guide](docs/GUIDE.md) · [Keybindings](docs/keybindings.md) · [Tiếng Việt](README.vi.md)
 
 > [!IMPORTANT]
 > You need your own copy of Persona 3 Reload. The repository has **no game files** in it; you build them from your copy. Unofficial fan project, not affiliated with ATLUS, SEGA or Microsoft.
