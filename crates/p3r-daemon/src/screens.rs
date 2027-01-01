@@ -1,7 +1,8 @@
 //! Scene-to-GPU item conversion, viewport mapping, Root missing sprites, and text specs.
 use crate::app::AppError;
 use crate::party::Party;
-use p3r_render::GlassFace;
+use p3r_render::{CardPose, GlassFace};
+use p3r_ui::detail::{Detail, Move as Turned};
 use p3r_ui::stats::Move;
 use p3r_ui::MEMBERS;
 use crate::policy::Screen;
@@ -27,6 +28,7 @@ use p3r_ui::{
     RootStatusText, SceneItem, SkillData, SkillState, SystemData, SystemParams, SystemState,
     TextRun, };
 use std::cell::RefCell;
+use std::f32::consts::TAU;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -718,6 +720,8 @@ pub fn text_specs(
 /// What a sub-screen draws around Makoto: `under` behind him, `over` and `specs` in front.
 pub struct CampLayers {
     pub under: Vec<UiItem>,
+    /// Where the pictures of people begin in it: his shadow falls on what is before them.
+    pub people: usize,
     pub over: Vec<UiItem>,
     pub specs: Vec<TextSpec>,
 }
@@ -810,7 +814,8 @@ fn camp_layers(
         });
     }
     maybe_push_banner_bg(&mut over, banner, white, viewport);
-    Ok(CampLayers { under, over, specs: text_specs(&texts, viewport, marquee_clock, banner) })
+    let people = art.under.iter().position(|p| matches!(p, Piece::Picture(..))).unwrap_or(under.len()).min(under.len());
+    Ok(CampLayers { under, people, over, specs: text_specs(&texts, viewport, marquee_clock, banner) })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1105,6 +1110,10 @@ pub struct CampStageAssets {
     /// Start and loop of Equip, Stats, Quest, Persona and Social Link. A pack made before 2026-12-23 lacks them: those screens
     /// then borrow the pose of another one.
     own: [Option<(Clip, Clip)>; 5],
+    /// He takes the card back. Absent from packs made before 2027-01-02.
+    link_back: Option<Clip>,
+    /// The card has fronts to show.
+    fronts: bool,
 }
 
 /// Seconds of `A_PC0051_UIA0019_BASE_SYSTEMTOP`: Makoto sinks past the menu, the number in his hand, and is gone.
@@ -1161,6 +1170,8 @@ impl CampStageAssets {
                 own("0015_BASE_CommuListStart", "0016_BASE_CommuListLoop"),
                 own("0013_BASE_CommuStart", "0014_BASE_CommuLoop"),
             ],
+            link_back: load_clip(pack, &format!("{anm}/A_PC0051_UIA0025_BASE_CommuListCancel.glb")).ok(),
+            fronts: false,
             wave_warp_0: load_tex(
                 pack,
                 "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_00",
@@ -1195,9 +1206,39 @@ impl CampStageAssets {
 
     /// Puts the tarot card in his hand on Social Link. Before the 3D pass is made.
     pub fn give_card(&mut self, soul: &crate::soul::Soul) -> Result<(), AppError> {
-        let (mesh, picture, clips) = soul.card()?;
-        self.hero.add_card(mesh, picture, clips);
+        let card = soul.card()?;
+        self.fronts = card.fronts.is_some();
+        self.hero.add_card(card.mesh, card.back, card.fronts, card.clips);
         Ok(())
+    }
+
+    /// How he and the card stand on the page of one link: the card leaves his hand and shows its front; on the way back
+    /// he takes it again. `open_for` is how long the page has been open. `None` while only the list has been seen.
+    pub fn link_pose(&self, d: &Detail, arcana: [usize; 2], open_for: f32) -> Option<(&Clip, f32, Option<CardPose>)> {
+        let (own, back) = (self.own[3].as_ref()?, self.link_back.as_ref()?);
+        let along = |start: &Clip, lp: &Clip, t: f32| if t < start.duration { (true, t) } else { (false, lp.looped(t - start.duration)) };
+        let pick = |start, lp, t| {
+            let (first, t) = along(start, lp, t);
+            (if first { start } else { lp }, t)
+        };
+        let [before, now] = arcana;
+        // Footage: some frames after the words have changed it turns once round, and has the new picture when it is back.
+        let spin = match d.moved() {
+            Turned::Turn { on, .. } if before != now => p3r_ui::ease_out(((d.age * 60.0 - 5.0) / 20.0).clamp(0.0, 1.0)) * if on { TAU } else { -TAU },
+            _ => 0.0,
+        };
+        let front = if matches!(d.moved(), Turned::Turn { .. }) && d.age * 60.0 < 9.0 { before } else { now };
+        match d.moved() {
+            Turned::Enter => None,
+            Turned::Open | Turned::Turn { .. } => {
+                let (clip, t) = pick(&own.0, &own.1, open_for);
+                Some((clip, t, self.fronts.then_some(CardPose { clips: [2, 3], t: open_for, front, spin: if spin.abs() < TAU { spin } else { 0.0 } })))
+            }
+            Turned::Close => {
+                let (clip, t) = pick(back, &self.own[4].as_ref()?.1, d.age);
+                Some((clip, t, self.fronts.then_some(CardPose { clips: [4, 1], t: d.age, front: now, spin: 0.0 })))
+            }
+        }
     }
 
     pub fn backdrop_textures(&self) -> BackdropTextures<'_> {
@@ -1309,7 +1350,7 @@ impl CampStageAssets {
             cam.chara_pos.y += PERSONA_STAND[1];
         }
         if screen == Screen::Camp(CampScreenKind::Commu) && self.own_pose(screen).is_some() {
-            cam.card = Some(elapsed_in_screen);
+            cam.card = Some(CardPose::held(elapsed_in_screen));
         }
         (clip, t, cam, look, mask_id, mask_tex)
     }
@@ -1478,6 +1519,23 @@ pub fn push_m7_hero(
     }
     items.push(backdrop_item_cached(white, Some(hero_id), out));
     Ok(())
+}
+
+/// The page of a link has somebody else before the white: Makoto's shadow falls behind them.
+pub fn put_under_people(under: &mut Vec<UiItem>, people: usize, his: &mut Vec<UiItem>, screen: Screen) {
+    if screen == Screen::Camp(CampScreenKind::Commu) && people < under.len() && his.len() > 1 {
+        under.insert(people, his.remove(0));
+    }
+}
+
+/// The fronts of the tarot card before and after the last move of the page, by the arcana of the rows.
+pub fn link_fronts(state: &CampState) -> [usize; 2] {
+    let now = state.link_arcana(state.selected()).unwrap_or(0);
+    let before = match state.detail().moved() {
+        Turned::Turn { from, .. } => state.link_arcana(from).unwrap_or(now),
+        _ => now,
+    };
+    [before, now]
 }
 
 /// Executes `BackdropPass` + `HeroPass` and appends their full-output compositor quads.

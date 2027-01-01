@@ -1,6 +1,6 @@
 use p3r_data::{Bone, CampCameraTable, CampCharaLookAdjust, Clip, Pack, SkinnedMesh, Texture};
 use p3r_render::{
-    Blend, GlassFace, HeroAssets, HeroBlitParams, HeroCamera, HeroPass, PersonaLight, PersonaSkin, Policy, RenderError, Renderer,
+    Blend, CardPose, GlassFace, HeroAssets, HeroBlitParams, HeroCamera, HeroPass, PersonaLight, PersonaSkin, Policy, RenderError, Renderer,
     StencilMode, UiItem, UiVertex, HERO_FINAL_UI_ID,
 };
 use std::path::PathBuf;
@@ -325,7 +325,7 @@ fn the_card_is_in_his_hand_only_when_asked_and_a_persona_takes_his_place_until_i
     let Some(card) = soul("card.glb") else { return };
     let clip = |n: &str| Clip::from_glb(&soul(n).unwrap()).unwrap();
     let mut makoto = HeroAssets::load(&pack).unwrap();
-    makoto.add_card(SkinnedMesh::from_glb(&card).unwrap(), soul_picture("card.png").unwrap(), [clip("card-start.glb"), clip("card-loop.glb")]);
+    makoto.add_card(SkinnedMesh::from_glb(&card).unwrap(), soul_picture("card.png").unwrap(), None, vec![clip("card-start.glb"), clip("card-loop.glb")]);
     let table = CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap()).unwrap();
     let pose = Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0014_BASE_CommuLoop.glb").unwrap()).unwrap();
     let mut pass = HeroPass::new(&r, &makoto).unwrap();
@@ -339,7 +339,7 @@ fn the_card_is_in_his_hand_only_when_asked_and_a_persona_takes_his_place_until_i
 
     let mut cam = HeroCamera::from_camp_row(table.row("Commu").unwrap(), "Commu");
     let without = shot(&mut pass, &makoto, &pose, &cam);
-    cam.card = Some(3.0);
+    cam.card = Some(CardPose::held(3.0));
     let with = shot(&mut pass, &makoto, &pose, &cam);
     assert!(differ(&without, &with) > 10, "no card");
     cam.card = None;

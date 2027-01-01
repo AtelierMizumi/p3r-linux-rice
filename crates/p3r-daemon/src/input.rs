@@ -693,6 +693,11 @@ mod tests {
         let equip = Screen::Camp(p3r_ui::CampScreenKind::Equip);
         let space = kp(b' ' as u32, Some(" "));
         assert_eq!(km.intent_for(equip, &space, nomod), Some(Intent::Mute));
+        for kind in [p3r_ui::CampScreenKind::Persona, p3r_ui::CampScreenKind::Commu] {
+            let list = Screen::Camp(kind);
+            assert_eq!(km.intent_for(list, &space, nomod), Some(Intent::Mute), "it looks closer");
+            assert_ne!(km.intent_for(list, &kp(b'm' as u32, Some("m")), nomod), Some(Intent::Mute));
+        }
         assert_eq!(km.intent_for(equip, &kp(b'm' as u32, Some("m")), nomod), Some(Intent::Mute));
         assert_eq!(km.intent_for(Screen::Root, &space, nomod), Some(Intent::Confirm));
         assert_eq!(km.intent_for(Screen::Camp(p3r_ui::CampScreenKind::Quest), &space, nomod), Some(Intent::Confirm));

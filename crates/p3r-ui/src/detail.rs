@@ -123,6 +123,12 @@ impl Detail {
     }
 
     fn go(&mut self, m: Move) {
+        if m == Move::Close {
+            // What it said stays on it until it is out of sight.
+            (self.moved, self.turns, self.ask) = (m, self.turns.wrapping_add(1), false);
+            (self.age, self.read_age) = (0.0, AT_REST);
+            return;
+        }
         self.before = match m {
             Move::Turn { .. } => self.shown(),
             _ => ProgramUse::default(),
@@ -144,6 +150,11 @@ impl Detail {
     /// How far each line goes, on its way from the last reading to this one. The times are those of the game's numbers.
     pub fn meters(&self) -> [Meter; METERS] {
         if self.unknown { ProgramUse::default().meters() } else { self.shown().meters() }
+    }
+
+    /// Nothing has been read yet, neither now nor for the one before.
+    pub(crate) fn waits(&self) -> bool {
+        self.program.is_none() && !self.unknown && self.before == ProgramUse::default()
     }
 
     fn shown(&self) -> ProgramUse {

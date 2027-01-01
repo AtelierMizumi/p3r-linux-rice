@@ -25,6 +25,7 @@ use crate::snapshot::SnapshotImage;
 use crate::soul::{program_of, Guests, Soul, Turn};
 use crate::icon_sheet::Icons;
 use crate::wallpaper::Wallpapers;
+use crate::screens::{link_fronts, put_under_people};
 use crate::party::{wanted, wanted_links, Party};
 use crate::program_watch::ProgramWatch;
 use crate::stats_watch::StatsWatch;
@@ -1218,6 +1219,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 };
                 let (clip, clip_t, mut hero_cam, hero_look, mask_id, mask_tex) =
                     stage.pose_for(ctl.screen, hero_elapsed);
+                let (mut clip, mut clip_t) = (clip, clip_t);
                 let result = loop {
                     let out = t.extent();
                     let vp = fit_viewport(out);
@@ -1248,9 +1250,16 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     }
                     if let Some(c) = ctl.camp.as_mut() {
                         let since = |t: Instant| if still { p3r_ui::detail::AT_REST } else { now.saturating_duration_since(t).as_secs_f32() };
+                        let arcana = link_fronts(c);
                         let d = c.detail_mut();
                         (d.age, d.read_age) = (since(detail_moved.1), since(detail_read.1));
                         d.open_for = (d.is_open() && !still).then(|| since(detail_opened));
+                        if ctl.screen == Screen::Camp(CampScreenKind::Commu) {
+                            if let Some((c, t, card)) = stage.link_pose(d, arcana, since(detail_opened)) {
+                                (clip, clip_t) = (c, t);
+                                hero_cam.card = card.or(hero_cam.card);
+                            }
+                        }
                     }
                     let banner = ctl.banner(now);
                     let still = ctl.policy.motion_mode() == MotionMode::Reduced;
@@ -1361,11 +1370,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     &stage,
                                     &white,
                                     out,
-                                    crate::screens::HeroStyle {
-                                        // The faces of Social Link throw their own shade on the white.
-                                        shadow: hero_style(ctl.screen).shadow.filter(|_| !ctl.camp.as_ref().is_some_and(|c| c.detail().is_open())),
-                                        ..hero_style(ctl.screen)
-                                    },
+                                    hero_style(ctl.screen),
                                     clip,
                                     clip_t,
                                     &hero_cam,
@@ -1393,7 +1398,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, Some(&party), &white, vp)?
                                 }
                             };
-                            items.extend(l.under);
+                            let mut under = l.under;
+                            put_under_people(&mut under, l.people, &mut his, ctl.screen);
+                            items.extend(under);
                             if !card {
                                 items.extend(glass(ShardOn::Shapes));
                             }

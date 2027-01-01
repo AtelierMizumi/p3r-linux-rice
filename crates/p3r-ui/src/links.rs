@@ -413,7 +413,14 @@ pub(crate) struct Link {
     pub word: &'static str,
     pub on: bool,
     pub facts: Vec<(&'static str, String)>,
+    /// What it is, and what Enter does to it.
     pub about: String,
+    pub does: String,
+}
+
+/// The first sentence, and the rest.
+fn told(all: &str) -> (String, String) {
+    all.split_once(". ").map_or((all.into(), String::new()), |(a, b)| (format!("{a}."), b.into()))
 }
 
 /// The arcana a row stands under. After the last one they begin again.
@@ -442,22 +449,22 @@ impl CampState {
                 (true, ..) => "This is the network in use. Enter disconnects it.",
                 (_, _, WifiLock::Other) if a.saved.is_none() => "It asks for a name and a password, which this menu cannot give. Use the network settings.",
                 (_, Some(_), _) => "You have been here before, so the password is known. Enter connects.",
-                (_, _, WifiLock::Open) => "Anyone can join, and anyone near can listen. Enter connects.",
-                _ => "Enter asks for the password and connects.",
+                (_, _, WifiLock::Open) => "An open network: anyone can join. Enter connects, but others near can listen.",
+                _ => "You have not been here before. Enter asks for the password and connects.",
             };
-            return Some(Link { name: a.ssid.clone(), arcana, kind: "Wi-Fi in reach".into(), rank: Some((tenths(a.signal), "SIGNAL")), word: word(a.in_use), on: a.in_use, facts, about: about.into() });
+            return Some(Link { name: a.ssid.clone(), arcana, kind: "Wi-Fi in reach".into(), rank: Some((tenths(a.signal), "SIGNAL")), word: word(a.in_use), on: a.in_use, facts, about: told(about).0, does: told(about).1 });
         }
         if row == 0 {
             let on = s.wifi_enabled == Some(true);
             let mut facts = vec![("In reach", s.wifi_aps.len().to_string())];
             facts.extend(s.wifi_aps.iter().find(|a| a.in_use).map(|a| ("In use", a.ssid.clone())));
             let about = if on { "The radio of this computer. Enter turns it off." } else { "The radio is off, so no network can be found. Enter turns it on." };
-            return Some(Link { name: "Wi-Fi".into(), arcana, kind: "Switch".into(), rank: None, word: word(on), on, facts, about: about.into() });
+            return Some(Link { name: "Wi-Fi".into(), arcana, kind: "Switch".into(), rank: None, word: word(on), on, facts, about: told(about).0, does: told(about).1 });
         }
         if let Some(w) = s.warp.as_ref().filter(|_| row == 1) {
             let on = w.state == WarpState::On;
             let about = if on { "Traffic leaves this computer through Cloudflare. Enter turns it off." } else { "A tunnel of Cloudflare for all traffic. Enter turns it on." };
-            return Some(Link { name: WARP.into(), arcana, kind: "Tunnel".into(), rank: None, word: word(on), on, facts: vec![("State", warp_line(w))], about: about.into() });
+            return Some(Link { name: WARP.into(), arcana, kind: "Tunnel".into(), rank: None, word: word(on), on, facts: vec![("State", warp_line(w))], about: told(about).0, does: told(about).1 });
         }
         let i = row.checked_sub(switches(s))?;
         if let Some(c) = s.connections.get(i) {
@@ -470,16 +477,16 @@ impl CampState {
             let wifi = matches!(c.conn_type.as_str(), "802-11-wireless" | "wifi");
             let about = match (c.active, wifi && ap.is_none()) {
                 (true, _) => "It is connected now. Enter disconnects it, Del forgets it.",
-                (_, true) => "It is saved, but not in reach at the moment.",
+                (_, true) => "It is saved. At the moment it is not in reach.",
                 _ => "It is saved. Enter connects, Del forgets it.",
             };
-            return Some(Link { name: c.name.clone(), arcana, kind: "Saved connection".into(), rank: ap.map(|a| (tenths(a.signal), "SIGNAL")), word: word(c.active), on: c.active, facts, about: about.into() });
+            return Some(Link { name: c.name.clone(), arcana, kind: "Saved connection".into(), rank: ap.map(|a| (tenths(a.signal), "SIGNAL")), word: word(c.active), on: c.active, facts, about: told(about).0, does: told(about).1 });
         }
         let b = s.bluetooth.get(i - s.connections.len())?;
         let mut facts = vec![("Connected", yes(b.connected)), ("Paired", yes(b.paired))];
         facts.extend(b.battery.map(|p| ("Battery", format!("{p}%"))));
         let about = if b.connected { "It is connected now. Enter disconnects it." } else { "It is paired with this computer. Enter connects when it is switched on and near." };
-        Some(Link { name: b.name.clone(), arcana, kind: "Bluetooth device".into(), rank: b.battery.map(|p| (tenths(p), "BATTERY")), word: word(b.connected), on: b.connected, facts, about: about.into() })
+        Some(Link { name: b.name.clone(), arcana, kind: "Bluetooth device".into(), rank: b.battery.map(|p| (tenths(p), "BATTERY")), word: word(b.connected), on: b.connected, facts, about: told(about).0, does: told(about).1 })
     }
 
     /// The arcana whose face stands for this row, when there is more to tell about it.

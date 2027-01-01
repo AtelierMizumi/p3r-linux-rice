@@ -29,4 +29,4 @@ pub mod backdrop_pass;
 pub use backdrop_pass::{tone_range, ToneRange, BackdropParams, BackdropPass, BackdropTextures, BACKDROP_FINAL_UI_ID};
 pub mod camp_light;
 pub mod hero_pass;
-pub use hero_pass::{GlassFace, HeroAssets, HeroBlitParams, HeroCamera, HeroPass, PersonaLight, PersonaSkin, supersample_for, HERO_FINAL_UI_ID};
+pub use hero_pass::{CardPose, GlassFace, HeroAssets, HeroBlitParams, HeroCamera, HeroPass, PersonaLight, PersonaSkin, supersample_for, HERO_FINAL_UI_ID};

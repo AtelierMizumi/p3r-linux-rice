@@ -133,7 +133,7 @@ pub(crate) fn window(state: &CampState, s: &PersonaSnapshot, a: &mut Art) {
     let floor = s.workspaces.iter().find(|f| Some(f.id) == w.workspace_id);
     let place = floor.map_or("On no workspace".into(), |f| f.name.clone().unwrap_or_else(|| format!("Workspace {}", f.idx)));
     say(a, "tilt_floor_centre", place, [-800.0 + kick, -618.0], 400.0, 37.0, SHEET_CYAN);
-    say(a, "tilt_program", program(&w.app_id), [-441.0 + kick, -486.0], 440.0, 42.0, BLACK);
+    say(a, "tilt_program", program(&w.app_id), [-385.0 + kick, -486.0], 400.0, 42.0, BLACK);
     say(a, "tilt_title", w.title.clone(), [-626.0 + kick, -412.0], 760.0, 40.0, BLACK);
     for (k, at) in ARROWS.iter().enumerate() {
         let turn = if k == 0 { 1.0 } else { -1.0 };
@@ -176,8 +176,10 @@ pub(crate) fn window(state: &CampState, s: &PersonaSnapshot, a: &mut Art) {
         }
         a.text("act", if on && d.asks() { "Enter again closes it" } else { *name }, [x + 46.0, y, w - 60.0, h], 33.0, if on { BLACK } else { WHITE });
     }
-    a.shapes.push(slab("act_hint", [l + 12.0, 876.0, 922.0, 62.0], -14.0, BLUE));
-    a.text("act_hint", ACTS[d.act()].1, [l + 50.0, 876.0, 850.0, 62.0], 30.0, SHEET_CYAN);
+    // Where the game tells of the skill that comes next.
+    a.shapes.push(Word { text: "ENTER", centre: [l + 105.0, 906.0], cap: [46.0, 46.0], angle: -13.0 }.shape("act_enter", BLUE));
+    a.shapes.push(slab("act_hint", [l + 196.0, 877.0, 740.0, 56.0], -12.0, BLUE));
+    a.text("act_hint", ACTS[d.act()].1, [l + 222.0, 877.0, 700.0, 56.0], 29.0, SHEET_CYAN);
 
     // What its program uses, each line with a real end.
     let meters = d.meters();
@@ -196,7 +198,7 @@ pub(crate) fn window(state: &CampState, s: &PersonaSnapshot, a: &mut Art) {
             a.shapes.push(sheet.lay(GuideLine { text: names[i], left: LEFT + x + dx, base: base + dy, cap: 25.0, upright: false }.plain("meter_edge", NAVY)));
         }
         a.shapes.push(sheet.lay(GuideLine { text: names[i], left: LEFT + x, base, cap: 25.0, upright: false }.plain("meter_name", SHEET_CYAN)));
-        let value = if d.unknown { "n/a" } else { m.value.as_str() };
+        let value = if d.unknown { "n/a" } else if d.waits() { "..." } else { m.value.as_str() };
         let left = 430.0 + x - GuideLine::width(value, 29.0);
         a.shapes.push(sheet.lay(GuideLine { text: value, left, base: base + 1.0, cap: 29.0, upright: false }.plain("meter_value", WHITE)));
         let bar = |n: &str, [dx, dy]: [f32; 2], w: f32, c: Rgba| sheet.lay(slab(n, [452.0 + x + dx, 236.0 + y + dy, w, 17.5], -4.5, c));
@@ -213,8 +215,9 @@ pub(crate) fn window(state: &CampState, s: &PersonaSnapshot, a: &mut Art) {
         a.shapes.push(sheet.lay(GuideLine { text: &note, left: 62.0, base: 498.0, cap: 17.0, upright: false }.plain("meter_note", [170, 200, 255, 255])));
     }
     a.carry(mark, [kick, 470.0 * low], 1.0);
-    if d.is_open() {
-        a.guide("What do you want to do with it?", &[("\u{2190} \u{2192}", "Turn over"), ("Enter", if d.asks() { "Close it" } else { "Do it" }), ("Esc", "List")]);
+    // The keys of the list have their place until it is gone.
+    if d.is_open() && layers(CampScreenKind::Persona, d).list == 0.0 {
+        a.keys(&[("\u{2190} \u{2192}", "Turn over"), ("Enter", if d.asks() { "Close it" } else { "Do it" }), ("Esc", "List")]);
     }
 }
 
@@ -304,7 +307,7 @@ pub(crate) fn link(state: &CampState, a: &mut Art, plg: &Plg) -> Result<(), Scen
     a.under.push(Piece::Shape(poly("corner", &[[1920.0, 912.0], [1920.0, 1080.0], [1676.0, 1080.0]], CORNER)));
 
     let mark = a.mark();
-    a.shapes.push(plg_shape(plg, "COMMU", [297.0, 97.0], 0.73, 0.0, WHITE)?);
+    a.shapes.push(plg_shape(plg, "COMMU", [365.0, 97.0], 0.73, 0.0, WHITE)?);
     a.shapes.push(poly("panel_shadow", &[[0.0, 153.0], [863.0, 153.0], [805.0, 420.0], [0.0, 420.0]], PANEL_SHADOW));
     a.shapes.push(poly("panel", &[[0.0, 125.0], [852.0, 125.0], [797.0, 397.0], [0.0, 397.0]], WHITE));
     a.shapes.push(poly("panel_black", &[[0.0, 144.0], [841.0, 144.0], [819.0, 250.0], [0.0, 250.0]], BLACK));
@@ -337,8 +340,10 @@ pub(crate) fn link(state: &CampState, a: &mut Art, plg: &Plg) -> Result<(), Scen
             a.shapes.push(Word { text: l.word, centre: [640.0, 324.0], cap: [cap, cap], angle: 0.0 }.shape("link_word", if l.on { BLACK } else { [150, 150, 150, 255] }));
         }
     }
-    let (now, failed) = state.card_line(state.selected()).unwrap_or_else(|| state.link_line());
-    for (i, line) in wrap(&now, 31.0, 600.0, 4).into_iter().enumerate() {
+    // What is going on with it, or else what can be done.
+    let (now, failed) = state.card_line(state.selected()).unwrap_or_else(|| (l.does.clone(), false));
+    let asks = state.typing().then(|| "Its password, at least 8 characters:".to_string());
+    for (i, line) in asks.into_iter().chain(wrap(&now, 31.0, 600.0, 4)).enumerate() {
         a.text("link_story", line, [87.0, 441.0 + 43.0 * i as f32, 640.0, 43.0], 31.0, if failed { [255, 190, 196, 255] } else { WHITE });
     }
     if !l.facts.is_empty() {
@@ -353,7 +358,8 @@ pub(crate) fn link(state: &CampState, a: &mut Art, plg: &Plg) -> Result<(), Scen
     a.carry(mark, [-900.0 * (1.0 - slid), 0.0], 1.0);
 
     profile(a, &l, shown.max(if before.is_some() { 1.0 } else { 0.0 }));
-    a.guide("Who do you want to connect with?", &state.link_keys());
+    // No question here: as in the game, the box of the one shown has its place.
+    a.keys(&state.link_keys());
     Ok(())
 }
 

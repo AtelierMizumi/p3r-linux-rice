@@ -626,3 +626,43 @@ fn stats_cards_are_opened_turned_and_closed_by_the_pointer_and_each_has_its_soun
     assert!(!c.camp.as_ref().unwrap().stats().on_card() && c.screen == Screen::Camp(CampScreenKind::Status));
     assert_eq!(c.take_cues(), [UiCue::Cancel]);
 }
+
+#[test]
+fn the_second_layer_of_persona_answers_the_mouse_and_has_its_sounds() {
+    use p3r_actions::camp::{NiriWindow, PersonaSnapshot};
+    use p3r_daemon::pointer::{hit_test_camp, CampHit};
+    use p3r_data::UiCue;
+    use p3r_ui::detail::{WindowAct, ACTS};
+    use p3r_ui::CampCommand;
+    let window = |id| NiriWindow { id, title: "t".into(), app_id: "kitty".into(), workspace_id: Some(1), is_focused: false, place: None, size: (9, 9), pid: None };
+    let now = Instant::now();
+    let mut c = Controller::default();
+    c.policy.show();
+    c.open_camp(CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(PersonaSnapshot { windows: vec![window(1), window(2)], workspaces: vec![] })), now);
+    c.take_cues();
+    let mid = |[x, y, w, h]: [f32; 4]| [x + w / 2.0, y + h / 2.0];
+    let hit = |c: &Controller, at| hit_test_camp(at, c.camp.as_ref().unwrap());
+    let close = ACTS.len() - 1;
+    assert_ne!(hit(&c, mid(p3r_ui::act_rect(close))), Some(CampHit::Act(close)), "only the list is there");
+
+    c.key(Some(Intent::Mute));
+    assert_eq!((c.camp.as_ref().unwrap().detail().is_open(), c.take_cues()), (true, vec![UiCue::Confirm]));
+    c.key(Some(Intent::Right));
+    assert_eq!((c.camp.as_ref().unwrap().selected(), c.take_cues()), (1, vec![UiCue::Page]));
+    for i in 0..ACTS.len() {
+        assert_eq!(hit(&c, mid(p3r_ui::act_rect(i))), Some(CampHit::Act(i)));
+    }
+    // The arrow at the left end of the sheet, and a place of the list that is not to be seen now.
+    assert_eq!(hit(&c, [22.0, 276.0]), Some(CampHit::Turn(false)));
+    assert_eq!(hit(&c, [1700.0, 500.0]), None);
+
+    c.hover_camp(Some(CampHit::Act(close)), now);
+    assert_eq!((c.camp.as_ref().unwrap().detail().act(), c.take_cues()), (close, vec![UiCue::Cursor]));
+    assert_eq!(c.click_camp(CampHit::Act(close), now), Action::None, "it asks first");
+    // The mouse may tremble between the two clicks.
+    c.hover_camp(Some(CampHit::Act(close)), now);
+    assert_eq!(c.click_camp(CampHit::Act(close), now), Action::RunCamp(CampCommand::Window { id: 2, act: WindowAct::Close }));
+    c.take_cues();
+    c.key(Some(Intent::Cancel));
+    assert_eq!((c.camp.as_ref().unwrap().detail().is_open(), c.take_cues()), (false, vec![UiCue::Cancel]));
+}

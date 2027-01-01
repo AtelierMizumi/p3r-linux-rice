@@ -57,16 +57,21 @@ enum ShaderMode {
     Card,
     /// A Persona, `MB_CH_SiBaMkPs`.
     Persona,
+    /// The other side of the card: one of the pictures in a sheet of them.
+    CardFront,
 }
 
 /// Names the tarot card and the Personas get for their one material.
 const CARD_MATERIAL: &str = "Soul_Card";
+const CARD_FRONT_MATERIAL: &str = "Soul_Card_Front";
 const PERSONA_MATERIAL: &str = "Soul_Persona";
 
 impl ShaderMode {
     fn from_material_name(name: &str, inst: &MaterialInstance) -> Self {
         if name == CARD_MATERIAL {
             Self::Card
+        } else if name == CARD_FRONT_MATERIAL {
+            Self::CardFront
         } else if name == PERSONA_MATERIAL {
             Self::Persona
         } else if name.contains("OlOp") {
@@ -90,6 +95,7 @@ impl ShaderMode {
             Self::CaEyOp => 3.0, // 4 is the broken glass of Status
             Self::Card => 5.0,
             Self::Persona => 6.0,
+            Self::CardFront => 7.0,
         }
     }
 }
@@ -103,8 +109,8 @@ pub struct HeroMeshAsset {
     pub name: String,
     pub mesh: SkinnedMesh,
     pub sections: Vec<HeroSectionAsset>,
-    /// How it enters and how it goes on, for the card, which moves by itself. The other parts move with Makoto.
-    pub own_clips: Option<[Clip; 2]>,
+    /// The ways the card moves by itself, as numbered in [`CardPose`]. Empty for the other parts, which move with Makoto.
+    pub own_clips: Vec<Clip>,
 }
 
 pub struct HeroAssets {
@@ -116,8 +122,33 @@ pub struct HeroAssets {
     pub faces: usize,
 }
 
+/// Columns and rows of the sheet of fronts.
+pub const CARD_SHEET: [usize; 2] = [7, 3];
+/// The part of the texture the front shows from left to right; from top to bottom it is all of it.
+const CARD_U: [f32; 2] = [0.15, 0.85];
+
+/// How the tarot card is held.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CardPose {
+    /// Which of its clips it begins with and which one goes on after that.
+    pub clips: [usize; 2],
+    /// Seconds since the first of them began.
+    pub t: f32,
+    /// Which front it has.
+    pub front: usize,
+    /// Turned about its long axis, in radians.
+    pub spin: f32,
+}
+
+impl CardPose {
+    /// In his hand, its back to the viewer.
+    pub fn held(t: f32) -> Self {
+        Self { clips: [0, 1], t, front: 0, spin: 0.0 }
+    }
+}
+
 /// One picture for the whole mesh.
-fn painted(name: &str, material: &str, mesh: SkinnedMesh, own_clips: Option<[Clip; 2]>) -> (HeroMeshAsset, MaterialInstance) {
+fn painted(name: &str, material: &str, mesh: SkinnedMesh, own_clips: Vec<Clip>) -> (HeroMeshAsset, MaterialInstance) {
     let sections = vec![HeroSectionAsset { material: material.into(), indices: mesh.indices.clone() }];
     let inst = MaterialInstance {
         name: material.into(),
@@ -190,7 +221,7 @@ pub struct PersonaLight {
 impl HeroAssets {
     /// A Persona, to stand on the stage alone.
     pub fn persona(mesh: SkinnedMesh, skin: PersonaSkin, light: PersonaLight) -> Self {
-        let (mesh, mut material) = painted("persona", PERSONA_MATERIAL, mesh, None);
+        let (mesh, mut material) = painted("persona", PERSONA_MATERIAL, mesh, Vec::new());
         let mut textures = BTreeMap::new();
         for (slot, picture) in [("ColorTex", skin.color), ("ShadowColorTex", skin.shade), ("MaskTex_A", skin.mask)] {
             material.textures.insert(slot.into(), slot.into());
@@ -205,8 +236,21 @@ impl HeroAssets {
     }
 
     /// Puts the tarot card in his hand. It is drawn where [`HeroCamera::card`] asks for it.
-    pub fn add_card(&mut self, mesh: SkinnedMesh, picture: Texture, clips: [Clip; 2]) {
-        let (mesh, material) = painted("card", CARD_MATERIAL, mesh, Some(clips));
+    ///
+    /// `clips`: how it comes up and how it goes on, then, for the page of one link, how it leaves the hand, how it goes on
+    /// there and how it comes back. `fronts` is a sheet of [`CARD_SHEET`] pictures.
+    pub fn add_card(&mut self, mesh: SkinnedMesh, picture: Texture, fronts: Option<Texture>, clips: Vec<Clip>) {
+        let front = mesh.sections.iter().find(|s| s.material == "M_Front").map(|s| (s.first_index as usize, s.index_count as usize));
+        let (mut mesh, material) = painted("card", CARD_MATERIAL, mesh, clips);
+        if let (Some(sheet), Some((first, count))) = (fronts, front) {
+            let indices: Vec<u32> = mesh.sections[0].indices.drain(first..first + count).collect();
+            mesh.sections.push(HeroSectionAsset { material: CARD_FRONT_MATERIAL.into(), indices });
+            let mut m = material.clone();
+            m.name = CARD_FRONT_MATERIAL.into();
+            m.textures = [("ColorTex".to_string(), CARD_FRONT_MATERIAL.to_string())].into();
+            self.materials.insert(CARD_FRONT_MATERIAL.into(), m);
+            self.textures.insert(CARD_FRONT_MATERIAL.into(), sheet);
+        }
         self.meshes.push(mesh);
         self.materials.insert(CARD_MATERIAL.into(), material);
         self.textures.insert(CARD_MATERIAL.into(), picture);
@@ -257,7 +301,7 @@ impl HeroAssets {
                 name: part.to_string(),
                 mesh,
                 sections,
-                own_clips: None,
+                own_clips: Vec::new(),
             });
         }
 
@@ -353,8 +397,8 @@ pub struct HeroCamera {
     pub glass_face: bool,
     /// Whose face it is, and how far it has changed from another one.
     pub face: GlassFace,
-    /// Seconds since the tarot card came up, where he holds one.
-    pub card: Option<f32>,
+    /// The tarot card, where he has one.
+    pub card: Option<CardPose>,
 }
 
 impl Default for HeroCamera {
@@ -1064,7 +1108,7 @@ impl Figure {
                 set0,
                 bone_count: m.bones.len(),
                 sections,
-                own_clips: ma.own_clips.is_some(),
+                own_clips: !ma.own_clips.is_empty(),
             });
         }
 
@@ -1669,13 +1713,23 @@ impl<'r> HeroPass<'r> {
 
         // 2. Update the bones of every part.
         for (gm, ma) in figure.meshes.iter().zip(&assets.meshes) {
-            let (clip, t) = match (&ma.own_clips, camera.card) {
-                (Some([start, _]), Some(t)) if t < start.duration => (Some(start), t),
-                (Some([start, on]), Some(t)) => (Some(on), on.looped(t - start.duration)),
-                (Some(_), None) => continue,
-                (None, _) => (clip, t),
+            let (clip, t) = match camera.card {
+                _ if ma.own_clips.is_empty() => (clip, t),
+                None => continue,
+                Some(c) => {
+                    let [start, on] = c.clips.map(|i| ma.own_clips.get(i));
+                    match start {
+                        Some(s) if c.t < s.duration => (start, c.t),
+                        _ => (on, on.map_or(0.0, |on| on.looped(c.t - start.map_or(0.0, |s| s.duration)))),
+                    }
+                }
             };
-            let pose = pose_at(&ma.mesh, clip, t);
+            let spin = if ma.own_clips.is_empty() { 0.0 } else { camera.card.map_or(0.0, |c| c.spin) };
+            let mut pose = pose_at(&ma.mesh, clip, t);
+            if spin != 0.0 {
+                // Its long axis is z in its own space.
+                pose.skin.iter_mut().for_each(|m| *m *= Mat4::from_rotation_z(spin));
+            }
             let mut mats = vec![Mat4::IDENTITY.to_cols_array_2d(); gm.bone_count.clamp(1, MAX_BONES_PER_MESH)];
             for (bi, m) in pose.skin.iter().take(mats.len()).enumerate() {
                 mats[bi] = m.to_cols_array_2d();
@@ -1717,6 +1771,13 @@ impl<'r> HeroPass<'r> {
                 Some([middle, half]) => {
                     let turn = |v: Vec3| glam::Mat3::from_mat4(chara_world).abs() * v;
                     (chara_world.transform_point3(middle).extend(0.0).to_array(), turn(half).extend(0.0).to_array())
+                }
+                // Where its picture is in the sheet, and the part of the width the front shows.
+                None if matches!(b.mode, ShaderMode::CardFront) => {
+                    let [cols, rows] = CARD_SHEET;
+                    let n = camera.card.map_or(0, |c| c.front) % (cols * rows);
+                    let (w, h) = (1.0 / cols as f32, 1.0 / rows as f32);
+                    ([(n % cols) as f32 * w, (n / cols) as f32 * h, w, h], [CARD_U[0], CARD_U[1], 0.0, 0.0])
                 }
                 None => ([0.15, 0.62, 1.0, 0.8], [0.30, 0.45, 620.0 / 1080.0 * drawn.1 as f32, 0.55]),
             };

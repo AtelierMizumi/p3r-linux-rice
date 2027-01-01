@@ -29,7 +29,8 @@ layout(set = 1, binding = 2) uniform MaterialUbo {
     vec4 rim_and_bg;    // rgb = RimLightColor, w = has_backdrop (>0.5)
     vec4 grad_a;        // rgb = GradationColorA, w = grad_off (>0.5)
     vec4 grad_b;        // rgb = GradationColorB, w = mode (0=CaBaOp, 1=CaRtOp, 2=CaFiOp, 3=CaEyOp,
-                        // 4 = broken glass, 5 = tarot card, 6 = Persona, which has slots of its own: `persona`)
+                        // 4 = broken glass, 5 = tarot card, 6 = Persona, which has slots of its own: `persona`,
+                        // 7 = front of the tarot card: sphere_color is its place in the sheet)
     vec4 sphere_color;  // rgba = SphereColor
     vec4 sphere_params; // xy = SpherePos, z = SphereRadius, w = SphereHardness
     vec4 extra;         // x = has_color_tex, y = has_shadow_tex, z = cel_step_edge, w = silhouette_bg_luma
@@ -218,6 +219,14 @@ void main() {
     // 5: the back of the tarot card, as dark as the game shows it (fitted to the footage).
     if (mode > 4.5 && mode < 5.5) {
         out_color = vec4(clamp(pow(tex_sample.rgb, vec3(1.5)) * vec3(1.4, 1.5, 1.6), 0.0, 1.0), 1.0);
+        return;
+    }
+
+    // 7: the front of the card, one picture of a sheet. Its tone is that of the game's own material, as for the back.
+    if (mode > 6.5) {
+        vec2 at = vec2((v_uv.x - u_mat.sphere_params.x) / (u_mat.sphere_params.y - u_mat.sphere_params.x), v_uv.y);
+        vec3 front = texture(u_color_tex, u_mat.sphere_color.xy + clamp(at, 0.004, 0.996) * u_mat.sphere_color.zw).rgb;
+        out_color = vec4(pow(front, vec3(2.0)), 1.0);
         return;
     }
 

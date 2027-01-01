@@ -270,7 +270,10 @@ fn run() -> Result<(), String> {
     )?;
 
     // 8. M7 full 1920x1080 renders (4x MSAA + BackdropPass + HeroPass + bone-projected crosshair)
-    let stage = CampStageAssets::load(&pack).map_err(|e| e.to_string())?;
+    let mut stage = CampStageAssets::load(&pack).map_err(|e| e.to_string())?;
+    if let Err(e) = p3r_daemon::soul::Soul::open(&default_pack().with_file_name("soul")).and_then(|s| stage.give_card(&s)) {
+        println!("no tarot card: {e}");
+    }
     let mut backdrop_pass = BackdropPass::new(&renderer, stage.backdrop_textures())
         .map_err(|e| e.to_string())?;
     let camp_light = CampLight::load(&pack).map_err(|e| e.to_string())?;
@@ -285,6 +288,7 @@ fn run() -> Result<(), String> {
 
     // What Stats does to Makoto: the face in his glass, and whether a card stands in his place.
     let stats_look = std::cell::Cell::new((None, false));
+    let link_look = std::cell::RefCell::new(None::<(p3r_ui::detail::Detail, [usize; 2])>);
     let mut save_m7 = |screen: Screen,
                        elapsed: f32,
                        bg_time: f32,
@@ -305,6 +309,14 @@ fn run() -> Result<(), String> {
         // P3R_PREVIEW_SECONDS: how long the screen has been open, to look for a pose.
         let elapsed = std::env::var("P3R_PREVIEW_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(elapsed);
         let (clip, clip_t, mut cam, look, mask_id, mask_tex) = stage.pose_for(screen, elapsed);
+        let link = link_look.borrow();
+        let (clip, clip_t) = match link.as_ref().and_then(|(d, a)| stage.link_pose(d, *a, d.open_for.unwrap_or(3.0))) {
+            Some((c, t, card)) => {
+                cam.card = card.or(cam.card);
+                (c, t)
+            }
+            None => (clip, clip_t),
+        };
         let (face, card) = stats_look.get();
         cam.face = face.unwrap_or_default();
         let mut items = Vec::new();
@@ -334,6 +346,12 @@ fn run() -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
             stand_aside(&mut items[before..], screen, vp);
+            // His shadow goes behind the people of Social Link.
+            if link.is_some() {
+                let shadow = items.remove(before);
+                let at = items.iter().position(|i| i.texture_id.is_some_and(|id| (500..600).contains(&id))).unwrap_or(before);
+                items.insert(at, shadow);
+            }
         }
         items.extend(over);
         if let Some(specs) = specs {
@@ -647,6 +665,7 @@ fn run() -> Result<(), String> {
     ];
 
     // Social Link once more for each thing it can say.
+    let windows = m10_samples.iter().find(|(k, ..)| *k == CampScreenKind::Persona).map(|(_, s, _)| s.clone()).ok_or("no Persona sample")?;
     let links = m10_samples.iter().find(|(k, ..)| *k == CampScreenKind::Commu).map(|(_, s, _)| s.clone()).ok_or("no Social Link sample")?;
     let says = ["m10-commu-saved.png", "m10-commu-connecting.png", "m10-commu-failed.png", "m10-commu-password.png"];
     let samples = m10_samples.into_iter().chain(says.map(|f| (CampScreenKind::Commu, links.clone(), f)));
@@ -694,6 +713,89 @@ fn run() -> Result<(), String> {
             },
             filename,
         )?;
+    }
+
+    // The second layer of Persona and of Social Link, and with P3R_DETAIL_FRAMES each of its movements at 30 frames a second.
+    {
+        use p3r_actions::program::ProgramUse;
+        use p3r_ui::detail::AT_REST;
+        use p3r_ui::CampEvent::{Back, Down, NextTab, Right, SelectRow};
+        let mut party = p3r_daemon::party::Party::new(&default_pack());
+        party.load_now(&(100..121).collect::<Vec<_>>());
+        let look = |st: &mut CampState| {
+            let _ = st.apply(p3r_ui::CampEvent::Mute);
+            st.detail_mut().arcana = Some(1);
+            if st.kind() == CampScreenKind::Persona {
+                st.detail_mut().read(Some(ProgramUse { processes: 14, memory_mib: 1830, memory_total_mib: 15_700, swap_mib: 210, swap_total_mib: 8192, cpu_pct: Some(23.0), files: Some((412, 1024)), age_s: 8100, machine_s: 20_000 }));
+            }
+        };
+        let rest = |st: &mut CampState| {
+            let d = st.detail_mut();
+            (d.age, d.read_age, d.open_for) = (AT_REST, AT_REST, Some(3.0));
+        };
+        let mut shoot = |st: &CampState, file: &str| {
+            *link_look.borrow_mut() = (st.kind() == CampScreenKind::Commu).then(|| (st.detail().clone(), p3r_daemon::screens::link_fronts(st)));
+            let screen = Screen::Camp(st.kind());
+            save_m7(
+                screen,
+                stage.steady_elapsed(screen),
+                2.35,
+                &mut |_, _, _, _, under, items| {
+                    let l = build_camp_items(st, &root_data.plg, &sheet, &icons, None, Some(&party), &white, vp).map_err(|e| e.to_string())?;
+                    under.extend(l.under);
+                    items.extend(l.over);
+                    Ok(Some(l.specs))
+                },
+                file,
+            )
+        };
+        for (name, snap) in [("window", &windows), ("link", &links)] {
+            let new = || CampState::new(match name { "window" => CampScreenKind::Persona, _ => CampScreenKind::Commu }, snap.clone());
+            let rows = new().row_count();
+            for i in 0..rows {
+                let mut st = new();
+                let _ = st.apply(SelectRow(i));
+                look(&mut st);
+                rest(&mut st);
+                if name == "window" && i == 1 {
+                    let _ = st.apply(Down);
+                }
+                if name == "window" && i == 2 {
+                    (0..7).for_each(|_| drop(st.apply(Down)));
+                    let _ = st.apply(p3r_ui::CampEvent::Confirm);
+                }
+                shoot(&st, &format!("detail-{name}-{i}.png"))?;
+            }
+            if name == "link" {
+                for i in 0..2 {
+                    let mut st = new();
+                    let _ = st.apply(NextTab);
+                    let _ = st.apply(SelectRow(i));
+                    look(&mut st);
+                    if i == 1 {
+                        let _ = st.apply(p3r_ui::CampEvent::Confirm);
+                        st.type_text("not a real one");
+                    }
+                    rest(&mut st);
+                    shoot(&st, &format!("detail-link-near-{i}.png"))?;
+                }
+            }
+            if std::env::var_os("P3R_DETAIL_FRAMES").is_some() {
+                for (what, keys) in [("open", vec![]), ("change", vec![Right]), ("close", vec![Back])] {
+                    let mut st = new();
+                    look(&mut st);
+                    rest(&mut st);
+                    keys.into_iter().for_each(|k| drop(st.apply(k)));
+                    for f in 0..=(st.detail().moved().seconds() * 30.0) as usize + 1 {
+                        let t = f as f32 / 30.0;
+                        let d = st.detail_mut();
+                        (d.age, d.read_age, d.open_for) = (t, t, d.is_open().then_some(if what == "open" { t } else { 3.0 + t }));
+                        shoot(&st, &format!("detail-frames-{name}-{what}-{f:02}.png"))?;
+                    }
+                }
+            }
+        }
+        *link_look.borrow_mut() = None;
     }
 
     // Stats: the list, every card, a machine that says little and one in trouble, and with P3R_STATS_FRAMES each of its

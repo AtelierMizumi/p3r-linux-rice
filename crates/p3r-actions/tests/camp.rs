@@ -497,3 +497,36 @@ fn a_list_emptied_by_its_owner_stays_empty() {
     shared.remove("todo:0:Last").unwrap();
     assert!(shared.tasks().is_empty() && shared.has_task_list());
 }
+
+/// Writes down what it was asked, and answers with one window.
+struct Listener(std::cell::RefCell<Vec<String>>);
+
+impl CmdRunner for Listener {
+    fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
+        self.0.borrow_mut().push(format!("{program} {}", args.join(" ")));
+        Ok(CmdOutput { stdout: r#"[{"id":7,"title":"t","app_id":"kitty","workspace_id":1,"is_focused":false}]"#.into(), stderr: String::new(), status: Some(0) })
+    }
+}
+
+#[test]
+fn what_is_done_to_a_window_names_it_and_goes_to_it_where_that_is_to_be_seen() {
+    use p3r_actions::camp::{act_on_window, WindowAct};
+    let asked = |id, act| {
+        let l = Listener(Default::default());
+        let r = act_on_window(id, act, &l);
+        (r.is_ok(), l.0.into_inner().into_iter().filter(|c| c.contains(" action ")).map(|c| c.replace("niri msg action ", "")).collect::<Vec<_>>())
+    };
+    let focus = "focus-window --id 7";
+    for (act, does) in [
+        (WindowAct::Bring(2), vec!["move-window-to-workspace --window-id 7 --focus false 2", focus]),
+        (WindowAct::SendTo(5), vec!["move-window-to-workspace --window-id 7 --focus false 5"]),
+        (WindowAct::FullScreen, vec!["fullscreen-window --id 7", focus]),
+        (WindowAct::Float, vec!["toggle-window-floating --id 7", focus]),
+        (WindowAct::Centre, vec!["center-window --id 7", focus]),
+        (WindowAct::Picture, vec!["screenshot-window --id 7"]),
+        (WindowAct::Close, vec!["close-window --id 7"]),
+    ] {
+        assert_eq!(asked(7, act), (true, does.iter().map(|s| s.to_string()).collect()), "{act:?}");
+    }
+    assert_eq!(asked(8, WindowAct::Close), (false, vec![]), "it is gone already");
+}

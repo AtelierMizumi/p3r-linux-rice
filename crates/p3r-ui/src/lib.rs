@@ -32,7 +32,7 @@ pub mod stats;
 mod detail_art;
 pub use detail_art::{act_rect, turn_at};
 mod stats_art;
-pub use stats_art::{neighbour_at, MEMBERS, SHEET_ANGLE};
+pub use stats_art::{ease_out, neighbour_at, MEMBERS, SHEET_ANGLE};
 mod shared;
 pub use shared::Shared;
 pub use camp::{camp_scene, CampCommand, CampEvent, CampOutcome, CampScene, CampScreenKind, CampSnapshot, CampState, DisplayRow};

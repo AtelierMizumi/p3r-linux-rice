@@ -57,6 +57,19 @@ fn space_opens_it_the_arrows_turn_and_escape_goes_back_to_the_list() {
 }
 
 #[test]
+fn what_was_read_stays_on_the_page_while_it_leaves() {
+    use p3r_actions::program::ProgramUse;
+    let mut st = persona(&[1, 2]);
+    st.apply(CampEvent::Mute);
+    assert_eq!(st.detail().meters()[1].value, "...", "nothing is known yet");
+    st.detail_mut().read(Some(ProgramUse { memory_mib: 300, memory_total_mib: 1000, cpu_pct: Some(12.0), ..Default::default() }));
+    st.detail_mut().read_age = 1.0;
+    let said = st.detail().meters();
+    st.apply(CampEvent::Back);
+    assert_eq!(st.detail().meters(), said);
+}
+
+#[test]
 fn one_alone_does_not_turn() {
     let mut st = persona(&[1]);
     st.apply(CampEvent::Mute);

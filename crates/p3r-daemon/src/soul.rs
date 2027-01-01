@@ -79,18 +79,28 @@ impl Soul {
         Ok(Self { dir: dir.into(), rows: index.personas })
     }
 
-    /// The Persona of a program: always the same one.
     /// The number of the arcana of the one that stands for a program, as the game counts them: the Fool is 1.
     pub fn arcana_of(&self, app_id: &str) -> Option<usize> {
         self.rows.get(self.who(app_id)).map(|r| r.arcana as usize).filter(|a| (1..=22).contains(a))
     }
 
+    /// The Persona of a program: always the same one.
     pub fn who(&self, app_id: &str) -> usize {
         persona_of(app_id, self.rows.len())
     }
 
-    pub fn card(&self) -> Result<(SkinnedMesh, Texture, [Clip; 2]), AppError> {
-        Ok((mesh(&self.dir, "card.glb")?, picture(&self.dir, "card.png")?, [clip(&self.dir, "card-start.glb")?, clip(&self.dir, "card-loop.glb")?]))
+    /// A folder made before 2027-01-02 has neither the fronts nor the ways it moves on the page of one link.
+    pub fn card(&self) -> Result<Card, AppError> {
+        let named = |names: &[&str]| names.iter().map(|n| clip(&self.dir, &format!("card-{n}.glb"))).collect::<Result<Vec<_>, _>>();
+        let mut clips = named(&["start", "loop"])?;
+        let fronts = match (named(&["list-start", "list-loop", "list-cancel"]), picture(&self.dir, "card-fronts.png")) {
+            (Ok(more), Ok(p)) => {
+                clips.extend(more);
+                Some(p)
+            }
+            _ => None,
+        };
+        Ok(Card { mesh: mesh(&self.dir, "card.glb")?, back: picture(&self.dir, "card.png")?, fronts, clips })
     }
 
     /// Decodes for a tenth of a second or so: call it off the drawing thread.
@@ -110,6 +120,14 @@ impl Soul {
             arcana: row.arcana,
         })
     }
+}
+
+/// The tarot card with its pictures and the ways it moves.
+pub struct Card {
+    pub mesh: SkinnedMesh,
+    pub back: Texture,
+    pub fronts: Option<Texture>,
+    pub clips: Vec<Clip>,
 }
 
 fn read(dir: &Path, name: &str) -> Result<Vec<u8>, AppError> {
