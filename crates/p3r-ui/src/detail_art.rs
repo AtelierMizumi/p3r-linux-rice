@@ -51,6 +51,8 @@ pub(crate) fn layers(kind: CampScreenKind, d: &Detail) -> Layers {
         (Move::Enter, _) => Layers { list: 1.0, detail: false },
         // The list of Persona fades, that of Social Link is gone in one frame.
         (Move::Open, CampScreenKind::Persona) => Layers { list: 1.0 - ramp(f, 0.0, 4.0), detail: true },
+        (Move::Open, CampScreenKind::Quest) => Layers { list: 1.0 - ramp(f, 0.0, 4.0), detail: true },
+        (Move::Close, CampScreenKind::Quest) => Layers { list: ramp(f, 5.0, 6.0), detail: f < 9.0 },
         (Move::Open | Move::Turn { .. }, _) => Layers { list: 0.0, detail: true },
         (Move::Close, CampScreenKind::Persona) => Layers { list: ramp(f, 12.0, 8.0), detail: f < 16.0 },
         (Move::Close, _) => Layers { list: 1.0, detail: false },

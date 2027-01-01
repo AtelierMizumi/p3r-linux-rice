@@ -1,9 +1,10 @@
-//! What the second layer of Equip and Item is about: one sound device, screen, Bluetooth device, clip or file. It stays the
+//! What a second layer is about: one sound device, screen, Bluetooth device, clip, file, task or service. It stays the
 //! one shown when the list is read again, wherever it stands in it then.
 use crate::camp::{files_of, CampCommand, CampEvent, CampOutcome, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 use crate::detail::Move;
 use crate::item_icon;
 use p3r_actions::camp::{link_in, ClipboardEntry};
+use p3r_actions::service::{carries_session, ServiceAct};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Thing {
@@ -15,6 +16,37 @@ pub enum Thing {
     Device(String),
     Clip(ClipboardEntry),
     File(String),
+    Task(String),
+    /// By its unit.
+    Service(String),
+}
+
+/// What can be done with a task or a service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuestAct {
+    Done,
+    Reopen,
+    Remove,
+    Service(ServiceAct),
+}
+
+impl QuestAct {
+    /// Its name, and what it does in a few words.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Done => ("Mark as done", "It stays in the list"),
+            Self::Reopen => ("Open again", "It is not done after all"),
+            Self::Remove => ("Remove", "Takes it off the list for good"),
+            Self::Service(ServiceAct::Start) => ("Start", "Now, not at every login"),
+            Self::Service(ServiceAct::Stop) => ("Stop", "Until something starts it again"),
+            Self::Service(ServiceAct::Restart) => ("Restart", "Ends it and starts it anew"),
+        }
+    }
+
+    /// It is asked about first.
+    fn asks(self) -> bool {
+        matches!(self, Self::Remove | Self::Service(ServiceAct::Stop))
+    }
 }
 
 /// What can be done with a clip or a file.
@@ -51,6 +83,8 @@ impl CampState {
             (CampSnapshot::Equip(s), 0) => s.sinks.iter().chain(&s.mics).nth(row.checked_sub(1)?).map(|k| Thing::Sound(k.id)),
             (CampSnapshot::Equip(_), 1) => self.chosen_screen().map(|s| Thing::Screen(s.name.clone())),
             (CampSnapshot::Equip(_), _) => self.bluetooth_rows().get(row).map(|d| Thing::Device(d.mac.clone())),
+            (CampSnapshot::Quest(s), 0) => s.tasks.get(row).map(|t| Thing::Task(t.id.clone())),
+            (CampSnapshot::Quest(s), 1) => s.services.get(row).map(|u| Thing::Service(u.unit.clone())),
             (CampSnapshot::Item(_), _) if self.loading() => None,
             (CampSnapshot::Item(s), 0) => s.clipboard.get(row).map(|c| Thing::Clip(c.clone())),
             (CampSnapshot::Item(s), t) => files_of(s, t).get(row).map(|f| Thing::File(f.path.clone())),
@@ -76,6 +110,47 @@ impl CampState {
             Some(r) => self.put_cursor(r),
             None => self.shut_detail(),
         }
+    }
+
+    /// The state of the task or service that is shown, to see when it changes.
+    pub(crate) fn state_shown(&self) -> Option<(Thing, String)> {
+        let thing = self.shown_thing()?;
+        match (self.snapshot(), self.tab()) {
+            (CampSnapshot::Quest(s), 0) => Some((thing, s.tasks.get(self.selected())?.done.to_string())),
+            (CampSnapshot::Quest(s), 1) => s.services.get(self.selected()).map(|u| (thing, format!("{} {}", u.state, u.sub_state))),
+            _ => None,
+        }
+    }
+
+    pub fn quest_acts(&self) -> Vec<QuestAct> {
+        match (self.snapshot(), self.tab()) {
+            (CampSnapshot::Quest(s), 0) => s.tasks.get(self.selected()).map_or_else(Vec::new, |t| vec![if t.done { QuestAct::Reopen } else { QuestAct::Done }, QuestAct::Remove]),
+            (CampSnapshot::Quest(s), 1) => match s.services.get(self.selected()) {
+                Some(u) if carries_session(&u.unit) => Vec::new(),
+                Some(u) if u.state == "active" => vec![QuestAct::Service(ServiceAct::Restart), QuestAct::Service(ServiceAct::Stop)],
+                Some(_) => vec![QuestAct::Service(ServiceAct::Start)],
+                None => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn run_quest_act(&mut self, asked: bool) -> CampOutcome {
+        let (Some(act), Some(thing)) = (self.quest_acts().get(self.detail().act()).copied(), self.thing_at(self.selected())) else { return CampOutcome::None };
+        if act.asks() && !asked {
+            self.detail.ask();
+            return CampOutcome::None;
+        }
+        CampOutcome::Run(match (act, thing) {
+            (QuestAct::Done | QuestAct::Reopen, Thing::Task(id)) => CampCommand::ToggleQuestTask(id),
+            (QuestAct::Remove, Thing::Task(id)) => {
+                // Another task may bear the same name: the page is not to jump to that one.
+                self.shut_detail();
+                CampCommand::RemoveQuestTask(id)
+            }
+            (QuestAct::Service(act), Thing::Service(unit)) => CampCommand::Service { unit, act },
+            _ => return CampOutcome::None,
+        })
     }
 
     /// What sound goes through and which devices are connected.

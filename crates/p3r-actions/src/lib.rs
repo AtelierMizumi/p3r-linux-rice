@@ -11,6 +11,7 @@ pub mod peek;
 pub mod prefs;
 pub mod recents;
 pub mod runner;
+pub mod service;
 pub mod settings;
 pub mod system;
 pub mod program;

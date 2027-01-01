@@ -119,6 +119,15 @@ pub mod sprite {
     pub const COL_NAME: usize = 868;
     pub const COL_STATUS: usize = 870;
     pub const BOX: usize = 923;
+    /// The words of the game for a task, drawn: in progress, done, and the two headings.
+    pub const IN_PROGRESS: usize = 913;
+    pub const DONE: usize = 915;
+    pub const TASK: usize = 939;
+    pub const DETAILS: usize = 945;
+    pub const PROFILE_HEAD: usize = 986;
+    pub const DASHES: usize = 942;
+    pub const BUTTERFLY: usize = 959;
+    pub const BUTTERFLY_CYAN: usize = 962;
     /// Small month numbers 1..=12.
     pub const MONTH1: usize = 1191;
     pub const MOON_FULL: usize = 1205;
@@ -147,6 +156,7 @@ pub mod sprite {
         ];
         v.extend([WORN, CROSSHAIR, LINE, TAROT, TAROT_SPARK, PAGE_ARROW, PAGE_ARROW_EDGE, PAGE_DOT, TALL_SLASH, PIERCE, STRIKE, SLASHING]);
         v.extend([LINK_ARROW, LINK_ARROW_EDGE, ARCANA, LINK_ARCANA, SHEET_ARROW, SHEET_ARROW_EDGE, STAR, LINK_LIST]);
+        v.extend([IN_PROGRESS, DONE, TASK, DETAILS, PROFILE_HEAD, DASHES, BUTTERFLY, BUTTERFLY_CYAN]);
         v.extend(ARCANA_NAME0..ARCANA_NAME0 + 22);
         v.extend(RANK_EDGE1..RANK_EDGE1 + 10);
         v.extend(PROFILES.iter().flat_map(|p| [*p, *p + PROFILE_CHOSEN]));

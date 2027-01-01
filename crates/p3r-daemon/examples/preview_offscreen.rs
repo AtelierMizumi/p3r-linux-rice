@@ -642,6 +642,7 @@ fn run() -> Result<(), String> {
                 ],
                 package_count: Some(1124),
                 last_upgrade: Some("2026-12-07 21:30".into()),
+                upgraded: vec![],
             }),
             "m10-quest.png",
         ),
@@ -908,6 +909,79 @@ thread_local!(static CONFIG_OPEN: std::cell::Cell<f32> = const { std::cell::Cell
                         }
                         shoot(&st, &format!("thing-frames-{}-{what}-{f:02}.png", kind.camera_key().to_lowercase()))?;
                     }
+                }
+            }
+        }
+    }
+
+    // Quest: its lists and pages, and with P3R_DETAIL_FRAMES each movement at 30 frames a second.
+    {
+        use p3r_actions::camp::Upgrade;
+        use p3r_actions::service::ServiceFacts;
+        use p3r_ui::detail::AT_REST;
+        use p3r_ui::CampEvent::{Back, Delete, Info, Right, SelectRow, SelectTab};
+        let task = |id: &str, title: &str, detail: &str, done| QuestTask { id: id.into(), title: title.into(), detail: detail.into(), done };
+        let unit = |unit: &str, state: &str, sub: &str, what: &str| UserService { unit: format!("{unit}.service"), state: state.into(), sub_state: sub.into(), description: what.into() };
+        let up = |name: &str, from: &str, to: &str| Upgrade { name: name.into(), from: from.into(), to: to.into() };
+        let snap = |ticked: bool| CampSnapshot::Quest(QuestSnapshot {
+            tasks: vec![
+                task("1", "Return the library books", "Three of them, before the desk closes at five. The blue one belongs to Yukari.", false),
+                task("2", "Back up the photos", "Plug in the drive, then run the backup from the menu.", ticked),
+                task("3", "Water the plants on the roof and tell everybody in the dorm that it is their turn next week", "", false),
+                task("4", "Practise for the concert", "Twenty minutes.", true),
+                task("5", "Buy strings", "", true),
+            ],
+            services: vec![unit("backup", "failed", "failed", "Nightly backup of the home folder"), unit("pipewire", "active", "running", "PipeWire Multimedia Service"), unit("niri", "active", "running", "A scrollable-tiling Wayland compositor"), unit("mpris-proxy", "inactive", "dead", "Bluetooth media keys")],
+            package_count: Some(1412),
+            last_upgrade: Some("2026-12-30 21:14".into()),
+            upgraded: vec![up("linux", "7.3.9.arch1-1", "7.4.0.arch1-1"), up("mesa", "1:26.2.1-1", "1:26.2.2-1"), up("firefox", "148.0-1", "148.0.1-1"), up("python", "3.14.2-1", "3.14.3-1"), up("niri", "26.08-1", "26.11-1"), up("noto-fonts", "1:2026.11.01-1", "1:2026.12.01-1")],
+        });
+        let runs = ServiceFacts { active: true, state: "running".into(), since_s: Some(11_520), pid: Some(4069), memory: Some(96_825_344), cpu_s: Some(698), tasks: Some(2), starts: "disabled".into(), result: "success".into(), ..Default::default() };
+        let broke = ServiceFacts { failed: true, state: "failed".into(), restarts: 5, starts: "enabled".into(), result: "exit-code".into(), ..Default::default() };
+        let at = |tab, row, large: bool| {
+            let mut st = CampState::new(CampScreenKind::Quest, snap(false));
+            [SelectTab(tab), SelectRow(row)].into_iter().for_each(|k| drop(st.apply(k)));
+            if large {
+                let _ = st.apply(Info);
+                if tab == 1 {
+                    st.detail_mut().heard(Some(match row { 0 => broke.clone(), 3 => ServiceFacts { starts: "static".into(), ..Default::default() }, _ => runs.clone() }));
+                }
+            }
+            (st.detail_mut().age, st.detail_mut().read_age) = (AT_REST, AT_REST);
+            st
+        };
+        let mut shoot = |st: &CampState, file: &str| {
+            let screen = Screen::Camp(CampScreenKind::Quest);
+            save_m7(screen, stage.steady_elapsed(screen), 2.35, &mut |_, _, _, _, under, items| {
+                let l = build_camp_items(st, &root_data.plg, &sheet, &icons, None, None, None, &white, vp).map_err(|e| e.to_string())?;
+                under.extend(l.under);
+                items.extend(l.over);
+                Ok(Some(l.specs))
+            }, file)
+        };
+        for tab in 0..3 {
+            shoot(&at(tab, tab, false), &format!("quest-list-{tab}.png"))?;
+        }
+        for (tab, row) in [(0, 0), (0, 2), (0, 3), (1, 0), (1, 1), (1, 2), (1, 3)] {
+            shoot(&at(tab, row, true), &format!("quest-page-{tab}-{row}.png"))?;
+        }
+        let mut st = at(0, 1, true);
+        let _ = st.apply(Delete);
+        shoot(&st, "quest-page-ask.png")?;
+        if std::env::var_os("P3R_DETAIL_FRAMES").is_some() {
+            for (what, tab, key) in [("open", 0, None), ("turn", 0, Some(Right)), ("done", 0, None), ("close", 0, Some(Back)), ("service", 1, None)] {
+                let mut st = at(tab, 1, true);
+                key.into_iter().for_each(|k| drop(st.apply(k)));
+                if what == "done" {
+                    st.update_snapshot(snap(true));
+                }
+                for f in 0..=28 {
+                    let t = f as f32 / 30.0;
+                    if what != "done" {
+                        st.detail_mut().age = t;
+                    }
+                    st.detail_mut().read_age = if what == "service" { (t - 0.1).max(0.0) } else { t };
+                    shoot(&st, &format!("quest-frames-{what}-{f:02}.png"))?;
                 }
             }
         }

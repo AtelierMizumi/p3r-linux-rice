@@ -265,7 +265,7 @@ pub enum CampCommand {
     RemoveQuestTask(String),
     /// Ask Google Calendar again. `asked` is false when the menu does it by itself: then a failure is not worth a word.
     SyncCalendar { asked: bool },
-    RestartUserService(String),
+    Service { unit: String, act: p3r_actions::service::ServiceAct },
     SetWifi(bool),
     SetWarp(bool),
     SetConnectionActive { name: String, uuid: String, up: bool },
@@ -283,7 +283,7 @@ impl CampCommand {
             Self::SetBluetooth { .. }
                 | Self::SearchBluetooth
                 | Self::PairBluetooth(_)
-                | Self::RestartUserService(_)
+                | Self::Service { .. }
                 | Self::SetWifi(_)
                 | Self::SetWarp(_)
                 | Self::SetConnectionActive { .. }
@@ -634,11 +634,15 @@ impl CampState {
         }
         // Shown large, it stays the one shown, wherever it stands in the list now.
         let shown = self.shown_thing();
+        let was = self.state_shown();
         let worn = self.worn();
         let known = matches!(&self.snapshot, CampSnapshot::Equip(s) if !s.sinks.is_empty() || !s.bluetooth.is_empty());
         self.snapshot = snapshot;
         self.loading = false;
         self.find_again(shown);
+        if was.is_some() && self.detail.is_open() && was != self.state_shown() {
+            self.detail.changed();
+        }
         if known && self.worn().iter().any(|t| !worn.contains(t)) {
             self.equipped = self.equipped.wrapping_add(1);
         }
@@ -659,7 +663,7 @@ impl CampState {
             (CampScreenKind::Status, CampSnapshot::Status(_), _) => crate::stats::ROWS,
             (CampScreenKind::Quest, CampSnapshot::Quest(s), 0) => s.tasks.len(),
             (CampScreenKind::Quest, CampSnapshot::Quest(s), 1) => s.services.len(),
-            (CampScreenKind::Quest, CampSnapshot::Quest(_), _) => 2,
+            (CampScreenKind::Quest, CampSnapshot::Quest(s), _) => 2 + s.upgraded.len(),
             (CampScreenKind::Commu, CampSnapshot::Commu(s), 0) => crate::links::row_total(s, 0),
             (CampScreenKind::Commu, CampSnapshot::Commu(s), _) => s.wifi_aps.len(),
             (CampScreenKind::Calendar, CampSnapshot::Calendar(_), _) => 0,
@@ -1045,7 +1049,8 @@ impl CampState {
                 CampEvent::Confirm if self.tab == 1 => s
                     .services
                     .get(self.selected)
-                    .map(|svc| CampOutcome::Run(CampCommand::RestartUserService(svc.unit.clone())))
+                    .filter(|svc| !p3r_actions::service::carries_session(&svc.unit))
+                    .map(|svc| CampOutcome::Run(CampCommand::Service { unit: svc.unit.clone(), act: p3r_actions::service::ServiceAct::Restart }))
                     .unwrap_or(CampOutcome::None),
                 _ => CampOutcome::None,
             },

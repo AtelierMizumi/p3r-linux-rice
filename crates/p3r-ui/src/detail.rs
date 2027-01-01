@@ -1,9 +1,11 @@
-//! The second layer of Persona, Social Link, Equip and Item: the chosen row large, with what there is to tell about it.
+//! The second layer of Persona, Social Link, Equip, Item and Quest: the chosen row large, with what there is to tell about it.
 //! I opens it, and Space where it does nothing else.
 use crate::camp::{CampCommand, CampEvent, CampOutcome, CampScreenKind, CampSnapshot, CampState};
 pub use p3r_actions::camp::WindowAct;
 use p3r_actions::peek::Look;
 use p3r_actions::program::{Meter, ProgramUse};
+use p3r_actions::service::ServiceFacts;
+use crate::thing::QuestAct;
 
 /// More seconds than any movement lasts.
 pub const AT_REST: f32 = 1000.0;
@@ -68,6 +70,10 @@ pub struct Detail {
     readings: u32,
     /// The arcana of the Persona that stands for the program, if one does.
     pub arcana: Option<usize>,
+    /// What systemd says about the service; `None` until it has been asked.
+    service: Option<ServiceFacts>,
+    /// The task was ticked, or the service changed, while it was shown.
+    stamped: bool,
     /// What is in the clip or file, once it has been looked at.
     pub look: Option<Look>,
     /// The size of its picture as it is shown, in the pixels of the canvas.
@@ -76,7 +82,7 @@ pub struct Detail {
 
 impl Default for Detail {
     fn default() -> Self {
-        Self { open: false, moved: Move::Enter, turns: 0, age: AT_REST, read_age: AT_REST, open_for: None, act: 0, ask: false, program: None, unknown: false, before: ProgramUse::default(), readings: 0, arcana: None, look: None, picture: None }
+        Self { open: false, moved: Move::Enter, turns: 0, age: AT_REST, read_age: AT_REST, open_for: None, act: 0, ask: false, program: None, unknown: false, before: ProgramUse::default(), readings: 0, arcana: None, service: None, stamped: false, look: None, picture: None }
     }
 }
 
@@ -128,6 +134,10 @@ impl Detail {
         self.age * 60.0
     }
 
+    pub(crate) fn ask(&mut self) {
+        self.ask = true;
+    }
+
     pub(crate) fn go(&mut self, m: Move) {
         if m == Move::Close {
             // What it said stays on it until it is out of sight.
@@ -143,6 +153,28 @@ impl Detail {
         (self.age, self.read_age) = (0.0, 0.0);
         (self.act, self.ask, self.program, self.unknown) = (0, false, None, false);
         (self.look, self.picture) = (None, None);
+        (self.service, self.stamped) = (None, false);
+    }
+
+    pub fn service(&self) -> Option<&ServiceFacts> {
+        self.service.as_ref()
+    }
+
+    /// What systemd says now. Only the first answer moves anything.
+    pub fn heard(&mut self, facts: Option<ServiceFacts>) {
+        if self.service.is_none() {
+            (self.readings, self.read_age, self.stamped) = (self.readings.wrapping_add(1), 0.0, false);
+        }
+        self.service = Some(facts.unwrap_or_default());
+    }
+
+    pub(crate) fn changed(&mut self) {
+        (self.readings, self.read_age, self.stamped) = (self.readings.wrapping_add(1), 0.0, true);
+        (self.act, self.ask) = (0, false);
+    }
+
+    pub(crate) fn stamped(&self) -> bool {
+        self.stamped
     }
 
     /// A new reading, for the window that is shown.
@@ -193,7 +225,7 @@ impl CampState {
             // The last row of the first page leads to the settings of the system.
             (CampScreenKind::Commu, 0) => row + 1 < self.row_count(),
             (CampScreenKind::Commu, _) => row < self.row_count(),
-            (CampScreenKind::Equip | CampScreenKind::Item, _) => self.thing_at(row).is_some(),
+            (CampScreenKind::Equip | CampScreenKind::Item | CampScreenKind::Quest, _) => self.thing_at(row).is_some(),
             _ => false,
         }
     }
@@ -235,7 +267,9 @@ impl CampState {
             return self.key_worn(ev);
         }
         let windows = self.kind() == CampScreenKind::Persona;
-        let acts = if windows { ACTS.len() } else { self.item_acts().len() };
+        let quests = self.quest_acts();
+        let quest = self.kind() == CampScreenKind::Quest;
+        let acts = if windows { ACTS.len() } else if quest { quests.len() } else { self.item_acts().len() };
         let asked = std::mem::take(&mut self.detail.ask);
         let step = |on: bool| {
             let n = self.row_count();
@@ -259,10 +293,18 @@ impl CampState {
             CampEvent::First | CampEvent::PageUp => Some((0, false)),
             CampEvent::Last | CampEvent::PageDown => (0..self.row_count()).rev().find(|r| self.has_detail(*r)).map(|r| (r, true)),
             CampEvent::SelectRow(r) | CampEvent::JumpSlot(r) => Some((r, r > from)),
+            CampEvent::Back if quest && asked => None,
             CampEvent::Back | CampEvent::Mute | CampEvent::Info => {
                 self.shut_detail();
                 return Some(CampOutcome::None);
             }
+            CampEvent::Delete if quest => {
+                let Some(n) = quests.iter().position(|a| *a == QuestAct::Remove) else { return Some(CampOutcome::None) };
+                let asked = asked && self.detail.act == n;
+                self.detail.act = n;
+                return Some(self.run_quest_act(asked));
+            }
+            CampEvent::Confirm if quest => return Some(self.run_quest_act(asked)),
             CampEvent::Confirm if windows => return Some(self.run_act(asked)),
             CampEvent::Confirm if acts > 0 => return Some(self.run_item_act()),
             CampEvent::Confirm | CampEvent::Delete | CampEvent::Refresh => return None,

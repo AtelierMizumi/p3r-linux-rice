@@ -1339,12 +1339,22 @@ pub struct UserService {
     pub description: String,
 }
 
+/// A package with its version before and after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upgrade {
+    pub name: String,
+    pub from: String,
+    pub to: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct QuestSnapshot {
     pub tasks: Vec<QuestTask>,
     pub services: Vec<UserService>,
     pub package_count: Option<usize>,
     pub last_upgrade: Option<String>,
+    /// What that upgrade brought.
+    pub upgraded: Vec<Upgrade>,
 }
 
 fn default_quest_tasks() -> Vec<QuestTask> {
@@ -1526,6 +1536,20 @@ pub fn parse_pacman_last_upgrade(log: &str) -> Option<String> {
     None
 }
 
+/// The packages that the last full upgrade made newer. What was installed after it is no part of it.
+pub fn parse_pacman_upgraded(log: &str) -> Vec<Upgrade> {
+    let Some(at) = log.rfind("starting full system upgrade") else { return Vec::new() };
+    log[at..]
+        .lines()
+        .take_while(|l| !l.contains("[ALPM] transaction completed"))
+        .filter_map(|l| {
+            let (name, versions) = l.split_once("[ALPM] upgraded ")?.1.split_once(" (")?;
+            let (from, to) = versions.strip_suffix(')')?.split_once(" -> ")?;
+            Some(Upgrade { name: name.into(), from: from.into(), to: to.into() })
+        })
+        .collect()
+}
+
 pub fn read_quests(
     tasks_path: &Path,
     pacman_log: &Path,
@@ -1550,21 +1574,17 @@ pub fn read_quests(
         .run("pacman", &["-Qq"])
         .ok()
         .map(|o| o.stdout.lines().filter(|l| !l.trim().is_empty()).count());
-    let last_upgrade = std::fs::read_to_string(pacman_log)
-        .ok()
-        .and_then(|s| parse_pacman_last_upgrade(&s));
+    let log = std::fs::read(pacman_log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let (last_upgrade, upgraded) = (parse_pacman_last_upgrade(&log), parse_pacman_upgraded(&log));
     QuestSnapshot {
         tasks,
         services,
         package_count,
         last_upgrade,
+        upgraded,
     }
 }
 
-pub fn restart_user_service(unit: &str, runner: &dyn CmdRunner) -> Result<(), ActionError> {
-    runner.run("systemctl", &["--user", "restart", unit])?;
-    Ok(())
-}
 
 // ============================================================================
 // 6. COMMU (Social Link) — Network, Saved Connections & Wi-Fi Scan

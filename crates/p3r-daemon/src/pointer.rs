@@ -6,7 +6,7 @@ use p3r_ui::config::{layout as config_layout, control, Control};
 use p3r_ui::system::{confirm_rects, words};
 use p3r_ui::skill::layout as skill_layout;
 use p3r_ui::detail::ACTS;
-use p3r_ui::{act_rect, beside_at, item_act_rect, turn_at};
+use p3r_ui::{act_rect, beside_at, item_act_rect, quest_act_rect, quest_turn_at, turn_at};
 use p3r_ui::{
     neighbour_at, CampScreenKind, CampSnapshot, CampState, ConfigGroup, ConfigState, RootData, RootEntry, SkillState,
     SystemData, SystemParams, SystemState,
@@ -236,6 +236,7 @@ pub fn hit_test_camp(canvas: [f32; 2], state: &CampState) -> Option<CampHit> {
         return match kind {
             CampScreenKind::Persona => (0..ACTS.len()).find(|i| hit(act_rect(*i))).map(CampHit::Act),
             CampScreenKind::Item => (0..state.item_acts().len()).find(|i| hit(item_act_rect(*i))).map(CampHit::Act),
+            CampScreenKind::Quest => (0..state.quest_acts().len()).find(|i| hit(quest_act_rect(*i))).map(CampHit::Act).or_else(|| quest_turn_at(canvas).map(CampHit::Turn)),
             CampScreenKind::Equip => beside_at(state, canvas).map(CampHit::Beside),
             _ => None,
         };

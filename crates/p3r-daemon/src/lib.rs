@@ -10,6 +10,7 @@ pub mod soul;
 pub mod party;
 pub mod preview;
 pub mod program_watch;
+pub mod service_watch;
 pub mod stats_watch;
 pub mod surface;
 pub mod policy;

@@ -6,6 +6,7 @@ use crate::detail_art::layers;
 use crate::item_icon;
 use crate::links::arcana_of;
 use crate::stats_art::{ramp, up2};
+use crate::quest_art;
 use crate::thing_art;
 use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 use crate::root::SceneError;
@@ -19,6 +20,7 @@ const MUTED: Rgba = [150, 154, 167, 255];
 const INK: Rgba = [4, 10, 40, 255];
 
 /// One entry of a list screen.
+#[derive(Clone)]
 struct Row {
     left: String,
     /// Short value at the right end.
@@ -183,14 +185,18 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
             "No tasks",
         ),
         (CampSnapshot::Quest(s), 1) => (
-            s.services.iter().map(|u| row(u.unit.trim_end_matches(".service"), "", if u.state == "failed" { "Failed".into() } else { u.sub_state.clone() }, u.state == "failed", format!("{} Enter restarts it.", with_stop(&u.description)))).collect(),
+            s.services.iter().map(|u| row(u.unit.trim_end_matches(".service"), "", quest_art::state_word(u), u.state == "failed", format!("{} {}", with_stop(&u.description), if p3r_actions::service::carries_session(&u.unit) { "Your session runs on it, so it cannot be restarted here." } else { "Enter restarts it." }))).collect(),
             "No services",
         ),
         (CampSnapshot::Quest(s), _) => (
-            vec![
+            [vec![
                 row("Installed packages", s.package_count.map(|n| n.to_string()).unwrap_or_else(|| "n/a".into()), "", true, "Counted by pacman."),
-                row("Last full upgrade", s.last_upgrade.clone().unwrap_or_else(|| "n/a".into()), "", true, "From the pacman log."),
-            ],
+                row("Last full upgrade", s.last_upgrade.clone().unwrap_or_else(|| "n/a".into()), "", true, match s.upgraded.len() {
+                    0 => "From the pacman log.".into(),
+                    1 => "It brought one package. It is below.".into(),
+                    n => format!("It brought {n} packages. They are below."),
+                }),
+            ], s.upgraded.iter().map(|u| row(&u.name, &u.to, "", false, format!("It was {} before.", u.from))).collect()].concat(),
             "",
         ),
         (CampSnapshot::Commu(s), 0) => {
@@ -575,29 +581,57 @@ fn quest(state: &CampState, a: &mut Art) {
     a.shapes.push(poly("board_edge", &[[1218.0, -10.0], [1230.0, -10.0], [1464.0, 1090.0], [1452.0, 1090.0]], WHITE));
     a.shapes.push(poly("board", &[[-10.0, 200.0], [1218.0, -10.0], [1452.0, 1090.0], [115.0, 1090.0]], [8, 7, 74, 218]));
     a.shapes.push(poly("board_light", &[[-10.0, 200.0], [60.0, 188.0], [240.0, 1090.0], [115.0, 1090.0]], [60, 64, 170, 110]));
+    quest_art::lattice(a);
     tab_strip(a, state);
+    let seen = layers(state.kind(), state.detail());
+    if seen.detail {
+        quest_art::page(state, a);
+    }
+    if seen.list > 0.0 {
+        let mark = a.mark();
+        quest_list(state, a, &l);
+        a.carry(mark, [-60.0 * (1.0 - seen.list), 0.0], seen.list);
+    }
+    if state.detail().is_open() {
+        quest_art::keys(state, a);
+        return;
+    }
+    let keys: &[(&str, &str)] = match state.tab() {
+        0 if state.asks_to_remove() => &[("Del", "Remove"), ("Esc", "Keep")],
+        0 if !l.rows.is_empty() => &[("Tab", "Page"), ("I", "Info"), ("Enter", "Done"), ("Del", "Remove"), ("Esc", "Back")],
+        0 => &[("Tab", "Page"), ("Esc", "Back")],
+        1 if l.rows.is_empty() => &[("Tab", "Page"), ("R", "Refresh"), ("Esc", "Back")],
+        1 if state.quest_acts().is_empty() => &[("Tab", "Page"), ("I", "Info"), ("Esc", "Back")],
+        1 => &[("Tab", "Page"), ("I", "Info"), ("Enter", "Restart"), ("Esc", "Back")],
+        _ => &[("Tab", "Page"), ("R", "Refresh"), ("Esc", "Back")],
+    };
+    let question = ["What is there to do?", "Which service do you want to restart?", "What is installed?"][state.tab().min(2)];
+    a.guide(if state.asks_to_remove() { "Remove this task for good?" } else { question }, keys);
+}
 
+fn quest_list(state: &CampState, a: &mut Art, l: &Listing) {
     a.sprite(sprite::COL_NO, [130.0, 193.0], 1.0, MUTED);
     a.sprite(if state.tab() == 0 { sprite::COL_QUEST } else { sprite::COL_NAME }, [470.0, 193.0], 1.0, MUTED);
     if state.tab() < 2 {
-        a.sprite(sprite::COL_STATUS, [1215.0, 193.0], 1.0, MUTED);
+        a.sprite(sprite::COL_STATUS, [1146.0, 193.0], 1.0, MUTED);
     }
     if l.rows.is_empty() {
         empty(a, l.empty, layout::row_rect(CampScreenKind::Quest, 0));
     }
-    for (slot, sel, r) in l.visible() {
+    // While the page opens or closes, the chosen row is its bar.
+    let taken = layers(state.kind(), state.detail()).detail;
+    for (slot, sel, r) in l.visible().filter(|v| !(v.1 && taken)) {
         let b = layout::row_rect(CampScreenKind::Quest, slot);
         if sel {
             a.focus(b, 0.0);
         }
         let c = if sel { BLACK } else if r.active { [117, 205, 247, 255] } else { MUTED };
         a.digits(l.first + slot + 1, 172.0, b[1] + 12.0, 1.0, c);
-        left_text(a, r.left.clone(), [218.0, b[1], if r.right.is_empty() { 840.0 } else { 560.0 }, b[3]], 33.0, c, sel);
-        a.text("camp_row_value_right", &r.right, [790.0, b[1], 520.0, b[3]], 32.0, c);
+        left_text(a, r.left.clone(), [218.0, b[1], if r.right.is_empty() { 800.0 } else { 520.0 }, b[3]], 33.0, c, sel);
+        a.text("camp_row_value_right", &r.right, [730.0, b[1], 510.0, b[3]], 32.0, c);
         if !r.tag.is_empty() {
             let c = if r.tag == "Failed" { [255, 60, 90, 255] } else { c };
-            a.sprite(sprite::BOX, [1215.0, b[1] + b[3] / 2.0], 0.9, c);
-            a.text("status_centre", &r.tag, [1128.0, b[1], 174.0, b[3]], 27.0, c);
+            quest_art::status(a, &r.tag, [1146.0, b[1] + b[3] / 2.0], 0.9, c);
         }
     }
     // The rest of the form stays ruled, as the game shows its unknown requests.
@@ -608,30 +642,31 @@ fn quest(state: &CampState, a: &mut Art) {
             for k in 0..9 {
                 a.shapes.push(slab("quest_blank", [222.0 + 30.0 * k as f32, b[1] + 32.0, 20.0, 3.0], 0.0, [150, 154, 167, 90]));
             }
-            a.sprite(sprite::BOX, [1215.0, b[1] + b[3] / 2.0], 0.9, [150, 154, 167, 70]);
+            a.sprite(sprite::BOX, [1146.0, b[1] + b[3] / 2.0], 0.9, [150, 154, 167, 70]);
         }
     }
     a.scrollbar([38.0, 330.0, 13.0, 330.0], 0.0, l.first, l.shown, l.rows.len());
-    a.info(l.info(), [218.0, 712.0], 860.0, 2, [35, 206, 248, 255]);
+    let head = [35, 206, 248, 255];
+    if state.tab() == 0 && !l.info().is_empty() {
+        // The game's heading and its dot, with the lines beside it.
+        a.sprite_at(sprite::TASK, [226.0, 690.0], 0.92, head);
+        a.sprite(sprite::DOT, [267.0, 779.0], 0.8, head);
+        for (i, line) in wrap(l.info(), 29.0, 860.0, 2).into_iter().enumerate() {
+            a.text("camp_info", line, [296.0, 758.0 + 42.0 * i as f32, 900.0, 42.0], 29.0, WHITE);
+        }
+    } else {
+        a.info(l.info(), [218.0, 712.0], 860.0, 2, head);
+    }
     if let CampSnapshot::Quest(s) = state.snapshot() {
         quest_summary(a, s);
     }
-    let keys: &[(&str, &str)] = match state.tab() {
-        0 if state.asks_to_remove() => &[("Del", "Remove"), ("Esc", "Keep")],
-        0 if !l.rows.is_empty() => &[("Tab", "Page"), ("Enter", "Done"), ("Del", "Remove"), ("Esc", "Back")],
-        0 => &[("Tab", "Page"), ("Esc", "Back")],
-        1 => &[("Tab", "Page"), ("Enter", "Restart"), ("Esc", "Back")],
-        _ => &[("Tab", "Page"), ("R", "Refresh"), ("Esc", "Back")],
-    };
-    let question = ["What is there to do?", "Which service do you want to restart?", "What is installed?"][state.tab().min(2)];
-    a.guide(if state.asks_to_remove() { "Remove this task for good?" } else { question }, keys);
 }
 
 /// One dot for each task on a line, like the trail under "Last Sighted" in the game, and what the other pages hold.
 fn quest_summary(a: &mut Art, s: &QuestSnapshot) {
     const HEAD: Rgba = [35, 206, 248, 255];
     let done = s.tasks.iter().filter(|t| t.done).count();
-    let y = 850.0;
+    let y = 872.0;
     a.text("quest_done", format!("{done} of {} done", s.tasks.len()), [218.0, y - 24.0, 240.0, 48.0], 32.0, HEAD);
     let n = s.tasks.len().clamp(1, 20);
     let step = (560.0 / n as f32).min(90.0);
@@ -649,9 +684,9 @@ fn quest_summary(a: &mut Art, s: &QuestSnapshot) {
     ];
     for (i, (name, value, bad)) in facts.into_iter().enumerate() {
         let x = 218.0 + 330.0 * i as f32;
-        a.shapes.push(slab("quest_fact", [x, 916.0, 300.0, 4.0], 0.0, if bad { [255, 60, 90, 255] } else { [60, 64, 170, 255] }));
-        a.text("quest_fact_name", name, [x, 926.0, 300.0, 32.0], 24.0, MUTED);
-        a.text("quest_fact_value", value, [x, 958.0, 300.0, 44.0], 32.0, if bad { [255, 120, 140, 255] } else { WHITE });
+        a.shapes.push(slab("quest_fact", [x, 930.0, 300.0, 4.0], 0.0, if bad { [255, 60, 90, 255] } else { [60, 64, 170, 255] }));
+        a.text("quest_fact_name", name, [x, 940.0, 300.0, 32.0], 24.0, MUTED);
+        a.text("quest_fact_value", value, [x, 972.0, 300.0, 44.0], 32.0, if bad { [255, 120, 140, 255] } else { WHITE });
     }
 }
 

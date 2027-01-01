@@ -158,6 +158,7 @@ fn sample_quest() -> QuestSnapshot {
         }],
         package_count: Some(950),
         last_upgrade: Some("2026-12-08 09:00".into()),
+        upgraded: vec![],
     }
 }
 
@@ -243,7 +244,7 @@ fn item_and_quest_and_persona_state_transitions_emit_expected_commands() {
     let mut quest = CampState::new(CampScreenKind::Quest, CampSnapshot::Quest(sample_quest()));
     assert_eq!(quest.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::ToggleQuestTask("q1".into())));
     assert_eq!(quest.apply(CampEvent::NextTab), CampOutcome::None);
-    assert_eq!(quest.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::RestartUserService("pipewire.service".into())));
+    assert_eq!(quest.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::Service { unit: "pipewire.service".into(), act: p3r_actions::service::ServiceAct::Restart }));
 }
 
 #[test]

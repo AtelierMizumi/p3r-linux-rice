@@ -29,6 +29,8 @@ use crate::screens::{link_fronts, put_under_people};
 use crate::party::{wanted, wanted_links, Party};
 use crate::preview::Preview;
 use crate::program_watch::ProgramWatch;
+use crate::service_watch::ServiceWatch;
+use p3r_actions::service::act_on_service;
 use crate::stats_watch::StatsWatch;
 use crate::surface::{Surface, SurfaceError, Wl};
 use crate::wipe::{Wipe, WipeArt, WipeKind};
@@ -39,7 +41,7 @@ use p3r_actions::camp::{
     default_item_folders, default_recent_fallback_dirs, default_xbel_path, focus_niri_window, focus_niri_workspace,
     copy_file, copy_path, open_clip_link, open_recent_file, save_clip_picture, show_in_folder, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
     read_persona, read_quests,
-    read_status, pair_bluetooth, restart_user_service, search_bluetooth, set_bluetooth_connected, set_connection_active,
+    read_status, pair_bluetooth, search_bluetooth, set_bluetooth_connected, set_connection_active,
     open_network_settings, set_default_mic, set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, remove_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
 };
 use p3r_actions::displays::{default_displays_path, Displays};
@@ -241,7 +243,7 @@ fn run_slow(cmd: &CampCommand) -> Result<(), String> {
         CampCommand::SetBluetooth { mac, connect } => set_bluetooth_connected(mac, *connect, &OsRunner),
         CampCommand::SearchBluetooth => search_bluetooth(&OsRunner),
         CampCommand::PairBluetooth(mac) => pair_bluetooth(mac, &OsRunner),
-        CampCommand::RestartUserService(unit) => restart_user_service(unit, &OsRunner),
+        CampCommand::Service { unit, act } => act_on_service(unit, *act, &OsRunner),
         CampCommand::SetWifi(on) => set_wifi(*on, &OsRunner),
         CampCommand::SetWarp(on) => set_warp(*on, Duration::from_millis(500), &OsRunner),
         CampCommand::SetConnectionActive { uuid, up, .. } => set_connection_active(uuid, *up, &OsRunner),
@@ -510,6 +512,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     };
     let mut stats_watch = StatsWatch::default();
     let mut program_watch = ProgramWatch::default();
+    let mut service_watch = ServiceWatch::default();
     let mut party = Party::new(&cfg.pack);
     let mut preview = Preview::default();
     let mut equipped = (0u32, Instant::now());
@@ -1157,6 +1160,14 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 ctl.policy.mark_dirty();
             }
         }
+        let unit = ctl.camp.as_ref().filter(|_| ctl.is_visible()).and_then(|c| c.shown_thing()).and_then(|t| match t {
+            p3r_ui::thing::Thing::Service(unit) => Some(unit),
+            _ => None,
+        });
+        if let (Some(facts), Some(camp)) = (service_watch.tick(unit.as_deref(), now), ctl.camp.as_mut()) {
+            camp.detail_mut().heard(facts);
+            ctl.policy.mark_dirty();
+        }
         {
             let want = ctl.camp.as_ref().filter(|_| ctl.is_visible()).and_then(|c| c.shown_thing());
             // So many pixels as the screen has for it.
@@ -1175,7 +1186,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 ctl.policy.animate_until(now + Duration::from_secs_f32(p3r_ui::FLASH_SECONDS));
             }
         }
-        if let Some(camp) = ctl.camp.as_mut().filter(|c| matches!(c.kind(), CampScreenKind::Persona | CampScreenKind::Commu | CampScreenKind::Equip | CampScreenKind::Item)) {
+        if let Some(camp) = ctl.camp.as_mut().filter(|c| matches!(c.kind(), CampScreenKind::Persona | CampScreenKind::Commu | CampScreenKind::Equip | CampScreenKind::Item | CampScreenKind::Quest)) {
             let arcana = camp.chosen_window().and_then(|w| guests.arcana_of(&w.app_id));
             let d = camp.detail_mut();
             d.arcana = arcana;
@@ -1561,7 +1572,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting() || party.is_waiting() || preview.is_waiting()).then_some(Duration::from_millis(30));
         let hear_wake = listener_of_sound.as_ref().filter(|l| l.0.is_some()).map(|l| (l.1 + HEAR).saturating_duration_since(now));
         let job_wake = (job.is_some() || keeper.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
-        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(opt_min(link_watch.wake(now), opt_min(stats_watch.wake(now), program_watch.wake(now))), hear_wake)));
+        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(opt_min(link_watch.wake(now), opt_min(stats_watch.wake(now), opt_min(program_watch.wake(now), service_watch.wake(now)))), hear_wake)));
         wl.wait(Some(listener.as_raw_fd()), timeout)?;
     }
 }
