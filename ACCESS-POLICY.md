@@ -13,7 +13,7 @@ Never run broad recursive scans (`find`, `rg`, `fd`, `locate`, `ls -R`, `du`) ov
 
 ## Read + Write Allowlist
 
-- `/home/thuanc177/Projects/Apps/p3r-desktop-fresh/` — This clean-slate repository.
+- `/home/thuanc177/Projects/Apps/p3r-linux-rice/` — This clean-slate repository.
 - A brand-new, dedicated cache/data/artifact namespace you choose for this fresh build (for example `$XDG_CACHE_HOME/p3r-fresh/`, `$XDG_DATA_HOME/p3r-fresh/`, `$XDG_STATE_HOME/agent-artifacts/p3r-desktop-fresh/`). **Explicitly forbidden:** do NOT reuse `~/.cache/p3r-rice/`, `~/.cache/p3r-preview/`, `~/.local/share/p3r-linux-rice/`, `~/.local/share/fonts/p3r-rice/`, or `~/.local/state/agent-artifacts/p3r-linux-rice/`.
 - Standard toolchain caches (`~/.cache/uv`, `~/.local/share/pnpm`, `~/.cargo`, `~/.rustup`, etc.).
 
@@ -28,7 +28,7 @@ Never run broad recursive scans (`find`, `rg`, `fd`, `locate`, `ls -R`, `du`) ov
 ## Quarantined / Explicitly Denied (Do Not Read, Search, or Cite)
 
 1. **Prior desktop rice attempt (isolated for clean slate):**
-   - `/home/thuanc177/Projects/Apps/p3r-linux-rice/`
+   - `/home/thuanc177/Projects/Apps/p3r-linux-rice-legacy/`
    - `~/.cache/p3r-rice/`, `~/.cache/p3r-preview/`, `~/.local/share/p3r-linux-rice/`, `~/.local/share/fonts/p3r-rice/`, `~/.local/state/agent-artifacts/p3r-linux-rice/`
 2. **Legacy quarantined builds & free VRM models:**
    - `/mnt/Baracuda/Archives/p3r-legacy-quarantine/`

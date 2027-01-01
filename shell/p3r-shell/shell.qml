@@ -1,8 +1,12 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Mpris
+import Quickshell.Wayland
 import Quickshell.Services.Pipewire
 import "Hud.js" as Hud
+import "Niri.js" as Niri
+import "Record.js" as Record
 import "Sound.js" as Sound
 
 ShellRoot {
@@ -29,7 +33,9 @@ ShellRoot {
     property int brightnessPct: -1
     property int batteryPct: -1
     property string batteryStatus: ""
-    property string imeLabel: "EN"
+    property int batterySaid: 100 // the last level warned about
+    property string imeEngine: ""
+    readonly property string imeLabel: Hud.imeLabel(imeEngine)
     property date nowDate: now()
     property bool pendingVolOsd: false
     property bool pendingBrightOsd: false
@@ -112,14 +118,56 @@ ShellRoot {
         }
     }
 
+    Drives {
+        sessionBin: root.sessionBin
+        onTell: (dev, title, body, act) => notes.tell("Drive", title, body, act, false, dev)
+        onGone: dev => notes.close(notes.idOf(dev))
+    }
+
+    Net {
+        id: net
+        onNews: (title, body) => notes.tell("Network", title, body, () => Quickshell.execDetached([root.sessionBin, "--toggle", "commu"]))
+    }
+
+    // The recording of the screen goes on without this shell; one that starts later asks for it.
+    property real recordingSince: 0
+    property bool recordingStops: false
+    RecordBeat { running: root.recordingSince > 0 }
+    function recordingNews(line) {
+        const n = Record.read(line);
+        if (!n)
+            return;
+        if (n.since !== undefined)
+            recordingSince = n.since;
+        recordingStops = n.stopping;
+        if (n.title)
+            notes.tell("Recording", n.title, n.body, () => {
+                if (n.file)
+                    Quickshell.execDetached(["xdg-open", n.file]);
+            });
+    }
+    Process {
+        command: [root.sessionBin, "--record", "status"]
+        running: true
+        stdout: SplitParser { onRead: since => root.recordingNews("record on " + since) }
+    }
+
+    TrayMenu {
+        id: trayMenu
+        theme: theme
+    }
+
     FileView {
         id: menuSettings
         path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/p3r-desktop/settings.json"
         blockLoading: true
+        watchChanges: true
+        onFileChanged: reload()
         printErrors: false
     }
 
     NoteLog {
+        art: Quickshell.env("P3R_HUD_DIR") || ""
         theme: theme
         notes: notes
         output: root.focusedOutput
@@ -135,6 +183,13 @@ ShellRoot {
         cpuPct: root.cpuPct
         memPct: root.memPct
         notes: notes
+        net: net.now
+        recordingSince: root.recordingSince
+        recordingStops: root.recordingStops
+        onTrayMenu: (item, x, screen) => {
+            trayMenu.screen = screen;
+            trayMenu.show(item, x);
+        }
         darkHour: root.darkHour
         art: Quickshell.env("P3R_HUD_DIR") || ""
         mayMove: root.batteryStatus !== "Discharging" && !lockScreen.locked
@@ -152,8 +207,35 @@ ShellRoot {
         onChosen: mode => Quickshell.execDetached([root.sessionBin, "--display", mode])
     }
 
+    SpaceScreen {
+        id: space
+        art: Quickshell.env("P3R_SPACE_DIR") || ""
+        workspaces: root.workspaces
+        windows: root.windows
+        focusedOutput: root.focusedOutput
+        nowDate: root.nowDate
+        locked: lockScreen.locked
+        onOpened: {
+            notes.logOpen = false;
+            displayMenu.open = false;
+        }
+    }
+
     OsdOverlay {
         id: osd
+        theme: theme
+        onOsdVisibleChanged: if (osdVisible) imeCard.hide()
+    }
+
+    // Plasma shares this file: it is only read.
+    FileView {
+        id: imeProfile
+        path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/fcitx5/profile"
+        blockLoading: true
+        printErrors: false
+    }
+    ImeCard {
+        id: imeCard
         theme: theme
     }
 
@@ -218,61 +300,6 @@ ShellRoot {
     }
 
     // Event-driven Niri IPC state sync (workspaces & windows)
-    // An event during a query means its answer may already be old: ask once more afterwards.
-    property bool askAgain: false
-    function refreshNiriState() {
-        if (wsQuery.running || winQuery.running) {
-            askAgain = true;
-            return;
-        }
-        askAgain = false;
-        wsQuery.running = true;
-        winQuery.running = true;
-    }
-    function queryDone() {
-        if (askAgain && !wsQuery.running && !winQuery.running)
-            Qt.callLater(refreshNiriState);
-    }
-
-    Process {
-        id: wsQuery
-        command: ["niri", "msg", "--json", "workspaces"]
-        onExited: root.queryDone()
-        running: true
-        stdout: SplitParser {
-            onRead: function(line) {
-                try {
-                    var parsed = JSON.parse(line);
-                    if (Array.isArray(parsed)) {
-                        root.workspaces = parsed;
-                        for (var i = 0; i < parsed.length; i++) {
-                            if (parsed[i].is_focused && parsed[i].output) {
-                                root.focusedOutput = parsed[i].output;
-                            }
-                        }
-                    }
-                } catch (e) {}
-            }
-        }
-    }
-
-    Process {
-        id: winQuery
-        command: ["niri", "msg", "--json", "windows"]
-        onExited: root.queryDone()
-        running: true
-        stdout: SplitParser {
-            onRead: function(line) {
-                try {
-                    var parsed = JSON.parse(line);
-                    if (Array.isArray(parsed)) {
-                        root.windows = parsed;
-                    }
-                } catch (e) {}
-            }
-        }
-    }
-
     Process {
         id: eventStream
         command: ["niri", "msg", "--json", "event-stream"]
@@ -281,12 +308,14 @@ ShellRoot {
             onRead: function(line) {
                 try {
                     var ev = JSON.parse(line);
-                    if (ev.WorkspacesChanged && ev.WorkspacesChanged.workspaces) {
-                        root.workspaces = ev.WorkspacesChanged.workspaces;
+                    // The stream begins with all windows and workspaces.
+                    const now = Niri.step({ workspaces: root.workspaces, windows: root.windows }, ev);
+                    if (now.windows !== root.windows)
+                        root.windows = now.windows;
+                    if (now.workspaces !== root.workspaces) {
+                        root.workspaces = now.workspaces;
                         const front = root.workspaces.find(w => w.is_focused);
                         root.focusedOutput = front && front.output || "";
-                    } else if (ev.WorkspaceActivated || ev.WindowFocusChanged || ev.WindowsChanged || ev.WindowOpenedOrChanged || ev.WindowClosed || ev.WorkspaceUrgencyChanged) {
-                        root.refreshNiriState();
                     }
                 } catch (e) {}
             }
@@ -301,6 +330,55 @@ ShellRoot {
         interval: 2000
         repeat: false
         onTriggered: eventStream.running = true
+    }
+
+    // Chosen on the Away page of Config; nothing by default. A film or a call that keeps the screen awake holds both off.
+    // Numbers of their own: the file is read again for each chime, and a timer made anew would start from the beginning.
+    readonly property int offAfter: away.off
+    readonly property int lockAfter: away.lock
+    readonly property var away: Hud.away(menuSettings.text(), Number(Quickshell.env("P3R_FAKE_MINUTE")) || 60)
+    // Made anew for each choice: one that is switched on after it was made never tells (Quickshell 0.3.2).
+    Instantiator {
+        model: root.offAfter > 0 ? [root.offAfter] : []
+        IdleMonitor {
+            required property int modelData
+            timeout: modelData
+            onIsIdleChanged: if (isIdle) Quickshell.execDetached(["niri", "msg", "action", "power-off-monitors"]) // any input lights them
+        }
+    }
+    Instantiator {
+        model: root.lockAfter > 0 ? [root.lockAfter] : []
+        IdleMonitor {
+            required property int modelData
+            timeout: modelData
+            onIsIdleChanged: if (isIdle) lockScreen.lockNow()
+        }
+    }
+
+    // Media keys. The player answers a moment later, so the card waits for it.
+    property string lastPlayer: ""
+    readonly property var players: Mpris.players.values // looked for from the start: the service only begins when asked
+    function steerPlayer(what) {
+        const p = Hud.pickPlayer(players, lastPlayer);
+        if (p) {
+            lastPlayer = p.dbusName;
+            if (what === "next" && p.canGoNext)
+                p.next();
+            else if (what === "previous" && p.canGoPrevious)
+                p.previous();
+            else if (what === "toggle" && p.canTogglePlaying)
+                p.togglePlaying();
+        }
+        playerAnswer.restart();
+    }
+    Timer {
+        id: playerAnswer
+        interval: 350
+        onTriggered: {
+            const p = root.players.find(p => p.dbusName === root.lastPlayer) || null;
+            const card = Hud.playerCard(p);
+            osd.trigger(card.title, card.value, card.part, false);
+        }
     }
 
     // Lightweight single-shot status reader (audio, brightness, battery, IME)
@@ -341,11 +419,19 @@ ShellRoot {
                 var batVal = parseInt(parts[3], 10);
                 root.batteryPct = (!isNaN(batVal) && batVal >= 0) ? batVal : -1;
                 root.batteryStatus = parts[4].trim();
+                const low = Hud.batteryStep(root.batterySaid, root.batteryPct, root.batteryStatus === "Discharging");
+                if (low.said > root.batterySaid)
+                    notes.close(notes.idOf("Battery")); // the charger is in
+                root.batterySaid = low.said;
+                if (low.tell)
+                    notes.tell("Battery", "Battery at " + root.batteryPct + "%", "Plug the charger in.", () => {}, low.urgent);
 
-                root.imeLabel = Hud.imeLabel(parts[5].trim());
+                root.imeEngine = parts[5].trim();
                 if (root.pendingImeOsd) {
                     root.pendingImeOsd = false;
-                    osd.trigger("TYPING", ({ EN: "English", VI: "Tiếng Việt", JA: "日本語" })[root.imeLabel] || root.imeLabel, 1, false);
+                    imeProfile.reload();
+                    osd.osdVisible = false; // both cards stand in the same place
+                    imeCard.show(Hud.imeItems(imeProfile.text(), root.imeEngine), root.imeEngine);
                 }
 
                 if (root.pendingVolOsd) {
@@ -422,23 +508,39 @@ ShellRoot {
                         dayChange.rehearse();
                     } else if (cmd === "day-ready") {
                         dayChange.ready(clientSock);
+                    } else if (cmd === "space") {
+                        space.toggle();
                     } else if (cmd === "notes") {
+                        space.open = false;
                         notes.toggleLog();
                     } else if (cmd === "notes-close") {
                         notes.logOpen = false;
+                        space.open = false;
                     } else if (cmd === "quiet") {
                         notes.quietByHand = !notes.quietByHand;
                     } else if (cmd.startsWith("display")) {
                         notes.logOpen = false;
+                        space.open = false;
                         displayMenu.press(cmd.split(" ")[1] || "extend");
                     } else if (cmd === "osd-ime") {
                         root.pendingImeOsd = true;
                         statusPoll.running = false;
                         statusPoll.running = true;
+                    } else if (cmd.startsWith("record ")) {
+                        root.recordingNews(cmd);
+                    } else if (cmd.startsWith("media ")) {
+                        root.steerPlayer(cmd.split(" ")[1]);
+                    } else if (/^osd-mic (on|off) \d+$/.test(cmd)) {
+                        const mic = cmd.split(" ");
+                        osd.trigger("MICROPHONE", mic[1] === "on" ? mic[2] + "%" : "MUTED", parseInt(mic[2], 10) / 100.0, mic[1] !== "on");
                     } else if (cmd === "osd-vol") {
                         root.pendingVolOsd = true;
                         statusPoll.running = false;
                         statusPoll.running = true;
+                    } else if (/^osd-bright \d+$/.test(cmd)) {
+                        // Of all screens together, as p3r-daemon set it.
+                        var pct = Math.min(100, parseInt(cmd.split(" ")[1], 10));
+                        osd.trigger("DISPLAY BRIGHTNESS", pct + "%", pct / 100.0, false);
                     } else if (cmd === "osd-bright") {
                         root.pendingBrightOsd = true;
                         statusPoll.running = false;

@@ -28,12 +28,13 @@ export XDG_RUNTIME_DIR="$tmp/run"
 
 cp -r "${P3R_LOCK_SHELL:-$ROOT/shell/p3r-shell}" "$tmp/shell"
 mkdir "$tmp/pam"
-sed -i -e "s|config: \"system-auth\"|configDirectory: \"$tmp/pam\"; config: \"p3r-test\"|" \
+sed -i -e 's/config: Quickshell.env("P3R_PAM_CONFIG") || "system-auth"/config: "p3r-test"/' \
+  -e "s#configDirectory: Quickshell.env(\"P3R_PAM_DIR\") || \"/etc/pam.d\"#configDirectory: \"$tmp/pam\"#" \
   -e 's|^\( *\)readonly property bool secure: sessionLock.secure|&\n\1onSecureChanged: console.warn("TEST secure", secure)|' "$tmp/shell/LockScreen.qml"
 sed -i 's|^    property var face: Lock.start()|&\n    onFaceChanged: console.warn("TEST face", face.phase, face.message)|' "$tmp/shell/LockScreen.qml"
 sed -i 's|^    readonly property bool turning:.*|&\n    onTurningChanged: console.warn("TEST turning", turning)|' "$tmp/shell/TitleScene.qml"
 grep -q 'TEST face' "$tmp/shell/LockScreen.qml" && grep -q 'TEST turning' "$tmp/shell/TitleScene.qml" || { echo "the copy could not be prepared" >&2; exit 1; }
-! grep -q 'system-auth' "$tmp/shell/LockScreen.qml" && grep -q "$tmp/pam" "$tmp/shell/LockScreen.qml" || { echo "refusing: the copy still asks the real PAM stack" >&2; exit 1; }
+! grep -qE 'system-auth|/etc/pam|P3R_PAM' "$tmp/shell/LockScreen.qml" && grep -q "$tmp/pam" "$tmp/shell/LockScreen.qml" || { echo "refusing: the copy still asks the real PAM stack" >&2; exit 1; }
 # Nothing outside the nested session may lock or be held up by the copy.
 sed -i -e 's|\["dbus-monitor".*|["sleep", "infinity"|' -e "/type='signal',interface='org.freedesktop.login1.Manager'/s|.*|]|" -e 's|\["systemd-inhibit".*"cat"\]|["cat"]|' "$tmp/shell/shell.qml"
 ! grep -qE 'command: \["(dbus-monitor|systemd-inhibit)' "$tmp/shell/shell.qml" || { echo "refusing: the copy still talks to logind" >&2; exit 1; }

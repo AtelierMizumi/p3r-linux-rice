@@ -53,7 +53,7 @@ Item {
         Pic { id: masks; name: "masks"; visible: false }
         Pic { id: edges; name: "edges"; visible: false }
         Pic { id: warp; name: "warp"; visible: false }
-        Pic { id: word; name: "word-" + Hud.dayWord(date.now, date.darkHour).replace(" ", ""); visible: false }
+        Pic { id: word; readonly property string says: Hud.dayWord(date.now, date.darkHour); name: "word-" + says.replace(" ", ""); visible: false }
         component Tiled: ShaderEffectSource { live: false; wrapMode: ShaderEffectSource.Repeat; visible: false }
         Tiled { id: formsTile; sourceItem: forms }
         Tiled { id: masksTile; sourceItem: masks }
@@ -68,12 +68,13 @@ Item {
             property var warp: warpTile
             property var word: word
             property real wordWidth: word.implicitWidth
+            property real shore: Hud.waterLeft(word.says, wordWidth, clock.x)
             property real level: Hud.waterLevel(Hud.moonFraction(date.now))
             readonly property var run: Hud.waveDrift(date.seconds)
             property vector4d drift: Qt.vector4d(run[0], run[1], run[2], run[3])
             property vector2d stir: Qt.vector2d(date.seconds * 0.5 % 1, date.seconds * 0.05 % 1)
             readonly property var at: Hud.wordPlace(date.tuck)
-            property vector2d place: Qt.vector2d(at[0], at[1])
+            property vector3d place: Qt.vector3d(at[0], at[1], at[2])
             property color base: date.dark ? Qt.rgba(0.02, 0.49, 0.03, 1) : Qt.rgba(0.035, 0.13, 0.87, 1)
             property color font: date.dark ? Qt.rgba(0.27, 0.88, 0.08, 1) : Qt.rgba(0.05, 0.48, 0.86, 1)
             property color back: date.dark ? Qt.rgba(0.065, 0.40, 0.09, 1) : Qt.rgba(0.098, 0.106, 0.38, 1)

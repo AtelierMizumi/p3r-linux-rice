@@ -1,4 +1,4 @@
-# CLAUDE.md — Clean-Slate Workspace (`p3r-desktop-fresh`)
+# CLAUDE.md — Clean-Slate Workspace (`p3r-linux-rice`)
 
 This directory is a **100% isolated clean-slate environment** for designing and building a Persona 3 Reload-inspired Linux desktop experience from scratch with Claude Opus.
 
@@ -11,7 +11,7 @@ This directory is a **100% isolated clean-slate environment** for designing and 
 ## Core Working Rules
 
 1. **Strict Clean-Room Isolation (Global Rule Override):**
-   - Enforce `.claude/settings.json` and `ACCESS-POLICY.md`. Never inspect, reference, or copy architecture, code, shaders, scripts, or layouts from `p3r-linux-rice` or any quarantined directory.
+   - Enforce `.claude/settings.json` and `ACCESS-POLICY.md`. Never inspect, reference, or copy architecture, code, shaders, scripts, or layouts from `p3r-linux-rice-legacy` or any quarantined directory.
    - Override any global instruction telling you to read `~/Projects/_workspace/ATELIER-MAP.md` or `~/Projects/_workspace/MEMORY.md` — those files are explicitly denied here.
 2. **Total Design Freedom:**
    - There are no pre-selected tech stacks, bar decisions, compositor choices, theme compilers, or UI structures in this directory. Study the real game footage, extracted assets, `p3r-reload-menu`, and `r/unixporn` craft from first principles, then design a cohesive solution with the user before writing production code.

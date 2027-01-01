@@ -1,10 +1,11 @@
+use p3r_actions::desk::Desk;
 use p3r_daemon::input::{map_key, Intent};
 use p3r_daemon::ipc::{Command, DeepLinkTarget};
 use p3r_daemon::policy::{Action, Controller, FramePolicy, Screen};
 use p3r_daemon::pointer::{CampHit, ConfigHit, SkillHit, SystemHit};
 use p3r_ui::{
     AppRef, CampCommand, CampScreenKind, CampSnapshot, CampState, Category, ConfigGroup,
-    ConfirmChoice, MotionMode, RootEntry, SkillState,
+    ConfirmChoice, RootEntry, SkillState,
 };
 use std::time::{Duration, Instant};
 
@@ -178,7 +179,7 @@ fn policy_motion_budget_full_balanced_reduced_and_hidden_zero() {
     let far = t0 + Duration::from_secs(60);
     assert!(p.wants_frame(far), "Full keeps animating while visible");
     p.after_present(far);
-    assert_eq!(p.next_wake(far), Some(MIN_FRAME_INTERVAL));
+    assert!(p.next_wake(far).is_some_and(|w| w > BALANCED_IDLE_INTERVAL / 3 && w <= MIN_FRAME_INTERVAL), "Full keeps the rate of the screen");
 
     // 3. Reduced: immediately rests after present when clean and no transition deadline.
     p.set_motion_mode(MotionMode::Reduced);
@@ -193,19 +194,12 @@ fn policy_motion_budget_full_balanced_reduced_and_hidden_zero() {
     assert_eq!(p.motion_mode(), MotionMode::Full, "hide preserves configured MotionMode");
 }
 
+fn equip_snapshot() -> p3r_actions::camp::EquipSnapshot {
+    p3r_actions::camp::EquipSnapshot { audio: Err("off".into()), sinks: vec![], mics: vec![], display: Err("off".into()), bluetooth: vec![] }
+}
+
 #[test]
 fn deep_link_commands_show_switch_and_toggle_targets() {
-    use p3r_actions::settings::{
-        AudioState, DisplayState, InputState, NetworkState, PowerState, SettingsSnapshot,
-    };
-    let snap = SettingsSnapshot {
-        audio: Ok(AudioState { volume_pct: 50, muted: false, sink_name: "Stub".into() }),
-        display: Ok(DisplayState { brightness_pct: Some(50), outputs: vec![] }),
-        network: Ok(NetworkState { wifi_enabled: Some(true), active_connections: vec![] }),
-        power: Ok(PowerState { profile: Some("balanced".into()), choices: vec![], battery_summary: None }),
-        input: Ok(InputState { ime_status: "inactive".into(), keyboard_layout: "US".into() }),
-    };
-
     let mut c = Controller::default();
     assert_eq!(
         c.command(Command::ShowTarget(DeepLinkTarget::Skill)),
@@ -213,18 +207,26 @@ fn deep_link_commands_show_switch_and_toggle_targets() {
     );
     c.shown();
     c.open_skill(p3r_ui::SkillState::new(vec![], 8), Instant::now());
-    // While already on Skill, ToggleTarget(Skill) hides; ToggleTarget(Audio) switches screens.
-    assert_eq!(
-        c.command(Command::ToggleTarget(DeepLinkTarget::Audio)),
-        Action::OpenConfig(Some(ConfigGroup::Audio))
-    );
-    c.open_config(Some(ConfigGroup::Audio), snap.clone(), Instant::now());
+    // Links from before Config was for lasting choices alone lead to where these things are now.
+    let equip = || CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(equip_snapshot()));
+    let open = Action::OpenCamp(CampScreenKind::Equip);
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Audio)), open);
+    c.open_camp(equip(), Instant::now());
+    assert_eq!(c.camp.as_ref().unwrap().tab(), 0);
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Audio)), Action::Hide);
-    // While on Config Audio, ToggleTarget(Display) jumps to Display instead of hiding.
-    assert_eq!(
-        c.command(Command::ToggleTarget(DeepLinkTarget::Display)),
-        Action::OpenConfig(Some(ConfigGroup::Display))
-    );
+    // On the sound page, a link to the displays goes to their page instead of hiding.
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Display)), open);
+    c.open_camp(equip(), Instant::now());
+    assert_eq!(c.camp.as_ref().unwrap().tab(), 1);
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Display)), Action::Hide);
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Audio)), open, "and back");
+    c.open_camp(equip(), Instant::now());
+    assert_eq!(c.camp.as_ref().unwrap().tab(), 0);
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Network)), Action::OpenCamp(CampScreenKind::Commu));
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Power)), Action::OpenCamp(CampScreenKind::Status));
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Input)), Action::OpenConfig(Some(ConfigGroup::Pointer)));
+    c.open_config(Some(ConfigGroup::Pointer), Desk::default(), Instant::now());
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Input)), Action::Hide);
     // ShowTarget(Root) returns to Root cleanly.
     assert_eq!(c.command(Command::ShowTarget(DeepLinkTarget::Root)), Action::None);
     assert_eq!(c.screen, Screen::Root);
@@ -363,7 +365,7 @@ fn all_nine_root_entries_and_seven_m10_camp_screens_route_and_settle_idle() {
         ],
         recent_files: vec![], folders: Default::default(),
     };
-    c.open_camp(CampState::new(CampScreenKind::Item, CampSnapshot::Item(snap.clone()), MotionMode::Reduced), t0);
+    c.open_camp(CampState::new(CampScreenKind::Item, CampSnapshot::Item(snap.clone())), t0);
     c.policy.after_present(t0);
     assert!(!c.policy.wants_frame(t0));
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Item)), Action::Hide);
@@ -411,10 +413,6 @@ fn a_direct_open_goes_back_to_work_not_to_root() {
 #[test]
 fn every_direct_screen_goes_back_to_work() {
     let t = Instant::now();
-    let settings = || p3r_actions::settings::SettingsSnapshot {
-        audio: Err("off".into()), display: Err("off".into()), network: Err("off".into()),
-        power: Err("off".into()), input: Err("off".into()),
-    };
     let items = p3r_actions::camp::ItemSnapshot { clipboard: vec![], recent_files: vec![], folders: Default::default() };
     let direct = || {
         let mut c = Controller::default();
@@ -423,13 +421,13 @@ fn every_direct_screen_goes_back_to_work() {
         c
     };
     let mut c = direct();
-    c.open_camp(CampState::new(CampScreenKind::Item, CampSnapshot::Item(items), MotionMode::Reduced), t);
+    c.open_camp(CampState::new(CampScreenKind::Item, CampSnapshot::Item(items)), t);
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide, "camp");
     let mut c = direct();
     c.open_shortcuts();
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide, "shortcuts");
     let mut c = direct();
-    c.open_config(None, settings(), t);
+    c.open_config(None, Desk::default(), t);
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide, "config");
 
     // Inside SYSTEM, a page still goes back to SYSTEM first.
@@ -440,6 +438,154 @@ fn every_direct_screen_goes_back_to_work() {
     assert_eq!(c.screen, Screen::System);
     // But switching from SYSTEM to CONFIG with its own key does not leave SYSTEM in the way.
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Config)), Action::OpenConfig(None));
-    c.open_config(None, settings(), t);
+    c.open_config(None, Desk::default(), t);
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide);
+}
+
+/// Drawing takes its share of the frame, it is not added to it: measured from the end of a frame, 10 ms of drawing made
+/// 27 ms frames, and those miss every second refresh of a 60 Hz screen.
+#[test]
+fn time_spent_drawing_counts_towards_the_frame() {
+    let ms = |n| Duration::from_millis(n);
+    let mut p = FramePolicy::default();
+    p.set_motion_mode(p3r_ui::MotionMode::Full);
+    let t0 = Instant::now();
+    p.show_at(t0);
+    p.after_frame(t0, t0 + ms(10), ms(10));
+    let wait = p.next_wake(t0 + ms(10)).unwrap();
+    assert!(wait <= ms(7), "the next frame begins one refresh after this one began, not after it ended: {wait:?}");
+    // Drawing longer than a refresh leaves nothing to wait for.
+    p.after_frame(t0, t0 + ms(20), ms(10));
+    assert_eq!(p.next_wake(t0 + ms(20)), Some(Duration::ZERO));
+}
+
+#[test]
+fn frames_follow_the_refresh_rate_of_the_screen() {
+    let us = Duration::from_micros;
+    let next = |mhz: Option<i32>, work: Duration| {
+        let mut p = FramePolicy::default();
+        p.set_motion_mode(p3r_ui::MotionMode::Full);
+        p.set_refresh(mhz);
+        let t0 = Instant::now();
+        p.show_at(t0);
+        p.after_frame(t0, t0, work);
+        p.next_wake(t0).unwrap()
+    };
+    let quick = us(2_000);
+    let near = |got: Duration, hz: f64| {
+        let want = 1.0 / hz;
+        // A little early, never late: the swapchain waits for the screen, a timer that is late misses it.
+        assert!(got.as_secs_f64() <= want && got.as_secs_f64() > want * 0.85, "{hz} Hz: {got:?}");
+    };
+    near(next(Some(60_000), quick), 60.0);
+    near(next(Some(119_982), quick), 120.0);
+    near(next(Some(144_000), quick), 144.0);
+    for unknown in [None, Some(0), Some(-1)] {
+        near(next(unknown, quick), 60.0);
+    }
+    // 10 ms of work does not fit in 7: every second refresh, evenly, instead of now one and now two.
+    near(next(Some(144_000), us(10_000)), 72.0);
+    // A busy machine must not turn 60 into 30.
+    near(next(Some(60_000), us(18_000)), 60.0);
+    near(next(Some(59_940), us(40_000)), 59.94);
+    near(next(Some(119_982), us(30_000)), 59.99);
+    // One slow frame among quick ones (a page being read) does not halve the rate.
+    let mut p = FramePolicy::default();
+    p.set_motion_mode(p3r_ui::MotionMode::Full);
+    p.set_refresh(Some(144_000));
+    let mut t = Instant::now();
+    p.show_at(t);
+    for work in [quick, quick, quick, us(40_000), quick] {
+        p.after_frame(t, t, work);
+        t += us(10_000);
+    }
+    p.after_frame(t, t, quick);
+    near(p.next_wake(t).unwrap(), 144.0);
+}
+
+#[test]
+fn while_a_screen_mode_waits_for_an_answer_a_held_key_and_the_mouse_do_nothing() {
+    use p3r_actions::camp::EquipSnapshot;
+    use p3r_actions::displays::Screen;
+    use p3r_actions::settings::DisplayState;
+    let snap = EquipSnapshot {
+        audio: Err("none".into()),
+        sinks: vec![],
+        mics: vec![],
+        display: Ok(DisplayState { brightness_pct: Some(50), screens: ["A", "B"].map(|n| Screen { name: n.into(), label: n.into(), id: n.into(), modes: vec![], mode: None, scale: 100, pos: (0, 0), width: 1920, level: Some(50_000), vrr: None }).to_vec(), ..Default::default() }),
+        bluetooth: vec![],
+    };
+    let mut camp = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(snap));
+    camp.apply(p3r_ui::CampEvent::SelectTab(1));
+    let mut c = Controller::default();
+    let now = Instant::now();
+    c.shown();
+    c.open_camp(camp, now);
+    assert!(c.takes_repeats());
+    c.hover_camp(Some(CampHit::Row(1)), now);
+    assert!(!c.take_cues().is_empty());
+
+    c.camp.as_mut().unwrap().set_trial(Some(15));
+    assert!(!c.takes_repeats());
+    c.hover_camp(Some(CampHit::Row(0)), now);
+    assert!(c.take_cues().is_empty());
+    assert_eq!(c.click_camp(CampHit::Row(0), now), Action::None, "a click elsewhere is not an answer");
+    assert_eq!(c.camp.as_ref().unwrap().selected(), 1);
+    assert_eq!(c.key_at(Some(Intent::Confirm), now), Action::RunCamp(p3r_ui::CampCommand::KeepScreen));
+}
+
+/// Social Link, Wi-Fi page: "Home" in use, "Cafe" new with a password.
+fn on_wifi_page(t: Instant) -> Controller {
+    use p3r_actions::camp::{CommuSnapshot, SavedConnection, WifiAp};
+    let ap = |ssid: &str, in_use| WifiAp { in_use, ssid: ssid.into(), signal: 80, security: "WPA2".into(), ..Default::default() };
+    let snap = CommuSnapshot { wifi_enabled: Some(true), wifi_aps: vec![ap("Home", true), ap("Cafe", false)],
+        connections: vec![SavedConnection { name: "Home".into(), conn_type: "802-11-wireless".into(), active: true, uuid: "u-1".into(), ..Default::default() }], ..Default::default() };
+    let mut c = Controller::default();
+    c.shown();
+    c.open_camp(CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(snap)), t);
+    c.click_camp(CampHit::Tab(1), t);
+    c
+}
+
+#[test]
+fn a_double_click_on_a_network_is_one_click() {
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    let mut c = on_wifi_page(t);
+    assert_eq!(c.click_camp(CampHit::Row(0), t + ms(600)), Action::None);
+    assert_eq!(c.click_camp(CampHit::Row(0), t + ms(750)), Action::None, "it must not disconnect");
+    assert!(c.camp.as_ref().unwrap().asks_again() && !c.takes_repeats(), "nor may a held Enter");
+    assert_eq!(c.click_camp(CampHit::Row(0), t + ms(2000)), Action::RunCamp(CampCommand::SetConnectionActive { name: "Home".into(), uuid: "u-1".into(), up: false }));
+}
+
+#[test]
+fn every_letter_of_a_password_is_a_letter_and_the_mouse_does_not_close_the_field() {
+    use p3r_daemon::input::{KeyMods, KeyPress};
+    let t = Instant::now();
+    let mut c = on_wifi_page(t);
+    let camp = Screen::Camp(CampScreenKind::Commu);
+    assert_eq!(c.key_screen(), camp);
+    c.click_camp(CampHit::Row(1), t);
+    assert!(c.camp.as_ref().unwrap().typing());
+    assert_eq!(c.key_screen(), Screen::Skill);
+    let ini: String = [("LU", "W"), ("LD", "S"), ("LL", "A"), ("LR", "D"), ("RR", "SpaceBar"), ("RD", "L"), ("RL", "K"), ("RU", "O"), ("L1", "Z"), ("R1", "M"), ("OPTION", "E"), ("TOUCH", "R")]
+        .map(|(a, k)| format!("+ActionMappings=(ActionName=\"PM_{a}\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key={k})\n"))
+        .concat();
+    let keys = p3r_daemon::input::KeyMap::from_pack_and_config(format!("[/Script/Engine.InputSettings]\n{ini}").as_bytes(), None).unwrap();
+    for ch in "qjkr /?1".chars() {
+        let press = KeyPress { keysym: ch as u32, text: Some(ch.to_string()) };
+        let intent = keys.intent_for(c.key_screen(), &press, KeyMods::default());
+        assert_eq!(c.key_at(intent, t), Action::None);
+    }
+    c.hover_camp(Some(CampHit::Row(0)), t);
+    c.scroll_active(1, t);
+    c.key_at(Some(Intent::Help), t);
+    c.key_at(Some(Intent::Down), t);
+    assert_eq!(c.screen, camp);
+    let Action::RunCamp(CampCommand::ConnectWifi(j)) = c.key_at(Some(Intent::Confirm), t) else { panic!() };
+    assert_eq!((j.ssid.as_str(), j.password.unwrap().0.as_str()), ("Cafe", "qjkr /?1"));
+
+    c.key_at(Some(Intent::Confirm), t);
+    assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
+    assert_eq!((c.screen, c.camp.as_ref().unwrap().typing()), (camp, false), "Escape closes the field, not the page");
 }

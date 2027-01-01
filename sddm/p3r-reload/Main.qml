@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import SddmComponents 2.0
 import "./components"
+import "./components/Slots.js" as Slots
 
 Item {
     id: root
@@ -21,6 +22,7 @@ Item {
     property string statusMessage: ""
     property bool isError: false
     property bool busy: false
+    property string pamWords: "" // what PAM itself said, such as a locked account
 
     readonly property int userCount: (typeof userModel !== "undefined" && userModel && userModel.count !== undefined) ? userModel.count : 0
 
@@ -53,19 +55,25 @@ Item {
         isError = false;
     }
 
-    function submitLogin() {
+    function submitLogin(password, session) {
         if (busy) return;
         var uname = userNameAt(currentUserIndex);
-        if (!uname || passwordInput.text.length === 0) {
-            statusMessage = uname ? "Enter password to unlock session" : "No user selected";
+        if (!uname || password.length === 0) {
+            statusMessage = uname ? (loadScreen.ready ? "Enter your password." : "Enter password to unlock session") : "No user selected";
             isError = true;
-            passwordInput.forceActiveFocus();
+            takeKeyboard();
             return;
         }
         busy = true;
+        pamWords = "";
         isError = false;
         statusMessage = "Starting session...";
-        sddm.login(uname, passwordInput.text, sessionPicker.currentIndex);
+        sddm.login(uname, password, session);
+    }
+
+    function takeKeyboard() {
+        if (loadScreen.ready) loadScreen.forceActiveFocus();
+        else passwordInput.forceActiveFocus();
     }
 
     Component.onCompleted: {
@@ -74,7 +82,8 @@ Item {
                 currentUserIndex = userModel.lastIndex;
             }
         }
-        passwordInput.forceActiveFocus();
+        loadScreen.selected = Slots.initial(typeof sessionModel !== "undefined" && sessionModel ? sessionModel.lastIndex : -1, sessionNames.count);
+        takeKeyboard();
     }
 
     Connections {
@@ -82,20 +91,25 @@ Item {
         function onLoginFailed() {
             root.busy = false;
             root.isError = true;
-            root.statusMessage = "Authentication failed — check your password";
+            root.statusMessage = root.pamWords !== "" ? root.pamWords : loadScreen.ready ? "Wrong password. Try again." : "Authentication failed — check your password";
             passwordInput.text = "";
-            passwordInput.forceActiveFocus();
+            if (loadScreen.ready) loadScreen.refused();
+            root.takeKeyboard();
             shakeAnim.restart();
         }
+        function onInformationMessage(message) {
+            root.pamWords = message.trim();
+        }
         function onLoginSucceeded() {
-            root.busy = false;
+            root.busy = loadScreen.ready; // nothing more to type: the session is starting
             root.isError = false;
-            root.statusMessage = "Authenticated";
+            root.statusMessage = loadScreen.ready ? "Loading..." : "Authenticated";
         }
     }
 
     // Background + static HUD across primary (and mirror displays if screenModel exists)
     BackdropLayer {
+        visible: !loadScreen.ready
         anchors.fill: parent
         backgroundSource: root.bgPath
         watermarkText: root.watermark
@@ -106,6 +120,7 @@ Item {
     // Active primary stage geometry (handles multi-monitor via screenModel or full window in test-mode)
     Item {
         id: primaryStage
+        visible: !loadScreen.ready
         readonly property int primIdx: (typeof screenModel !== "undefined" && screenModel && screenModel.primary !== undefined) ? screenModel.primary : 0
         readonly property rect primRect: (typeof screenModel !== "undefined" && screenModel && screenModel.count > 0 && screenModel.geometry !== undefined)
             ? screenModel.geometry(primIdx)
@@ -296,8 +311,8 @@ Item {
                             visible: passwordInput.text.length === 0
                         }
 
-                        Keys.onReturnPressed: root.submitLogin()
-                        Keys.onEnterPressed: root.submitLogin()
+                        Keys.onReturnPressed: root.submitLogin(passwordInput.text, sessionPicker.currentIndex)
+                        Keys.onEnterPressed: root.submitLogin(passwordInput.text, sessionPicker.currentIndex)
                         Keys.onEscapePressed: {
                             if (powerBar.pendingAction !== "") {
                                 powerBar.clearPending();
@@ -405,7 +420,7 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.submitLogin()
+                            onClicked: root.submitLogin(passwordInput.text, sessionPicker.currentIndex)
                         }
                     }
 
@@ -426,7 +441,7 @@ Item {
                     }
                 }
 
-                // Session Picker (shows P3R Desktop (Niri), Safe Mode, Plasma, Niri, etc.)
+                // Session Picker (shows P3R Desktop (Niri), Plasma, Niri, etc.)
                 SessionPicker {
                     id: sessionPicker
                     width: parent.width
@@ -471,5 +486,41 @@ Item {
             fontFamily: root.mainFont
             uiScale: primaryStage.uiScale
         }
+    }
+
+    Instantiator {
+        id: sessionNames
+        model: typeof sessionModel !== "undefined" ? sessionModel : null
+        delegate: QtObject { required property string name }
+    }
+
+    // The game's Load screen, where scripts/build-login.py made its art; the plain screen above otherwise.
+    LoadScreen {
+        id: loadScreen
+        anchors.fill: parent
+        visible: ready
+        focus: ready
+        sessions: Array.from({ length: sessionNames.count }, (_, i) => ({ name: sessionNames.objectAt(i) ? sessionNames.objectAt(i).name : "" }))
+        userName: root.userDisplayAt(root.currentUserIndex)
+        severalUsers: root.userCount > 1
+        message: root.isError || root.busy ? root.statusMessage : ""
+        error: root.isError
+        busy: root.busy
+        capsLock: typeof keyboard !== "undefined" && keyboard.capsLock === true
+        powerBar: loadPower
+        onLogin: password => root.submitLogin(password, selected)
+        onPowerRequested: loadPower.open()
+        onUserRequested: root.cycleUser(1)
+        onEdited: { root.isError = false; if (!root.busy) root.statusMessage = ""; }
+    }
+    PowerBar {
+        id: loadPower
+        visible: false
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 52 * loadScreen.unit
+        anchors.bottomMargin: 104 * loadScreen.unit
+        fontFamily: "Adwaita Sans"
+        uiScale: loadScreen.unit
     }
 }

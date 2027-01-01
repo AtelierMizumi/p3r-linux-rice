@@ -4,8 +4,12 @@
 
 use crate::letters::{Letter, GUIDE_HALO, GUIDE_LETTERS, LETTERS};
 use crate::root::{mul, unpack, ColourOrder, SceneError, SceneItem, SceneVertex};
+use crate::shared::Shared;
 use crate::skill::TextRun;
 use p3r_data::Plg;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 pub type Rgba = [u8; 4];
 pub const WHITE: Rgba = [255; 4];
@@ -31,6 +35,8 @@ pub enum Piece {
     /// An opaque plane that catches Makoto's shadow.
     Plate(SceneItem),
     Shape(SceneItem),
+    /// Drawn only where a plate can be seen.
+    OnPlate(SceneItem),
     Sprite(SpriteAt),
     /// A polygon of `PLG_UI_Camp`.
     Plg { name: &'static str, pos: [f32; 2], scale: f32, angle: f32, tint: Rgba },
@@ -62,6 +68,8 @@ pub mod sprite {
     pub const DOT: usize = 296;
     pub const DOT_RING: usize = 297;
     pub const CARD: usize = 750;
+    /// Whole and a little larger: the edge of the other.
+    pub const CARD_EDGE: usize = 751;
     pub const RANK: usize = 780;
     /// Rank digits 1..=10.
     pub const RANK1: usize = 781;
@@ -80,6 +88,8 @@ pub mod sprite {
     pub const MOON_FIRST: usize = 1208;
     /// Day numbers 1..=31.
     pub const DAY1: usize = 1211;
+    /// The arcana in Roman numerals, 0..=20. The one after them is XX once more.
+    pub const ARCANA0: usize = 725;
     pub const TRIANGLE: usize = 1243;
     pub const NOTE_DOT: usize = 1245;
     pub const TODAY: usize = 1246;
@@ -88,11 +98,12 @@ pub mod sprite {
 
     pub fn all() -> Vec<usize> {
         let mut v = vec![
-            STREAK_ACROSS, STREAK_UP, STREAK_LONG, INFO, SLASH, NEW, DOT, DOT_RING, CARD, RANK, LIST, SOCIAL_LINK, COL_NO,
+            STREAK_ACROSS, STREAK_UP, STREAK_LONG, INFO, SLASH, NEW, DOT, DOT_RING, CARD, CARD_EDGE, RANK, LIST, SOCIAL_LINK, COL_NO,
             COL_QUEST, COL_NAME, COL_STATUS, BOX, MOON_FULL, MOON_NEW, MOON_LAST, MOON_FIRST, TRIANGLE, NOTE_DOT, TODAY, CALENDAR,
         ];
         v.extend(DIGIT0..DIGIT0 + 10);
         v.extend(RANK1..RANK1 + 10);
+        v.extend(ARCANA0..ARCANA0 + 21);
         v.extend(MONTH1..MONTH1 + 12);
         v.extend(DAY1..DAY1 + 31);
         v.extend(SUNDAY..SUNDAY + 7);
@@ -110,6 +121,17 @@ pub struct Art {
     pub sprites: Vec<SpriteAt>,
     pub icons: Vec<IconAt>,
     pub texts: Vec<TextRun>,
+    /// The classroom of the game's brightness setting, over the shapes.
+    pub picture: Option<PictureAt>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PictureAt {
+    pub rect: [f32; 4],
+    /// How far the upper edge is moved to the right.
+    pub lean: f32,
+    /// What each of its colours is multiplied by, as the screen counts them.
+    pub light: [f32; 3],
 }
 
 /// The picture of an application on top of the shapes; its first letter where there is none.
@@ -184,7 +206,7 @@ pub fn glow(name: impl Into<String>, c: [f32; 2], r: [f32; 2], rgba: Rgba) -> Sc
     }
     let row = N + 1;
     let quad = |k: u32, i: u32| [k * row + i, (k + 1) * row + i, k * row + i + 1, k * row + i + 1, (k + 1) * row + i, (k + 1) * row + i + 1];
-    SceneItem { name: name.into(), vertices, indices: (0..RINGS).flat_map(|k| (0..N).flat_map(move |i| quad(k, i))).collect() }
+    SceneItem { name: name.into(), vertices: vertices.into(), indices: (0..RINGS).flat_map(|k| (0..N).flat_map(move |i| quad(k, i))).collect() }
 }
 
 /// A polygon of `PLG_UI_Camp`, turned by `angle` degrees about its own origin.
@@ -202,7 +224,7 @@ pub fn plg_shape(plg: &Plg, name: &str, pos: [f32; 2], scale: f32, angle: f32, t
                 SceneVertex { pos: [pos[0] + x * c - y * s, pos[1] + x * s + y * c], uv: [0.0, 0.0], rgba: mul(unpack(*col, ColourOrder::Rgba), tint) }
             })
             .collect(),
-        indices: p.indices.clone(),
+        indices: p.indices.clone().into(),
     })
 }
 
@@ -274,6 +296,8 @@ pub struct Word<'a> {
 /// Height of a capital in `LETTERS`.
 const CAP: f32 = 8000.0;
 
+type Cut = (Shared<SceneVertex>, Shared<u32>);
+
 impl Word<'_> {
     /// Width at a cap height of 1.
     pub fn width(text: &str) -> f32 {
@@ -306,14 +330,114 @@ impl Word<'_> {
     }
 
     pub fn shape(&self, name: impl Into<String>, rgba: Rgba) -> SceneItem {
-        mesh(name, self.triangles().iter().map(|t| t.as_slice()), rgba)
+        self.kept(name, &[], rgba, || {
+            let (s, c) = self.angle.to_radians().sin_cos();
+            let mut pen = -Word::width(self.text) / 2.0;
+            let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+            for (_, advance, pts, idx) in letters_of(self.text) {
+                let first = vertices.len() as u32;
+                vertices.extend(pts.iter().map(|&[x, y]| {
+                    let (x, y) = ((pen + x as f32 / CAP) * self.cap[0], (0.5 - y as f32 / CAP) * self.cap[1]);
+                    SceneVertex { pos: [self.centre[0] + x * c - y * s, self.centre[1] + x * s + y * c], uv: [0.0, 0.0], rgba }
+                }));
+                indices.extend(idx.iter().map(|i| first + u32::from(*i)));
+                pen += *advance as f32 / CAP;
+            }
+            (vertices.into(), indices.into())
+        })
+    }
+
+    /// What `make` gives, made once for the same word in the same place: a menu that stands still shows it in every frame.
+    fn kept(&self, name: impl Into<String>, plane: &[[f32; 2]], rgba: Rgba, make: impl FnOnce() -> Cut) -> SceneItem {
+        type Key = (String, Vec<u32>, Rgba);
+        thread_local!(static KEPT: RefCell<HashMap<Key, Cut>> = RefCell::default());
+        let place = self.centre.iter().chain(&self.cap).chain([&self.angle]).chain(plane.iter().flatten()).map(|v| v.to_bits()).collect();
+        let (vertices, indices) = KEPT.with_borrow_mut(|kept| {
+            // While the words come in, every frame has its own.
+            if kept.len() > 60 {
+                kept.clear();
+            }
+            kept.entry((self.text.to_string(), place, rgba)).or_insert_with(make).clone()
+        });
+        SceneItem { name: name.into(), vertices, indices }
+    }
+
+    /// The word seen through moving water: soft edges `blur` wide, lines that waver, and patches where the light takes it
+    /// away. Built of small triangles, several faint copies on top of each other.
+    pub fn under_water(&self, name: impl Into<String>, rgba: Rgba, seconds: f32, blur: f32) -> SceneItem {
+        const COPIES: usize = 6;
+        let each = 1.0 - (1.0 - rgba[3] as f32 / 255.0).powf(1.0 / COPIES as f32);
+        let mesh = self.fine_mesh();
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        // The water moves a corner the same way in every triangle and every copy: worked out once.
+        let wet: Vec<([f32; 2], u8)> = mesh.0.iter().map(|&[px, py]| {
+            let (x, y) = (self.centre[0] + px * cos - py * sin, self.centre[1] + px * sin + py * cos);
+            let sway = 2.5 * (y / 17.0 + seconds * 2.1).sin();
+            // Slow blobs some 90 wide; where they peak the word is gone.
+            let light = (x / 31.0 + seconds * 0.7).sin() + (y / 23.0 - seconds * 0.5).sin() + ((x + y) / 47.0 + seconds * 0.9).sin();
+            let there = 1.0 - ((light - 1.45) / 0.5).clamp(0.0, 1.0);
+            ([x + sway, y], (255.0 * each * there).round() as u8)
+        }).collect();
+        let mut vertices = Vec::with_capacity(wet.len() * COPIES);
+        let mut indices = Vec::with_capacity(mesh.1.len() * COPIES);
+        for k in 0..COPIES {
+            let (s, c) = (k as f32 / COPIES as f32 * std::f32::consts::TAU).sin_cos();
+            let first = vertices.len() as u32;
+            vertices.extend(wet.iter().map(|(p, alpha)| SceneVertex { pos: [p[0] + blur * c, p[1] + blur * s], uv: [0.0, 0.0], rgba: [rgba[0], rgba[1], rgba[2], *alpha] }));
+            indices.extend(mesh.1.iter().map(|i| first + i));
+        }
+        SceneItem { name: name.into(), vertices: vertices.into(), indices: indices.into() }
+    }
+
+    /// The word in small triangles about its own middle, not turned, each corner once. Cut on first use and kept: it is
+    /// the same in every frame, and cutting it was most of what a frame of the System page cost.
+    fn fine_mesh(&self) -> Rc<FineMesh> {
+        thread_local!(static CUT: RefCell<HashMap<(String, [u32; 2]), Rc<FineMesh>>> = RefCell::default());
+        let key = (self.text.to_string(), self.cap.map(f32::to_bits));
+        CUT.with_borrow_mut(|cut| {
+            cut.entry(key).or_insert_with(|| {
+                let mut small = Vec::new();
+                for t in (Word { centre: [0.0; 2], angle: 0.0, ..*self }).triangles() {
+                    split(t, 18.0, &mut small);
+                }
+                let mut seen: HashMap<[u32; 2], u32> = HashMap::new();
+                let mut corners = Vec::new();
+                let indices = small.iter().flatten().map(|p| {
+                    *seen.entry(p.map(f32::to_bits)).or_insert_with(|| {
+                        corners.push(*p);
+                        corners.len() as u32 - 1
+                    })
+                }).collect();
+                Rc::new((corners, indices))
+            }).clone()
+        })
     }
 
     /// The part of the word that lies on a convex plane.
     pub fn shape_on(&self, name: impl Into<String>, plane: &[[f32; 2]], rgba: Rgba) -> SceneItem {
-        let parts: Vec<_> = self.triangles().iter().map(|t| clip(t, plane)).collect();
-        mesh(name, parts.iter().map(|p| p.as_slice()), rgba)
+        self.kept(name, plane, rgba, || {
+            let parts: Vec<_> = self.triangles().iter().map(|t| clip(t, plane)).collect();
+            let m = mesh("", parts.iter().map(|p| p.as_slice()), rgba);
+            (m.vertices, m.indices)
+        })
     }
+}
+
+/// Corners, and three of them for each triangle.
+type FineMesh = (Vec<[f32; 2]>, Vec<u32>);
+
+/// Halves the longest side until none is longer than `most`.
+fn split(t: [[f32; 2]; 3], most: f32, out: &mut Vec<[[f32; 2]; 3]>) {
+    let side = |i: usize| (t[i][0] - t[(i + 1) % 3][0]).hypot(t[i][1] - t[(i + 1) % 3][1]);
+    let i = (0..3).max_by(|a, b| side(*a).total_cmp(&side(*b))).unwrap_or(0);
+    if side(i) <= most {
+        out.push(t);
+        return;
+    }
+    let (a, b, c) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
+    let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    split([a, m, c], most, out);
+    split([m, b, c], most, out);
 }
 
 fn letters_of(text: &str) -> impl Iterator<Item = &'static Letter> + '_ {
@@ -374,7 +498,7 @@ impl GuideLine<'_> {
                 pen += *advance as f32 * k + if self.upright { UPRIGHT_GAP } else { 0.0 };
             }
         }
-        SceneItem { name, vertices, indices }
+        SceneItem { name, vertices: vertices.into(), indices: indices.into() }
     }
 }
 
@@ -401,7 +525,7 @@ fn mesh<'a>(name: impl Into<String>, polys: impl Iterator<Item = &'a [[f32; 2]]>
         vertices.extend(p.iter().map(|q| SceneVertex { pos: *q, uv: [0.0, 0.0], rgba }));
         indices.extend((1..p.len() as u32 - 1).flat_map(|i| [first, first + i, first + i + 1]));
     }
-    SceneItem { name: name.into(), vertices, indices }
+    SceneItem { name: name.into(), vertices: vertices.into(), indices: indices.into() }
 }
 
 /// `poly` cut to the convex `plane` (Sutherland and Hodgman).
@@ -525,24 +649,48 @@ impl Art {
     /// As [`Art::guide`]; the two main menus say "Command" where the others say "Guide". Places are from footage frames
     /// 400 and 560: both rows end at 1866, capitals are 30 and 25 high, the small word 12.
     pub fn guide_named(&mut self, label: &str, question: &str, keys: &[(&str, &str)]) {
+        // Thirty thousand corners that are the same in every frame: made once for each set of words and pointed at after.
+        thread_local!(static MADE: RefCell<HashMap<Vec<String>, Vec<SceneItem>>> = RefCell::default());
+        let words = [label, question].into_iter().chain(keys.iter().flat_map(|k| [k.0, k.1])).map(String::from).collect();
+        let row = MADE.with_borrow_mut(|made| {
+            made.entry(words)
+                .or_insert_with(|| {
+                    let mut a = Art::default();
+                    a.draw_guide(label, question, keys);
+                    a.shapes
+                })
+                .clone()
+        });
+        self.shapes.extend(row);
+    }
+
+    /// The names of the keys alone.
+    pub fn keys(&mut self, keys: &[(&str, &str)]) {
+        self.guide_named("", "", keys);
+    }
+
+    fn draw_guide(&mut self, label: &str, question: &str, keys: &[(&str, &str)]) {
         const RIGHT: f32 = 1866.0;
-        let left = RIGHT - GuideLine::width(question, 30.0);
-        self.guide_line("guide", GuideLine { text: question, left, base: 973.0, cap: 30.0, upright: false }, GUIDE_DARK, 1.8, true);
-        let line = left + GuideLine::upright_width(label, 12.0) + 3.0;
-        self.shapes.push(slab("guide_line", [line, 984.0, 1920.0 - line, 6.0], 0.0, [GUIDE_DARK[0], GUIDE_DARK[1], GUIDE_DARK[2], 120]));
-        self.shapes.push(slab("guide_line", [line, 986.0, 1920.0 - line, 2.0], 0.0, WHITE));
-        self.guide_line("guide_label", GuideLine { text: label, left, base: 991.0, cap: 12.0, upright: true }, GUIDE_DARK, 1.5, false);
+        if !question.is_empty() {
+            // Every word and key begins on a whole pixel: the same word is then the same picture on every page, and sharp.
+            let left = (RIGHT - GuideLine::width(question, 30.0)).round();
+            self.guide_line("guide", GuideLine { text: question, left, base: 973.0, cap: 30.0, upright: false }, GUIDE_DARK, 1.8, true);
+            let line = left + GuideLine::upright_width(label, 12.0) + 3.0;
+            self.shapes.push(slab("guide_line", [line, 984.0, 1920.0 - line, 6.0], 0.0, [GUIDE_DARK[0], GUIDE_DARK[1], GUIDE_DARK[2], 120]));
+            self.shapes.push(slab("guide_line", [line, 986.0, 1920.0 - line, 2.0], 0.0, WHITE));
+            self.guide_line("guide_label", GuideLine { text: label, left, base: 991.0, cap: 12.0, upright: true }, GUIDE_DARK, 1.5, false);
+        }
         let mut x = RIGHT;
         for (key, name) in keys.iter().rev() {
-            x -= GuideLine::width(name, 24.0);
+            x = (x - GuideLine::width(name, 24.0)).round();
             self.guide_line("help", GuideLine { text: name, left: x, base: 1045.0, cap: 24.0, upright: false }, KEY_EDGE, 2.4, false);
             let tw = GuideLine::upright_width(key, 15.0);
-            let kw = (tw + 22.0).max(34.0);
+            let kw = (tw + 22.0).max(34.0).ceil();
             x -= kw + 8.0;
-            self.shapes.push(pill("key_edge", [x - 2.5, 1013.5, kw + 5.0, 39.0], 19.5, KEY_EDGE));
+            self.shapes.push(pill("key_edge", [x - 3.0, 1013.0, kw + 6.0, 40.0], 20.0, KEY_EDGE));
             self.shapes.push(pill("key_ring", [x, 1016.0, kw, 34.0], 17.0, WHITE));
-            self.shapes.push(pill("key", [x + 2.5, 1018.5, kw - 5.0, 29.0], 14.5, KEY_NAVY));
-            let k = GuideLine { text: key, left: x + (kw - tw) / 2.0, base: 1040.5, cap: 15.0, upright: true };
+            self.shapes.push(pill("key", [x + 3.0, 1019.0, kw - 6.0, 28.0], 14.0, KEY_NAVY));
+            let k = GuideLine { text: key, left: x + (kw - tw) / 2.0, base: 1040.0, cap: 15.0, upright: true };
             self.shapes.push(k.shape(&GUIDE_LETTERS, format!("key_name:{key}"), k.strokes(), WHITE));
             x -= 20.0;
         }
@@ -641,5 +789,26 @@ mod tests {
         let parts = halves.map(|h| w.shape_on("h", &h, WHITE));
         assert!((area(&parts[0]) + area(&parts[1]) - whole).abs() < whole * 1e-3);
         assert!(parts[0].vertices.iter().all(|v| v.pos[0] <= 10.01) && parts[1].vertices.iter().all(|v| v.pos[0] >= 9.99));
+    }
+}
+
+#[cfg(test)]
+mod water_tests {
+    use super::*;
+
+    #[test]
+    fn a_word_under_water_moves_without_being_cut_again() {
+        let word = |x: f32, angle| Word { text: "SKILL", centre: [x, 400.0], cap: [46.0, 46.0], angle };
+        let (a, b) = (word(700.0, 18.0).under_water("a", WHITE, 1.0, 2.0), word(730.0, 12.0).under_water("b", WHITE, 1.5, 2.0));
+        assert_eq!(a.indices, b.indices);
+        assert!(a.vertices.len() * 2 < a.indices.len(), "corners are shared: {} for {}", a.vertices.len(), a.indices.len());
+        assert!(a.indices.iter().all(|i| (*i as usize) < a.vertices.len()));
+        // It still covers the word it stands for, give or take the blur and the sway.
+        let span = |s: &SceneItem, i: usize| s.vertices.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v.pos[i]), h.max(v.pos[i])));
+        let plain = word(700.0, 18.0).shape("p", WHITE);
+        for i in [0, 1] {
+            let (w, p) = (span(&a, i), span(&plain, i));
+            assert!((w.0 - p.0).abs() < 5.0 && (w.1 - p.1).abs() < 5.0, "{w:?} {p:?}");
+        }
     }
 }

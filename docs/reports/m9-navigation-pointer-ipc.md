@@ -1,7 +1,7 @@
 # Milestone 9 Report — Ergonomic Navigation, Fuzzy Search, Wayland Pointer & IPC Deep-Links
 
 ## 1. Overview
-Milestone 9 (M9) implements [ADR 0004](file:///home/thuanc177/Projects/Apps/p3r-desktop-fresh/docs/adr/0004-ergonomic-navigation-and-pointer.md) across `p3r-ui` and `p3r-daemon` so the desktop shell works smoothly for keyboard-driven workflows, mouse/touchpad users, and compositor IPC shortcuts:
+Milestone 9 (M9) implements [ADR 0004](file:///home/thuanc177/Projects/Apps/p3r-linux-rice/docs/adr/0004-ergonomic-navigation-and-pointer.md) across `p3r-ui` and `p3r-daemon` so the desktop shell works smoothly for keyboard-driven workflows, mouse/touchpad users, and compositor IPC shortcuts:
 - **Dual Navigation Profiles (`DesktopErgonomic` default + `P3rGame`):** Single-key vim/desktop ergonomics (`j`/`k`/`h`/`l`, `q`, `1-9` instant slot jump, `/` quick search, `g`/`G`, `Tab`/`Shift+Tab`, `Home`/`End`/`PageUp`/`PageDown`, `Ctrl+J/K/N/P/U/W` in `SKILL`) alongside strict `DefaultInput.ini` bindings (`P3rGame`) selectable in `keybindings.json`.
 - **Fuzzy Search Ranking & Word Editing:** Tiered UTF-8-safe `fuzzy_score(candidate, query)` and `delete_last_word` in `p3r-ui::skill`.
 - **IPC Deep-Links & CLI Targets:** `p3r-daemon show|toggle [root|skill|system|config|audio|display|network|power|input|shortcuts]` over Unix domain socket (`Command::ShowTarget`, `Command::ToggleTarget`).
@@ -21,7 +21,7 @@ Milestone 9 (M9) implements [ADR 0004](file:///home/thuanc177/Projects/Apps/p3r-
 ### 2.2 Navigation Profiles & Keyboard Input (`crates/p3r-daemon/src/input.rs`, `policy.rs`, `docs/keybindings.md`)
 - Added `NavigationProfile::{DesktopErgonomic [default], P3rGame}` (`#[serde(rename_all = "snake_case")]`, aliases `"ergonomic"` / `"desktop"`, `"game"` / `"p3r"`) and `profile: Option<NavigationProfile>` on `AliasOverrides`.
 - Added `Intent::{NextTab, PrevTab, QuickSearch, JumpSlot(usize), ClearFilter, DeleteWord, PageUp, PageDown, First, Last}` routed through pure `Controller` handling across `Root`, `Skill`, `System`, `Config`, and `Shortcuts`.
-- Documented both profiles, pointer interactions, and IPC CLI commands in [docs/keybindings.md](file:///home/thuanc177/Projects/Apps/p3r-desktop-fresh/docs/keybindings.md).
+- Documented both profiles, pointer interactions, and IPC CLI commands in [docs/keybindings.md](file:///home/thuanc177/Projects/Apps/p3r-linux-rice/docs/keybindings.md).
 
 ### 2.3 IPC Deep-Links & CLI (`crates/p3r-daemon/src/{ipc.rs,main.rs,policy.rs,app.rs}`, `tests/{ipc.rs,policy.rs}`)
 - Added `DeepLinkTarget::{Root, Skill, System, Config, Audio, Display, Network, Power, Input, Shortcuts}`, `Command::{ShowTarget, ToggleTarget}`, and `Action::ShowTarget`.

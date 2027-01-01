@@ -54,9 +54,16 @@ fi
 [[ -f "$limine_conf" ]] || { echo "error: limine.conf not found at $limine_conf" >&2; exit 1; }
 [[ -f "$ROOT/limine/p3r-limine-theme.conf" ]] || { echo "error: template missing at $ROOT/limine/p3r-limine-theme.conf" >&2; exit 1; }
 
-if [[ -n "$wallpaper_path" && ! -f "$wallpaper_path" ]]; then
-  echo "error: --wallpaper file not found: $wallpaper_path" >&2; exit 1
+if [[ -z "$wallpaper_path" ]]; then
+  # Under sudo HOME may be root's; scripts/build-boot.py wrote to the home of the user who called it.
+  owner_home="${HOME:-}"
+  [[ -z "${SUDO_USER:-}" ]] || owner_home="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+  wallpaper_path="$owner_home/.local/share/p3r-desktop/boot/wallpaper.png"
+  [[ -f "$wallpaper_path" ]] || { echo "error: no picture at $wallpaper_path. Run scripts/build-boot.py first, or give one with --wallpaper" >&2; exit 1; }
 fi
+[[ -f "$wallpaper_path" ]] || { echo "error: --wallpaper file not found: $wallpaper_path" >&2; exit 1; }
+# Root would copy whatever a link points at to a place other systems can read.
+[[ ! -L "$wallpaper_path" ]] || { echo "error: $wallpaper_path is a link" >&2; exit 1; }
 if [[ -n "$resolution" && ! "$resolution" =~ ^[0-9]+x[0-9]+$ ]]; then
   echo "error: --resolution must be WxH (got $resolution)" >&2; exit 2
 fi
@@ -65,16 +72,14 @@ if [[ -n "$timeout_val" && ! "$timeout_val" =~ ^[0-9]+$ ]]; then
 fi
 
 wp_ext="png"
-if [[ -n "$wallpaper_path" ]]; then
-  ext="${wallpaper_path##*.}"
-  [[ -n "$ext" && "$ext" != "$wallpaper_path" ]] && wp_ext="$ext"
-fi
+name="$(basename "$wallpaper_path")"
+[[ "$name" != *.* || -z "${name##*.}" ]] || wp_ext="${name##*.}"
 wp_rel="/limine/p3r-wallpaper.$wp_ext"
 wp_dest="$esp_dir$wp_rel"
 
 check_enroll_enabled() {
   local f
-  for f in "$default_limine" "$entry_tool_conf"; do
+  for f in "$default_limine" "$entry_tool_conf" "${entry_tool_conf%.conf}.d"/*.conf; do
     [[ -f "$f" ]] || continue
     if grep -Eiq '^[[:space:]]*ENABLE_ENROLL_LIMINE_CONFIG[[:space:]]*=[[:space:]]*"?(yes|true|1)"?[[:space:]]*(#.*)?$' "$f"; then
       return 0
@@ -101,16 +106,7 @@ for old_wp in "$esp_dir"/limine/p3r-wallpaper.*; do
   [[ -e "$old_wp" && "$old_wp" != "$wp_dest" ]] && rm -f "$old_wp"
 done
 
-if [[ -n "$wallpaper_path" ]]; then
-  install -m 0644 "$wallpaper_path" "$wp_dest"
-else
-  tmp_wp="$(mktemp --suffix=.png)"
-  trap 'rm -f "$tmp_wp"' EXIT
-  python3 "$ROOT/scripts/render-limine-wallpaper.py" --out "$tmp_wp" >/dev/null
-  install -m 0644 "$tmp_wp" "$wp_dest"
-  rm -f "$tmp_wp"
-  trap - EXIT
-fi
+install -m 0644 "$wallpaper_path" "$wp_dest"
 
 if [[ ! -e "${limine_conf}.p3r-orig" ]]; then
   cp -a "$limine_conf" "${limine_conf}.p3r-orig"
@@ -176,11 +172,14 @@ for b in block_lines:
         managed_keys.add(m.group(1).lower())
     new_block.append(b)
 
-# Comment out conflicting active keys in the remaining header (preserving untouched user keys like timeout)
+# Comment out what the block sets, and every look of another theme that it does not name: that would still colour the menu.
+# Everything else (timeout, resolution, rotation) stays as it is.
+LOOK = re.compile(r"(term_|interface_(branding|help)|wallpaper|backdrop)")
+
 final_header = []
 for ln in clean_header:
     m = re.match(r"^\s*([A-Za-z0-9_]+)\s*:", ln)
-    if m and not ln.lstrip().startswith("#") and m.group(1).lower() in managed_keys:
+    if m and not ln.lstrip().startswith("#") and (m.group(1).lower() in managed_keys or LOOK.match(m.group(1).lower())):
         final_header.append(BACKUP_PREFIX + ln)
     else:
         final_header.append(ln)

@@ -3,8 +3,8 @@ use p3r_actions::camp::{
     parse_df_bytes, parse_loadavg, parse_meminfo, parse_swap, item_folders, parse_niri_windows, parse_niri_workspaces,
     parse_nmcli_wifi_list, parse_os_release, parse_pacman_last_upgrade, parse_recently_used_xbel,
     parse_systemd_user_units, parse_uptime, parse_wpctl_sinks, read_calendar, read_commu,
-    read_equip, set_default_sink, set_sink_volume, toggle_sink_mute, read_items, read_persona, read_quests, read_status, save_quest_tasks,
-    shift_days, shift_month, weekday_mon0, CalendarDate, QuestTask,
+    read_equip, set_default_sink, reachable_files, set_sink_volume, toggle_sink_mute, read_items, read_persona, read_quests, read_status, save_quest_tasks,
+    shift_days, shift_month, weekday_mon0, CalendarDate, QuestTask, RecentFile,
 };
 use p3r_actions::runner::{ActionError, CmdOutput, CmdRunner};
 use std::collections::BTreeMap;
@@ -63,6 +63,27 @@ fn parses_cliphist_and_xbel_recent_files_cleanly() {
     assert_eq!(files[0].name, "report v2.txt");
     assert_eq!(files[0].path, "/home/u/Downloads/report v2.txt");
     assert_eq!(files[1].name, "old file.pdf");
+}
+
+#[test]
+fn recent_files_on_a_drive_that_is_not_mounted_are_never_touched() {
+    // The unplugged drive has only its autofs trap; the mounted ones have the real file system on top of theirs.
+    let mountinfo = "\
+24 1 0:22 / / rw shared:1 - btrfs /dev/dm-0 rw
+90 24 0:50 / /mnt/Gone rw shared:2 - autofs systemd-1 rw,direct
+91 24 0:51 / /mnt/Here rw shared:3 - autofs systemd-1 rw,direct
+92 91 8:1 / /mnt/Here rw shared:4 - fuseblk /dev/sda1 rw
+93 24 0:52 / /mnt/My\\040Disk rw - autofs systemd-1 rw,direct
+";
+    let file = |path: &str| RecentFile { name: String::new(), path: path.into(), folder: String::new() };
+    let paths = ["/home/u/a", "/mnt/Gone/b", "/mnt/Here/c", "/mnt/My Disk/d", "/mnt/Gone2/e", "/home/u/deleted"];
+    let mut touched = vec![];
+    let kept = reachable_files(paths.map(file).to_vec(), mountinfo, |p| {
+        touched.push(p.to_str().unwrap().to_string());
+        !p.ends_with("deleted")
+    });
+    assert_eq!(touched, ["/home/u/a", "/mnt/Here/c", "/mnt/Gone2/e", "/home/u/deleted"], "one look at an unplugged drive costs five seconds");
+    assert_eq!(kept.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["/home/u/a", "/mnt/Here/c", "/mnt/Gone2/e"]);
 }
 
 #[test]
@@ -151,6 +172,34 @@ fn every_output_is_listed_equalizers_too_under_a_name_people_know() {
         (81, "Laptop speakers", Some(40), false, false),
     ]);
     assert_eq!(s.audio.unwrap().sink_name, "HDMI (VY249HGR)");
+}
+
+/// Trimmed from `pactl --format=json list sources` on the owner's machine.
+const PACTL_SOURCES: &str = r#"[
+ {"index":53,"name":"clean","description":"ES9280 Mic [RNNoise + Boost]","mute":false,"monitor_source":"","volume":{"mono":{"value_percent":"87%"}},"properties":{"object.id":"52"}},
+ {"index":54,"name":"ath_eq.monitor","description":"Monitor of ATH-M40x Neutral EQ (JM80E)","mute":false,"monitor_source":"ath_eq","volume":{"mono":{"value_percent":"100%"}},"properties":{"object.id":"53","device.class":"monitor"}},
+ {"index":79,"name":"jack","description":"600/700 Series Chipset On-Package HD Audio Stereo Microphone","mute":true,"monitor_source":"","volume":{"mono":{"value_percent":"100%"}},"properties":{"object.id":"78"}},
+ {"index":80,"name":"dmic","description":"600/700 Series Chipset On-Package HD Audio Digital Microphone","mute":false,"monitor_source":"","volume":{"mono":{"value_percent":"74%"}},"properties":{"object.id":"79"}}]"#;
+
+#[test]
+fn microphones_are_listed_without_the_echoes_of_the_outputs() {
+    let r = MapRunner::new(&[
+        ("wpctl get-volume @DEFAULT_AUDIO_SINK@", Ok("Volume: 0.55\n")),
+        ("env LC_ALL=C pactl --format=json list sources", Ok(PACTL_SOURCES)),
+        ("env LC_ALL=C pactl get-default-source", Ok("clean\n")),
+    ]);
+    let got: Vec<_> = read_equip(&r).mics.iter().map(|k| (k.id, k.name.clone(), k.volume_pct, k.muted, k.is_default)).collect();
+    assert_eq!(got, [
+        (52, "ES9280 Mic [RNNoise + Boost]".to_string(), Some(87), false, true),
+        (78, "Headset jack microphone".to_string(), Some(100), true, false),
+        (79, "Laptop microphone".to_string(), Some(74), false, false),
+    ]);
+}
+
+#[test]
+fn choosing_a_microphone_does_not_open_a_muted_one() {
+    let r = MapRunner::new(&[("wpctl set-default 78", Ok(""))]);
+    p3r_actions::camp::set_default_mic(78, &r).unwrap();
 }
 
 #[test]
@@ -364,9 +413,9 @@ fn pure_calendar_math_and_moon_phase_and_runners() {
         ("bluetoothctl devices Paired", Ok("Device AA:BB:CC:11:22:33 Headset\n")),
         ("bluetoothctl devices Connected", Ok("Device AA:BB:CC:11:22:33 Headset\n")),
         ("nmcli radio wifi", Ok("enabled\n")),
-        ("nmcli -t -f NAME,TYPE,DEVICE connection show --active", Ok("Home:802-11-wireless:wlan0\n")),
-        ("nmcli -t -f NAME,TYPE connection show", Ok("Home:802-11-wireless\ndocker0:bridge\nlo:loopback\nWork:vpn\n")),
-        ("nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no", Ok("*:Home:80:WPA2\n")),
+        ("nmcli -t -f UUID,TYPE,DEVICE connection show --active", Ok("u-1:802-11-wireless:wlan0\n")),
+        ("nmcli -t -f NAME,UUID,TYPE connection show", Ok("Home:u-1:802-11-wireless\ndocker0:u-2:bridge\nlo:u-3:loopback\nWork:u-4:vpn\n")),
+        ("nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY,FREQ device wifi list --rescan no", Ok("*:Home:80:WPA2:5280 MHz\n")),
     ]);
     let cm = read_commu(&c_runner, false);
     assert_eq!(cm.wifi_enabled, Some(true));
@@ -411,11 +460,33 @@ fn the_calendar_shows_google_and_the_task_list_of_the_other_rice() {
     assert!(raw.contains("2x2") && raw.contains("Old"));
     assert!(shared.toggle("todo:0:Other").is_err(), "the list changed meanwhile");
 
+    // Removed here, removed there.
+    assert!(shared.remove("todo:1:Other").is_err());
+    shared.remove("todo:1:Old").unwrap();
+    assert_eq!(shared.tasks().iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Water"]);
+    assert!(std::fs::read_to_string(dir.path().join("todo.json")).unwrap().contains("2x2"));
+    put("todo.json", r#"{"items":[{"title":"Water","done":true},{"title":"Old","done":true}]}"#);
+
     let example = QuestTask { id: "x".into(), title: "Example".into(), detail: String::new(), done: false };
     let mut q = QuestSnapshot { tasks: vec![example.clone()], ..Default::default() };
-    add_shared_tasks(&mut q, false, shared.tasks());
+    add_shared_tasks(&mut q, false, true, shared.tasks());
     assert_eq!(q.tasks.len(), 2);
     let mut q = QuestSnapshot { tasks: vec![example], ..Default::default() };
-    add_shared_tasks(&mut q, true, shared.tasks());
+    add_shared_tasks(&mut q, true, true, shared.tasks());
     assert_eq!((q.tasks.len(), q.tasks[2].title.as_str()), (3, "Example"));
+}
+
+#[test]
+fn a_list_emptied_by_its_owner_stays_empty() {
+    use p3r_actions::camp::{load_quest_tasks, remove_quest_task, SharedDays};
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("quests.json");
+    std::fs::write(&own, r#"[{"id":"a","title":"One","done":true}]"#).unwrap();
+    remove_quest_task(&own, "a").unwrap();
+    assert!(load_quest_tasks(&own).is_empty(), "the examples do not come back");
+    let shared = SharedDays { dir: dir.path().into() };
+    assert!(!shared.has_task_list());
+    std::fs::write(dir.path().join("todo.json"), r#"{"items":[{"title":"Last","done":true}]}"#).unwrap();
+    shared.remove("todo:0:Last").unwrap();
+    assert!(shared.tasks().is_empty() && shared.has_task_list());
 }

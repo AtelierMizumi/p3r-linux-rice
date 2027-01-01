@@ -18,6 +18,7 @@ pub struct Renderer {
     pub(crate) pipeline_cache: vk::PipelineCache,
     /// Textures and geometry kept between `draw_skinned` calls (see `SkinnedDraw::cache`).
     pub(crate) resources: std::cell::RefCell<crate::skinned::ResourceCache>,
+    pub(crate) flying: crate::vk_util::Flying,
     pub(crate) mem: vk::PhysicalDeviceMemoryProperties,
     info: DeviceInfo,
     pub(crate) max_dim: u32,
@@ -189,6 +190,7 @@ impl Renderer {
                 pool,
                 pipeline_cache,
                 resources: Default::default(),
+                flying: Default::default(),
                 mem,
                 info,
                 max_dim,
@@ -436,6 +438,7 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         unsafe {
             let _ = self.device.device_wait_idle();
+            let _ = self.settle();
             self.resources.get_mut().destroy(&self.device);
             self.device.destroy_pipeline_cache(self.pipeline_cache, None);
             self.device.destroy_command_pool(self.pool, None);

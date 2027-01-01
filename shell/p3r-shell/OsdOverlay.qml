@@ -72,6 +72,8 @@ PanelWindow {
                 Text {
                     text: osd.osdTitle
                     width: parent.width * 0.65
+                    elide: Text.ElideRight // the name of a song may be long
+                    textFormat: Text.PlainText
                     font.family: theme.mainFont
                     font.pixelSize: 13
                     font.weight: Font.Bold

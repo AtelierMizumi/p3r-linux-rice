@@ -8,8 +8,9 @@ use p3r_data::{
 };
 use crate::icon_sheet::IconSheet;
 use crate::sheet::Sheet;
+use crate::crisp::crisp;
 use p3r_render::text::{Align, TextSpec};
-use p3r_render::camp_light::{bake_water_light, shard_mask, shard_rows, shard_strip, ShardRow, WATER_LIGHT_FRAMES};
+use p3r_render::camp_light::{bake_water_light, shard_mask, shard_quad, shard_rows, shard_sheet, shard_window, ShardOn, ShardRow, ShardWindow, WATER_LIGHT_FRAMES};
 use p3r_render::{
     BackdropParams, BackdropPass, BackdropTextures, Blend, HeroAssets, HeroBlitParams, HeroCamera,
     HeroPass, StencilMode, UiItem, UiVertex, FLAT_U,
@@ -17,10 +18,12 @@ use p3r_render::{
 use p3r_ui::art::SHADOW_GREY;
 use p3r_ui::{
     camp_scene, plg_shape, Art, Piece, SpriteAt, config_scene, root_scene, root_vfx_scene, shortcuts_scene, skill_scene,
-    system_scene, CampScreenKind, CampState, ColourOrder, ConfigData, ConfigState,
+    system_scene, CampScreenKind, CampState, ColourOrder, ConfigState,
     CrosshairParams, RootAnimClock, RootBindings, RootCursorAnim, RootData, RootEntry, RootParams,
     RootStatusText, SceneItem, SkillData, SkillState, SystemData, SystemParams, SystemState,
     TextRun, };
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// UI canvas the layout tables are written for.
@@ -77,12 +80,70 @@ pub fn identified_bindings() -> RootBindings {
     ])
 }
 
-/// Canvas to output mapping: fit to height, centred horizontally (`daemon.output_fit`, resolved in M5).
-/// Returns the viewport `[x, y, w, h]` in output pixels; the backdrop still covers `[0..out.0, 0..out.1]`.
+/// Canvas to output mapping: the whole canvas, as large as it fits, in the middle (`daemon.output_fit`).
+/// Returns the viewport `[x, y, w, h]` in output pixels; the backdrop still covers `[0..out.0, 0..out.1]`, and planes that
+/// end at the rim of the canvas go on to the rim of the screen (`reach_the_rim`).
 pub fn fit_viewport(out: (u32, u32)) -> [f32; 4] {
-    let s = out.1 as f32 / CANVAS[1];
-    let (w, h) = (CANVAS[0] * s, out.1 as f32);
-    [(out.0 as f32 - w) / 2.0, 0.0, w, h]
+    let s = (out.0 as f32 / CANVAS[0]).min(out.1 as f32 / CANVAS[1]);
+    let (w, h) = (CANVAS[0] * s, CANVAS[1] * s);
+    [(out.0 as f32 - w) / 2.0, (out.1 as f32 - h) / 2.0, w, h]
+}
+
+/// On a screen that is not 16:9 a plane cut off at the rim of the canvas goes on along its own edges to the rim of the
+/// screen. Only plain polygons, whose corners stand in order; everything else keeps its place.
+fn reach_the_rim(shape: &SceneItem, viewport: [f32; 4]) -> Vec<[f32; 2]> {
+    let mut pos: Vec<[f32; 2]> = shape.vertices.iter().map(|v| v.pos).collect();
+    let n = pos.len();
+    let s = viewport[2] / CANVAS[0];
+    let fan = (3..=48).contains(&n) && shape.indices.len() == 3 * (n - 2) && shape.indices.chunks_exact(3).enumerate().all(|(i, t)| t == [0, i as u32 + 1, i as u32 + 2]);
+    if s <= 0.0 || n < 3 {
+        return pos;
+    }
+    if !fan {
+        // The disc of the System page and its rim end a little above the canvas and to the right of it; there they go on
+        // straight.
+        if ["camp_plg:blue", "camp_plg:white"].contains(&shape.name.as_str()) {
+            let up = -viewport[1] / s;
+            let top = pos.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+            pos.iter_mut().filter(|p| top > up && p[1] - top < 6.0).for_each(|p| p[1] = up);
+            let side = CANVAS[0] + viewport[0] / s;
+            let right = pos.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+            pos.iter_mut().filter(|p| right < side && right - p[0] < 6.0).for_each(|p| p[0] = side);
+        }
+        return pos;
+    }
+    for axis in [0, 1] {
+        let room = viewport[axis] / s;
+        if room < 0.5 {
+            continue;
+        }
+        let from = pos.clone();
+        for (low, rim) in [(true, 0.0), (false, CANVAS[axis])] {
+            // A leaning bar has one corner at the rim and the other a few pixels off: both belong to its end.
+            let touches = from.iter().any(|p| (p[axis] - rim).abs() < 8.0 && if low { p[axis] <= rim + 0.01 } else { p[axis] >= rim - 0.01 });
+            let slack = if touches && n == 4 { 12.0 } else { 0.01 };
+            let out = |p: [f32; 2]| if low { p[axis] <= rim + slack } else { p[axis] >= rim - slack };
+            let goal = if low { rim - room } else { rim + room };
+            for i in (0..n).filter(|i| out(from[*i])) {
+                let v = from[i];
+                let (a, b) = (from[(i + n - 1) % n], from[(i + 1) % n]);
+                if (low && v[axis] <= goal) || (!low && v[axis] >= goal) {
+                    continue; // it is there already
+                }
+                let other = 1 - axis;
+                pos[i][axis] = goal;
+                match (out(a), out(b)) {
+                    (true, true) => {}
+                    (false, false) => pos[i] = v, // a tip that only touches the rim
+                    (a_out, _) => {
+                        let inner = if a_out { b } else { a };
+                        pos[i][other] = v[other] + (v[other] - inner[other]) * (goal - v[axis]) / (v[axis] - inner[axis]);
+                    }
+                }
+            }
+        }
+    }
+    pos
 }
 
 /// Converts a captured `SnapshotImage` into a shareable `Arc<Texture>` (avoids per-frame pixel clones).
@@ -132,8 +193,9 @@ pub const ROOT_TEX03_ID: u64 = 101;
 pub const ROOT_TEX04_ID: u64 = 102;
 pub const ROOT_TEX05_ID: u64 = 103;
 /// The four masks of the glass follow each other from here.
-pub const SHARD_MASK_ID: u64 = 104;
+pub const SHARD_MASK_ID: u64 = 107;
 pub const SHEET_ID: u64 = 106;
+pub const CLASSROOM_ID: u64 = 108;
 /// Plus the generation of the sheet of application pictures.
 pub const ICONS_ID_BASE: u64 = 1 << 58;
 
@@ -148,11 +210,16 @@ fn shape_to_item_stencil(
     viewport: [f32; 4],
     stencil: StencilMode,
 ) -> UiItem {
-    let mut vertices: Vec<UiVertex> = shape.vertices.iter().map(|v| UiVertex { pos: to_output(v.pos, viewport), uv: v.uv, rgba: v.rgba }).collect();
-    snap_upright(&mut vertices);
+    // The sinking words are twenty thousand corners each and always aslant: no edge of theirs is level.
+    let loose = shape.name.starts_with("sinking:");
+    let corners = if loose { shape.vertices.iter().map(|v| v.pos).collect() } else { reach_the_rim(shape, viewport) };
+    let mut vertices: Vec<UiVertex> = shape.vertices.iter().zip(corners).map(|(v, p)| UiVertex { pos: to_output(p, viewport), uv: v.uv, rgba: v.rgba }).collect();
+    if !loose {
+        snap_upright(&mut vertices);
+    }
     UiItem {
         vertices,
-        indices: shape.indices.clone(),
+        indices: shape.indices.to_vec(),
         texture: Arc::clone(white),
         texture_id: Some(1),
         blend: Blend::Alpha,
@@ -185,11 +252,24 @@ fn snap_upright(vertices: &mut [UiVertex]) {
 }
 
 fn shape_to_item(shape: &SceneItem, white: &Arc<Texture>, viewport: [f32; 4]) -> UiItem {
-    shape_to_item_stencil(shape, white, viewport, StencilMode::None)
+    // The large words of a menu are the same list in every frame once they stand.
+    if shape.vertices.len() < 300 {
+        return shape_to_item_stencil(shape, white, viewport, StencilMode::None);
+    }
+    type Known = HashMap<(usize, usize, [u32; 4]), (SceneItem, UiItem)>;
+    thread_local!(static KNOWN: RefCell<Known> = RefCell::default());
+    let key = (shape.vertices.address(), shape.indices.address(), viewport.map(f32::to_bits));
+    KNOWN.with_borrow_mut(|known| {
+        if known.len() > 60 {
+            known.clear();
+        }
+        // The shape is kept with it, so that its address stays its own.
+        known.entry(key).or_insert_with(|| (shape.clone(), shape_to_item_stencil(shape, white, viewport, StencilMode::None))).1.clone()
+    })
 }
 
 fn shapes_to_items(shapes: &[SceneItem], white: &Arc<Texture>, viewport: [f32; 4]) -> Vec<UiItem> {
-    joined(shapes.iter().map(|s| shape_to_item(s, white, viewport)))
+    joined(crisp(shapes.iter(), viewport, |s| shape_to_item(s, white, viewport)).into_iter())
 }
 
 /// Joins flat pieces drawn one after the other in the same way. Each item gets two buffers of its own in every frame, so
@@ -397,32 +477,6 @@ fn centered_sprite_item(
     }
 }
 
-fn top_left_sprite_item(
-    sprite: &Sprite,
-    top_left: [f32; 2],
-    scale_x: f32,
-    scale_y: f32,
-    rgba: [u8; 4],
-    tex: &Arc<Texture>,
-    tex_id: u64,
-    viewport: [f32; 4],
-) -> UiItem {
-    let w = sprite.width * scale_x;
-    let h = sprite.height * scale_y;
-    centered_sprite_item(
-        sprite,
-        [top_left[0] + w * 0.5, top_left[1] + h * 0.5],
-        scale_x,
-        scale_y,
-        0.0,
-        rgba,
-        StencilMode::None,
-        tex,
-        tex_id,
-        viewport,
-    )
-}
-
 fn require_sprite<'a>(spr: &'a Spr, idx: usize, expected_tex: &str, label: &str) -> Result<&'a Sprite, AppError> {
     let sprite = root_label_sprite(spr, idx)
         .ok_or_else(|| AppError::Render(format!("missing Root sprite {idx} ({label})")))?;
@@ -470,13 +524,16 @@ impl RootVfxAssets {
         })
     }
 
-    fn suiteki_target(&self, sprite_index: usize) -> Option<(&'static str, &Arc<Texture>, u64)> {
-        match sprite_index {
-            140..=143 => Some(("T_UI_Camp_03_texture", &self.tex03, ROOT_TEX03_ID)),
-            144..=147 => Some(("T_UI_Camp_04_texture", &self.tex04, ROOT_TEX04_ID)),
-            148..=149 => Some(("T_UI_Camp_05_texture", &self.tex05, ROOT_TEX05_ID)),
-            _ => None,
-        }
+    /// Picture `n` of the ten of the foam that opens the menu (`suiteki`, sprites 140 to 149).
+    pub fn foam(&self, spr: &Spr, n: usize) -> Result<crate::wipe::Foam, AppError> {
+        let index = 140 + n;
+        let (name, texture, id) = match n {
+            0..=3 => ("T_UI_Camp_03_texture", &self.tex03, ROOT_TEX03_ID),
+            4..=7 => ("T_UI_Camp_04_texture", &self.tex04, ROOT_TEX04_ID),
+            8..=9 => ("T_UI_Camp_05_texture", &self.tex05, ROOT_TEX05_ID),
+            _ => return Err(AppError::Render(format!("the foam has no picture {n}"))),
+        };
+        Ok(crate::wipe::Foam { texture: texture.clone(), id, uv: require_sprite(spr, index, name, "foam")?.uv })
     }
 }
 
@@ -497,7 +554,8 @@ pub fn build_root_vfx_layers(
     let spec = root_vfx_scene(data, &assets.param_top, &assets.cursor_anim, sel, clock, status, hint)
         .map_err(|e| AppError::Render(e.to_string()))?;
 
-    let pre_hero_items = shapes_to_items(&spec.pre_hero_shapes, white, viewport);
+    let mut pre_hero_items = shapes_to_items(&spec.pre_hero_shapes, white, viewport);
+    pre_hero_items.iter_mut().for_each(|i| i.stencil = StencilMode::WriteRef(SHAPE_STENCIL));
     let mut post_hero_items = Vec::with_capacity(24);
 
     // 1. 8 unselected cyan crisp labels behind the selection cursors.
@@ -586,24 +644,6 @@ pub fn build_root_vfx_layers(
 
     maybe_push_banner_bg(&mut post_hero_items, banner, white, viewport);
 
-    // 6. Initial Camp-open water droplet (`suiteki`) splash overlay (`T_UI_Camp_03/04/05_texture`, `140..=149`).
-    if let Some(suiteki_idx) = spec.suiteki_sprite_index {
-        let (tex_name, tex_arc, tex_id) = assets.suiteki_target(suiteki_idx).ok_or_else(|| {
-            AppError::Render(format!("unexpected suiteki sprite index {suiteki_idx}"))
-        })?;
-        let suiteki_spr = require_sprite(spr, suiteki_idx, tex_name, "suiteki")?;
-        post_hero_items.push(top_left_sprite_item(
-            suiteki_spr,
-            [0.0, 0.0],
-            CANVAS[0] / suiteki_spr.width.max(1.0),
-            CANVAS[1] / suiteki_spr.height.max(1.0),
-            [255, 255, 255, 255],
-            tex_arc,
-            tex_id,
-            viewport,
-        ));
-    }
-
     let specs = text_specs(&spec.texts, viewport, None, banner);
     Ok((pre_hero_items, post_hero_items, specs))
 }
@@ -619,6 +659,11 @@ fn align_of(role: &str) -> Align {
     } else {
         Align::Left
     }
+}
+
+/// The Config page of the game has heavier, narrower letters than its other lists (footage frame 7950).
+fn is_narrow(role: &str) -> bool {
+    ["config_", "setting", "preview_"].iter().any(|p| role.starts_with(p))
 }
 
 pub fn text_specs(
@@ -641,6 +686,7 @@ pub fn text_specs(
                 color: t.color,
                 marquee_t: marquee_clock.filter(|_| t.role == "row" && t.selected),
                 align: align_of(t.role),
+                narrow: is_narrow(t.role),
             }
         })
         .collect();
@@ -655,6 +701,7 @@ pub fn text_specs(
             color: [255, 214, 122, 255],
             marquee_t: None,
             align: Align::Left,
+            narrow: false,
         });
     }
     v
@@ -669,6 +716,8 @@ pub struct CampLayers {
 
 /// Stencil value of the planes that catch Makoto's shadow (1 belongs to the Root cursor).
 pub const PLATE_STENCIL: u32 = 7;
+/// Every other plane behind him. Glass on the planes stays inside them, see `ShardOn::Shapes`.
+pub const SHAPE_STENCIL: u32 = 8;
 
 fn camp_layers(
     art: Art,
@@ -692,22 +741,28 @@ fn camp_layers(
         })
     };
     let mut under = Vec::with_capacity(art.under.len());
+    let mut plates = false;
     for p in &art.under {
         under.push(match p {
-            Piece::Plate(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(PLATE_STENCIL)),
+            Piece::Plate(s) => {
+                plates = true;
+                shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(PLATE_STENCIL))
+            }
             // Later planes cover the earlier ones, so they also take the shadow away.
-            Piece::Shape(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(0)),
+            Piece::Shape(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(SHAPE_STENCIL)),
+            Piece::OnPlate(s) => shape_to_item_stencil(s, white, viewport, StencilMode::TestEqual(PLATE_STENCIL)),
             Piece::Sprite(s) => sprite(s)?,
             Piece::Plg { name, pos, scale, angle, tint } => {
                 let s = plg_shape(plg, name, *pos, *scale, *angle, *tint).map_err(|e| AppError::Render(e.to_string()))?;
-                shape_to_item(&s, white, viewport)
+                // One that may lie on a plate leaves its mark, so that the shadow still falls on both.
+                shape_to_item_stencil(&s, white, viewport, if plates { StencilMode::None } else { StencilMode::WriteRef(SHAPE_STENCIL) })
             }
         });
     }
     // The banner lies where the keys are.
     let covered = |s: &SceneItem| banner.is_some() && ["help", "key", "guide_l"].iter().any(|n| s.name.starts_with(n));
     let mut over: Vec<UiItem> = art.front.iter().map(sprite).collect::<Result<_, _>>()?;
-    over.extend(joined(art.shapes.iter().filter(|s| !covered(s)).map(|s| shape_to_item(s, white, viewport))));
+    over.extend(joined(crisp(art.shapes.iter().filter(|s| !covered(s)), viewport, |s| shape_to_item(s, white, viewport)).into_iter()));
     for s in &art.sprites {
         over.push(sprite(s)?);
     }
@@ -751,7 +806,7 @@ pub fn build_skill_items(
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
     let s = skill_scene(state, data, clock).map_err(|e| AppError::Render(e.to_string()))?;
-    let art = Art { under: s.under, front: s.front, shapes: s.shapes, sprites: s.sprites, icons: s.icons, texts: s.texts };
+    let art = Art { under: s.under, front: s.front, shapes: s.shapes, sprites: s.sprites, icons: s.icons, texts: s.texts, picture: None };
     camp_layers(art, plg, sheet, icons, Some(clock), banner, white, viewport)
 }
 
@@ -770,28 +825,61 @@ pub fn build_system_items(
     camp_layers(art, &data.plg, sheet, icons, None, banner, white, viewport)
 }
 
+/// `classroom`: the picture of the game's brightness setting; without it the light is shown on plain white.
 pub fn build_config_items(
     state: &ConfigState,
-    data: &ConfigData,
+    plg: &p3r_data::Plg,
+    classroom: Option<&Arc<Texture>>,
     sheet: &Sheet,
     icons: &IconSheet,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
-    let art = config_scene(state, data).map_err(|e| AppError::Render(e.to_string()))?;
-    camp_layers(art, &data.plg, sheet, icons, None, banner, white, viewport)
+    let art = config_scene(state);
+    let picture = art.picture;
+    let mut layers = camp_layers(art, plg, sheet, icons, None, banner, white, viewport)?;
+    if let Some(p) = picture {
+        layers.over.extend(day_and_evening(&p, classroom.unwrap_or(white), viewport));
+    }
+    Ok(layers)
+}
+
+/// The picture by day at the left of a slanted line and in the light of the evening at its right.
+fn day_and_evening(p: &p3r_ui::PictureAt, texture: &Arc<Texture>, viewport: [f32; 4]) -> [UiItem; 2] {
+    let [x, y, w, h] = p.rect;
+    let (top, foot) = (0.5 + 0.06, 0.5 - 0.06);
+    let part = |ends: [[f32; 2]; 2], light: [f32; 3]| {
+        let [r, g, b] = light.map(|c| (c * 255.0).round() as u8);
+        let v = |u: f32, v: f32| UiVertex { pos: to_output([x + p.lean * (1.0 - v) + (w - p.lean) * u, y + h * v], viewport), uv: [u, v], rgba: [r, g, b, 255] };
+        UiItem {
+            vertices: vec![v(ends[0][0], 0.0), v(ends[0][1], 0.0), v(ends[1][0], 1.0), v(ends[1][1], 1.0)],
+            indices: vec![0, 1, 2, 2, 1, 3],
+            texture: Arc::clone(texture),
+            texture_id: Some(CLASSROOM_ID),
+            blend: Blend::Alpha,
+            stencil: StencilMode::None,
+        }
+    };
+    [part([[0.0, top], [0.0, foot]], [1.0; 3]), part([[top, 1.0], [foot, 1.0]], p.light)]
+}
+
+/// The changeable keys as they are now, for the Shortcuts page.
+pub fn key_rows(settings: &std::path::Path) -> Vec<p3r_ui::KeyRow> {
+    let row = |k: p3r_actions::keys::SessionKey| p3r_ui::KeyRow { id: k.id, keys: p3r_actions::keys::shown(&k.key), what: k.what.into(), changed: k.key != k.usual };
+    p3r_actions::keys::load_keys(settings).into_iter().map(row).collect()
 }
 
 pub fn build_shortcuts_items(
-    data: &ConfigData,
+    keys: &p3r_ui::KeysState,
+    plg: &p3r_data::Plg,
     sheet: &Sheet,
     icons: &IconSheet,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
-    camp_layers(shortcuts_scene(), &data.plg, sheet, icons, None, banner, white, viewport)
+    camp_layers(shortcuts_scene(keys), plg, sheet, icons, None, banner, white, viewport)
 }
 
 pub fn build_camp_items(
@@ -810,6 +898,14 @@ pub fn build_camp_items(
 /// The sprite sheet of the sub-screens.
 pub fn load_sheet(pack: &Pack, spr: &Spr) -> Result<Sheet, AppError> {
     Sheet::build(spr, |name| load_tex(pack, &format!("Xrd777/UI/Camp/Root/Texture/{name}")))
+}
+
+/// On Config he stands further right than in the game: the pages and their controls need the room.
+pub fn stand_aside(his: &mut [UiItem], screen: Screen, viewport: [f32; 4]) {
+    if screen == Screen::Config {
+        let by = 380.0 * viewport[2] / CANVAS[0];
+        his.iter_mut().flat_map(|i| i.vertices.iter_mut()).for_each(|v| v.pos[0] += by);
+    }
 }
 
 /// How Makoto stands on a screen.
@@ -866,8 +962,9 @@ fn load_clip(pack: &Pack, path: &str) -> Result<Clip, AppError> {
 /// The sunlight on the water and the glass shards of the Root menu.
 pub struct CampLight {
     pub water: Texture,
+    /// The glass for his hair and clothes, for `HeroPass::set_glass`.
+    pub sheet: Texture,
     masks: [Arc<Texture>; 4],
-    curve: Texture,
 }
 
 impl CampLight {
@@ -886,37 +983,41 @@ impl CampLight {
         let water = bake_water_light(&layer('a')?, &layer('b')?).map_err(|e| AppError::Render(e.to_string()))?;
         let mask = |m: char| load_tex(pack, &format!("Xrd777/UI/Camp/Material/Textures/Hologram/T_UI_HologramMask_{m}_00_Alp"));
         let curve = load_tex(pack, "Xrd777/UI/Camp/Material/CA_UI_CampColorCurve")?;
-        let masks = [mask('A')?, mask('B')?, mask('C')?, mask('D')?].map(|m| Arc::new(shard_mask(&m)));
-        Ok(Self { water, masks, curve })
+        let glass = |m: char| shard_mask(&mask(m)?, &curve).map(Arc::new).map_err(|e| AppError::Render(e.to_string()));
+        let masks = [glass('A')?, glass('B')?, glass('C')?, glass('D')?];
+        let sheet = shard_sheet([&*masks[0], &*masks[1], &*masks[2], &*masks[3]]).map_err(|e| AppError::Render(e.to_string()))?;
+        Ok(Self { water, sheet, masks })
     }
 
-    /// The glass of `screen`, `seconds` after it opened, to be drawn before Makoto: it never tints his skin or hair. It
-    /// flies in during the 16 frames of `DT_CampParamHolog` after a wait of 3 (30 fps) and then floats, unless `still`.
-    pub fn shard_items(&self, screen: Screen, seconds: f32, still: bool, viewport: [f32; 4]) -> Vec<UiItem> {
+    /// How far the glass has flown `seconds` after its screen opened: 16 frames of `DT_CampParamHolog` after a wait of 3
+    /// (30 fps), then it stands still; with `still` it is there from the start.
+    fn flown(seconds: f32, still: bool) -> f32 {
         let t = if still { 1.0 } else { ((seconds * 30.0 - 3.0) / 16.0).clamp(0.0, 1.0) };
-        if t == 0.0 {
-            return Vec::new();
-        }
-        let rate = 1.0 - (1.0 - t) * (1.0 - t);
-        let drift = if still { 0.0 } else { (seconds - 19.0 / 30.0).max(0.0) };
+        1.0 - (1.0 - t) * (1.0 - t)
+    }
+
+    /// The glass inside his hair and clothes on `screen`, for `HeroPass::set_window`.
+    pub fn window(&self, screen: Screen, seconds: f32, still: bool, viewport: [f32; 4], out: (u32, u32)) -> ShardWindow {
+        shard_window(shard_row(screen), Self::flown(seconds, still), viewport, out)
+    }
+
+    /// The glass that belongs to one layer of `screen`: on the water before anything else is drawn, on the planes before
+    /// his shadow. That of `ShardOn::Dark` is drawn with him, see `window`.
+    pub fn shard_items(&self, screen: Screen, on: ShardOn, seconds: f32, still: bool, viewport: [f32; 4]) -> Vec<UiItem> {
+        let rate = Self::flown(seconds, still);
         let row = shard_row(screen);
         let [x, y, w, h] = viewport;
         let mut out = Vec::new();
         for (i, mask) in self.masks.iter().enumerate() {
-            let Some(strip) = shard_strip(row, i, &self.curve, rate, drift) else { continue };
-            let indices: Vec<u32> = (0..strip.len() as u32 / 2 - 1).flat_map(|k| [0, 1, 2, 2, 1, 3].map(|n| k * 2 + n)).collect();
-            for blend in [Blend::Absorb, Blend::Additive] {
-                let vertices = strip.iter().map(|v| {
-                    let c = if blend == Blend::Absorb { v.absorb } else { v.light }.map(|c| (c * rate * 255.0).round().min(255.0) as u8);
-                    UiVertex { pos: [x + v.at[0] * w, y + v.at[1] * h], uv: v.uv, rgba: [c[0], c[1], c[2], 255] }
-                });
+            let Some(quad) = shard_quad(row, i, row.owned[i][on as usize], rate) else { continue };
+            for blend in [Blend::GlassShade, Blend::GlassLight] {
                 out.push(UiItem {
-                    vertices: vertices.collect(),
-                    indices: indices.clone(),
+                    vertices: quad.iter().map(|v| UiVertex { pos: [x + v.at[0] * w, y + v.at[1] * h], uv: v.uv, rgba: v.rgba }).collect(),
+                    indices: vec![0, 1, 2, 2, 1, 3],
                     texture: Arc::clone(mask),
                     texture_id: Some(SHARD_MASK_ID + i as u64),
                     blend,
-                    stencil: StencilMode::None,
+                    stencil: if on == ShardOn::Shapes { StencilMode::TestNotEqual(0) } else { StencilMode::None },
                 });
             }
         }
@@ -972,16 +1073,33 @@ pub struct CampStageAssets {
     own: [Option<(Clip, Clip)>; 5],
 }
 
-/// In the game Makoto sinks past the menu for half a minute, the number in his hand, and is gone. Here he slows down where
-/// footage frame 7455 shows him and sways there like a balloon. All in seconds.
-pub const SYSTEM_FALL: f32 = 6.0;
-const SYSTEM_REST: f32 = 6.2;
-/// Where in the motion he starts, just above the screen.
-const SYSTEM_FROM: f32 = 1.9;
+/// Seconds of `A_PC0051_UIA0019_BASE_SYSTEMTOP`: Makoto sinks past the menu, the number in his hand, and is gone.
+pub const SYSTEM_FALL: f32 = 14.0;
 
+/// The game plays it straight through, from the moment the page opens (footage 7084 to 7456), and leaves the page empty.
 fn system_clip_time(elapsed: f32) -> f32 {
-    let left = (1.0 - elapsed / SYSTEM_FALL).clamp(0.0, 1.0);
-    SYSTEM_REST - (SYSTEM_REST - SYSTEM_FROM) * left * left + 0.06 * (1.0 - ((elapsed - SYSTEM_FALL).max(0.0) * 1.3).cos())
+    elapsed.min(SYSTEM_FALL)
+}
+
+/// Since when a page is open. The water of System goes on while the settings or the keys are looked at, as in the game:
+/// coming back from them does not bring Makoto and the words down once more.
+#[derive(Default)]
+pub struct SystemClock {
+    since: Option<std::time::Instant>,
+}
+
+impl SystemClock {
+    /// `from` was open since `since` and gives way to `to` at `now`. Tells since when `to` counts as open.
+    pub fn entered(&mut self, from: Screen, to: Screen, since: std::time::Instant, now: std::time::Instant) -> std::time::Instant {
+        let aside = |s| matches!(s, Screen::Config | Screen::Shortcuts);
+        if from == Screen::System {
+            self.since = aside(to).then_some(since);
+        }
+        match (to, self.since) {
+            (Screen::System, Some(t)) if aside(from) => t,
+            _ => now,
+        }
+    }
 }
 
 /// Metres, right and up.
@@ -1039,6 +1157,13 @@ impl CampStageAssets {
             config_start: load_clip(pack, &format!("{anm}/A_PC0051_UIA0020_BASE_SYSTEMCONFIG.glb"))?,
             config_loop: load_clip(pack, &format!("{anm}/A_PC0051_UIA0021_BASE_SYSTEMCONFIGLOOP.glb"))?,
         })
+    }
+
+    /// Puts the tarot card in his hand on Social Link. Before the 3D pass is made.
+    pub fn give_card(&mut self, soul: &crate::soul::Soul) -> Result<(), AppError> {
+        let (mesh, picture, clips) = soul.card()?;
+        self.hero.add_card(mesh, picture, clips);
+        Ok(())
     }
 
     pub fn backdrop_textures(&self) -> BackdropTextures<'_> {
@@ -1149,6 +1274,9 @@ impl CampStageAssets {
             cam.chara_pos.x += PERSONA_STAND[0];
             cam.chara_pos.y += PERSONA_STAND[1];
         }
+        if screen == Screen::Camp(CampScreenKind::Commu) && self.own_pose(screen).is_some() {
+            cam.card = Some(elapsed_in_screen);
+        }
         (clip, t, cam, look, mask_id, mask_tex)
     }
 
@@ -1173,7 +1301,8 @@ impl CampStageAssets {
         let start_dur = match screen {
             Screen::Root => self.top_start.duration,
             Screen::Skill => self.skill_start.duration,
-            Screen::System => SYSTEM_FALL,
+            // Without motion the water is empty: nothing hangs in it half way down.
+            Screen::System => SYSTEM_FALL.max(p3r_ui::system::WORDS_SINK),
             Screen::Config | Screen::Shortcuts => self.config_start.duration,
             Screen::Camp(CampScreenKind::Item | CampScreenKind::Equip) => self.item_start.duration,
             Screen::Camp(CampScreenKind::Persona) => self.skill_start.duration,
@@ -1231,9 +1360,14 @@ pub fn water_surface(screen: Screen) -> f32 {
     }
 }
 
-/// The picture is at full strength on Root and calmer where lists are read.
-fn picture_strength(surface: f32) -> f32 {
-    if surface >= 1.0 { 1.0 } else { 0.8 }
+/// The picture is at full strength on Root and calmer where lists are read. The game's tones suit a lit room; windows
+/// would drown in them, so on Root the live screen gets tones further apart. Judged by eye, not from the game.
+fn picture_strength(surface: f32, live: bool) -> f32 {
+    match (surface >= 1.0, live) {
+        (true, true) => 2.5,
+        (true, false) => 1.0,
+        (false, _) => 0.8,
+    }
 }
 
 /// Executes `BackdropPass` and appends its full-output compositor quad.
@@ -1246,10 +1380,11 @@ pub fn push_m7_backdrop(
     out: (u32, u32),
     time_sec: f32,
     surface: f32,
+    live: bool,
     items: &mut Vec<UiItem>,
 ) -> Result<(), AppError> {
     let bg_id = backdrop_pass
-        .render(snap_id, snap_tex, out, time_sec, &BackdropParams { surface, picture: picture_strength(surface), ..Default::default() })
+        .render(snap_id, snap_tex, out, time_sec, &BackdropParams { surface, picture: picture_strength(surface, live), ..Default::default() })
         .map_err(|e| AppError::Render(e.to_string()))?;
     items.push(backdrop_item_cached(white, Some(bg_id), out));
     Ok(())
@@ -1332,7 +1467,7 @@ pub fn push_m7_backdrop_and_hero(
     mask_tex: &Texture,
     items: &mut Vec<UiItem>,
 ) -> Result<(), AppError> {
-    push_m7_backdrop(backdrop_pass, snap_id, snap_tex, white, out, time_sec, surface, items)?;
+    push_m7_backdrop(backdrop_pass, snap_id, snap_tex, white, out, time_sec, surface, false, items)?;
     push_m7_hero(
         backdrop_pass,
         hero_pass,
@@ -1355,23 +1490,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_glass_flies_in_and_then_floats_in_pieces() {
-        let tex = || Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![255; 4] });
-        let curve = Texture { width: 1, height: 16, srgb: false, rgba8: vec![255; 64] };
-        let l = CampLight { water: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, masks: [tex(), tex(), tex(), tex()], curve };
+    fn every_kept_texture_has_an_id_of_its_own() {
+        let mut ids = vec![1, 2, ROOT_TEX00_ID, ROOT_TEX03_ID, ROOT_TEX04_ID, ROOT_TEX05_ID, SHEET_ID];
+        ids.extend((0..4).map(|i| SHARD_MASK_ID + i));
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n);
+    }
+
+
+    #[test]
+    fn planes_go_on_to_the_rim_of_a_screen_of_another_shape() {
+        use p3r_ui::art::poly;
+        let at = |pts: &[[f32; 2]], out| {
+            let vp = fit_viewport(out);
+            let s = vp[2] / CANVAS[0];
+            reach_the_rim(&poly("p", pts, [0; 4]), vp).iter().map(|p| to_output(*p, vp)).map(|[x, y]| [(x / s).round(), (y / s).round()]).collect::<Vec<_>>()
+        };
+        // A corner plane at the lower right on 21:9: the slope goes on, 760 to the right for every 1000 down.
+        let wide = at(&[[1920.0, 500.0], [1920.0, 1080.0], [1340.0, 1080.0]], (2560, 1080));
+        assert_eq!(wide, vec![[2560.0, 180.0], [2560.0, 1080.0], [1660.0, 1080.0]]);
+        // On 16:10 the same plane reaches the lower rim, and its upright side stays at the right one.
+        let tall = at(&[[1920.0, 500.0], [1920.0, 1080.0], [1340.0, 1080.0]], (1920, 1200));
+        assert_eq!(tall, vec![[1920.0, 560.0], [1920.0, 1200.0], [1280.0, 1200.0]]);
+        // A plane in the middle, and any plane on 16:9, stays as it is.
+        let inside = [[100.0, 100.0], [300.0, 100.0], [300.0, 200.0]];
+        assert_eq!(at(&inside, (2560, 1080))[0], [420.0, 100.0]);
+        assert_eq!(at(&[[0.0, 0.0], [300.0, 0.0], [0.0, 200.0]], (1920, 1080)), vec![[0.0, 0.0], [300.0, 0.0], [0.0, 200.0]]);
+    }
+
+    #[test]
+    fn the_glass_flies_in_and_then_stands_still() {
+        let mask = || Texture { width: 64, height: 4, srgb: false, rgba8: vec![255; 64 * 4 * 4] };
+        let curve = Texture { width: 64, height: 64, srgb: false, rgba8: vec![255; 64 * 64 * 4] };
+        let tex = || Arc::new(shard_mask(&mask(), &curve).unwrap());
+        let l = CampLight { sheet: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, water: Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }, masks: [tex(), tex(), tex(), tex()] };
         let vp = [0.0, 0.0, 1920.0, 1080.0];
-        let at = |s: f32| l.shard_items(Screen::Root, s, false, vp);
-        assert!(at(0.05).is_empty());
-        assert_eq!(at(1.0).len(), 8, "four masks, each takes light away and adds some");
-        assert_eq!((at(1.0)[0].blend, at(1.0)[1].blend), (Blend::Absorb, Blend::Additive));
-        // Later the pieces have moved, each by a way of its own.
-        let way = |i: usize| at(4.0)[i].vertices[0].uv[0] - at(1.0)[i].vertices[0].uv[0];
-        assert!(way(0).abs() > 1e-4 && (way(0) - way(2)).abs() > 1e-4);
-        // Without motion they stand still, there from the start.
-        let still = |s: f32| l.shard_items(Screen::Root, s, true, vp)[0].vertices[0].uv;
-        assert_eq!(still(0.0), still(9.0));
+        let at = |s: f32| l.shard_items(Screen::Root, ShardOn::Shapes, s, false, vp);
+        assert_eq!(at(0.0).len(), 6, "three masks with a piece on the planes, each takes light away and adds some, there from the first frame");
+        assert_eq!((at(1.0)[0].blend, at(1.0)[1].blend), (Blend::GlassShade, Blend::GlassLight));
+        let place = |s: f32| at(s).iter().map(|i| i.vertices.iter().map(|v| (v.pos, v.uv, v.rgba)).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_ne!(place(0.0), place(0.3));
+        // Footage 4d6x1CIgLSc, frames 1000 to 9120 of the Equip page: no piece moves by a pixel.
+        assert_eq!(place(19.0 / 30.0), place(60.0));
+        // Without motion they are in place from the start.
+        let still = |s: f32| l.shard_items(Screen::Root, ShardOn::Shapes, s, true, vp)[0].vertices[0].uv;
+        assert_eq!(still(0.0), at(60.0)[0].vertices[0].uv);
         // Equip leaves mask B out.
-        assert_eq!(l.shard_items(Screen::Camp(CampScreenKind::Equip), 1.0, false, vp).len(), 6);
+        // Two passes for each mask with a piece in that layer; glass on the planes stays inside them.
+        let equip = |on| l.shard_items(Screen::Camp(CampScreenKind::Equip), on, 1.0, false, vp);
+        assert_eq!((equip(ShardOn::Shapes).len(), equip(ShardOn::Water).len()), (6, 0));
+        assert!(equip(ShardOn::Shapes).iter().all(|i| i.stencil == StencilMode::TestNotEqual(0)));
+    }
+
+    #[test]
+    fn behind_a_persona_the_glass_lies_on_the_water_alone() {
+        let row = shard_row(Screen::Camp(CampScreenKind::Persona));
+        assert!(row.owned.iter().all(|[dark, shapes, _]| (*dark, *shapes) == (0, 0)));
     }
     use p3r_data::{AnimType, CampParamSystem, Plg, SystemSlot, TriangularCursor, UiLayout};
 
@@ -1535,16 +1711,25 @@ mod tests {
     }
 
     #[test]
-    fn makoto_sinks_to_the_number_and_stays_there() {
-        assert!((system_clip_time(0.0) - SYSTEM_FROM).abs() < 1e-4);
-        assert!((system_clip_time(SYSTEM_FALL) - SYSTEM_REST).abs() < 1e-4);
-        let mut last = system_clip_time(0.0);
-        for i in 1..3600 {
-            let t = system_clip_time(i as f32 / 30.0);
-            assert!((t - last).abs() < 0.08, "no jump at frame {i}");
-            assert!(i < 180 || (t - SYSTEM_REST).abs() < 0.13, "still there after {} s", i / 30);
-            last = t;
+    fn makoto_falls_past_the_menu_and_is_gone() {
+        // The game plays his 14 seconds straight through: he hangs on the number like on a balloon and sinks out of sight.
+        for t in [0.0, 2.4, 6.2, 9.0, 13.5] {
+            assert_eq!(system_clip_time(t), t, "never held back");
         }
+        assert_eq!(system_clip_time(60.0), SYSTEM_FALL, "he does not come round again");
+    }
+
+    #[test]
+    fn a_look_at_the_settings_does_not_start_the_fall_again() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut c = SystemClock::default();
+        assert_eq!(c.entered(Screen::Root, Screen::System, t0, at(20)), at(20));
+        assert_eq!(c.entered(Screen::System, Screen::Config, at(20), at(23)), at(23));
+        assert_eq!(c.entered(Screen::Config, Screen::System, at(23), at(30)), at(20), "the water went on meanwhile");
+        assert_eq!(c.entered(Screen::System, Screen::Root, at(20), at(31)), at(31));
+        assert_eq!(c.entered(Screen::Root, Screen::System, at(31), at(40)), at(40), "from the menu it is a new fall");
     }
 
     #[test]
@@ -1730,39 +1915,5 @@ mod tests {
             Some(ROOT_TEX03_ID | ROOT_TEX04_ID | ROOT_TEX05_ID)
         )));
         assert!(specs.iter().any(|s| s.text.contains("THU 12/03")));
-    }
-
-    #[test]
-    fn build_root_vfx_layers_draws_suiteki_only_during_initial_enter() {
-        let (data, spr, assets, white) = root_vfx_test_fixture();
-        let vp = fit_viewport((1920, 1080));
-        let status = p3r_ui::RootStatusText {
-            primary: "THU 12/03  05:20".into(),
-            secondary: "READY".into(),
-        };
-        let enter_clock = p3r_ui::RootAnimClock {
-            is_initial_enter: true,
-            elapsed_enter_sec: 0.1,
-            elapsed_select_sec: 0.1,
-        };
-        let (_, post_hero, _) = build_root_vfx_layers(
-            &data,
-            &spr,
-            &assets,
-            RootEntry::Skill,
-            &enter_clock,
-            &status,
-            None,
-            &white,
-            vp,
-        )
-        .unwrap();
-        assert_eq!(
-            post_hero
-                .iter()
-                .filter(|i| matches!(i.texture_id, Some(ROOT_TEX03_ID | ROOT_TEX04_ID | ROOT_TEX05_ID)))
-                .count(),
-            1
-        );
     }
 }

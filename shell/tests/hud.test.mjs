@@ -19,12 +19,66 @@ test("the typing language is named, Japanese is not called Vietnamese", () => {
     ["EN", "VI", "VI", "JA", "JA", "PIN", "EN"]);
 });
 
+test("the typing card lists the languages of the group in use, in the owner's order", () => {
+  const profile = `[Groups/0]
+# Group Name
+Name=Default
+Default Layout=us
+DefaultIM=lotus
+
+[Groups/0/Items/0]
+Name=keyboard-us
+Layout=
+
+[Groups/0/Items/1]
+Name=lotus
+
+[Groups/0/Items/2]
+Name=anthy
+
+[Groups/1]
+Name=Other
+
+[Groups/1/Items/0]
+Name=mozc
+
+[GroupOrder]
+0=Default
+`;
+  const list = (text, now) => Array.from(H.imeItems(text, now));
+  assert.deepEqual(list(profile, "lotus"), ["keyboard-us", "lotus", "anthy"]);
+  assert.deepEqual(list(profile, "mozc"), ["mozc"]);
+  assert.deepEqual(list(profile, "pinyin"), ["pinyin"], "never shows a list without the language in use");
+  assert.deepEqual(list("", "lotus"), ["lotus"]);
+  assert.deepEqual(list(undefined, ""), ["keyboard-us"]);
+});
+
+test("a typing language is written in its own words", () => {
+  assert.deepEqual(["keyboard-us", "lotus", "anthy", "pinyin"].map(n => H.imeName(n)),
+    ["English", "Tiếng Việt", "日本語", "pinyin"]);
+});
+
 test("the word behind the date stands whole inside the strip", () => {
   const tall = 103, k = 1 - H.DATE_SHRINK, strip = 56; // the tallest word picture, from its first row
   const [y, size] = H.wordPlace(1);
   const top = (y - H.DATE_LIFT) * k, bottom = (y + tall * size - H.DATE_LIFT) * k;
   assert.ok(top >= 2 && bottom <= strip - 2, `${top} to ${bottom}`);
-  assert.deepEqual(Array.from(H.wordPlace(0)), [-2, 1], "the game's own place on the bare desktop");
+  assert.deepEqual(Array.from(H.wordPlace(0)), [-2, 1, 1], "the game's own place on the bare desktop");
+  // In the game the word reaches from left of the date to the edge of the screen. Made lower for the strip it keeps
+  // that width: narrower it hides its first letter behind the date and looks pushed to the right.
+  assert.equal(H.wordPlace(1)[2], 1);
+});
+
+test("inside the strip the water ends as far left of every word", () => {
+  // Widths of the word pictures; where the clock begins is far enough to the right not to matter.
+  const wide = { "HOLIDAY": 539, "WEEKDAY": 565, "WEEKEND": 557, "DARK HOUR": 583 };
+  const left = (w, clock) => H.waterLeft(w, wide[w], clock);
+  const bare = w => 600 - wide[w] + H.WORD_START[w] - left(w, 300);
+  assert.equal(left("WEEKDAY", 300), 17, "the weekday stays as it is");
+  for (const w of Object.keys(wide))
+    assert.ok(Math.abs(bare(w) - 45) <= 17, `${w}: ${bare(w)}`);
+  assert.ok(left("HOLIDAY", 300) > 70, "a shorter word has less water");
+  assert.ok(left("HOLIDAY", 60) <= 44, "the clock never stands outside it");
 });
 
 test("periods of the day", () => {
@@ -113,4 +167,39 @@ test("floor numbers use the game's digits", () => {
   const [one, six] = H.floorDigits(16);
   assert.ok(one.x === 0 && six.x > 0 && six.x < 100, "set close together");
   assert.equal(H.floorDigits(3).length, 1);
+});
+
+test("a floor is called after the window in front on it, never after its own name", () => {
+  const windows = [{ id: 7, workspace_id: 3, app_id: "com.anthropic.Claude" }, { id: 6, workspace_id: 3, app_id: "antigravity-app" }, { id: 9, workspace_id: 4, app_id: "kitty" }];
+  const games = { id: 3, name: "games", active_window_id: 7 };
+  assert.equal(H.frontWindow(games, windows).id, 7);
+  assert.equal(H.frontWindow({ ...games, active_window_id: 6 }, windows).id, 6);
+  assert.equal(H.frontWindow({ ...games, active_window_id: null }, windows).id, 7, "niri has not named one yet: any window there");
+  assert.equal(H.frontWindow({ id: 3, name: "games", active_window_id: 9 }, windows).id, 7, "a window that has moved to another floor");
+  assert.equal(H.frontWindow({ id: 5, name: "steam", active_window_id: null }, windows), null);
+});
+
+test("a program has the name its menu entry gives it, or the best its id has", () => {
+  assert.equal(H.programName({ app_id: "zen" }, "Zen Browser"), "Zen Browser");
+  assert.equal(H.programName({ app_id: "com.discord.libdiscord" }, ""), "Discord");
+  assert.equal(H.programName({ app_id: "com.anthropic.Claude" }, ""), "Claude");
+  assert.equal(H.programName({ app_id: "antigravity-app" }, ""), "Antigravity");
+  assert.equal(H.programName({ app_id: "org.kde.dolphin" }, ""), "Dolphin");
+  assert.equal(H.programName({ app_id: "zalux-r" }, ""), "Zalux r");
+  assert.equal(H.programName({ app_id: "steam_app_620", title: "Portal 2" }, ""), "Portal 2", "a game of Steam has a number for an id");
+  assert.equal(H.programName({ app_id: "", title: "Portal 2" }, ""), "Portal 2");
+  assert.equal(H.programName({ app_id: "steam_app_620", title: "" }, ""), "Steam app 620");
+  assert.equal(H.programName({ app_id: null, title: null }, ""), "");
+  assert.equal(H.programName(null, ""), "", "an empty floor is only a number");
+});
+
+test("the names of the other floors share what the readings leave free", () => {
+  assert.equal(H.floorRoom(2000, 300, 2), 170, "never wider than a name needs to be");
+  assert.equal(H.floorRoom(1000, 300, 4), 145);
+  assert.equal(H.floorRoom(700, 300, 4), 0, "too narrow for a name: only the number");
+  assert.equal(H.floorRoom(1000, 300, 0), 170);
+  for (const n of [1, 2, 4, 8]) for (let end = 300; end < 2400; end += 50) {
+    const room = H.floorRoom(end, 300, n);
+    assert.ok(room === 0 || 300 + n * (room + 30) <= end, `${n} floors, ${end}`);
+  }
 });

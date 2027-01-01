@@ -1,6 +1,6 @@
-use p3r_data::{CampCameraTable, CampCharaLookAdjust, Clip, Pack, Texture};
+use p3r_data::{Bone, CampCameraTable, CampCharaLookAdjust, Clip, Pack, SkinnedMesh, Texture};
 use p3r_render::{
-    Blend, HeroAssets, HeroBlitParams, HeroCamera, HeroPass, Policy, RenderError, Renderer,
+    Blend, HeroAssets, HeroBlitParams, HeroCamera, HeroPass, PersonaLight, PersonaSkin, Policy, RenderError, Renderer,
     StencilMode, UiItem, UiVertex, HERO_FINAL_UI_ID,
 };
 use std::path::PathBuf;
@@ -181,6 +181,30 @@ fn evoker_bone_projects_inside_skill_canvas() {
 }
 
 #[test]
+fn the_evoker_is_as_dark_as_in_the_game() {
+    let Some((pack, r)) = setup() else { return };
+    let assets = HeroAssets::load(&pack).unwrap();
+    let cams = CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap()).unwrap();
+    let clip = Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0004_BASE_CampSkillLoop.glb").unwrap()).unwrap();
+    let mut pass = HeroPass::new(&r, &assets).unwrap();
+    let cam = HeroCamera::from_camp_row(cams.row("Skill").unwrap(), "Skill");
+    let ui_id = pass.render(&assets, Some(&clip), 0.0, &cam, None, None, &HeroBlitParams::default(), (1920, 1080)).unwrap();
+    let (vertices, indices) = quad(1920.0, 1080.0);
+    let item = UiItem {
+        vertices,
+        indices,
+        texture_id: Some(ui_id),
+        texture: Arc::new(Texture { width: 1920, height: 1080, srgb: false, rgba8: vec![] }),
+        blend: Blend::Alpha,
+        stencil: StencilMode::None,
+    };
+    let img = r.draw_ui(1920, 1080, [0.0, 0.0, 0.0, 1.0], &[item]).unwrap();
+    let count = |want: [f32; 3]| img.rgba.chunks_exact(4).filter(|p| (0..3).all(|k| (p[k] * 255.0 - want[k]).abs() <= 3.0)).count();
+    // (85,103,143) in footage frame 480; the same colour taken for light would be (156,171,198).
+    assert!(count([85.0, 103.0, 143.0]) > 5000, "{} pixels of the evoker's colour", count([85.0, 103.0, 143.0]));
+}
+
+#[test]
 fn the_hole_under_his_hand_on_status_shows_his_other_face() {
     let Some((pack, r)) = setup() else { return };
     let assets = HeroAssets::load(&pack).unwrap();
@@ -249,4 +273,197 @@ fn the_face_stays_in_the_glass_while_his_hand_moves() {
         .filter(|&(x, y)| img.rgba[(y * 1920 + x) * 4..][..3].iter().all(|&c| c == 0.0))
         .count();
     assert!(bare < 200, "{bare} bare pixels in the glass while the hand is moving");
+}
+
+fn soul(name: &str) -> Option<Vec<u8>> {
+    std::fs::read(PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/p3r-desktop/soul").join(name)).ok()
+}
+
+fn soul_picture(name: &str) -> Option<Texture> {
+    let png = soul(name)?;
+    let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    let meta = format!(r#"{{"width":{},"height":{},"srgb":true}}"#, side(16), side(20));
+    Some(Texture::from_png_and_meta(&png, meta.as_bytes()).unwrap())
+}
+
+#[test]
+fn the_card_is_in_his_hand_only_when_asked_and_a_persona_takes_his_place_until_it_goes() {
+    let Some((pack, r)) = setup() else { return };
+    let Some(card) = soul("card.glb") else { return };
+    let clip = |n: &str| Clip::from_glb(&soul(n).unwrap()).unwrap();
+    let mut makoto = HeroAssets::load(&pack).unwrap();
+    makoto.add_card(SkinnedMesh::from_glb(&card).unwrap(), soul_picture("card.png").unwrap(), [clip("card-start.glb"), clip("card-loop.glb")]);
+    let table = CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap()).unwrap();
+    let pose = Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0014_BASE_CommuLoop.glb").unwrap()).unwrap();
+    let mut pass = HeroPass::new(&r, &makoto).unwrap();
+    let shot = |pass: &mut HeroPass<'_>, who: &HeroAssets, clip: &Clip, cam: &HeroCamera| {
+        let id = pass.render(who, Some(clip), 0.5, cam, None, None, &HeroBlitParams::default(), (320, 180)).unwrap();
+        let (vertices, indices) = quad(320.0, 180.0);
+        let texture = Arc::new(Texture { width: 320, height: 180, srgb: false, rgba8: vec![] });
+        r.draw_ui(320, 180, [0.0, 0.0, 0.0, 1.0], &[UiItem { vertices, indices, texture_id: Some(id), texture, blend: Blend::Alpha, stencil: StencilMode::None }]).unwrap().rgba
+    };
+    let differ = |a: &[f32], b: &[f32]| a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a, b)| (0..3).any(|i| (a[i] - b[i]).abs() > 0.02)).count();
+
+    let mut cam = HeroCamera::from_camp_row(table.row("Commu").unwrap(), "Commu");
+    let without = shot(&mut pass, &makoto, &pose, &cam);
+    cam.card = Some(3.0);
+    let with = shot(&mut pass, &makoto, &pose, &cam);
+    assert!(differ(&without, &with) > 10, "no card");
+    cam.card = None;
+    assert_eq!(differ(&without, &shot(&mut pass, &makoto, &pose, &cam)), 0, "the card stays");
+
+    let guest = ball([128, 128, 128, 128], [128, 128, 128, 255], [255, 0, 128, 255], 0.0, persona_light());
+    let idle = Clip::from_glb(&soul("card-loop.glb").unwrap()).unwrap();
+    let far = HeroCamera { fov_h_deg: 70.0, chara_pos: glam::Vec3::new(0.0, 0.0, -4.0), chara_rot_deg: [0.0; 3], contour: None, ..Default::default() };
+    pass.set_guest(Some(&guest)).unwrap();
+    let frost = shot(&mut pass, &guest, &idle, &far);
+    assert!(frost.chunks_exact(4).filter(|p| p[0] + p[1] + p[2] > 0.02).count() > 300, "nobody came");
+    pass.set_guest(None).unwrap();
+    assert_eq!(differ(&without, &shot(&mut pass, &makoto, &pose, &cam)), 0, "he is not as he was");
+}
+
+#[test]
+fn the_glass_in_his_hair_never_reaches_his_skin_or_ribbon() {
+    use p3r_render::camp_light::{shard_mask, shard_rows, shard_sheet, shard_window};
+    let Some((pack, r)) = setup() else { return };
+    let assets = HeroAssets::load(&pack).unwrap();
+    let clip = Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0008_BASE_CampequipLoop.glb").unwrap()).unwrap();
+    let cams = CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap()).unwrap();
+    let cam = HeroCamera::from_camp_row(cams.row("Equip").unwrap(), "Equip");
+    let tex = |s: &str| Texture::from_png_and_meta(&pack.read(&format!("Xrd777/UI/Camp/Material/{s}.png")).unwrap(), &pack.read(&format!("Xrd777/UI/Camp/Material/{s}.tex.json")).unwrap()).unwrap();
+    let curve = tex("CA_UI_CampColorCurve");
+    let masks = ["A", "B", "C", "D"].map(|m| shard_mask(&tex(&format!("Textures/Hologram/T_UI_HologramMask_{m}_00_Alp")), &curve).unwrap());
+    let (w, h) = (1280u32, 720u32);
+    let mut pass = HeroPass::new(&r, &assets).unwrap();
+    let draw = |pass: &mut HeroPass<'_>| {
+        let id = pass.render(&assets, Some(&clip), 0.0, &cam, None, None, &HeroBlitParams::default(), (w, h)).unwrap();
+        let (vertices, indices) = quad(w as f32, h as f32);
+        let item = UiItem { vertices, indices, texture_id: Some(id), texture: Arc::new(Texture { width: w, height: h, srgb: false, rgba8: vec![] }), blend: Blend::Alpha, stencil: StencilMode::None };
+        r.draw_ui(w, h, [0.0, 0.0, 0.0, 1.0], &[item]).unwrap().rgba
+    };
+    let plain = draw(&mut pass);
+    pass.set_window(Some(shard_window(&shard_rows::EQUIP, 1.0, [0.0, 0.0, w as f32, h as f32], (w, h))));
+    assert!(draw(&mut pass) == plain, "there is no glass before it is handed over");
+    pass.set_glass(&shard_sheet([&masks[0], &masks[1], &masks[2], &masks[3]]).unwrap()).unwrap();
+    let glass = draw(&mut pass);
+    let moved = |a: &[f32], b: &[f32]| (0..3).any(|c| (a[c] - b[c]).abs() > 0.03);
+    // Skin and shirt are near white, the ribbon is black; hair and clothes are blue. A pixel on the line between them is a
+    // mixture of both, so only those with their own kind all around count as skin or ribbon.
+    let kind = |x: u32, y: u32| {
+        let p = &plain[((y * w + x) * 4) as usize..][..3];
+        if p[0] > 0.75 && p[1] > 0.75 { 1 } else if p.iter().all(|c| *c < 0.03) { 2 } else { 0 }
+    };
+    let (mut hair, mut other, mut line) = (0, 0, 0);
+    for (x, y) in (1..h - 1).flat_map(|y| (1..w - 1).map(move |x| (x, y))) {
+        let i = ((y * w + x) * 4) as usize;
+        if !moved(&plain[i..], &glass[i..]) {
+            continue;
+        }
+        let k = kind(x, y);
+        match k {
+            0 => hair += 1,
+            _ if (y - 1..=y + 1).all(|b| (x - 1..=x + 1).all(|a| kind(a, b) == k)) => other += 1,
+            _ => line += 1,
+        }
+    }
+    println!("hair {hair}, line {line}, other {other}");
+    assert!(line < 40, "{line} pixels on the line");
+    assert!(hair > 1500, "no glass in his hair: {hair}");
+    assert_eq!(other, 0, "glass on skin, shirt, ribbon or outside him");
+}
+
+/// A ball of one metre in the material of a Persona, each picture one colour, the line painted `line` strong.
+fn ball(color: [u8; 4], shade: [u8; 4], mask: [u8; 4], line: f32, light: PersonaLight) -> HeroAssets {
+    let (rings, parts) = (48u32, 96u32);
+    let mut at = vec![];
+    for i in 0..=rings {
+        for j in 0..=parts {
+            let (a, b) = (i as f32 / rings as f32 * std::f32::consts::PI, j as f32 / parts as f32 * std::f32::consts::TAU);
+            at.push([a.sin() * b.sin(), a.cos(), a.sin() * b.cos()]);
+        }
+    }
+    let w = parts + 1;
+    let indices: Vec<u32> = (0..rings).flat_map(|i| (0..parts).flat_map(move |j| { let k = i * w + j; [k, k + w, k + w + 1, k, k + w + 1, k + 1] })).collect();
+    let n = at.len();
+    let mesh = SkinnedMesh {
+        positions: at.clone(),
+        normals: at,
+        uv0: vec![[0.5, 0.5]; n],
+        tangents: vec![],
+        colors: vec![[0.0, line, 0.0, 0.0]; n],
+        joints: vec![[0; 4]; n],
+        weights: vec![[1.0, 0.0, 0.0, 0.0]; n],
+        sections: vec![],
+        indices,
+        bones: vec![Bone { name: "root".into(), parent: None, bind_local: glam::Mat4::IDENTITY }],
+        inverse_bind: vec![glam::Mat4::IDENTITY],
+    };
+    let flat = |c: [u8; 4], srgb| Texture { width: 1, height: 1, srgb, rgba8: c.to_vec() };
+    HeroAssets::persona(mesh, PersonaSkin { color: flat(color, true), shade: flat(shade, true), mask: flat(mask, false) }, light)
+}
+
+/// The light of the game's list of Personas, without its bright edges.
+fn persona_light() -> PersonaLight {
+    PersonaLight { direction: [-0.602271, 0.575769, 0.552956], light: [1.0, 1.1, 1.2], shadow: [0.1, 0.175, 0.6], high: [0.0; 3], rim: [0.0; 3], high_bias: -0.2 }
+}
+
+/// The ball straight ahead, 200 pixels wide in the middle of 320 x 320, as sRGB.
+fn ball_picture(r: &Renderer, pack: &Pack, ball: &HeroAssets) -> impl Fn(f32, f32) -> [f32; 3] {
+    let mut pass = HeroPass::new(r, &HeroAssets::load(pack).unwrap()).unwrap();
+    pass.set_guest(Some(ball)).unwrap();
+    let cam = HeroCamera { fov_h_deg: 2.0 * (1.6f32 / 20.0).atan().to_degrees(), chara_pos: glam::Vec3::new(0.0, 0.0, -20.0), contour: None, ..Default::default() };
+    let id = pass.render(ball, None, 0.0, &cam, None, None, &HeroBlitParams::default(), (320, 320)).unwrap();
+    let (vertices, indices) = quad(320.0, 320.0);
+    let texture = Arc::new(Texture { width: 320, height: 320, srgb: false, rgba8: vec![] });
+    let rgba = r.draw_ui(320, 320, [0.0, 0.0, 0.0, 1.0], &[UiItem { vertices, indices, texture_id: Some(id), texture, blend: Blend::Alpha, stencil: StencilMode::None }]).unwrap().rgba;
+    // Right and up, -1 to 1 on the ball.
+    move |x, y| {
+        let i = ((160.0 - y * 100.0) as usize * 320 + (160.0 + x * 100.0) as usize) * 4;
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    }
+}
+
+fn near(got: [f32; 3], linear: [f32; 3]) {
+    let want = linear.map(|v| v.clamp(0.0, 1.0).powf(1.0 / 2.2));
+    assert!((0..3).all(|i| (got[i] - want[i]).abs() < 0.03), "{got:?}, not {want:?}");
+}
+
+// Worked out apart from the shader: sRGB 128 under `persona_light` and the film curve of Unreal, linear.
+const LIT: [f32; 3] = [0.4128, 0.4428, 0.4708];
+
+#[test]
+fn a_persona_has_the_light_of_the_game_on_one_side_and_its_shade_picture_on_the_other() {
+    let Some((pack, r)) = setup() else { return };
+    let at = ball_picture(&r, &pack, &ball([128, 128, 128, 128], [255, 128, 255, 255], [0, 0, 0, 255], 0.0, persona_light()));
+    near(at(-0.4, 0.4), LIT);
+    // The game never takes all light away: 0.187 of it is left here.
+    near(at(0.6, -0.65), [0.0730, 0.0623, 0.2660]);
+}
+
+#[test]
+fn a_shade_painted_into_the_colour_stays_dark_in_the_light() {
+    let Some((pack, r)) = setup() else { return };
+    let at = ball_picture(&r, &pack, &ball([128, 128, 128, 0], [255, 255, 255, 255], [0, 0, 0, 255], 0.0, persona_light()));
+    near(at(-0.4, 0.4), [0.0123, 0.0377, 0.2114]);
+}
+
+#[test]
+fn a_persona_has_an_ink_line_where_the_model_asks_for_one() {
+    let Some((pack, r)) = setup() else { return };
+    let grey = |line| ball([128, 128, 128, 128], [255; 4], [0, 0, 0, 255], line, persona_light());
+    // Stronger than any model has it: a true ball never turns far enough away for the thin line of the game.
+    let (with, without) = (ball_picture(&r, &pack, &grey(1.5)), ball_picture(&r, &pack, &grey(0.0)));
+    let sum = |c: [f32; 3]| c.iter().sum::<f32>();
+    assert!(sum(with(-0.705, 0.705)) < 0.5 * sum(without(-0.705, 0.705)), "{:?} {:?}", with(-0.705, 0.705), without(-0.705, 0.705));
+    assert_eq!(with(0.0, 0.0), without(0.0, 0.0), "no line inside");
+}
+
+#[test]
+fn the_edge_shines_only_where_the_mask_allows_it() {
+    let Some((pack, r)) = setup() else { return };
+    let light = PersonaLight { high: [0.8, 1.3, 2.0], rim: [0.0, 0.05, 0.7], ..persona_light() };
+    let grey = |mask| ball([128, 128, 128, 128], [255; 4], mask, 0.0, light);
+    let (with, without) = (ball_picture(&r, &pack, &grey([255, 0, 0, 255])), ball_picture(&r, &pack, &grey([0, 0, 0, 255])));
+    assert!(with(-0.68, 0.68)[2] > without(-0.68, 0.68)[2] + 0.2, "{:?} {:?}", with(-0.68, 0.68), without(-0.68, 0.68));
+    near(without(-0.68, 0.68), LIT);
 }

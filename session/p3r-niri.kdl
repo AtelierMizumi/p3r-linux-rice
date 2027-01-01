@@ -119,7 +119,7 @@ window-rule {
 }
 
 window-rule {
-    match app-id=r#"^(org\.kde\.polkit-kde-authentication-agent-1|p3r-recovery)$"#
+    match app-id=r#"^(org\.kde\.polkit-kde-authentication-agent-1|polkit-mate-authentication-agent-1|p3r-recovery)$"#
     open-floating true
 }
 
@@ -129,6 +129,7 @@ binds {
     XF86MenuKB { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "root"; }
     Mod+D hotkey-overlay-title="Search apps, windows and pages" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "skill"; }
     Mod+S hotkey-overlay-title="Sound, Bluetooth, brightness" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "equip"; }
+    Mod+W hotkey-overlay-title="Wi-Fi, WARP, VPN, Bluetooth" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "commu"; }
     Mod+Shift+V hotkey-overlay-title="Clipboard" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "item"; }
     Mod+Alt+S hotkey-overlay-title="Settings" { spawn "/usr/local/bin/p3r-niri-session" "--toggle" "config"; }
 
@@ -156,7 +157,7 @@ binds {
     // Hotkey Reference & Overview
     Mod+Shift+Slash { show-hotkey-overlay; }
     Mod+O { toggle-overview; }
-    Mod+Tab { toggle-overview; }
+    Mod+Tab repeat=false hotkey-overlay-title="Floors of Tartarus" { spawn "/usr/local/bin/p3r-niri-session" "--space"; }
 
     // Window & Column Controls
     Mod+Q { close-window; }
@@ -228,14 +229,19 @@ binds {
     Ctrl+Print  { screenshot-screen; }
     Alt+Print   { screenshot-window; }
     Mod+Shift+S { screenshot; }
+    Mod+Shift+R repeat=false hotkey-overlay-title="Record the screen: start, stop" { spawn "/usr/local/bin/p3r-niri-session" "--record"; }
 
     // Audio & Brightness (with P3R OSD)
-    XF86AudioRaiseVolume allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "+5%"; }
-    XF86AudioLowerVolume allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "-5%"; }
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "up"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "down"; }
     XF86AudioMute        allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "mute"; }
-    XF86AudioMicMute     allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle"; }
-    XF86MonBrightnessUp   allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--bright" "+5%"; }
-    XF86MonBrightnessDown allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--bright" "-5%"; }
+    XF86AudioMicMute     allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--vol" "mic-mute"; }
+    XF86AudioPlay        allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--media" "toggle"; }
+    XF86AudioPause       allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--media" "toggle"; }
+    XF86AudioNext        allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--media" "next"; }
+    XF86AudioPrev        allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--media" "previous"; }
+    XF86MonBrightnessUp   allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--bright" "up"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "/usr/local/bin/p3r-niri-session" "--bright" "down"; }
 
     // Lock Screen & Quit Session
     Mod+Escape allow-when-locked=true hotkey-overlay-title="Lock" { spawn "/usr/local/bin/p3r-niri-session" "--lock"; }
@@ -246,5 +252,11 @@ spawn-at-startup "/usr/local/bin/p3r-niri-session" "--startup-init"
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--shell"
 spawn-at-startup "/usr/local/bin/p3r-niri-session" "--supervise"
 
+// Touchpad, mouse and key repeat as chosen on the Config page.
+include optional=true "~/.config/p3r-desktop/input.kdl"
+
 // The owner's own workspaces, window places and keys. Programs to start at login go into ~/.config/p3r-desktop/startup.sh.
 include optional=true "~/.config/p3r-desktop/niri.kdl"
+
+// Keys as changed on the Shortcuts page. Last, because they were chosen last.
+include optional=true "~/.config/p3r-desktop/keys.kdl"

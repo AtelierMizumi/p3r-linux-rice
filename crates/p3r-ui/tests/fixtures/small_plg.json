@@ -1,0 +1,1 @@
+{"exports":[{"Type":"PlgAsset","Properties":{"PlgData":{"PlgDatas":[{"Vertices":[{"X":-10.0,"Y":-5.0,"Z":0.0},{"X":10.0,"Y":-5.0,"Z":0.0},{"X":0.0,"Y":5.0,"Z":0.0}],"Indices":[0,1,2],"Colors":[4294967295,4294967295,4294967295],"Name":"COMMU","MinX":-10.0,"MinY":-5.0,"MaxX":10.0,"MaxY":5.0}]}}}]}

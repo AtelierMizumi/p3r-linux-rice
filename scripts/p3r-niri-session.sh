@@ -11,6 +11,16 @@ if [[ ":$PATH:" != *":/usr/local/bin:"* ]]; then
   export PATH="/usr/local/bin:$PATH"
 fi
 
+# The card the owner chose for the menu and the shell; one word in a file, so that it holds at every login.
+if [[ -z "${P3R_GPU:-}" && -r "${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/gpu" ]]; then
+  chosen_gpu=""
+  IFS= read -r chosen_gpu < "${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/gpu" || true
+  case "$chosen_gpu" in
+    intel | amd | nvidia | software) export P3R_GPU="$chosen_gpu" ;;
+    *) echo "p3r-niri-session: ~/.config/p3r-desktop/gpu should say intel, amd, nvidia or software" >&2 ;;
+  esac
+fi
+
 find_daemon_bin() {
   if [[ -n "${P3R_DAEMON_BIN:-}" ]]; then
     echo "$P3R_DAEMON_BIN"
@@ -119,6 +129,31 @@ find_intel_icd() {
   fi
 }
 
+# PCI vendors of the graphics cards the shell may use, one per line.
+gpu_vendors() {
+  case "${P3R_GPU:-}" in
+    intel) echo 0x8086; return ;;
+    amd) echo 0x1002; return ;;
+    nvidia) echo 0x10de; return ;;
+  esac
+  cat "${P3R_DRM_DIR:-/sys/class/drm}"/card*/device/vendor 2>/dev/null | sort -u || true
+}
+
+# "DIR NAME" of the PAM service that checks a password: its name differs between distributions.
+find_pam_service() {
+  local -a dirs=()
+  read -r -a dirs <<< "${P3R_PAM_DIRS:-/etc/pam.d /usr/lib/pam.d}"
+  local name dir
+  for name in system-auth common-auth; do
+    for dir in "${dirs[@]}"; do
+      if [[ -f "$dir/$name" ]]; then
+        echo "$dir $name"
+        return 0
+      fi
+    done
+  done
+}
+
 state_log_dir() {
   local d="${XDG_STATE_HOME:-$HOME/.local/state}/p3r-desktop"
   mkdir -p "$d"
@@ -128,10 +163,11 @@ state_log_dir() {
 export_session_env() {
   export XDG_CURRENT_DESKTOP="niri"
   export XDG_SESSION_TYPE="wayland"
-  export GTK_IM_MODULE="${GTK_IM_MODULE:-fcitx}"
-  export QT_IM_MODULE="${QT_IM_MODULE:-fcitx}"
-  export XMODIFIERS="${XMODIFIERS:-@im=fcitx}"
-  export SDL_IM_MODULE="${SDL_IM_MODULE:-fcitx}"
+  # GTK takes the input method from Wayland. /etc/environment may set this for other desktops; here fcitx5 warns of it.
+  unset GTK_IM_MODULE
+  if command -v fcitx5 >/dev/null 2>&1; then
+    export QT_IM_MODULE="${QT_IM_MODULE:-fcitx}" XMODIFIERS="${XMODIFIERS:-@im=fcitx}" SDL_IM_MODULE="${SDL_IM_MODULE:-fcitx}"
+  fi
   export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
   export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
   # A kitty started from the menu looks like the one of Mod+Return, unless the owner has settings of their own.
@@ -146,10 +182,6 @@ use_kitty_dir() {
 }
 
 pick_terminal_cmd() {
-  if [[ -n "${P3R_SAFE_TERMINAL_CMD:-}" ]]; then
-    echo "$P3R_SAFE_TERMINAL_CMD"
-    return 0
-  fi
   local kitty_cfg
   kitty_cfg="$(find_kitty_config)"
   for cand in "${TERMINAL:-}" kitty ghostty alacritty foot wezterm xterm; do
@@ -212,7 +244,6 @@ startup_init() {
     NIRI_SOCKET
     XDG_CURRENT_DESKTOP
     XDG_SESSION_TYPE
-    GTK_IM_MODULE
     QT_IM_MODULE
     XMODIFIERS
     SDL_IM_MODULE
@@ -224,29 +255,31 @@ startup_init() {
     dbus-update-activation-environment --systemd "${sync_vars[@]}" >/dev/null 2>&1 || true
   fi
   if command -v systemctl >/dev/null 2>&1; then
+    # Empty, not unset: the user manager got the variable at its own start, and unset-environment leaves that one.
+    systemctl --user set-environment GTK_IM_MODULE= >/dev/null 2>&1 || true
     systemctl --user import-environment "${sync_vars[@]}" >/dev/null 2>&1 || true
   fi
 
-  if [[ "${P3R_SAFE_MODE:-0}" == "1" ]]; then
-    local term=""
-    use_kitty_dir
-    if term="$(pick_terminal_cmd)"; then
-      local -a term_cmd=()
-      read -r -a term_cmd <<< "$term"
-      "${term_cmd[@]}" >/dev/null 2>&1 &
-    fi
-    return 0
-  fi
-
   if [[ "${P3R_SKIP_FCITX5:-0}" != "1" ]] && command -v fcitx5 >/dev/null 2>&1; then
-    fcitx5 -d --replace >/dev/null 2>&1 &
+    # Never --replace: systemd's autostart starts an fcitx5 at the same login. While the replaced one is still
+    # connected niri gives the input method to neither, and no text field gets one. Without it the later one leaves.
+    fcitx5 -d >/dev/null 2>&1 &
   fi
 
   # The shell shows notifications itself. mako speaks only where there is no shell, or after it gave up (run_shell).
   shell_available || start_mako
 
-  if [[ "${P3R_SKIP_POLKIT:-0}" != "1" && -x "/usr/lib/polkit-kde-authentication-agent-1" ]]; then
-    /usr/lib/polkit-kde-authentication-agent-1 >>"$state_dir/polkit.log" 2>&1 &
+  if [[ "${P3R_SKIP_POLKIT:-0}" != "1" ]]; then
+    local agent
+    for agent in /usr/lib/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1 \
+      /usr/libexec/kf6/polkit-kde-authentication-agent-1 /usr/lib/*/libexec/polkit-kde-authentication-agent-1 \
+      /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 \
+      /usr/lib/mate-polkit/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1; do
+      if [[ -x "$agent" ]]; then
+        "$agent" >>"$state_dir/polkit.log" 2>&1 &
+        break
+      fi
+    done
   fi
 
   if [[ "${P3R_SKIP_CLIPHIST:-0}" != "1" ]] && command -v wl-paste >/dev/null 2>&1 && command -v cliphist >/dev/null 2>&1; then
@@ -271,9 +304,6 @@ sleep_scaled() {
 }
 
 run_shell() {
-  if [[ "${P3R_SAFE_MODE:-0}" == "1" ]]; then
-    return 0
-  fi
   local qs_bin="${P3R_QUICKSHELL_BIN:-quickshell}"
   command -v "$qs_bin" >/dev/null 2>&1 || return 0
 
@@ -289,6 +319,8 @@ run_shell() {
     "P3R_WALLPAPER=$wp"
     "P3R_SESSION_BIN=${P3R_SESSION_SELF:-$0}"
   )
+  # The bar is dark: Breeze draws its tray icons dark grey, the dark set has them light.
+  [[ -n "${QS_ICON_THEME:-}" || ! -d /usr/share/icons/breeze-dark ]] || env_args+=("QS_ICON_THEME=breeze-dark")
   # The title scene stands on the desktop. A picture given to the installer replaces it; the wallpaper Mizu remembers
   # only stands in while the scene is not built. P3R_WALLPAPER_STYLE=picture or living decides by hand.
   local scene="${P3R_TITLE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/title}/title.json"
@@ -306,7 +338,12 @@ run_shell() {
   fi
   local hud="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/hud"
   if [[ -z "${P3R_HUD_DIR:-}" && -f "$hud/hud.json" ]]; then
-    env_args+=("P3R_HUD_DIR=$hud")
+    # Cut before the mail screen existed: half of the bar would be missing. The drawn bar stands in.
+    if [[ -f "$hud/mail-chip.png" ]]; then
+      env_args+=("P3R_HUD_DIR=$hud")
+    else
+      echo "p3r-niri-session: the pictures in $hud are from an older version; run scripts/build-hud.py" >&2
+    fi
   fi
   local title="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/title"
   if [[ -z "${P3R_TITLE_DIR:-}" && -f "$title/title.json" ]]; then
@@ -316,11 +353,22 @@ run_shell() {
   if [[ -z "${P3R_DAY_DIR:-}" && -f "$day/day.json" ]]; then
     env_args+=("P3R_DAY_DIR=$day")
   fi
-  if [[ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" ]]; then
+  local space="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop/space"
+  if [[ -z "${P3R_SPACE_DIR:-}" && -f "$space/space.json" ]]; then
+    env_args+=("P3R_SPACE_DIR=$space")
+  fi
+  local vendors pam_service
+  vendors="$(gpu_vendors)"
+  # Mesa draws the shell, except where the only card is NVIDIA's.
+  if [[ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" && "$vendors" != "0x10de" ]]; then
     env_args+=("__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json")
   fi
-  if [[ -n "$intel_icd" ]]; then
+  if [[ -n "$intel_icd" && "$vendors" == *0x8086* ]]; then
     env_args+=("VK_DRIVER_FILES=$intel_icd")
+  fi
+  pam_service="$(find_pam_service)"
+  if [[ -n "$pam_service" ]]; then
+    env_args+=("P3R_PAM_DIR=${pam_service% *}" "P3R_PAM_CONFIG=${pam_service#* }")
   fi
 
   local backoff=1
@@ -486,7 +534,7 @@ toggle_menu() {
   esac
   daemon="$(find_daemon_bin)"
   state_dir="$(state_log_dir)"
-  # Menu and message list both take the whole keyboard: only one may be open.
+  # Menu, message list and floors all take the whole keyboard: only one may be open. This closes both of the shell's.
   send_shell_ipc "notes-close" || true
   if "$daemon" toggle ${screen:+"$screen"} >/dev/null 2>&1; then
     return 0
@@ -535,30 +583,210 @@ lock_session() {
   return 1
 }
 
+# How many percent one press of a volume or brightness key goes, from the Config page.
+key_step() {
+  local n
+  n="$(jq -r --arg k "$1" '.[$k]' "${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/settings.json" 2>/dev/null)" || n=
+  [[ "$n" =~ ^(1|2|5|10)$ ]] || n=5
+  echo "$n"
+}
+
 adjust_volume() {
   local op="${1:-}"
   case "$op" in
+    up) wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ "$(key_step volume_step)%+" ;;
+    down) wpctl set-volume @DEFAULT_AUDIO_SINK@ "$(key_step volume_step)%-" ;;
     +5%) wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+ ;;
     -5%) wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- ;;
     mute) wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
+    mic-mute)
+      wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+      local now state=on
+      now="$(wpctl get-volume @DEFAULT_AUDIO_SOURCE@)" # "Volume: 0.87 [MUTED]"
+      [[ "$now" != *MUTED* ]] || state=off
+      send_shell_ipc "osd-mic $state $(awk '{ printf "%d", $2 * 100 + 0.5 }' <<<"$now")" || true
+      return 0
+      ;;
     *)
-      echo "usage: p3r-niri-session --vol [+5% | -5% | mute]" >&2
+      echo "usage: p3r-niri-session --vol [up | down | +5% | -5% | mute | mic-mute]" >&2
       return 2
       ;;
   esac
   send_shell_ipc "osd-vol" || true
 }
 
-adjust_brightness() {
-  local op="${1:-}"
-  case "$op" in
-    +5%) brightnessctl set 5%+ >/dev/null ;;
-    -5%) brightnessctl set 5%- >/dev/null ;;
+# Opens a plugged-in drive in the file manager, or makes it safe to pull out. 3: another part of it is still in use.
+drive() {
+  local what="$1" dev="$2" at disk
+  [[ "$dev" =~ ^/dev/[a-z0-9]+$ && -b "$dev" || -n "${P3R_FAKE_DRIVE:-}" ]] || { echo "p3r-niri-session: no such drive: $dev" >&2; return 2; }
+  case "$what" in
+    open)
+      at="$(lsblk -nro MOUNTPOINT "$dev" | head -n1)"
+      if [[ -z "$at" ]]; then
+        udisksctl mount -b "$dev" >/dev/null || return 1
+        at="$(lsblk -nro MOUNTPOINT "$dev" | head -n1)"
+      fi
+      [[ -n "$at" ]] || return 1
+      # lsblk writes a space as \x20.
+      at="$(printf '%b' "$at")"
+      setsid -f xdg-open "$at" >/dev/null 2>&1
+      ;;
+    eject)
+      if [[ -n "$(lsblk -nro MOUNTPOINT "$dev")" ]]; then
+        udisksctl unmount -b "$dev" >/dev/null || return 1
+      fi
+      disk="$(lsblk -nro PKNAME "$dev" | head -n1)"
+      disk="/dev/${disk:-${dev#/dev/}}"
+      [[ -z "$(lsblk -nro MOUNTPOINT "$disk" | tr -d '[:space:]')" ]] || return 3
+      # A card reader cannot be switched off; unmounted is enough.
+      udisksctl power-off -b "$disk" >/dev/null 2>&1 || true
+      ;;
     *)
-      echo "usage: p3r-niri-session --bright [+5% | -5%]" >&2
+      echo "usage: p3r-niri-session --drive [open | eject] DEVICE" >&2
       return 2
       ;;
   esac
+}
+
+RECORDING="${XDG_RUNTIME_DIR:-/tmp}/p3r-recording" # process, when it began, the film
+
+tell_record() {
+  send_shell_ipc "record $*" || case "$1" in
+    saved | cut) tell_owner "The recording is saved" "$4" ;;
+    failed) tell_owner "The recording did not start" "$2" ;;
+  esac
+}
+
+# The process of the recording under way. Its number may since belong to another program.
+recorder_pid() {
+  local pid=""
+  [[ -r "$RECORDING" ]] && IFS= read -r pid < "$RECORDING" || return 1
+  [[ "$pid" =~ ^[0-9]+$ && "$(cat "/proc/$pid/comm" 2>/dev/null)" == wf-recorder ]] || return 1
+  echo "$pid"
+}
+
+record() {
+  local pid
+  case "$1" in
+    "")
+      if pid="$(recorder_pid)"; then
+        stop_recording "$pid"
+      elif ! command -v wf-recorder >/dev/null 2>&1; then
+        tell_record failed missing
+      else
+        setsid -f "$0" --record run </dev/null >/dev/null 2>&1
+      fi
+      ;;
+    status) [[ -z "$(recorder_pid)" ]] || sed -n 2p "$RECORDING" ;;
+    run) run_recording ;;
+    *)
+      echo "usage: p3r-niri-session --record [status]" >&2
+      return 2
+      ;;
+  esac
+}
+
+stop_recording() {
+  local pid="$1" i
+  touch "$RECORDING.stop"
+  send_shell_ipc "record stopping" || true
+  # niri hands a picture to the recorder only when something has changed, and the recorder hears the signal only when one
+  # comes. RecordBeat.qml sees to it that they do; one more, now, gives the film its length.
+  sleep 0.6
+  kill -TERM "$pid" 2>/dev/null || return 0
+  for i in $(seq 20); do
+    sleep 0.5
+    [[ "$(recorder_pid)" == "$pid" ]] || return 0
+  done
+  kill -KILL "$pid" 2>/dev/null || true # a Matroska file is good up to there
+}
+
+# Without its screen or without niri the recorder would write the last picture for ever; and a full disk stops everything.
+watch_recording() {
+  local pid="$1" output="$2" folder="$3" screens
+  while sleep "${P3R_RECORD_LOOK:-3}"; do
+    screens="$(niri msg --json outputs 2>/dev/null || true)"
+    [[ "$screens" == *"\"$output\""* ]] && (( $(free_mb "$folder") > 500 )) && continue
+    kill -KILL "$pid" 2>/dev/null || true
+    return 0
+  done
+}
+
+free_mb() { df -Pm "$1" | awk 'NR == 2 { print $4 }'; }
+
+run_recording() {
+  local output folder file sink sources help sound=silent pid watcher begun took how=cut code=0
+  local -a hear=()
+  # Two presses close together: only one of them records.
+  exec 9> "$RECORDING.lock"
+  flock -n 9 || return 0
+  rm -f "$RECORDING" "$RECORDING.stop"
+  output="$(niri msg --json focused-output | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')" \
+    || { tell_record failed start; return 1; }
+  folder="$(xdg-user-dir VIDEOS 2>/dev/null || true)"
+  [[ -n "$folder" && "${folder%/}" != "$HOME" ]] || folder="$HOME/Videos"
+  mkdir -p "$folder"
+  (( $(free_mb "$folder") > 1000 )) || { tell_record failed full; return 1; }
+  file="$folder/P3R-$(date +%Y-%m-%d_%H-%M-%S).mkv"
+  # What the speakers play. Left to itself the recorder may take the microphone. The lists are read whole: `grep -q` at
+  # the end of a pipe stops its writer early, which pipefail takes for "not found".
+  sink="$(pactl get-default-sink 2>/dev/null || true)"
+  sources="$(pactl list short sources 2>/dev/null || true)"
+  if [[ -n "$sink" && "$sources" == *$'\t'"$sink.monitor"$'\t'* ]]; then
+    sound=sound
+    hear=("--audio=$sink.monitor")
+    help="$(wf-recorder --help 2>&1 || true)"
+    [[ "$help" != *--audio-backend* ]] || hear+=(--audio-backend=pulse)
+  fi
+  # At most about 60 pictures a second (72 of 144). Not `-r 60`: that repeats the last picture for all the time a screen
+  # stood still, thousands at once, and the end of the film is late or lost.
+  # The recorder labels every film as full range, whatever is in it: without `scale` black is grey and all is pale.
+  wf-recorder -o "$output" -f "$file" -c libx264 -p preset=veryfast -p crf=20 -x yuv420p \
+    -F "select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.0125)',scale=out_range=pc:out_color_matrix=bt709,format=yuv420p" \
+    -p colorspace=bt709 -p color_primaries=bt709 -p color_trc=bt709 "${hear[@]}" \
+    </dev/null >"$RECORDING.log" 2>&1 9>&- &
+  pid=$!
+  begun="$(date +%s)"
+  printf '%s\n' "$pid" "$begun" "$file" > "$RECORDING"
+  send_shell_ipc "record on $begun" || true
+  watch_recording "$pid" "$output" "$folder" 9>&- &
+  watcher=$!
+  wait "$pid" || code=$?
+  kill "$watcher" 2>/dev/null || true
+  took=$(( $(date +%s) - begun ))
+  [[ ! -e "$RECORDING.stop" ]] || how=saved
+  rm -f "$RECORDING" "$RECORDING.stop"
+  if [[ ! -s "$file" || ( "$how" == cut && "$code" != 0 && "$took" -lt 1 ) ]]; then
+    rm -f "$file"
+    tell_record failed start
+    return 1
+  fi
+  tell_record "$how" "$took" "$sound" "$file"
+}
+
+adjust_brightness() {
+  local op="${1:-}"
+  case "$op" in
+    up) op="+$(key_step bright_step)%" ;;
+    down) op="-$(key_step bright_step)%" ;;
+    +5% | -5%) ;;
+    *)
+      echo "usage: p3r-niri-session --bright [up | down | +5% | -5%]" >&2
+      return 2
+      ;;
+  esac
+  # All screens, each by the same share. It says the number at once and goes on talking to the monitors.
+  local pct=""
+  "$(find_daemon_bin)" bright "$op" 2>/dev/null | {
+    if IFS= read -r pct && [[ "$pct" =~ ^[0-9]+$ ]]; then
+      send_shell_ipc "osd-bright $pct" || true
+      cat >/dev/null
+    else
+      exit 1
+    fi
+  } && return 0
+  # No daemon, or one that does not know how: the laptop's own screen.
+  brightnessctl set "${op:1}${op:0:1}" >/dev/null
   send_shell_ipc "osd-bright" || true
 }
 
@@ -736,6 +964,11 @@ case "${1:-}" in
     "$(find_daemon_bin)" hide >/dev/null 2>&1 || true
     send_shell_ipc "notes"
     ;;
+  --space)
+    "$(find_daemon_bin)" hide >/dev/null 2>&1 || true
+    # The shell itself opens the overview when it has no pictures for the floors.
+    send_shell_ipc "space" || niri msg action toggle-overview
+    ;;
   --midnight)
     send_shell_ipc "midnight"
     ;;
@@ -751,6 +984,21 @@ case "${1:-}" in
   --vol)
     adjust_volume "${2:-}"
     ;;
+  --drive)
+    drive "${2:-}" "${3:-}"
+    ;;
+  --record)
+    record "${2:-}"
+    ;;
+  --media)
+    case "${2:-}" in
+      toggle | next | previous) send_shell_ipc "media $2" ;;
+      *)
+        echo "usage: p3r-niri-session --media [toggle | next | previous]" >&2
+        exit 2
+        ;;
+    esac
+    ;;
   --ime)
     switch_ime "${2:-next}"
     ;;
@@ -765,20 +1013,13 @@ case "${1:-}" in
   --bright)
     adjust_brightness "${2:-}"
     ;;
-  --safe)
-    cfg="$(find_niri_config)"
-    export P3R_SAFE_MODE="1"
-    export P3R_NO_AUDIO="1"
-    export_session_env
-    launch_niri "$cfg"
-    ;;
   "")
     cfg="$(find_niri_config)"
     export_session_env
     launch_niri "$cfg"
     ;;
   *)
-    echo "usage: p3r-niri-session [--safe | --startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
+    echo "usage: p3r-niri-session [--startup-init | --shell | --supervise | --toggle | --terminal [CMD...] | --notes | --space | --midnight | --day-change | --quiet | --lock | --vol +5%|-5%|mute|mic-mute | --media toggle|next|previous | --record [status] | --drive open|eject DEVICE | --bright +5%|-5% | --ime next|en|vi|ja | --display menu|extend|mirror|pc|second]" >&2
     exit 2
     ;;
 esac

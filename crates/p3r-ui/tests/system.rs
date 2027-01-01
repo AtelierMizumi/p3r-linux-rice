@@ -269,7 +269,12 @@ fn makoto_stands_before_the_disc_and_the_title_and_behind_the_words() {
     use p3r_ui::Piece;
     let sc = system_scene(&SystemState::new(), &system_data(true), &params()).unwrap();
     let plg: Vec<&str> = sc.under.iter().filter_map(|p| if let Piece::Plg { name, .. } = p { Some(*name) } else { None }).collect();
-    assert_eq!(plg, ["blue", "white", "SYSTEM"]);
+    assert_eq!(plg, ["blue"]);
+    // The title lies on the white alone, so that the disc cuts its letters along the circle, as in footage 7110 to 7450.
+    let place = |n: &str| sc.under.iter().position(|p| matches!(p, Piece::Plate(s) | Piece::OnPlate(s) if s.name == n)).expect(n);
+    assert!(matches!(&sc.under[place("white")], Piece::Plate(_)));
+    assert!(matches!(&sc.under[place("SYSTEM")], Piece::OnPlate(_)));
+    assert!(place("SYSTEM") > place("white") && place("SYSTEM") > place("white_floor"));
     // Left of the disc and below it the white goes on to the edge of the screen.
     let plates: Vec<_> = sc.under.iter().filter_map(|p| if let Piece::Plate(s) = p { Some(bounds(s)) } else { None }).collect();
     assert!(plates.iter().any(|b| b[0] <= 0.0 && b[1] <= 0.0 && b[3] >= 1080.0));
@@ -392,27 +397,6 @@ fn shut_down_is_last_and_asks_first() {
 }
 
 #[test]
-fn the_shortcuts_page_names_only_keys_the_session_binds() {
-    let kdl = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../session/p3r-niri.kdl")).unwrap();
-    let bound = |key: &str| {
-        let key = key.replace("Super", "Mod").replace("Enter", "Return");
-        kdl.lines().any(|l| l.trim_start().split_whitespace().next() == Some(key.as_str()))
-    };
-    let mut seen = 0;
-    for (keys, _) in p3r_ui::config::SHORTCUT_BINDINGS {
-        for key in keys.split(" / ").filter(|k| k.starts_with("Super+")) {
-            assert!(bound(key), "{key} is not in p3r-niri.kdl");
-            seen += 1;
-        }
-    }
-    assert!(seen >= 10, "only {seen} session keys are listed");
-    for key in ["Super+Space", "Super+D", "Super+N", "Super+S", "Super+Escape"] {
-        let rows = p3r_ui::config::SHORTCUT_BINDINGS.iter().filter(|(k, _)| k.split(" / ").any(|k| k == key)).count();
-        assert_eq!(rows, 1, "{key}");
-    }
-}
-
-#[test]
 fn a_word_under_the_cursor_is_drawn_dark_where_the_white_covers_it() {
     let data = system_data(true);
     let sc = system_scene(&SystemState::new(), &data, &params()).unwrap();
@@ -478,8 +462,12 @@ fn the_words_of_the_root_menu_sink_behind_everything() {
         // Its middle: the ends go up and down as it swings.
         (bounds(s)[1] + bounds(s)[3]) / 2.0
     };
-    assert!(calendar(0.0) < 0.0, "above the screen at first");
+    assert!(calendar(0.2) < 0.0, "above the screen at first");
     assert!((calendar(4.0) - calendar(3.0) - 114.0).abs() < 8.0, "slowly, as in the game");
+    // Every word goes down once; after that the water is empty, and drawing them costs nothing.
+    let sc = system_scene(&SystemState::new(), &data, &SystemParams { elapsed: p3r_ui::system::WORDS_SINK, ..params() }).unwrap();
+    let words = sc.under.iter().filter_map(|p| if let Piece::Shape(s) = p { s.name.starts_with("sinking:").then_some(s.indices.len()) } else { None });
+    assert_eq!(words.collect::<Vec<_>>(), vec![0; 9]);
 }
 
 #[test]

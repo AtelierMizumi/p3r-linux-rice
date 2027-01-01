@@ -89,6 +89,12 @@ pub trait CmdRunner {
     fn run_within(&self, _secs: u32, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
         self.run(program, args)
     }
+
+    /// Like `run_within`, for a program that is told something secret: `input` goes to its standard input, where no
+    /// other program can read it. What it printed is never part of the error, since it may repeat the secret.
+    fn run_typing(&self, secs: u32, _input: &str, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
+        self.run_within(secs, program, args)
+    }
 }
 
 /// Real OS process runner using `std::process::Command`.
@@ -96,6 +102,24 @@ pub trait CmdRunner {
 pub struct OsRunner;
 
 impl CmdRunner for OsRunner {
+    fn run_typing(&self, secs: u32, input: &str, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
+        use std::io::Write;
+        let failed = |message: String| ActionError::Spawn { program: program.to_string(), message };
+        let mut cmd = Command::new("timeout");
+        cmd.args(["-k", "1", &secs.to_string(), program]).args(args);
+        cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+        strip_daemon_env(&mut cmd);
+        let mut child = cmd.spawn().map_err(|e| failed(e.to_string()))?;
+        // The pipe closes at the end of the statement: the program sees that nothing more comes.
+        let written = child.stdin.take().map_or(Ok(()), |mut pipe| pipe.write_all(input.as_bytes()));
+        let status = child.wait().map_err(|e| failed(e.to_string()))?;
+        match status.code() {
+            Some(0) => written.map(|()| CmdOutput { status: Some(0), stdout: String::new(), stderr: String::new() }).map_err(|e| failed(e.to_string())),
+            Some(124 | 137) => Err(ActionError::Unavailable(format!("{program} gave no answer"))),
+            code => Err(ActionError::Failed { program: program.to_string(), code, stderr: String::new() }),
+        }
+    }
+
     fn run_within(&self, secs: u32, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
         let secs = secs.to_string();
         self.run("timeout", &[&["-k", "1", &secs, program], args].concat()).map_err(|e| match e {

@@ -9,9 +9,10 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     float level;
     float wordWidth;
+    float shore; // where the water begins
     vec4 drift;
     vec2 stir;
-    vec2 place; // upper edge and size of the word
+    vec3 place; // upper edge, height and width of the word
     vec4 base;
     vec4 font;
     vec4 back;
@@ -23,14 +24,14 @@ layout(binding = 4) uniform sampler2D warp;
 layout(binding = 5) uniform sampler2D word;
 
 float letters(vec2 p) {
-    vec2 q = (p - vec2(600.0 - wordWidth * place.y, place.x)) / place.y;
+    vec2 q = (p - vec2(600.0 - wordWidth * place.z, place.x)) / place.zy;
     vec2 inside = step(vec2(0.0), q) * step(q, vec2(wordWidth, 140.0));
     return texture(word, q / vec2(wordWidth, 256.0)).a * inside.x * inside.y;
 }
 
 void main() {
     vec2 p = qt_TexCoord0 * vec2(600.0, 170.0);
-    vec2 u = vec2((p.x - 17.0) / 583.0, (p.y + 2.0) / 256.0);
+    vec2 u = vec2((p.x - shore) / (600.0 - shore), (p.y + 2.0) / 256.0);
     vec2 a = u + vec2(drift.x, 0.20 * level), b = u + vec2(drift.y, 0.18 * level);
     vec2 c = u + vec2(drift.z, 0.16 * level), d = u + vec2(drift.w, 0.0);
     vec3 e = texture(edges, d).rgb;

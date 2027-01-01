@@ -1,9 +1,11 @@
 //! How the seven Camp sub-screens look. State and keys are in `camp.rs`.
 
 use crate::art::*;
-use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState};
+use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 use crate::root::SceneError;
-use p3r_actions::camp::{days_in_month, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot};
+use crate::links::{warp_line, MORE, WARP};
+use p3r_actions::camp::{days_in_month, AudioSink, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot, WarpState};
+use p3r_actions::displays::Mode;
 use p3r_data::Plg;
 
 const MUTED: Rgba = [150, 154, 167, 255];
@@ -42,8 +44,57 @@ fn bluetooth_row(b: &BluetoothDevice, busy: Option<&CampCommand>) -> Row {
     row(&b.name, doing.map_or(value, str::to_string), if b.connected { "E" } else { "" }, b.connected, format!("{} {}", if doing.is_some() { "You can go on using the menu." } else { info }, b.mac))
 }
 
+/// 1.25 is written so, 1.5 without a useless nought.
+fn scale_label(hundredths: u32) -> String {
+    format!("{}x", hundredths as f32 / 100.0)
+}
+
+fn display_row(state: &CampState, s: &p3r_actions::camp::EquipSnapshot, which: DisplayRow) -> Row {
+    let screen = state.chosen_screen();
+    let name = screen.map_or("", |s| s.label.as_str());
+    let wish = state.wished();
+    let level = |p: Option<u8>| p.map_or_else(|| "Fixed".to_string(), |p| format!("{p}%"));
+    // What was chosen but not applied stands in the colour of what is not in use.
+    let choice = |label: &str, now: Option<String>, wished: Option<String>, what: &str| {
+        let changed = now != wished;
+        let info = match (state.trial(), changed) {
+            (Some(n), _) => format!("Is the picture good? Enter keeps it. Without an answer the old one comes back in {n} s."),
+            (None, true) => format!("Enter tries it on {name}. Now it is {}.", now.unwrap_or_default()),
+            (None, false) => format!("{what} of {name}. Left and Right choose, Enter tries it."),
+        };
+        row(label, wished.unwrap_or_default(), "", !changed, info)
+    };
+    match which {
+        DisplayRow::Overall => {
+            let many = s.display.as_ref().is_ok_and(|d| d.screens.iter().filter(|s| s.level.is_some()).count() > 1);
+            let (value, info) = match &s.display {
+                Ok(d) if many => (level(d.brightness_pct), "Left and Right dim all screens by the same share, so they stay as far apart as you set them.".to_string()),
+                Ok(d) => (level(d.brightness_pct), "Left and Right change it by 5%.".to_string()),
+                Err(e) => ("n/a".to_string(), e.clone()),
+            };
+            row(if state.display_rows().contains(&DisplayRow::Screen) { "All screens" } else { "Brightness" }, value, "", true, info)
+        }
+        DisplayRow::Screen => row("Screen", name, "", true, "The next lines are about this screen. Left and Right go to another one."),
+        DisplayRow::Brightness => {
+            let pct = screen.and_then(|s| s.percent());
+            row("Brightness", level(pct), "", true, if pct.is_some() { format!("Of {name} alone. Left and Right change it by 5%.") } else { format!("{name} takes no brightness commands. It needs ddcutil, and DDC/CI switched on in the monitor's own menu.") })
+        }
+        DisplayRow::Rate => choice("Refresh rate", screen.and_then(|s| s.mode).map(|m| m.rate_label()), wish.and_then(|w| w.0).map(|m| m.rate_label()), "The refresh rate"),
+        DisplayRow::Size => {
+            let label = |m: Mode| format!("{}x{}", m.width, m.height);
+            choice("Resolution", screen.and_then(|s| s.mode).map(label), wish.and_then(|w| w.0).map(label), "The resolution")
+        }
+        DisplayRow::Scale => choice("Scaling", screen.map(|s| scale_label(s.scale)), wish.map(|w| scale_label(w.1)), "The size of text and windows"),
+        DisplayRow::Night => {
+            let n = s.display.as_ref().map(|d| d.night).unwrap_or_default();
+            row("Night light", if n.on { "On" } else { "Off" }, "", n.on, format!("Warm light, {}, at {} K. Config, Screens has the hours and the warmth.", n.hours(), n.kelvin))
+        }
+    }
+}
+
 fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
     match (state.snapshot(), state.tab()) {
+        (CampSnapshot::Item(_), _) if state.loading() => (Vec::new(), "Looking…"),
         (CampSnapshot::Item(s), 0) => (
             s.clipboard.iter().enumerate().map(|(i, c)| row(c.preview.split_whitespace().collect::<Vec<_>>().join(" "), "", (i + 1).to_string(), i == 0, c.preview.clone())).collect(),
             "Nothing has been copied yet",
@@ -63,36 +114,17 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
                 Err(e) => e.clone(),
             };
             let mut v = vec![row("Master volume", value, "", on, note)];
-            v.extend(s.sinks.iter().map(|k| {
-                let value = match (k.volume_pct, k.muted) {
-                    (_, true) => "Muted".to_string(),
-                    (Some(p), _) => format!("{p}%"),
-                    _ => String::new(),
-                };
-                row(&k.name, value, if k.is_default { "E" } else { "" }, k.is_default, if k.is_default { "Sound comes out here now. Left and Right change it, Space mutes it." } else { "Enter sends the sound here. Left and Right change its own volume." })
-            }));
-            let value = if state.menu_sound() == 0 { "Off".to_string() } else { format!("{}%", state.menu_sound()) };
-            v.push(row("Menu sounds", value, "", false, "How loud this menu and its messages are. Left and Right change it, Space turns it off."));
+            let level = |k: &AudioSink| match (k.volume_pct, k.muted) {
+                (_, true) => "Muted".to_string(),
+                (Some(p), _) => format!("{p}%"),
+                _ => String::new(),
+            };
+            let tag = |k: &AudioSink| if k.is_default { "E" } else { "" };
+            v.extend(s.sinks.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Sound comes out here now. Left and Right change it, Space mutes it." } else { "Enter sends the sound here. Left and Right change its own volume." })));
+            v.extend(s.mics.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Programs hear you through this one. Left and Right change it, Space mutes it." } else { "Enter makes this the microphone. A muted one stays muted." })));
             (v, "No sound devices")
         }
-        (CampSnapshot::Equip(s), 1) => {
-            let bright = match &s.display {
-                Ok(d) => d.brightness_pct.map(|p| format!("{p}%")).unwrap_or_else(|| "Fixed".into()),
-                Err(_) => "n/a".into(),
-            };
-            let note = match &s.display {
-                Ok(_) => "Left and Right change it by 5%.".to_string(),
-                Err(e) => e.clone(),
-            };
-            let mut v = vec![
-                row("Brightness", bright, "", true, note),
-                row("Motion", state.motion_mode().label().split(" (").next().unwrap_or_default(), "", true, "How much the menu moves. Enter switches it."),
-            ];
-            if let Ok(d) = &s.display {
-                v.extend(d.outputs.iter().map(|o| row(o, "On", "", false, "A connected screen.")));
-            }
-            (v, "No screens")
-        }
+        (CampSnapshot::Equip(s), 1) => (state.display_rows().into_iter().map(|r| display_row(state, s, r)).collect(), "No screens"),
         (CampSnapshot::Equip(_), _) => {
             let mut v: Vec<Row> = state.bluetooth_rows().iter().map(|b| bluetooth_row(b, state.busy())).collect();
             let looking = state.busy() == Some(&CampCommand::SearchBluetooth);
@@ -129,13 +161,25 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
         ),
         (CampSnapshot::Commu(s), 0) => {
             let on = s.wifi_enabled == Some(true);
-            let mut v = vec![row("Wi-Fi", if on { "Radio is on" } else { "Radio is off" }, if on { "ON" } else { "OFF" }, on, "")];
-            v.extend(s.connections.iter().map(|c| row(&c.name, connection_type(&c.conn_type), if c.active { "ON" } else { "" }, c.active, "")));
-            v.extend(s.bluetooth.iter().map(|b| row(&b.name, "Bluetooth", if b.connected { "ON" } else { "" }, b.connected, "")));
-            (v, "No saved networks")
+            let line = |i: usize, name: &str, uuid: Option<&str>, usual: String| state.card_event(name, uuid, state.selected() == i).unwrap_or(usual);
+            let mut v = vec![row("Wi-Fi", line(0, "Wi-Fi", None, if on { "Radio is on" } else { "Radio is off" }.into()), if on { "ON" } else { "OFF" }, on, "")];
+            if let Some(w) = &s.warp {
+                let on = w.state == WarpState::On;
+                v.push(row(WARP, line(1, WARP, None, warp_line(w)), if on { "ON" } else { "OFF" }, on, ""));
+            }
+            let first = v.len();
+            v.extend(s.connections.iter().enumerate().map(|(i, c)| row(&c.name, line(first + i, &c.name, Some(&c.uuid), connection_type(&c.conn_type)), if c.active { "ON" } else { "" }, c.active, "")));
+            let first = v.len();
+            v.extend(s.bluetooth.iter().enumerate().map(|(i, b)| row(&b.name, line(first + i, &b.name, None, "Bluetooth".into()), if b.connected { "ON" } else { "" }, b.connected, "")));
+            v.push(row(MORE, "All network settings", "", false, ""));
+            (v, "")
         }
         (CampSnapshot::Commu(s), _) => (
-            s.wifi_aps.iter().map(|a| row(&a.ssid, if a.in_use { format!("Connected, {}", a.security) } else { a.security.clone() }, (a.signal as usize).div_ceil(10).clamp(1, 10).to_string(), a.in_use, "")).collect(),
+            s.wifi_aps
+                .iter()
+                .enumerate()
+                .map(|(i, a)| row(&a.ssid, state.card_event(&a.ssid, a.saved.as_deref(), state.selected() == i).unwrap_or_else(|| state.wifi_line(a)), (a.signal as usize).div_ceil(10).clamp(1, 10).to_string(), a.in_use, ""))
+                .collect(),
             "No networks found",
         ),
         _ => (Vec::new(), ""),
@@ -280,7 +324,8 @@ fn equip(state: &CampState, a: &mut Art) {
     let l = Listing::of(state);
     a.under.push(Piece::Plate(poly("flap", &[[1505.0, 0.0], [1858.0, 0.0], [1840.0, 232.0], [1735.0, 170.0], [1590.0, 70.0]], WHITE)));
     a.under.push(Piece::Plate(poly("strip", &[[850.0, 0.0], [1185.0, 0.0], [1890.0, 705.0], [1890.0, 1040.0]], WHITE)));
-    a.under.push(Piece::Shape(poly("board", &[[450.0, 0.0], [850.0, 0.0], [1890.0, 1040.0], [1890.0, 1080.0], [0.0, 1080.0], [0.0, 450.0]], [12, 31, 91, 255])));
+    // His head and ribbon throw their shadow on the board too (footage 4d6x1CIgLSc, frames 9000 and 9060).
+    a.under.push(Piece::Plate(poly("board", &[[450.0, 0.0], [850.0, 0.0], [1890.0, 1040.0], [1890.0, 1080.0], [0.0, 1080.0], [0.0, 450.0]], [12, 31, 91, 255])));
     a.under.push(Piece::Plg { name: "Equip", pos: [691.0, 937.0], scale: 1.0, angle: 0.0, tint: [0, 0, 0, 77] });
 
     // What is in use now, in the black bar the game shows the worn weapon in.
@@ -290,8 +335,15 @@ fn equip(state: &CampState, a: &mut Art) {
             Err(_) => ("No sound".into(), String::new()),
         },
         (CampSnapshot::Equip(s), 1) => (
-            s.display.as_ref().ok().and_then(|d| d.outputs.first().cloned()).unwrap_or_else(|| "Screen".into()),
-            s.display.as_ref().ok().and_then(|d| d.brightness_pct).map(|p| format!("{p}%")).unwrap_or_default(),
+            match state.chosen_screen() {
+                Some(c) => c.mode.map_or(c.label.clone(), |m| format!("{}, {}x{}, {}", c.label, m.width, m.height, m.rate_label())),
+                None => s.display.as_ref().ok().and_then(|d| d.outputs.first().cloned()).unwrap_or_else(|| "Screen".into()),
+            },
+            match (state.trial(), state.chosen_screen()) {
+                (Some(n), _) => format!("Keep? {n} s"),
+                (_, Some(c)) => c.percent().map(|p| format!("{p}%")).unwrap_or_default(),
+                _ => s.display.as_ref().ok().and_then(|d| d.brightness_pct).map(|p| format!("{p}%")).unwrap_or_default(),
+            },
         ),
         (CampSnapshot::Equip(s), _) => s.bluetooth.iter().find(|b| b.connected).map(|b| (b.name.clone(), "Connected".into())).unwrap_or(("Nothing connected".into(), String::new())),
         _ => Default::default(),
@@ -328,7 +380,12 @@ fn equip(state: &CampState, a: &mut Art) {
     a.info(l.info(), [196.0, 826.0], 480.0, 3, CYAN);
     let keys: &[(&str, &str)] = match state.tab() {
         0 => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Volume"), ("Space", "Mute"), ("Enter", "Choose"), ("Esc", "Back")],
-        1 => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Esc", "Back")],
+        1 if state.trial().is_some() => &[("Enter", "Keep"), ("Esc", "Go back")],
+        1 => match state.display_rows().get(state.selected()) {
+            Some(DisplayRow::Rate | DisplayRow::Size | DisplayRow::Scale) => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Enter", "Try"), ("Esc", "Back")],
+            Some(DisplayRow::Night) => &[("Tab", "Page"), ("Enter", "Switch"), ("Esc", "Back")],
+            _ => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Esc", "Back")],
+        },
         _ => {
             let rows = state.bluetooth_rows();
             let does = match rows.get(state.selected()) {
@@ -341,7 +398,7 @@ fn equip(state: &CampState, a: &mut Art) {
             return;
         }
     };
-    a.guide("What will you equip?", keys);
+    a.guide(if state.trial().is_some() { "Do you want to keep this picture?" } else { "What will you equip?" }, keys);
 }
 
 fn persona(state: &CampState, a: &mut Art) {
@@ -383,7 +440,8 @@ fn persona(state: &CampState, a: &mut Art) {
 }
 
 /// Rows of the workspace map, and the band they stand in to the right of Makoto.
-const MAP_ROWS: usize = 6;
+/// Those around the chosen one: the words of the Persona begin below the third.
+const MAP_ROWS: usize = 3;
 const MAP: [f32; 3] = [1572.0, 262.0, 300.0];
 
 /// Every workspace as niri lays it out: columns side by side, windows of a column below each other. The chosen window
@@ -399,9 +457,10 @@ fn workspace_map(a: &mut Art, s: &PersonaSnapshot, window: Option<u64>, workspac
         let current = first + i == focus;
         let c = if current { WHITE } else { CARD_CYAN };
         let name = ws.name.clone().unwrap_or_else(|| "Workspace".into());
-        a.text("map_name", format!("{} {name}", ws.idx), [x0, y, width, 28.0], 22.0, c);
+        // Behind the name as well: a white Persona may stand there.
+        a.shapes.push(slab("map_floor", [x0, y, width, H + 30.0], 12.0, [4, 8, 62, if current { 235 } else { 200 }]));
+        a.text("map_name", format!("{} {name}", ws.idx), [x0 + 14.0, y, width - 14.0, 28.0], 22.0, c);
         let y = y + 30.0;
-        a.shapes.push(slab("map_floor", [x0, y, width, H], 8.0, [4, 8, 62, if current { 225 } else { 150 }]));
         // Column number, then the windows in it from top to bottom. Floating ones stand at the end, each on its own.
         let mut columns: std::collections::BTreeMap<(u32, u64), Vec<&NiriWindow>> = Default::default();
         for w in s.windows.iter().filter(|w| w.workspace_id == Some(ws.id)) {
@@ -543,11 +602,14 @@ fn quest(state: &CampState, a: &mut Art) {
         quest_summary(a, s);
     }
     let keys: &[(&str, &str)] = match state.tab() {
-        0 => &[("Tab", "Page"), ("Enter", "Done"), ("Esc", "Back")],
+        0 if state.asks_to_remove() => &[("Del", "Remove"), ("Esc", "Keep")],
+        0 if !l.rows.is_empty() => &[("Tab", "Page"), ("Enter", "Done"), ("Del", "Remove"), ("Esc", "Back")],
+        0 => &[("Tab", "Page"), ("Esc", "Back")],
         1 => &[("Tab", "Page"), ("Enter", "Restart"), ("Esc", "Back")],
         _ => &[("Tab", "Page"), ("R", "Refresh"), ("Esc", "Back")],
     };
-    a.guide(["What is there to do?", "Which service do you want to restart?", "What is installed?"][state.tab().min(2)], keys);
+    let question = ["What is there to do?", "Which service do you want to restart?", "What is installed?"][state.tab().min(2)];
+    a.guide(if state.asks_to_remove() { "Remove this task for good?" } else { question }, keys);
 }
 
 /// One dot for each task on a line, like the trail under "Last Sighted" in the game, and what the other pages hold.
@@ -585,6 +647,11 @@ fn commu(state: &CampState, a: &mut Art) {
     a.under.push(Piece::Sprite(SpriteAt { id: sprite::SOCIAL_LINK, pos: [1600.0, 640.0], pivot: None, scale: [1.05, 1.25], angle: -41.3, tint: TITLE_GREY }));
     tab_strip(a, state);
     a.sprite_at(sprite::LIST, [62.0, 166.0], 0.9, WHITE);
+    // What goes on right now, always in the same place.
+    let (now, failed) = state.link_line();
+    a.shapes.push(slab("link_now", [306.0, 178.0, 700.0, 56.0], 10.0, BLACK));
+    a.shapes.push(slab("link_now_edge", [296.0, 178.0, 10.0, 56.0], 10.0, if failed { EDGE_RED } else { CYAN }));
+    a.text("link_now", now, [336.0, 178.0, 650.0, 56.0], 30.0, WHITE);
     if l.rows.is_empty() {
         empty(a, l.empty, layout::row_rect(CampScreenKind::Commu, 0));
     }
@@ -596,8 +663,13 @@ fn commu(state: &CampState, a: &mut Art) {
         a.shapes.push(slab(if sel { "focus" } else { "card" }, [x, y, w, h], 23.0, if sel { WHITE } else { CARD_NAVY }));
         a.shapes.push(slab("card_bar", [x + 36.0, y + 82.0, 530.0, 46.0], 0.0, if sel { BLACK } else { CARD_CYAN }));
         let c = if sel { BLACK } else { CARD_CYAN };
-        a.sprite(sprite::CARD, [x + 52.0, y + 46.0], 0.95, c);
-        a.text("card_centre", r.left.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), [x + 22.0, y + 22.0, 60.0, 46.0], 34.0, if sel { WHITE } else { INK });
+        let on_card = if sel { WHITE } else { CARD_CYAN };
+        a.sprite(sprite::CARD_EDGE, [x + 52.0, y + 46.0], 1.0, on_card);
+        a.sprite(sprite::CARD, [x + 52.0, y + 46.0], 1.0, if sel { BLACK } else { CARD_NAVY });
+        match l.first + slot {
+            n @ 0..=20 => a.sprite(sprite::ARCANA0 + n, [x + 52.0, y + 47.0], 1.0, on_card),
+            _ => a.text("card_centre", r.left.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), [x + 22.0, y + 22.0, 60.0, 46.0], 34.0, on_card),
+        }
         left_text(a, r.left.clone(), [x + 104.0, y + 12.0, 270.0, 64.0], 38.0, c, sel);
         a.text("card_sub_centre", &r.right, [x + 46.0, y + 82.0, 510.0, 46.0], 29.0, if sel { WHITE } else { INK });
         match r.tag.parse::<usize>() {
@@ -609,8 +681,7 @@ fn commu(state: &CampState, a: &mut Art) {
         }
     }
     a.scrollbar([20.0, 420.0, 16.0, 380.0], 30.0, l.first, l.shown, l.rows.len());
-    let keys: &[(&str, &str)] = &[("Tab", "Page"), ("Enter", if state.tab() == 0 { "Switch" } else { "Connect" }), ("R", "Scan"), ("Esc", "Back")];
-    a.guide("Who do you want to connect with?", keys);
+    a.guide("Who do you want to connect with?", &state.link_keys());
 }
 
 /// The four phases fall on the day whose noon is nearest to them: name, sprite, tint on the calendar.

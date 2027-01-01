@@ -27,6 +27,8 @@ pub enum Intent {
     Confirm,
     Cancel,
     Backspace,
+    /// Del: forgets the selected network.
+    Delete,
     /// Printable text typed by the user (the Skill search field).
     Text(String),
     NextTab,
@@ -70,6 +72,62 @@ pub struct KeyMods {
     pub shift: bool,
     pub ctrl: bool,
     pub alt: bool,
+    /// Super, the key niri calls `Mod`.
+    pub logo: bool,
+}
+
+/// The keys held together as niri writes them, `Mod+Shift+S`. `None` for a modifier alone: more is to come. `Err` for a
+/// key without a name here.
+pub fn combo(k: &KeyPress, m: KeyMods) -> Option<Result<String, ()>> {
+    // Shift, Ctrl, Alt, Super, locks and level switches.
+    if matches!(k.keysym, 0xffe1..=0xffee | 0xfe01..=0xfe13 | 0xff7e | 0xff7f) {
+        return None;
+    }
+    // niri goes by the key, not by what Shift makes of it (the American layout, as the session sets it).
+    const SHIFTED: &str = "!1@2#3$4%5^6&7*8(9)0_-+={[}]|\\:;\"'~`<,>.?/";
+    let shifted: Vec<char> = SHIFTED.chars().collect();
+    let name = match k.keysym {
+        XK_ISO_LEFT_TAB | XK_TAB => "Tab".into(),
+        XK_RETURN => "Return".into(),
+        XK_ESCAPE => "Escape".into(),
+        XK_BACKSPACE => "BackSpace".into(),
+        XK_DELETE => "Delete".into(),
+        XK_HOME => "Home".into(),
+        XK_END => "End".into(),
+        XK_LEFT => "Left".into(),
+        XK_RIGHT => "Right".into(),
+        XK_UP => "Up".into(),
+        XK_DOWN => "Down".into(),
+        XK_PAGE_UP => "Page_Up".into(),
+        XK_PAGE_DOWN => "Page_Down".into(),
+        0xff63 => "Insert".into(),
+        // Alt turns Print into SysRq.
+        0xff61 | 0xff15 => "Print".into(),
+        0xff13 => "Pause".into(),
+        f @ 0xffbe..=0xffd5 => format!("F{}", f - 0xffbd),
+        c @ 0x20..=0x7e => {
+            let c = c as u8 as char;
+            let c = shifted.chunks_exact(2).find(|p| p[0] == c).map_or(c, |p| p[1]);
+            match c {
+                ' ' => "Space".into(),
+                '-' => "Minus".into(),
+                '=' => "Equal".into(),
+                '[' => "BracketLeft".into(),
+                ']' => "BracketRight".into(),
+                '\\' => "Backslash".into(),
+                ';' => "Semicolon".into(),
+                '\'' => "Apostrophe".into(),
+                '`' => "Grave".into(),
+                ',' => "Comma".into(),
+                '.' => "Period".into(),
+                '/' => "Slash".into(),
+                c => c.to_ascii_uppercase().to_string(),
+            }
+        }
+        _ => return Some(Err(())),
+    };
+    let held = [(m.logo, "Mod+"), (m.ctrl, "Ctrl+"), (m.alt, "Alt+"), (m.shift, "Shift+")];
+    Some(Ok(held.iter().filter(|h| h.0).map(|h| h.1).collect::<String>() + &name))
 }
 
 const XK_BACKSPACE: u32 = 0xff08;
@@ -104,6 +162,7 @@ pub fn map_key(keysym: u32) -> Option<Intent> {
         XK_RETURN | XK_KP_ENTER => Some(Intent::Confirm),
         XK_ESCAPE => Some(Intent::Cancel),
         XK_BACKSPACE => Some(Intent::Backspace),
+        XK_DELETE => Some(Intent::Delete),
         _ => None,
     }
 }
@@ -216,6 +275,7 @@ impl KeyMap {
                     shift: mapping.shift,
                     ctrl: mapping.ctrl,
                     alt: mapping.alt,
+                    logo: false,
                 },
                 intent,
             });
@@ -287,7 +347,7 @@ impl KeyMap {
                         return Some(Intent::Text(text));
                     }
                 }
-                if screen == Screen::Camp(p3r_ui::CampScreenKind::Equip) && (keysym == b' ' as u32 || keysym == b'm' as u32) {
+                if matches!(screen, Screen::Camp(p3r_ui::CampScreenKind::Equip) | Screen::Config) && (keysym == b' ' as u32 || keysym == b'm' as u32) {
                     return Some(Intent::Mute);
                 }
                 if keysym == b'?' as u32 {
@@ -351,6 +411,7 @@ fn default_pc_aliases() -> Vec<AliasBinding> {
         (XK_F5, Intent::Refresh),
         (XK_F1, Intent::Help),
         (XK_BACKSPACE, Intent::Backspace),
+        (XK_DELETE, Intent::Delete),
     ]
     .into_iter()
     .map(|(keysym, intent)| AliasBinding {
@@ -562,9 +623,9 @@ mod tests {
             assert_eq!(km.intent_for(screen, &kp(b'r' as u32, Some("r")), nomod), None);
         }
         // Shift modifier mismatch does not trigger unshifted DefaultInput.ini binding.
-        let shifted = KeyMods { shift: true, ctrl: false, alt: false };
+        let shifted = KeyMods { shift: true, ctrl: false, alt: false, logo: false };
         assert_eq!(km.intent_for(Screen::Root, &kp(b'W' as u32, Some("W")), shifted), None);
-        let ctrl = KeyMods { shift: false, ctrl: true, alt: false };
+        let ctrl = KeyMods { shift: false, ctrl: true, alt: false, logo: false };
         assert_eq!(km.intent_for(Screen::Skill, &kp(b'w' as u32, Some("w")), ctrl), None);
     }
 
@@ -573,8 +634,8 @@ mod tests {
         let km = KeyMap::from_pack_and_config(SAMPLE_INI.as_bytes(), None).expect("valid keymap");
         assert_eq!(km.profile(), NavigationProfile::DesktopErgonomic);
         let nomod = KeyMods::default();
-        let shifted = KeyMods { shift: true, ctrl: false, alt: false };
-        let ctrl = KeyMods { shift: false, ctrl: true, alt: false };
+        let shifted = KeyMods { shift: true, ctrl: false, alt: false, logo: false };
+        let ctrl = KeyMods { shift: false, ctrl: true, alt: false, logo: false };
 
         // On Root letters start a search instead (`letters_on_root_are_text_in_the_ergonomic_profile`).
         for screen in [Screen::System, Screen::Config, Screen::Shortcuts] {
@@ -625,7 +686,7 @@ mod tests {
     fn space_mutes_on_equip_only_and_help_is_everywhere() {
         let km = KeyMap::from_pack_and_config(SAMPLE_INI.as_bytes(), None).expect("valid keymap");
         let nomod = KeyMods::default();
-        let shifted = KeyMods { shift: true, ctrl: false, alt: false };
+        let shifted = KeyMods { shift: true, ctrl: false, alt: false, logo: false };
         let equip = Screen::Camp(p3r_ui::CampScreenKind::Equip);
         let space = kp(b' ' as u32, Some(" "));
         assert_eq!(km.intent_for(equip, &space, nomod), Some(Intent::Mute));
@@ -645,8 +706,8 @@ mod tests {
     fn letters_on_root_are_text_in_the_ergonomic_profile() {
         let km = KeyMap::from_pack_and_config(SAMPLE_INI.as_bytes(), None).expect("valid keymap");
         let nomod = KeyMods::default();
-        let shifted = KeyMods { shift: true, ctrl: false, alt: false };
-        let ctrl = KeyMods { shift: false, ctrl: true, alt: false };
+        let shifted = KeyMods { shift: true, ctrl: false, alt: false, logo: false };
+        let ctrl = KeyMods { shift: false, ctrl: true, alt: false, logo: false };
         for ch in ['j', 'q', 'g', 's', 'w', 'l'] {
             let t = ch.to_string();
             assert_eq!(km.intent_for(Screen::Root, &kp(ch as u32, Some(&t)), nomod), Some(Intent::Text(t)));
@@ -685,10 +746,10 @@ mod tests {
         assert_eq!(km.intent_for(Screen::Skill, &kp(XK_ESCAPE, None), nomod), Some(Intent::Cancel));
         assert_eq!(km.intent_for(Screen::Skill, &kp(XK_BACKSPACE, Some("\u{8}")), nomod), Some(Intent::Backspace));
         // Unmapped Ctrl+z must NOT inject 'z' into the search filter.
-        let ctrl = KeyMods { shift: false, ctrl: true, alt: false };
+        let ctrl = KeyMods { shift: false, ctrl: true, alt: false, logo: false };
         assert_eq!(km.intent_for(Screen::Skill, &kp(b'z' as u32, Some("z")), ctrl), None);
         // Shift + uppercase letter on Skill must inject uppercase text.
-        let shifted = KeyMods { shift: true, ctrl: false, alt: false };
+        let shifted = KeyMods { shift: true, ctrl: false, alt: false, logo: false };
         assert_eq!(
             km.intent_for(Screen::Skill, &kp(b'W' as u32, Some("W")), shifted),
             Some(Intent::Text("W".into()))
@@ -769,5 +830,20 @@ mod tests {
             load_override_bytes(Some(&missing), Some(&env_file), Some(&xdg)),
             Err(KeyMapError::Io { .. })
         ));
+    }
+
+    #[test]
+    fn a_combination_is_named_after_its_key_and_not_after_what_shift_makes_of_it() {
+        let press = |keysym: u32| KeyPress { keysym, text: None };
+        let m = |logo, ctrl, alt, shift| KeyMods { shift, ctrl, alt, logo };
+        for (sym, mods, want) in [
+            (b'S' as u32, m(true, false, false, true), "Mod+Shift+S"), (b'@' as u32, m(true, false, false, true), "Mod+Shift+2"), (b'?' as u32, m(true, false, false, true), "Mod+Shift+Slash"),
+            (b'\\' as u32, m(true, false, false, false), "Mod+Backslash"), (b'|' as u32, m(true, false, false, true), "Mod+Shift+Backslash"), (b'"' as u32, m(true, false, false, true), "Mod+Shift+Apostrophe"),
+            (XK_ISO_LEFT_TAB, m(true, false, false, true), "Mod+Shift+Tab"), (0xffc6, m(false, false, false, false), "F9"), (b't' as u32, m(false, true, true, false), "Ctrl+Alt+T"), (b' ' as u32, m(true, false, true, false), "Mod+Alt+Space"),
+        ] {
+            assert_eq!(combo(&press(sym), mods), Some(Ok(want.to_string())));
+        }
+        assert_eq!(combo(&press(0xffeb), m(true, false, false, false)), None, "Super alone: more is to come");
+        assert_eq!(combo(&press(0x1008ff13), m(false, false, false, false)), Some(Err(())), "a volume key");
     }
 }

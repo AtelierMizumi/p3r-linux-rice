@@ -1,6 +1,7 @@
 //! Renders full unclipped 1920x1080 offscreen previews of Root, SYSTEM, LOCK confirm modal,
 //! CONFIG main, and CONFIG Audio (with failure banner) via `p3r_render::Renderer`.
 //! Usage: cargo run --release --example preview_offscreen -p p3r-daemon -- [OUT_DIR]
+use p3r_render::camp_light::ShardOn;
 use p3r_actions::camp::{
     AudioSink, BluetoothDevice, CalendarDate, CalendarNote, CalendarSnapshot, ClipboardEntry,
     CommuSnapshot, DiskUsage, EquipSnapshot, ItemSnapshot, NiriWindow, NiriWorkspace,
@@ -9,16 +10,16 @@ use p3r_actions::camp::{
 };
 use p3r_actions::desktop::App;
 use p3r_actions::settings::{
-    AudioState, DisplayState, InputState, MotionMode, NetworkState, PowerState, SettingsSnapshot,
+    AudioState, DisplayState, PowerState,
 };
 use p3r_data::{CampParamSkill, Pack, Spr, Texture};
-use p3r_daemon::app::{load_config, load_root, load_system};
+use p3r_daemon::app::{load_root, load_system};
 use p3r_daemon::policy::Screen;
 use p3r_daemon::screens::{
     backdrop_item, build_camp_items, build_config_items, build_shortcuts_items, build_root_hud, build_root_items,
     build_root_vfx_layers, build_skill_items, build_system_items, fit_viewport, hero_style, load_sheet,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, push_m7_backdrop,
-    push_m7_hero, snapshot_texture, water_surface, CampLight, CampStageAssets, RootVfxAssets,
+    push_m7_hero, snapshot_texture, stand_aside, water_surface, CampLight, CampStageAssets, RootVfxAssets,
 };
 use p3r_daemon::snapshot::SnapshotImage;
 use p3r_daemon::wipe::{Wipe, WipeKind};
@@ -34,6 +35,8 @@ use std::sync::Arc;
 
 const OUT_W: u32 = 1920;
 const OUT_H: u32 = 1080;
+/// Seconds on the Skill page after which its light streaks have stopped turning.
+const STREAKS_AT_REST: f32 = 2.0;
 const CAMP: &str = "Xrd777/UI/Camp";
 
 fn default_pack() -> PathBuf {
@@ -61,37 +64,6 @@ fn synthetic_backdrop() -> SnapshotImage {
         }
     }
     SnapshotImage { width: w, height: h, rgba }
-}
-
-fn synthetic_settings() -> SettingsSnapshot {
-    SettingsSnapshot {
-        audio: Ok(AudioState {
-            volume_pct: 50,
-            muted: false,
-            sink_name: "Stub Audio Sink".into(),
-        }),
-        display: Ok(DisplayState {
-            brightness_pct: Some(50),
-            outputs: vec!["eDP-1 (1920x1080)".into()],
-        }),
-        network: Ok(NetworkState {
-            wifi_enabled: Some(true),
-            active_connections: vec!["StubWiFi (802-11-wireless: wlan0)".into()],
-        }),
-        power: Ok(PowerState {
-            profile: Some("balanced".into()),
-            choices: vec![
-                "low-power".into(),
-                "balanced".into(),
-                "performance".into(),
-            ],
-            battery_summary: Some("100% (AC)".into()),
-        }),
-        input: Ok(InputState {
-            ime_status: "active".into(),
-            keyboard_layout: "English (US)".into(),
-        }),
-    }
 }
 
 fn save_rgba_png(path: &Path, img: &RenderedImage) -> Result<(), String> {
@@ -171,7 +143,6 @@ fn run() -> Result<(), String> {
     let pack = Pack::open(&pack_path).map_err(|e| format!("{}: {e}", pack_path.display()))?;
     let root_data = load_root(&pack).map_err(|e| e.to_string())?;
     let system_data = load_system(&pack, root_data.plg.clone()).map_err(|e| e.to_string())?;
-    let config_data = load_config(&pack, root_data.plg.clone()).map_err(|e| e.to_string())?;
     let read = |id: &str| pack.read(id).map_err(|e| format!("{id}: {e}"));
     let spr = Spr::from_json(&read(&format!("{CAMP}/Root/Texture/SPR_UI_Camp.json"))?)
         .map_err(|e| e.to_string())?;
@@ -193,7 +164,7 @@ fn run() -> Result<(), String> {
             .collect();
     let mut fonts = FontSet::load(font_bytes?).map_err(|e| e.to_string())?;
 
-    let renderer = Renderer::new(Policy::intel_igpu()).map_err(|e| e.to_string())?;
+    let renderer = Renderer::new(Policy::for_this_machine()).map_err(|e| e.to_string())?;
 
     let backdrop = synthetic_backdrop();
     let white = Arc::new(Texture {
@@ -305,6 +276,7 @@ fn run() -> Result<(), String> {
     let camp_light = CampLight::load(&pack).map_err(|e| e.to_string())?;
     backdrop_pass.set_water_light(&camp_light.water).map_err(|e| e.to_string())?;
     let mut hero_pass = HeroPass::new(&renderer, &stage.hero).map_err(|e| e.to_string())?;
+    hero_pass.set_glass(&camp_light.sheet).map_err(|e| e.to_string())?;
     // P3R_PREVIEW_WALLPAPER: a PNG to stand in the water.
     let snap_tex = match std::env::var_os("P3R_PREVIEW_WALLPAPER") {
         Some(p) => Arc::new(p3r_daemon::wallpaper::decode(&std::fs::read(p).map_err(|e| e.to_string())?).ok_or("not a PNG")?),
@@ -332,10 +304,14 @@ fn run() -> Result<(), String> {
         let elapsed = std::env::var("P3R_PREVIEW_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(elapsed);
         let (clip, clip_t, cam, look, mask_id, mask_tex) = stage.pose_for(screen, elapsed);
         let mut items = Vec::new();
-        push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(screen), &mut items)
+        push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(screen), false, &mut items)
             .map_err(|e| e.to_string())?;
+        items.extend(camp_light.shard_items(screen, ShardOn::Water, 2.0, false, vp));
+        hero_pass.set_window(Some(camp_light.window(screen, 2.0, false, vp, (OUT_W, OUT_H))));
         let mut over = Vec::new();
         let specs = build(&hero_pass, clip, clip_t, &cam, &mut items, &mut over)?;
+        items.extend(camp_light.shard_items(screen, ShardOn::Shapes, 2.0, false, vp));
+        let before = items.len();
         push_m7_hero(
             &backdrop_pass,
             &mut hero_pass,
@@ -352,7 +328,7 @@ fn run() -> Result<(), String> {
             &mut items,
         )
         .map_err(|e| e.to_string())?;
-        items.extend(camp_light.shard_items(screen, 2.0, false, vp));
+        stand_aside(&mut items[before..], screen, vp);
         items.extend(over);
         if let Some(specs) = specs {
             let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
@@ -421,7 +397,7 @@ fn run() -> Result<(), String> {
             if let Some(anchor) = project_evoker_canvas(hp, &stage, clip, t, cam, (OUT_W, OUT_H), vp) {
                 m7_skill_data.crosshair.anchor = anchor;
             }
-            let l = build_skill_items(&sk_ime, &m7_skill_data, &root_data.plg, &sheet, &icons, 0.0, None, &white, vp)
+            let l = build_skill_items(&sk_ime, &m7_skill_data, &root_data.plg, &sheet, &icons, STREAKS_AT_REST, None, &white, vp)
                 .map_err(|e| e.to_string())?;
             under.extend(l.under);
             items.extend(l.over);
@@ -437,7 +413,7 @@ fn run() -> Result<(), String> {
             if let Some(anchor) = project_evoker_canvas(hp, &stage, clip, t, cam, (OUT_W, OUT_H), vp) {
                 m7_skill_data.crosshair.anchor = anchor;
             }
-            let l = build_skill_items(&sk_many, &m7_skill_data, &root_data.plg, &sheet, &icons, 0.0, None, &white, vp)
+            let l = build_skill_items(&sk_many, &m7_skill_data, &root_data.plg, &sheet, &icons, STREAKS_AT_REST, None, &white, vp)
                 .map_err(|e| e.to_string())?;
             under.extend(l.under);
             items.extend(l.over);
@@ -467,29 +443,55 @@ fn run() -> Result<(), String> {
         )?;
     }
 
-    // Config closed, and every group open.
-    for (g, file) in [
-        (None, "m11-config.png"),
-        (Some(p3r_ui::ConfigGroup::Audio), "m11-config-audio.png"),
-        (Some(p3r_ui::ConfigGroup::Display), "m11-config-display.png"),
-        (Some(p3r_ui::ConfigGroup::Network), "m11-config-network.png"),
-        (Some(p3r_ui::ConfigGroup::Power), "m11-config-power.png"),
-    ] {
+    let classroom = std::env::var_os("P3R_CLASSROOM").map(|p| {
+        let img = std::fs::read(&p).map_err(|e| format!("{p:?}: {e}"))?;
+        let side = |at: usize| u32::from_be_bytes([img[at], img[at + 1], img[at + 2], img[at + 3]]);
+        let meta = format!(r#"{{"width":{},"height":{},"srgb":false}}"#, side(16), side(20));
+        p3r_data::Texture::from_png_and_meta(&img, meta.as_bytes()).map(std::sync::Arc::new).map_err(|e| e.to_string())
+    });
+    let classroom = classroom.transpose()?;
+    // Config closed, and every line of every group chosen.
+    let mut pages = vec![(None, 0, "m11-config.png".to_string())];
+    for g in p3r_ui::ConfigGroup::ALL {
+        pages.extend((0..p3r_actions::desk::Desk::default().entries(g).len()).map(|i| (Some(g), i, format!("m11-config-{g:?}-{i:02}.png").to_lowercase())));
+    }
+    // P3R_CONFIG_AGE: seconds since the line was chosen, to see it move.
+    let age = std::env::var("P3R_CONFIG_AGE").ok().and_then(|v| v.parse().ok());
+    for (g, line, file) in pages {
         save_m7(
             Screen::Config,
             stage.config_start.duration + 0.1,
             1.8,
             &mut |_, _, _, _, under, items| {
-                let mut st = ConfigState::open_group(synthetic_settings(), g.unwrap_or(p3r_ui::ConfigGroup::Audio));
+                let mut desk = p3r_actions::desk::Desk::default();
+                // P3R_CONFIG_SET=Tap:0,Lock:10 shows other values.
+                for (name, v) in std::env::var("P3R_CONFIG_SET").unwrap_or_default().split(',').filter_map(|p| p.split_once(':')) {
+                    let id = p3r_ui::ConfigGroup::ALL.iter().flat_map(|g| desk.entries(*g)).map(|e| e.id).find(|i| format!("{i:?}") == name);
+                    desk.put(id.ok_or(format!("no line {name}"))?, v.parse().map_err(|_| format!("{name}: {v}"))?);
+                }
+                let mut st = ConfigState::at_group(desk, g.unwrap_or(p3r_ui::ConfigGroup::Desktop));
                 if g.is_some() {
                     st.apply(ConfigEvent::Confirm);
+                    st.apply(ConfigEvent::SelectRow(line));
                 }
-                let l = build_config_items(&st, &config_data, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
+                match g {
+                    Some(p3r_ui::ConfigGroup::Sound) => st.live.heard = std::array::from_fn(|i| 0.85 - 0.028 * i as f32 + 0.16 * (i as f32 * 1.7).sin()),
+                    Some(p3r_ui::ConfigGroup::Keyboard) if line > 1 => st.live.type_in("eeeeeeee"),
+                    _ => {}
+                }
+                // P3R_CONFIG_LIST=1: with the list of values open.
+                if std::env::var_os("P3R_CONFIG_LIST").is_some() && matches!(st.chosen().map(|e| p3r_ui::config::control(&e)), Some(p3r_ui::config::Control::List)) {
+                    st.apply(ConfigEvent::Confirm);
+                }
+                if let Some(age) = age {
+                    st.age = age;
+                }
+                let l = build_config_items(&st, &root_data.plg, classroom.as_ref(), &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
                 under.extend(l.under);
                 items.extend(l.over);
                 Ok(Some(l.specs))
             },
-            file,
+            &file,
         )?;
     }
     save_m7(
@@ -497,7 +499,9 @@ fn run() -> Result<(), String> {
         0.0,
         1.8,
         &mut |_, _, _, _, under, items| {
-            let l = build_shortcuts_items(&config_data, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
+            let mut keys = p3r_ui::KeysState::default();
+            keys.set_rows(p3r_daemon::screens::key_rows(std::path::Path::new("/nonexistent/settings.json")));
+            let l = build_shortcuts_items(&keys, &root_data.plg, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
             under.extend(l.under);
             items.extend(l.over);
             Ok(Some(l.specs))
@@ -538,7 +542,8 @@ fn run() -> Result<(), String> {
                     AudioSink { id: 48, name: "Built-in Speakers (Tiger Lake)".into(), volume_pct: Some(60), muted: false, is_default: true },
                     AudioSink { id: 61, name: "Sony WH-1000XM5 Bluetooth".into(), volume_pct: Some(75), muted: false, is_default: false },
                 ],
-                display: Ok(DisplayState { brightness_pct: Some(75), outputs: vec!["eDP-1 (1920x1080)".into()] }),
+                mics: vec![AudioSink { id: 79, name: "Laptop microphone".into(), volume_pct: Some(74), muted: false, is_default: true }],
+                display: Ok(DisplayState { brightness_pct: Some(75), outputs: vec!["eDP-1 (1920x1080)".into()], ..Default::default() }),
                 bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: true, paired: true, battery: None }],
             }),
             "m10-equip.png",
@@ -555,8 +560,8 @@ fn run() -> Result<(), String> {
                     NiriWindow { id: 106, title: "Documents".into(), app_id: "org.kde.dolphin".into(), workspace_id: Some(2), is_focused: false, place: Some((6, 1)), size: (952, 1008) },
                 ],
                 workspaces: vec![
-                    NiriWorkspace { id: 1, idx: 1, name: Some("Code".into()), output: Some("eDP-1".into()), is_active: true, is_focused: true, window_count: 2 },
-                    NiriWorkspace { id: 2, idx: 2, name: Some("Telemetry".into()), output: Some("eDP-1".into()), is_active: false, is_focused: false, window_count: 1 },
+                    NiriWorkspace { id: 1, idx: 1, name: Some("Code".into()), output: Some("eDP-1".into()), is_active: true, is_focused: true, window_count: 2, front: None },
+                    NiriWorkspace { id: 2, idx: 2, name: Some("Telemetry".into()), output: Some("eDP-1".into()), is_active: false, is_focused: false, window_count: 1, front: None },
                 ],
             }),
             "m10-persona.png",
@@ -608,14 +613,17 @@ fn run() -> Result<(), String> {
             CampSnapshot::Commu(CommuSnapshot {
                 wifi_enabled: Some(true),
                 connections: vec![
-                    SavedConnection { name: "Atelier-5G".into(), conn_type: "802-11-wireless".into(), device: "wlan0".into(), active: true },
-                    SavedConnection { name: "Office-VPN".into(), conn_type: "wireguard".into(), device: "".into(), active: false },
+                    SavedConnection { name: "Atelier-5G".into(), conn_type: "802-11-wireless".into(), device: "wlan0".into(), active: true, uuid: "Atelier-5G".into() },
+                    SavedConnection { name: "Office-VPN".into(), conn_type: "wireguard".into(), device: "".into(), active: false, uuid: "Office-VPN".into() },
                 ],
                 wifi_aps: vec![
-                    WifiAp { in_use: true, ssid: "Atelier-5G".into(), signal: 92, security: "WPA2".into() },
-                    WifiAp { in_use: false, ssid: "Cafe-Guest".into(), signal: 54, security: "WPA2".into() },
+                    WifiAp { in_use: true, ssid: "Atelier-5G".into(), signal: 92, security: "WPA2".into(), saved: Some("Atelier-5G".into()), freq_mhz: 5280 },
+                    WifiAp { in_use: false, ssid: "Cafe-Guest".into(), signal: 54, security: "WPA2".into(), ..Default::default() },
                 ],
         bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None }],
+                address: Some("192.168.1.5".into()),
+                warp: Some(p3r_actions::camp::Warp { state: p3r_actions::camp::WarpState::On, reason: String::new() }),
+                ..Default::default()
             }),
             "m10-commu.png",
         ),
@@ -632,10 +640,29 @@ fn run() -> Result<(), String> {
         ),
     ];
 
-    for (i, (kind, snap, filename)) in m10_samples.into_iter().enumerate() {
-        let mut st = CampState::new(kind, snap, MotionMode::Balanced);
-        if kind == CampScreenKind::Commu {
+    // Social Link once more for each thing it can say.
+    let links = m10_samples.iter().find(|(k, ..)| *k == CampScreenKind::Commu).map(|(_, s, _)| s.clone()).ok_or("no Social Link sample")?;
+    let says = ["m10-commu-saved.png", "m10-commu-connecting.png", "m10-commu-failed.png", "m10-commu-password.png"];
+    let samples = m10_samples.into_iter().chain(says.map(|f| (CampScreenKind::Commu, links.clone(), f)));
+
+    for (i, (kind, snap, filename)) in samples.enumerate() {
+        let mut st = CampState::new(kind, snap);
+        if kind == CampScreenKind::Commu && filename != says[0] {
             let _ = st.apply(p3r_ui::CampEvent::NextTab);
+        }
+        if says[1..].contains(&filename) {
+            let _ = st.apply(p3r_ui::CampEvent::Down);
+            let _ = st.apply(p3r_ui::CampEvent::Confirm);
+            st.type_text("not a real one");
+        }
+        if filename == says[1] || filename == says[2] {
+            if let p3r_ui::CampOutcome::Run(cmd) = st.apply(p3r_ui::CampEvent::Confirm) {
+                if filename == says[1] {
+                    st.set_busy(Some(cmd));
+                } else {
+                    st.finish(&cmd, &Err(p3r_actions::camp::WRONG_PASSWORD.into()));
+                }
+            }
         }
         if std::env::var_os("P3R_PREVIEW_SECOND").is_some() {
             // The other page of each screen, and a month of six weeks.
@@ -665,6 +692,7 @@ fn run() -> Result<(), String> {
 
     // 10. M8 full 1920x1080 Root VFX renders (crisp T_UI_Camp_00 sprites, stencil cutout, Makoto depth sandwich, badge, suiteki)
     let root_vfx = RootVfxAssets::load(&pack).map_err(|e| e.to_string())?;
+    let wipe_art = p3r_daemon::wipe::WipeArt::load(&root_data.plg, &spr, &root_vfx).map_err(|e| e.to_string())?;
     let m8_status = RootStatusText {
         primary: "THU 12/03  05:25".into(),
         secondary: "BAT 100% (AC) · VOL 50%".into(),
@@ -680,8 +708,10 @@ fn run() -> Result<(), String> {
         }
         let (clip, clip_t, cam, look, mask_id, mask_tex) = stage.pose_for(Screen::Root, hero_elapsed);
         let mut items = Vec::new();
-        push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(Screen::Root), &mut items)
+        push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(Screen::Root), false, &mut items)
             .map_err(|e| e.to_string())?;
+        items.extend(camp_light.shard_items(Screen::Root, ShardOn::Water, bg_time, false, vp));
+        hero_pass.set_window(Some(camp_light.window(Screen::Root, bg_time, false, vp, (OUT_W, OUT_H))));
         let (pre_hero, post_hero, specs) = build_root_vfx_layers(
             &root_data,
             &spr,
@@ -695,6 +725,7 @@ fn run() -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
         items.extend(pre_hero);
+        items.extend(camp_light.shard_items(Screen::Root, ShardOn::Shapes, bg_time, false, vp));
         push_m7_hero(
             &backdrop_pass,
             &mut hero_pass,
@@ -712,7 +743,6 @@ fn run() -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
         items.extend(post_hero);
-        items.extend(camp_light.shard_items(Screen::Root, bg_time, false, vp));
         let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
         items.extend(text_item);
         if let Some(old) = atlas_id.replace(fonts.atlas_texture_id()) {
@@ -726,7 +756,7 @@ fn run() -> Result<(), String> {
             let at = t0 + std::time::Duration::from_secs_f32(clock.elapsed_enter_sec);
             let wipe = Wipe::new(WipeKind::Open, t0);
             if at < wipe.end() {
-                items.extend(wipe.items(at, (OUT_W, OUT_H), &white, None));
+                items.extend(wipe.items(at, (OUT_W, OUT_H), &wipe_art, &white, None));
             }
         }
         let img = renderer

@@ -1,70 +1,38 @@
-# Visual Showcase — Full Boot-to-Desktop Stack
+# Showcase
 
-Every image below comes directly from this repository's deterministic generators, offscreen Vulkan renderer (`preview_offscreen`), or nested `niri` captures — never hand-edited mockups.
+[![Login, lock screen, menu and Dark Hour](screenshots/showcase.webp)](videos/showcase.mp4)
 
-## 01 · Limine 12 Boot Menu
+[The whole tour as a video](videos/showcase.mp4) (1080p, no sound). Everything on this page is the running desktop, recorded in a nested session: apps, networks, tasks and appointments in it are made up.
 
-Procedural 1920x1080 P3R wallpaper + global header palette applied above boot entries without touching LUKS parameters, kernel command lines, or `limine-snapper-sync` snapshots ([`docs/install-limine.md`](install-limine.md)).
-
-![Limine 12 Boot Menu](screenshots/limine-boot.png)
-
-## 02 · SDDM Qt6 Greeter (`p3r-reload`)
-
-Pure Qt6 greeter theme (`sddm/p3r-reload/`) captured via `sddm-greeter-qt6 --test-mode` inside a nested `niri` Wayland compositor (`0` QML errors), with zero idle 60fps shader loop and clean session switching (`F2` / `Alt+S`).
-
-![SDDM Qt6 Greeter](screenshots/sddm-greeter.png)
-
-## 02b · Live Wayland Desktop (`P3R Desktop (Niri)` + `p3r-shell`)
-
-Isolated `niri` Wayland compositor (`session/p3r-niri.kdl`) running `shell/p3r-shell/` (`Quickshell` P3R HUD bar, the game's title scene from `build-title.py` as the desktop, volume/brightness OSD, and `WlSessionLock` PAM lock screen), `mako` (`p3r-mako.conf`), and `kitty` (`p3r-kitty.conf` + `fastfetch`) with zero NVIDIA GPU wakeups (`0` `/dev/nvidia*` fds).
-
-| Clean Desktop (Wallpaper + Top HUD) | Active Terminal (`kitty` + `fastfetch` + Focus Ring) |
+| Boot and login | |
 |---|---|
-| ![P3R Desktop Clean](screenshots/desktop-clean.png) | ![P3R Desktop Busy](screenshots/desktop-busy.png) |
+| ![Limine boot menu](screenshots/limine-boot.png) | ![Login screen](screenshots/2026-12-login.jpg) |
+| **Limine.** Only the colours and the picture change, never the boot entries | **SDDM.** Each session is a save slot of the Load screen |
 
-## 03 · Root Camp Menu
-
-Root menu driven directly by `PLG_UI_Camp`, `SPR_UI_Camp`, `DT_UILayout_CampRoot`, `DT_UITriangularCursor_CampRoot`, and measured footage colours from frame `543` (`white [255,255,255]` wedge over crimson `[250,29,73]` rim, `[254,0,0]` selected label, `[106,248,253]` unselected labels).
-
-![Root Camp Menu](screenshots/root-camp.png)
-
-## 04 · Skill Application Launcher & `fcitx5` IME
-
-Freedesktop `.desktop` application launcher with game fonts + automatic system fallback (`Be Vietnam Pro`, `Noto Sans CJK`), grapheme-safe binary-search truncation/marquee, crosshair loop geometry, and live `zwp_text_input_v3` IME preedit composition (`Filter: app[あい]`).
-
-![Skill Launcher with IME preedit](screenshots/skill-launcher-ime.png)
-
-## 05 · `SYSTEM` Menu & Mandatory Confirmation Gate
-
-Driven by `DT_UILayout_CampSystem`, `DT_UITriangularCursor_CampSystem`, and `PLG_UI_Camp` (`blue`, `white`, `SYSTEM`). Power actions (`Lock`, `Sleep`, `Restart`, `Log Out`) require an explicit modal confirmation defaulting to `Cancel`.
-
-| `SYSTEM` Menu | Confirmation Modal (`LOCK`) |
+| Desktop | |
 |---|---|
-| ![SYSTEM Menu](screenshots/system-menu.png) | ![SYSTEM Confirmation Modal](screenshots/system-confirm.png) |
+| ![Desktop at night](screenshots/2026-12-desktop.jpg) | ![Desktop by day](screenshots/2026-12-day.jpg) |
+| **From five in the evening** the moon stands in the window | **From six in the morning** the cherry tree does |
+| ![Dark Hour](screenshots/2026-12-dark-hour.jpg) | ![Lock screen](screenshots/2026-12-lock.jpg) |
+| **Dark Hour,** from midnight to one | **Lock.** Any key opens the password |
+| ![A message over a terminal](screenshots/2026-12-busy.jpg) | ![The mail screen with two messages](screenshots/2026-12-mail.jpg) |
+| **A message** arrives as a row of the game's mail | **Mail,** on Super+N |
+| ![Camp Menu](screenshots/2026-12-menu.jpg) | |
+| **Camp Menu,** on Super+Space | |
 
-## 06 · `CONFIG` Desktop Settings
+| Menu | |
+|---|---|
+| ![Skill](screenshots/2026-12-skill.jpg) | ![Item](screenshots/2026-12-item.jpg) |
+| **Skill.** Apps | **Item.** Clipboard, recent files, folders |
+| ![Equip](screenshots/2026-12-equip.jpg) | ![Displays](screenshots/2026-12-displays.jpg) |
+| **Equip.** Sound, displays, Bluetooth | **Displays.** Refresh rate, resolution, scaling, night light, brightness |
+| ![Persona](screenshots/2026-12-persona.jpg) | |
+| **Persona.** Windows and workspaces | |
+| ![Stats](screenshots/2026-12-stats.jpg) | ![Quest](screenshots/2026-12-quest.jpg) |
+| **Stats.** How the machine is doing | **Quest.** Tasks, services, packages |
+| ![Social Link](screenshots/2026-12-social-link.jpg) | ![Calendar](screenshots/2026-12-calendar.jpg) |
+| **Social Link.** Networks | **Calendar.** Appointments and the moon |
+| ![System](screenshots/2026-12-system.jpg) | ![Config](screenshots/2026-12-config.jpg) |
+| **System.** Lock, sleep, log out, restart, shut down | **Config.** Audio, display, network, power, input |
 
-Live Arch/Wayland hardware and input control screen (`Audio` via `wpctl`, `Display` via `brightnessctl`, `Network` via `nmcli`, `Power` via sysfs platform profile, `Input` via `fcitx5-remote` + `niri msg`) placed on the 5 measured row bounds from frame `7950`.
-
-![CONFIG Desktop Settings](screenshots/config-settings.png)
-
----
-
-## Engineering Honesty & Open Gaps
-
-- **Backdrop in offscreen renders:** Previews `03`–`06` use a deterministic navy gradient backdrop from `preview_offscreen`; live `p3r-daemon` captures desktop pixels dynamically behind the overlay via `zwlr_screencopy_manager_v1`.
-- **3D Makoto figure (`daemon.makoto_absent` / `camp.compose_pass`):** Offscreen Vulkan tests render posed Makoto with extracted SPIR-V toon shaders, while the live daemon ships without the 3D composition pass until the native C++ camera/compositing chain is recovered in `data/unknown.json`.
-- **Measured vs chosen constants:** All footage-sampled colours, Limine palette values, and pixel coordinates are separated from placeholder constants in [`data/measured/reference-frames.json`](../data/measured/reference-frames.json) and [`data/unknown.json`](../data/unknown.json).
-
-## Reproduce All Previews Locally (No `sudo`)
-
-```bash
-cargo build --release -p p3r-daemon --example preview_offscreen --example keys
-python3 scripts/render-limine-wallpaper.py --out out/limine-wallpaper-1080p.png --mockup out/limine-preview-1080p.png
-python3 scripts/build-title.py   # the owner's extracted title level, see docs/extracting-assets.md
-bash scripts/preview-sddm.sh out
-bash scripts/preview-desktop.sh --capture-dir out
-bash scripts/preview-desktop.sh --interactive   # live nested session (Mod = Alt)
-bash scripts/preview-m6.sh out
-python3 scripts/build-showcase-assets.py
-```
+What is still open is listed in [`data/unknown.json`](../data/unknown.json).

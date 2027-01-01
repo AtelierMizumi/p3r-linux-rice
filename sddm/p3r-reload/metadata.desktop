@@ -1,11 +1,11 @@
 [SddmGreeterTheme]
 Name=P3R Reload
 Description=Persona 3 Reload inspired Qt6 SDDM theme using measured footage colours (zero runtime dependencies)
-Author=p3r-desktop-fresh
+Author=AtelierMizumi
 License=MIT
 Type=sddm-theme
 Version=1.0
-Website=https://github.com/ateliermizumi/p3r-desktop-fresh
+Website=https://github.com/AtelierMizumi/p3r-linux-rice
 MainScript=Main.qml
 ConfigFile=theme.conf
 TranslationsDirectory=

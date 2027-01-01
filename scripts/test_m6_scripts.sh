@@ -122,12 +122,11 @@ else
   bad "scripts/p3r-niri-session.sh missing or not executable"
 fi
 
-# 4. SDDM installer/uninstaller + SDDM theme + startup/safe mode checks
+# 4. SDDM installer/uninstaller + SDDM theme + startup checks
 INSTALL_SCRIPT="$ROOT/scripts/install-session.sh"
 UNINSTALL_SCRIPT="$ROOT/scripts/uninstall-session.sh"
 KDL_FILE="$ROOT/session/p3r-niri.kdl"
 DESKTOP_FILE="$ROOT/session/p3r-niri.desktop"
-SAFE_DESKTOP_FILE="$ROOT/session/p3r-niri-safe.desktop"
 SDDM_CONF_FILE="$ROOT/session/20-p3r-sddm.conf"
 THEME_DIR="$ROOT/sddm/p3r-reload"
 
@@ -139,12 +138,11 @@ else
   bad "sddm/p3r-reload metadata and theme files valid"
 fi
 
-# 5. p3r-niri-session.sh --safe and --startup-init env/hook behavior
+# 5. p3r-niri-session.sh login and --startup-init env/hook behavior
 mkdir -p "$W/session-stub-bin"
 cat > "$W/session-stub-bin/niri" <<'X'
 #!/usr/bin/env bash
-env > "${SAFE_ENV_LOG:?}"
-echo "$*" > "${SAFE_ARGS_LOG:?}"
+env > "${NIRI_ENV_LOG:?}"
 exit 0
 X
 cat > "$W/session-stub-bin/dbus-update-activation-environment" <<'X'
@@ -157,31 +155,50 @@ cat > "$W/session-stub-bin/fcitx5" <<'X'
 echo "$*" > "${FCITX_LOG:?}"
 exit 0
 X
+cat > "$W/session-stub-bin/systemctl" <<'X'
+#!/usr/bin/env bash
+[[ -z "${SYSTEMCTL_LOG:-}" ]] || echo "$*" >> "$SYSTEMCTL_LOG"
+exit 0
+X
 cat > "$W/user-startup-hook" <<'X'
 #!/usr/bin/env bash
 echo "hook-ran" > "${HOOK_RAN_LOG:?}"
 X
-cat > "$W/safe-term" <<'X'
-#!/usr/bin/env bash
-echo "safe-term-ran" > "${SAFE_TERM_LOG:?}"
-X
-chmod +x "$W/session-stub-bin/"* "$W/user-startup-hook" "$W/safe-term"
+chmod +x "$W/session-stub-bin/"* "$W/user-startup-hook"
 
-SAFE_ENV_LOG="$W/safe.env" SAFE_ARGS_LOG="$W/safe.args" P3R_NIRI_BIN="$W/session-stub-bin/niri" \
-  "$SESSION_SCRIPT" --safe >/dev/null 2>&1; rc=$?
+# GTK_IM_MODULE comes in from /etc/environment, which Plasma shares. Under niri GTK must use the Wayland input method.
+GTK_IM_MODULE=fcitx NIRI_ENV_LOG="$W/niri.env" P3R_NIRI_BIN="$W/session-stub-bin/niri" \
+  "$SESSION_SCRIPT" >/dev/null 2>&1; rc=$?
 if [[ $rc -eq 0 ]] \
-  && grep -q '^P3R_SAFE_MODE=1$' "$W/safe.env" \
-  && grep -q '^P3R_NO_AUDIO=1$' "$W/safe.env" \
-  && grep -q '^GTK_IM_MODULE=fcitx$' "$W/safe.env" \
-  && grep -q '^QT_IM_MODULE=fcitx$' "$W/safe.env" \
-  && grep -q '^XMODIFIERS=@im=fcitx$' "$W/safe.env"; then
-  pass "p3r-niri-session --safe exports safe and IME env"
+  && ! grep -q '^GTK_IM_MODULE=' "$W/niri.env" \
+  && grep -q '^QT_IM_MODULE=fcitx$' "$W/niri.env" \
+  && grep -q '^XMODIFIERS=@im=fcitx$' "$W/niri.env"; then
+  pass "p3r-niri-session exports the IME env to niri"
 else
-  bad "p3r-niri-session --safe exports safe and IME env (rc=$rc)"
+  bad "p3r-niri-session exports the IME env to niri (rc=$rc)"
+fi
+
+# The typing programs are optional. An input method that is not there must not be named to every Qt and X11 program.
+mkdir -p "$W/bin-without-fcitx" "$W/plain-home"
+ln -s /usr/bin/* "$W/bin-without-fcitx/"; rm -f "$W/bin-without-fcitx/"fcitx5*
+env -u QT_IM_MODULE -u XMODIFIERS -u SDL_IM_MODULE HOME="$W/plain-home" PATH="$W/bin-without-fcitx" \
+  NIRI_ENV_LOG="$W/niri-plain.env" P3R_NIRI_BIN="$W/session-stub-bin/niri" "$SESSION_SCRIPT" >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 0 && -s "$W/niri-plain.env" ]] && ! grep -qE '^(QT_IM_MODULE|XMODIFIERS|SDL_IM_MODULE)=' "$W/niri-plain.env"; then
+  pass "p3r-niri-session names no input method where fcitx5 is not installed"
+else
+  bad "p3r-niri-session names no input method where fcitx5 is not installed (rc=$rc)"
+fi
+
+NIRI_ENV_LOG="$W/niri-safe.env" P3R_NIRI_BIN="$W/session-stub-bin/niri" "$SESSION_SCRIPT" --safe >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 2 && ! -e "$W/niri-safe.env" ]]; then
+  pass "p3r-niri-session has no safe mode"
+else
+  bad "p3r-niri-session has no safe mode (rc=$rc)"
 fi
 
 PATH="$W/session-stub-bin:$PATH" DBUS_SESSION_BUS_ADDRESS="unix:path=$W/dbus" \
   WAYLAND_DISPLAY="wayland-9" XDG_STATE_HOME="$W/state" \
+  GTK_IM_MODULE=fcitx SYSTEMCTL_LOG="$W/systemctl.log" \
   DBUS_SYNC_LOG="$W/dbus.log" FCT="" FCITX_LOG="$W/fcitx.log" \
   P3R_STARTUP_HOOK="$W/user-startup-hook" HOOK_RAN_LOG="$W/hook.log" \
   "$SESSION_SCRIPT" --startup-init >/dev/null 2>&1; rc=$?
@@ -192,15 +209,20 @@ else
   bad "p3r-niri-session --startup-init syncs env starts fcitx5 and runs user hook (rc=$rc)"
 fi
 
-PATH="$W/session-stub-bin:$PATH" P3R_SAFE_MODE=1 WAYLAND_DISPLAY="wayland-9" \
-  P3R_STARTUP_HOOK="$W/user-startup-hook" HOOK_RAN_LOG="$W/hook-safe.log" \
-  P3R_SAFE_TERMINAL_CMD="$W/safe-term" SAFE_TERM_LOG="$W/safe-term.log" \
-  "$SESSION_SCRIPT" --startup-init >/dev/null 2>&1; rc=$?
-sleep 0.2
-if [[ $rc -eq 0 && ! -e "$W/hook-safe.log" && -s "$W/safe-term.log" ]]; then
-  pass "p3r-niri-session --startup-init skips hook and opens terminal in safe mode"
+# fcitx5 warns at every login when the variable is set, and systemd's autostart takes it from the user manager.
+if ! grep -q 'GTK_IM_MODULE' "$W/dbus.log" && grep -qx -- '--user set-environment GTK_IM_MODULE=' "$W/systemctl.log" \
+  && ! grep 'import-environment' "$W/systemctl.log" | grep -q 'GTK_IM_MODULE'; then
+  pass "p3r-niri-session --startup-init takes GTK_IM_MODULE out of the user manager"
 else
-  bad "p3r-niri-session --startup-init skips hook and opens terminal in safe mode (rc=$rc)"
+  bad "p3r-niri-session --startup-init takes GTK_IM_MODULE out of the user manager"
+fi
+
+# systemd's autostart starts an fcitx5 of its own at the same login. With --replace the two overlap, niri takes the
+# input method away from both, and no text field gets one.
+if [[ -s "$W/fcitx.log" ]] && ! grep -q -- '--replace\|-r' "$W/fcitx.log"; then
+  pass "p3r-niri-session --startup-init never replaces an fcitx5 that is already running"
+else
+  bad "p3r-niri-session --startup-init never replaces an fcitx5 that is already running"
 fi
 
 if [[ -f "$KDL_FILE" ]] && niri validate -c "$KDL_FILE" >/dev/null 2>&1; then
@@ -209,7 +231,7 @@ else
   bad "session/p3r-niri.kdl missing or invalid"
 fi
 
-if [[ -x "$INSTALL_SCRIPT" && -x "$UNINSTALL_SCRIPT" && -f "$DESKTOP_FILE" && -f "$SAFE_DESKTOP_FILE" && -f "$SDDM_CONF_FILE" ]]; then
+if [[ -x "$INSTALL_SCRIPT" && -x "$UNINSTALL_SCRIPT" && -f "$DESKTOP_FILE" && -f "$SDDM_CONF_FILE" ]]; then
   mkdir -p "$W/inst-bin" "$W/inst-ws" "$W/inst-share" "$W/inst-sddm-conf" "$W/inst-sddm-themes"
   printf '[Desktop Entry]\nName=Plasma\n' > "$W/inst-ws/plasma.desktop"
   printf '[Desktop Entry]\nName=Niri\n' > "$W/inst-ws/niri.desktop"
@@ -235,9 +257,20 @@ X
     && [[ -x "$W/inst-bin/p3r-daemon" && -x "$W/inst-bin/p3r-niri-session" && -f "$W/inst-share/p3r-niri.kdl" && -f "$W/inst-share/p3r-mako.conf" && -f "$W/inst-share/p3r-kitty.conf" && -f "$W/inst-share/kitty/kitty.conf" && -f "$W/inst-share/kitty/panel.png" && ! -e "$W/inst-share/wallpaper.png" && -f "$W/inst-share/p3r-shell/shell.qml" && -f "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && -f "$W/inst-sddm-conf/20-p3r-sddm.conf" && -f "$W/inst-sddm-themes/p3r-reload/Main.qml" && -f "$W/inst-sddm-themes/p3r-reload/background.png" ]] \
     && grep -q '^Numlock=off$' "$W/inst-sddm-conf/20-p3r-sddm.conf" \
     && grep -q '^Background=background.png$' "$W/inst-sddm-themes/p3r-reload/theme.conf"; then
-    pass "install-session installs session + shell + sddm theme and no wallpaper cleanly without safe mode by default"
+    pass "install-session installs session + shell + sddm theme and no wallpaper cleanly"
   else
-    bad "install-session installs session + shell + sddm theme and no wallpaper cleanly without safe mode by default"
+    bad "install-session installs session + shell + sddm theme and no wallpaper cleanly"
+  fi
+
+  # On another machine the interface has only the fonts that come with it.
+  has_fonts() {
+    local f names; names="$(fc-scan --format '%{family}\n' "$W"/fonts/p3r-desktop/*/*.ttf)"
+    for f in "Be Vietnam Pro" "Barlow Condensed" "JetBrains Mono"; do grep -q "^$f" <<< "$names" || return 1; done
+  }
+  if diff -r "$ROOT/fonts" "$W/fonts/p3r-desktop" && has_fonts; then
+    pass "install-session installs the fonts of the interface"
+  else
+    bad "install-session installs the fonts of the interface"
   fi
 
   # Everything the shell loads at run time is installed: a missing script or shader is a blank desktop.
@@ -248,31 +281,33 @@ X
     bad "install-session installs every file of the shell"
   fi
 
-  if "$INSTALL_SCRIPT" --with-safe-mode --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
-    && [[ -f "$W/inst-ws/p3r-niri-safe.desktop" ]]; then
-    pass "install-session --with-safe-mode installs p3r-niri-safe.desktop"
+  if ! "$INSTALL_SCRIPT" --with-safe-mode --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
+    && [[ ! -e "$W/inst-ws/p3r-niri-safe.desktop" ]]; then
+    pass "install-session has no safe mode"
   else
-    bad "install-session --with-safe-mode installs p3r-niri-safe.desktop"
+    bad "install-session has no safe mode"
   fi
 
+  # Earlier versions could add a Safe Mode entry. It would start a mode that is gone.
+  old_safe_entry() { printf '# p3r-desktop-fresh managed\n[Desktop Entry]\nExec=/usr/local/bin/p3r-niri-session --safe\n' > "$W/inst-ws/p3r-niri-safe.desktop"; }
+  old_safe_entry
   if "$INSTALL_SCRIPT" --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
     && [[ -f "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" ]]; then
-    pass "install-session removes stale managed p3r-niri-safe.desktop when --with-safe-mode omitted"
+    pass "install-session removes the Safe Mode entry of an earlier version"
   else
-    bad "install-session removes stale managed p3r-niri-safe.desktop when --with-safe-mode omitted"
+    bad "install-session removes the Safe Mode entry of an earlier version"
   fi
 
   printf '[Desktop Entry]\nName=ForeignSafe\n' > "$W/inst-ws/p3r-niri-safe.desktop"
   if "$INSTALL_SCRIPT" --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
-    && grep -q '^Name=ForeignSafe$' "$W/inst-ws/p3r-niri-safe.desktop" \
-    && ! "$INSTALL_SCRIPT" --with-safe-mode --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1; then
-    pass "install-session preserves foreign unmanaged p3r-niri-safe.desktop and refuses overwriting it"
+    && grep -q '^Name=ForeignSafe$' "$W/inst-ws/p3r-niri-safe.desktop"; then
+    pass "install-session preserves a foreign p3r-niri-safe.desktop"
   else
-    bad "install-session preserves foreign unmanaged p3r-niri-safe.desktop and refuses overwriting it"
+    bad "install-session preserves a foreign p3r-niri-safe.desktop"
   fi
-  rm -f "$W/inst-ws/p3r-niri-safe.desktop"
-
-  "$INSTALL_SCRIPT" --with-safe-mode --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 || true
+  # For the uninstaller below: what an earlier version and setup.sh left behind.
+  old_safe_entry
+  printf '[Theme]\nCurrent=p3r-reload\n' > "$W/inst-sddm-conf/40-p3r-login.conf"
 
   after_install_hashes="$(sha256sum "$W/inst-ws/plasma.desktop" "$W/inst-ws/niri.desktop" "$W/inst-ws/p3r-niri-legacy.desktop" "$W/inst-sddm-conf/10-theme.conf")"
   if [[ "$before_hashes" == "$after_install_hashes" ]]; then
@@ -282,7 +317,7 @@ X
   fi
 
   if "$UNINSTALL_SCRIPT" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
-    && [[ ! -e "$W/inst-bin/p3r-daemon" && ! -e "$W/inst-bin/p3r-niri-session" && ! -e "$W/inst-share/p3r-niri.kdl" && ! -e "$W/inst-share/p3r-mako.conf" && ! -e "$W/inst-share/p3r-kitty.conf" && ! -e "$W/inst-share/kitty" && ! -e "$W/inst-share/wallpaper.png" && ! -e "$W/inst-share/p3r-shell" && ! -e "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && ! -e "$W/inst-sddm-conf/20-p3r-sddm.conf" && ! -e "$W/inst-sddm-themes/p3r-reload" ]]; then
+    && [[ ! -e "$W/inst-bin/p3r-daemon" && ! -e "$W/inst-bin/p3r-niri-session" && ! -e "$W/inst-share/p3r-niri.kdl" && ! -e "$W/inst-share/p3r-mako.conf" && ! -e "$W/inst-share/p3r-kitty.conf" && ! -e "$W/inst-share/kitty" && ! -e "$W/inst-share/wallpaper.png" && ! -e "$W/inst-share/p3r-shell" && ! -e "$W/fonts/p3r-desktop" && ! -e "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && ! -e "$W/inst-sddm-conf/20-p3r-sddm.conf" && ! -e "$W/inst-sddm-conf/40-p3r-login.conf" && ! -e "$W/inst-sddm-themes/p3r-reload" ]]; then
     pass "uninstall-session removes p3r-niri bundle, shell, and sddm theme cleanly"
   else
     bad "uninstall-session removes p3r-niri bundle, shell, and sddm theme cleanly"
@@ -294,6 +329,15 @@ X
   else
     bad "uninstall-session preserves existing sessions and 10-theme.conf byte-for-byte"
   fi
+
+  printf '[Theme]\nCurrent=other\n' > "$W/inst-sddm-conf/40-p3r-login.conf"
+  "$UNINSTALL_SCRIPT" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1
+  if grep -q '^Current=other$' "$W/inst-sddm-conf/40-p3r-login.conf"; then
+    pass "uninstall-session keeps a 40-p3r-login.conf that names another theme"
+  else
+    bad "uninstall-session keeps a 40-p3r-login.conf that names another theme"
+  fi
+  rm -f "$W/inst-sddm-conf/40-p3r-login.conf"
 
   printf '[Desktop Entry]\nName=Foreign\n' > "$W/inst-ws/p3r-niri.desktop"
   if ! "$INSTALL_SCRIPT" --daemon-bin "$W/fake-daemon" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1; then
@@ -548,7 +592,7 @@ if PATH="$W/helper-bin:$PATH" XDG_RUNTIME_DIR="$W/no-sock" WPCTL_LOG="$W/wpctl.l
   && PATH="$W/helper-bin:$PATH" XDG_RUNTIME_DIR="$W/no-sock" WPCTL_LOG="$W/wpctl.log" BRT_LOG="$W/brt.log" \
   "$SESSION_SCRIPT" --vol mute >/dev/null 2>&1 \
   && PATH="$W/helper-bin:$PATH" XDG_RUNTIME_DIR="$W/no-sock" WPCTL_LOG="$W/wpctl.log" BRT_LOG="$W/brt.log" \
-  "$SESSION_SCRIPT" --bright +5% >/dev/null 2>&1 \
+  P3R_DAEMON_BIN=/nonexistent "$SESSION_SCRIPT" --bright +5% >/dev/null 2>&1 \
   && grep -q "set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+" "$W/wpctl.log" \
   && grep -q "set-mute @DEFAULT_AUDIO_SINK@ toggle" "$W/wpctl.log" \
   && grep -q "set 5%+" "$W/brt.log"; then
@@ -556,6 +600,204 @@ if PATH="$W/helper-bin:$PATH" XDG_RUNTIME_DIR="$W/no-sock" WPCTL_LOG="$W/wpctl.l
 else
   bad "p3r-niri-session --vol and --bright dispatch wpctl and brightnessctl"
 fi
+
+# The brightness keys go to p3r-daemon, which knows all screens; the shell is told the number it answers.
+mkdir -p "$W/rt-bright"
+cat > "$W/bright-daemon" <<'X'
+#!/usr/bin/env bash
+echo "$*" >> "${BRIGHT_LOG:?}"
+echo 45
+X
+chmod +x "$W/bright-daemon"
+python3 - "$W/rt-bright/p3r-shell.sock" "$W/bright.told" <<'PY' &
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1]); s.listen(1); s.settimeout(10)
+open(sys.argv[2], "wb").write(s.accept()[0].recv(100))
+PY
+listener=$!
+for _ in $(seq 50); do [[ -S "$W/rt-bright/p3r-shell.sock" ]] && break; sleep 0.1; done
+: > "$W/brt2.log"
+if PATH="$W/helper-bin:$PATH" P3R_DAEMON_BIN="$W/bright-daemon" BRIGHT_LOG="$W/bright.log" BRT_LOG="$W/brt2.log" \
+  XDG_RUNTIME_DIR="$W/rt-bright" "$SESSION_SCRIPT" --bright -5% && wait "$listener" \
+  && grep -qx 'bright -5%' "$W/bright.log" && grep -qx 'osd-bright 45' "$W/bright.told" && [[ ! -s "$W/brt2.log" ]]; then
+  pass "the brightness keys dim all screens through p3r-daemon and show its number"
+else
+  bad "the brightness keys dim all screens through p3r-daemon and show its number"
+fi
+
+# The keys go as far as Config says; without a readable choice, 5 percent.
+mkdir -p "$W/step-cfg/p3r-desktop"
+steps() {
+  : > "$W/bright.log"; : > "$W/wpctl.log"
+  for op in up down; do
+    PATH="$W/helper-bin:$PATH" P3R_DAEMON_BIN="$W/bright-daemon" BRIGHT_LOG="$W/bright.log" WPCTL_LOG="$W/wpctl.log" \
+      XDG_CONFIG_HOME="$W/step-cfg" XDG_RUNTIME_DIR="$W/no-sock" "$SESSION_SCRIPT" --vol "$op" >/dev/null 2>&1 || true
+    PATH="$W/helper-bin:$PATH" P3R_DAEMON_BIN="$W/bright-daemon" BRIGHT_LOG="$W/bright.log" WPCTL_LOG="$W/wpctl.log" \
+      XDG_CONFIG_HOME="$W/step-cfg" XDG_RUNTIME_DIR="$W/no-sock" "$SESSION_SCRIPT" --bright "$op" >/dev/null 2>&1 || true
+  done
+  echo "$(grep -o 'set-volume.*' "$W/wpctl.log" | grep -oE '[0-9]+%[+-]$' | tr '\n' ' ')$(cut -d' ' -f2 "$W/bright.log" | tr '\n' ' ')"
+}
+unset_steps="$(steps)"
+echo '{"volume_step": 2, "bright_step": 10}' > "$W/step-cfg/p3r-desktop/settings.json"; chosen_steps="$(steps)"
+echo '{"volume_step": "9; reboot", "bright_step": 400}' > "$W/step-cfg/p3r-desktop/settings.json"; bad_steps="$(steps)"
+if [[ "$unset_steps" == "5%+ 5%- +5% -5% " && "$chosen_steps" == "2%+ 2%- +10% -10% " && "$bad_steps" == "$unset_steps" ]] \
+  && grep -q '"--vol" "up"' "$ROOT/session/p3r-niri.kdl" && grep -q '"--bright" "down"' "$ROOT/session/p3r-niri.kdl"; then
+  pass "the volume and brightness keys go as far as Config says"
+else
+  bad "the volume and brightness keys go as far as Config says ($unset_steps| $chosen_steps| $bad_steps)"
+fi
+
+# The microphone key and the media keys tell the shell, which shows a card for each.
+mkdir -p "$W/rt-media" "$W/mic-bin"
+cat > "$W/mic-bin/wpctl" <<'X'
+#!/usr/bin/env bash
+[[ "$1" != get-volume ]] || echo "Volume: 0.87 [MUTED]"
+X
+chmod +x "$W/mic-bin/wpctl"
+python3 - "$W/rt-media/p3r-shell.sock" "$W/media.told" <<'PY' &
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1]); s.listen(2); s.settimeout(10)
+open(sys.argv[2], "wb").write(b"".join(s.accept()[0].recv(100) for _ in range(2)))
+PY
+listener=$!
+for _ in $(seq 50); do [[ -S "$W/rt-media/p3r-shell.sock" ]] && break; sleep 0.1; done
+if PATH="$W/mic-bin:$PATH" XDG_RUNTIME_DIR="$W/rt-media" "$SESSION_SCRIPT" --vol mic-mute \
+  && XDG_RUNTIME_DIR="$W/rt-media" "$SESSION_SCRIPT" --media next && wait "$listener" \
+  && grep -qx 'osd-mic off 87' "$W/media.told" && grep -qx 'media next' "$W/media.told" \
+  && ! XDG_RUNTIME_DIR="$W/rt-media" "$SESSION_SCRIPT" --media louder 2>/dev/null; then
+  pass "the microphone key and the media keys tell the shell"
+else
+  bad "the microphone key and the media keys tell the shell"
+fi
+
+# A plugged-in drive: mounted and opened, let go only when nothing on it is in use.
+mkdir -p "$W/drive-bin"
+cat > "$W/drive-bin/lsblk" <<'X'
+#!/usr/bin/env bash
+case "$*" in
+  *PKNAME*) echo sdz ;;
+  *"/dev/sdz") cat "$DRV/at" "$DRV/other" 2>/dev/null ;;
+  *) cat "$DRV/at" 2>/dev/null ;;
+esac
+exit 0
+X
+cat > "$W/drive-bin/udisksctl" <<'X'
+#!/usr/bin/env bash
+echo "$*" >> "$DRV/log"
+case "$1" in
+  mount) echo '/run/media/u/HOLIDAY\x20PICS' > "$DRV/at" ;;
+  unmount) [[ ! -e "$DRV/busy" ]] || exit 1; rm "$DRV/at" ;;
+esac
+X
+printf '#!/usr/bin/env bash\necho "$*" > "$DRV/opened"\n' > "$W/drive-bin/xdg-open"
+chmod +x "$W/drive-bin"/*
+drv() { mkdir -p "$W/drv"; env PATH="$W/drive-bin:$PATH" DRV="$W/drv" P3R_FAKE_DRIVE=1 "$SESSION_SCRIPT" --drive "$1" /dev/sdz1 >/dev/null 2>&1; }
+drv open && for _ in $(seq 30); do [[ -s "$W/drv/opened" ]] && break; sleep 0.1; done
+touch "$W/drv/busy"; drv eject; busy=$?; rm "$W/drv/busy"
+echo /mnt/other > "$W/drv/other"; drv eject; other=$?
+powered_early="$(grep -c power-off "$W/drv/log")"
+rm "$W/drv/other"; drv eject; free=$?
+if [[ "$(cat "$W/drv/opened")" == "/run/media/u/HOLIDAY PICS" && "$busy $other $free $powered_early" == "1 3 0 0" ]] \
+  && grep -qx 'power-off -b /dev/sdz' "$W/drv/log" && ! "$SESSION_SCRIPT" --drive open '/dev/../etc' 2>/dev/null; then
+  pass "a drive is opened, and let go only when nothing on it is in use"
+else
+  bad "a drive is opened, and let go only when nothing on it is in use"
+fi
+
+# Recording the screen: one key starts and ends it, and every end is told to the shell.
+REC="$W/rec"; mkdir -p "$REC/bin" "$REC/rt" "$REC/My Videos"
+cat > "$REC/bin/wf-recorder" <<'X'
+#!/bin/bash
+[[ "$1" != --help ]] || { echo "  --audio-backend  Specifies"; sleep 0.2; echo more; echo more; exit 0; }
+printf '%s\n' "$@" > "$REC/args"; echo start >> "$REC/starts"
+[[ ! -e "$REC/refuse" ]] || exit 1
+while [[ $# -gt 0 ]]; do [[ "$1" != -f ]] || out="$2"; shift; done
+draws() { cat "$REC/told" 2>/dev/null | wc -l; }
+film() { echo film > "$out"; echo "Output #0, matroska" >&2; }
+# As the real one: on a still screen there is no picture, and the signal is not heard, until something is drawn. Here
+# that is when the shell is told something; the real one goes on drawing (RecordBeat.qml).
+trap '[[ -e "$REC/still" ]] || exit 0; asked=1; cp "$REC/told" "$REC/at-stop"' TERM
+[[ -e "$REC/still" ]] || film
+for _ in $(seq 400); do
+  [[ -s "$out" || "$(draws)" == 0 ]] || film
+  [[ -z "${asked:-}" ]] || ! grep -q stopping "$REC/told" || exit 0
+  [[ ! -e "$REC/die" ]] || exit 1
+  sleep 0.05
+done
+X
+cat > "$REC/bin/niri" <<'X'
+#!/bin/bash
+case "$*" in
+  *focused-output*) echo '{"name":"DP-9"}' ;;
+  *outputs*) [[ ! -e "$REC/gone" ]] || exit 1; echo '{"DP-9":{},'; sleep 0.1; echo '"DP-8":{}}'; echo ;;
+esac
+X
+printf '#!/bin/bash\necho "$REC/My Videos"\n' > "$REC/bin/xdg-user-dir"
+cat > "$REC/bin/pactl" <<'X'
+#!/bin/bash
+case "$*" in
+  get-default-sink) echo speakers ;;
+  "list short sources") printf '1\tmicrophone\tx\n'; [[ -e "$REC/nosound" ]] || { printf '2\tspeakers.monitor\tx\n'; sleep 0.1; printf '3\tmore\tx\n'; } ;;
+esac
+X
+printf '#!/bin/bash\nexit 0\n' > "$REC/bin/notify-send"
+chmod +x "$REC/bin"/*
+cat > "$REC/listen.py" <<'PY'
+import os, socket, sys
+s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(8)
+while True:
+    c = s.accept()[0]
+    with open(sys.argv[2], "ab") as f: f.write(c.recv(400))
+PY
+python3 "$REC/listen.py" "$REC/rt/p3r-shell.sock" "$REC/told" & rec_listener=$!
+rec() { /usr/bin/env REC="$REC" PATH="$REC/bin:$PATH" XDG_RUNTIME_DIR="$REC/rt" P3R_RECORD_LOOK=0.2 "$SESSION_SCRIPT" --record "$@"; }
+rec_wait() { local _; for _ in $(seq 80); do grep -q "$1" "$REC/told" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+rec_new() { rm -f "$REC"/{told,args,starts,still,at-stop,die,gone,nosound,refuse} "$REC/My Videos"/*; }
+for _ in $(seq 50); do [[ -S "$REC/rt/p3r-shell.sock" ]] && break; sleep 0.1; done
+
+rec_new; rec & rec; wait $!; rec_wait '^record on [0-9]*$'; sleep 1.2
+since="$(rec status)"; rec; rec_wait '^record saved'; ended="$(rec status)"
+if [[ "$(wc -l < "$REC/starts")" == 1 && "$since" =~ ^[0-9]+$ && -z "$ended" ]] \
+  && grep -qx 'record stopping' "$REC/told" && grep -qE "^record saved [0-9]+ sound $REC/My Videos/P3R-[0-9_-]+\.mkv$" "$REC/told" \
+  && grep -qx -- '--audio=speakers.monitor' "$REC/args" && grep -qx DP-9 "$REC/args" \
+  && grep -qx -- '--audio-backend=pulse' "$REC/args" && grep -q 'out_range=pc:out_color_matrix=bt709' "$REC/args"; then
+  pass "one key starts one recording with the sound of the speakers, and ends it"
+else
+  cat "$REC/told" "$REC/args"; bad "one key starts one recording with the sound of the speakers, and ends it"
+fi
+rec_new; touch "$REC/still" "$REC/nosound"; rec; rec_wait '^record on'; sleep 0.3; rec
+if rec_wait '^record saved [0-9]* silent ' && ! grep -q audio "$REC/args"; then
+  pass "a recording of a still screen ends too, and never takes the microphone instead of the speakers"
+else
+  bad "a recording of a still screen ends too, and never takes the microphone instead of the speakers"
+fi
+if grep -qx 'record stopping' "$REC/at-stop" && ! grep -qx -- -r "$REC/args"; then
+  pass "the shell draws a last picture before the recorder is told to end"
+else
+  bad "the shell draws a last picture before the recorder is told to end"
+fi
+rec_new; rec; rec_wait '^record on'; sleep 1.1; touch "$REC/die"; rec_wait '^record cut [0-9]* sound '; died=$?
+rec_new; rec; rec_wait '^record on'; sleep 1.1; touch "$REC/gone"; rec_wait '^record cut [0-9]* sound '; gone=$?
+if [[ "$died $gone" == "0 0" && -z "$(rec status)" ]] && ! pgrep -f "$REC/bin/wf-recorder" >/dev/null; then
+  pass "a recorder that ends by itself, or whose screen is gone, is told and leaves nothing running"
+else
+  bad "a recorder that ends by itself, or whose screen is gone, is told and leaves nothing running ($died $gone)"
+fi
+rec_new; sleep 60 & other=$!
+printf '%s\n%s\n' "$other" 1 > "$REC/rt/p3r-recording"; stale="$(rec status)"; rec; rec_wait '^record on'; rec; rec_wait '^record saved'; kept=$?
+kill -0 "$other" 2>/dev/null; alive=$?; kill "$other"
+rec_new; touch "$REC/refuse"; rec; rec_wait '^record failed start'; refused=$?
+mv "$REC/bin/wf-recorder" "$REC/wf-recorder"
+mkdir "$REC/few"; for t in bash env cat dirname python3 sed setsid; do ln -s "$(command -v "$t")" "$REC/few/"; done
+rec_new; PATH="$REC/few" rec; rec_wait '^record failed missing'; missing=$?
+if [[ -z "$stale" && "$kept $alive $refused $missing" == "0 0 0 0" && -z "$(ls "$REC/My Videos")" ]]; then
+  pass "an old note harms no other program; a recorder that fails or is not installed is told"
+else
+  bad "an old note harms no other program; a recorder that fails or is not installed is told ($stale $kept $alive $refused $missing)"
+fi
+kill "$rec_listener" 2>/dev/null
 
 # --shell restricts Quickshell to Mesa EGL + Intel ICD + P3R_WALLPAPER
 if P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" P3R_WALLPAPER="$W/given.png" \
@@ -567,6 +809,49 @@ if P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-
   pass "p3r-niri-session --shell isolates Quickshell GPU vendor and passes wallpaper"
 else
   bad "p3r-niri-session --shell isolates Quickshell GPU vendor and passes wallpaper"
+fi
+
+# Graphics cards and PAM services of other machines
+machine_env() { # VENDORS PAM_DIRS
+  rm -rf "$W/drm" "$W/qs.env"; local i=0 v
+  for v in $1; do mkdir -p "$W/drm/card$i/device"; echo "$v" > "$W/drm/card$i/device/vendor"; i=$((i + 1)); done
+  P3R_DRM_DIR="$W/drm" P3R_PAM_DIRS="$2" P3R_QUICKSHELL_BIN="$W/helper-bin/quickshell" P3R_SHELL_DIR="$ROOT/shell/p3r-shell" \
+    XDG_STATE_HOME="$W/state-qs" XDG_RUNTIME_DIR="$W/rt-qs" QS_ENV_LOG="$W/qs.env" QS_ARGS_LOG="$W/qs.args" \
+    env -u VK_DRIVER_FILES -u __EGL_VENDOR_LIBRARY_FILENAMES "$SESSION_SCRIPT" --shell >/dev/null 2>&1
+}
+mkdir -p "$W/pam-arch" "$W/pam-deb" "$W/pam-none"
+: > "$W/pam-arch/system-auth"; : > "$W/pam-deb/common-auth"
+if machine_env 0x10de "$W/pam-deb $W/pam-none" && ! grep -q "50_mesa\|^VK_DRIVER_FILES" "$W/qs.env" \
+  && grep -qx "P3R_PAM_CONFIG=common-auth" "$W/qs.env" && grep -qx "P3R_PAM_DIR=$W/pam-deb" "$W/qs.env"; then
+  pass "p3r-niri-session --shell keeps NVIDIA's own driver on an NVIDIA machine and finds common-auth"
+else
+  bad "p3r-niri-session --shell keeps NVIDIA's own driver on an NVIDIA machine and finds common-auth"
+fi
+if machine_env "0x1002" "$W/pam-none $W/pam-arch" && ! grep -q "^VK_DRIVER_FILES" "$W/qs.env" \
+  && grep -qx "P3R_PAM_CONFIG=system-auth" "$W/qs.env"; then
+  pass "p3r-niri-session --shell asks for no Intel driver on an AMD machine and finds system-auth"
+else
+  bad "p3r-niri-session --shell asks for no Intel driver on an AMD machine and finds system-auth"
+fi
+
+H="$W/hud-data/p3r-desktop/hud"; mkdir -p "$H"; echo '{}' > "$H/hud.json"
+if XDG_DATA_HOME="$W/hud-data" machine_env "0x8086" "$W/pam-arch" && ! grep -q "^P3R_HUD_DIR=" "$W/qs.env" \
+  && : > "$H/mail-chip.png" && XDG_DATA_HOME="$W/hud-data" machine_env "0x8086" "$W/pam-arch" && grep -qx "P3R_HUD_DIR=$H" "$W/qs.env"; then
+  pass "p3r-niri-session --shell leaves out pictures of the bar that are from an older version"
+else
+  bad "p3r-niri-session --shell leaves out pictures of the bar that are from an older version"
+fi
+mkdir -p "$W/gpu-config/p3r-desktop"; echo nvidia > "$W/gpu-config/p3r-desktop/gpu"
+if XDG_CONFIG_HOME="$W/gpu-config" machine_env "0x8086 0x10de" "$W/pam-arch" && grep -qx "P3R_GPU=nvidia" "$W/qs.env" && ! grep -q "50_mesa\|^VK_DRIVER_FILES" "$W/qs.env" \
+  && { echo 'nvidia; rm -rf x' > "$W/gpu-config/p3r-desktop/gpu"; XDG_CONFIG_HOME="$W/gpu-config" machine_env "0x8086 0x10de" "$W/pam-arch"; } && ! grep -q "^P3R_GPU=" "$W/qs.env" && grep -q "50_mesa" "$W/qs.env"; then
+  pass "p3r-niri-session takes the card named in ~/.config/p3r-desktop/gpu, and nothing else from that file"
+else
+  bad "p3r-niri-session takes the card named in ~/.config/p3r-desktop/gpu, and nothing else from that file"
+fi
+if machine_env "" "$W/pam-none" && [[ -s "$W/qs.env" ]]; then
+  pass "p3r-niri-session --shell starts, lock included, where no card can be read and no PAM service is found"
+else
+  bad "p3r-niri-session --shell starts, lock included, where no card can be read and no PAM service is found"
 fi
 
 # What stands on the desktop: a picture given to the installer, else the title scene, else the wallpaper Mizu remembers.
@@ -668,6 +953,7 @@ else
 fi
 mkdir -p "$W/data/p3r-desktop/hud"
 : > "$W/data/p3r-desktop/hud/hud.json"
+: > "$W/data/p3r-desktop/hud/mail-chip.png"
 if notify_shell && grep -qx "P3R_HUD_DIR=$W/data/p3r-desktop/hud" "$W/qs.env"; then
   pass "p3r-niri-session --shell hands the shell the HUD art"
 else
@@ -712,9 +998,51 @@ if grep -qx day-change "$W/day-said"; then
 else
   bad "p3r-niri-session --day-change asks the shell for the scene"
 fi
+if ! grep -q '^P3R_SPACE_DIR=' "$W/qs.env"; then
+  pass "p3r-niri-session --shell runs without the Space screen's art"
+else
+  bad "p3r-niri-session --shell runs without the Space screen's art"
+fi
+mkdir -p "$W/data/p3r-desktop/space"
+: > "$W/data/p3r-desktop/space/space.json"
+if notify_shell && grep -qx "P3R_SPACE_DIR=$W/data/p3r-desktop/space" "$W/qs.env"; then
+  pass "p3r-niri-session --shell hands the shell the Space screen's art"
+else
+  bad "p3r-niri-session --shell hands the shell the Space screen's art"
+fi
+rm -rf "$W/space-rt"; mkdir -m 700 "$W/space-rt" "$W/space-bin"
+printf '#!/bin/sh\necho "$@" >> "%s/space-niri"\n' "$W" > "$W/space-bin/niri"
+printf '#!/bin/sh\necho "$@" >> "%s/space-daemon"\n' "$W" > "$W/space-bin/daemon"
+chmod +x "$W/space-bin/niri" "$W/space-bin/daemon"
+python3 - "$W/space-rt/p3r-shell.sock" > "$W/space-said" <<'PY' &
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(1); s.settimeout(5)
+print(s.accept()[0].recv(99).decode().strip())
+PY
+space_pid=$!
+for _ in $(seq 40); do [[ -S "$W/space-rt/p3r-shell.sock" ]] && break; sleep 0.05; done
+PATH="$W/space-bin:$PATH" P3R_DAEMON_BIN="$W/space-bin/daemon" XDG_RUNTIME_DIR="$W/space-rt" "$ROOT/scripts/p3r-niri-session.sh" --space >/dev/null 2>&1 || true
+wait "$space_pid" 2>/dev/null || true
+if grep -qx space "$W/space-said" && grep -qx hide "$W/space-daemon" && [[ ! -e "$W/space-niri" ]]; then
+  pass "p3r-niri-session --space closes the menu and asks the shell for the floors"
+else
+  bad "p3r-niri-session --space closes the menu and asks the shell for the floors"
+fi
+mkdir -m 700 "$W/space-none"
+PATH="$W/space-bin:$PATH" P3R_DAEMON_BIN="$W/space-bin/daemon" XDG_RUNTIME_DIR="$W/space-none" "$ROOT/scripts/p3r-niri-session.sh" --space >/dev/null 2>&1 || true
+if grep -qx "msg action toggle-overview" "$W/space-niri" 2>/dev/null; then
+  pass "p3r-niri-session --space opens niri's overview when no shell answers"
+else
+  bad "p3r-niri-session --space opens niri's overview when no shell answers"
+fi
+if grep -Eq '^ *Mod\+Tab +repeat=false .*"--space"' "$ROOT/session/p3r-niri.kdl" && grep -Eq '^ *Mod\+O .*toggle-overview' "$ROOT/session/p3r-niri.kdl"; then
+  pass "Super+Tab opens the floors and Super+O keeps niri's overview"
+else
+  bad "Super+Tab opens the floors and Super+O keeps niri's overview"
+fi
 listed="$("$ROOT/scripts/install-session.sh" --dry-run --no-sddm-theme --daemon-bin "$W/ok-pack" 2>/dev/null || true)"
 missing=""
-for f in Midnight.js Midnight.qml MidnightScene.qml shaders/clock.vert shaders/clock.frag shaders/veil.frag.qsb shaders/night.frag.qsb GameDate.qml shaders/tide.frag.qsb Lock.js TitleLayout.js TitleScene.qml shaders/prompt.frag.qsb shaders/whip.frag.qsb DayChange.js DayChange.qml DayChangeScene.qml shaders/tint.frag.qsb shaders/wipe.frag.qsb; do
+for f in Midnight.js Midnight.qml MidnightScene.qml shaders/clock.vert shaders/clock.frag shaders/veil.frag.qsb shaders/night.frag.qsb GameDate.qml shaders/tide.frag.qsb Lock.js TitleLayout.js TitleScene.qml shaders/prompt.frag.qsb shaders/whip.frag.qsb DayChange.js DayChange.qml DayChangeScene.qml shaders/tint.frag.qsb shaders/wipe.frag.qsb Space.js SpaceScreen.qml SpaceScene.qml Programs.qml shaders/glow.frag.qsb shaders/tower.frag.qsb; do
   [[ "$listed" == *"/p3r-shell/$f"* ]] || missing+=" $f"
 done
 if [[ -z "$missing" ]]; then
@@ -729,6 +1057,52 @@ if [[ "$listed" == *"/p3r-shell/TitleLayers.qml"* && "$listed" != *sea.frag* && 
   pass "the drawn desktop is gone"
 else
   bad "the drawn desktop is gone"
+fi
+
+# The login screen's art: five files, only from a complete folder, and only plain files (the installer runs as root).
+if [[ -x "$W/fake-daemon" ]]; then
+  ART_FILES=(background.png atlas0.png atlas2.png word.png Amrys-Medium.otf)
+  L="$W/login-inst"; T="$L/themes/p3r-reload"
+  mkdir -p "$W/login-home/.local/share/p3r-desktop/login" "$W/empty-home" "$L"
+  for f in "${ART_FILES[@]}" extra.txt; do printf '%s\n' "$f" > "$W/login-home/.local/share/p3r-desktop/login/$f"; done
+  chmod 0600 "$W/login-home/.local/share/p3r-desktop/login/"*
+  cp -r "$W/login-home/.local/share/p3r-desktop/login" "$W/login-link"
+  rm "$W/login-link/word.png"; ln -s "$W/login-home/.local/share/p3r-desktop/login/word.png" "$W/login-link/word.png"
+  login_install() { # HOME ARGS...
+    local home="$1"; shift
+    env -u SUDO_USER HOME="$home" "$INSTALL_SCRIPT" --daemon-bin "$W/fake-daemon" --bin-dir "$L/bin" --wayland-sessions-dir "$L/ws" --share-dir "$L/share" --sddm-conf-dir "$L/conf" --sddm-themes-dir "$L/themes" "$@"
+  }
+  art_ok() {
+    local f
+    [[ "$(ls -A "$T/art" | wc -l)" -eq 5 ]] || return 1
+    for f in "${ART_FILES[@]}"; do
+      [[ "$(stat -c %a "$T/art/$f")" == 644 && "$(cat "$T/art/$f")" == "$f" ]] || return 1
+    done
+  }
+  check_login() { if "${@:2}"; then pass "$1"; else bad "$1"; fi; }
+
+  login_dry() { local o; o="$(login_install "$W/login-home" --dry-run 2>&1)" && [[ "$o" == *"/art/word.png"* && -z "$(ls -A "$L")" ]]; }
+  check_login "install-session --dry-run names the login art and writes nothing" login_dry
+  login_default() { login_install "$W/login-home" >/dev/null 2>&1 && art_ok; }
+  check_login "install-session copies the login art of the calling user" login_default
+  login_scripts() { diff -r "$ROOT/sddm/p3r-reload/components" "$T/components"; }
+  check_login "install-session installs every component of the SDDM theme" login_scripts
+  login_none() { login_install "$W/empty-home" >/dev/null 2>&1 && [[ -f "$T/Main.qml" && ! -e "$T/art" ]]; }
+  check_login "install-session without login art succeeds and leaves no old art" login_none
+  login_named() { login_install "$W/empty-home" --login-art "$W/login-home/.local/share/p3r-desktop/login" >/dev/null 2>&1 && art_ok; }
+  check_login "install-session --login-art takes the named folder" login_named
+  login_link() { local o; o="$(login_install "$W/empty-home" --login-art "$W/login-link" 2>&1)" && [[ "$o" == *"word.png"* && ! -e "$T/art" ]]; }
+  check_login "install-session takes no incomplete or linked login art and says so" login_link
+  login_missing() { ! login_install "$W/empty-home" --login-art "$W/nowhere" >/dev/null 2>&1; }
+  check_login "install-session refuses a --login-art folder that is not there" login_missing
+  login_gone() {
+    login_install "$W/login-home" >/dev/null 2>&1 && art_ok \
+      && "$UNINSTALL_SCRIPT" --bin-dir "$L/bin" --wayland-sessions-dir "$L/ws" --share-dir "$L/share" --sddm-conf-dir "$L/conf" --sddm-themes-dir "$L/themes" >/dev/null 2>&1 \
+      && [[ ! -e "$T" ]]
+  }
+  check_login "uninstall-session removes the login art with the theme" login_gone
+else
+  bad "the login art tests need the installer tests above"
 fi
 
 exit $fail

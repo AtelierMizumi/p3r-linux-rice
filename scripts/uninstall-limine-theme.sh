@@ -44,7 +44,7 @@ fi
 
 check_enroll_enabled() {
   local f
-  for f in "$default_limine" "$entry_tool_conf"; do
+  for f in "$default_limine" "$entry_tool_conf" "${entry_tool_conf%.conf}.d"/*.conf; do
     [[ -f "$f" ]] || continue
     if grep -Eiq '^[[:space:]]*ENABLE_ENROLL_LIMINE_CONFIG[[:space:]]*=[[:space:]]*"?(yes|true|1)"?[[:space:]]*(#.*)?$' "$f"; then
       return 0

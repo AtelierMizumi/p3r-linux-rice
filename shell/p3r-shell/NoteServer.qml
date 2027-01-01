@@ -12,6 +12,7 @@ Item {
     property bool darkHourNow: false
     readonly property bool quiet: quietByHand || darkHourNow
     property bool logOpen: false
+    property int fresh: 0 // how many of the newest were unread when the log was opened
     property int beat: 140
 
     property var state: Notes.empty()
@@ -34,9 +35,25 @@ Item {
     }
 
     function toggleLog() {
+        if (!logOpen)
+            fresh = state.unread;
         logOpen = !logOpen;
         if (logOpen)
             apply(Notes.read(state));
+    }
+
+    // Messages of the shell itself have ids below zero; one of a kind stands for all of it.
+    property var own: ({})
+    readonly property var kinds: ["Network", "Battery"] // a drive is a kind of its own, by device
+    function idOf(kind) {
+        if (kinds.indexOf(kind) === -1)
+            kinds.push(kind);
+        return -1 - kinds.indexOf(kind);
+    }
+    function tell(app, title, body, act, urgent, kind) {
+        const id = idOf(kind || app);
+        own[id] = act;
+        apply(Notes.accept(Notes.remove(state, id), { id: id, app: app, title: title, body: body, icon: "", photo: false, urgent: !!urgent, time: new Date() }, quiet || logOpen));
     }
 
     /// Runs the message's own default action (opens the chat, the file ...) and closes it.
@@ -45,6 +62,8 @@ Item {
         const act = n ? n.actions.find(a => a.identifier === "default") : null;
         if (act)
             act.invoke();
+        else if (own[id])
+            own[id]();
         close(id);
         logOpen = logOpen && !act && log.length > 0;
     }
@@ -64,6 +83,7 @@ Item {
 
     function gone(id) {
         delete live[id];
+        delete own[id];
         apply(Notes.remove(state, id));
     }
 
@@ -74,6 +94,7 @@ Item {
             title: Notes.plain(n.summary),
             body: Notes.plain(n.body),
             icon: Notes.localPicture(n.image) || Quickshell.iconPath(n.appIcon || n.desktopEntry || "", true),
+            photo: Notes.isPhoto(n.image),
             urgent: n.urgency === NotificationUrgency.Critical,
             time: new Date()
         }, quiet || logOpen));

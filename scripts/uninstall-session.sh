@@ -57,6 +57,8 @@ remove_managed_file() {
 remove_managed_file "$ws_dir/p3r-niri.desktop" '^Exec=/usr/local/bin/p3r-niri-session$'
 remove_managed_file "$ws_dir/p3r-niri-safe.desktop" '^Exec=/usr/local/bin/p3r-niri-session --safe$'
 remove_managed_file "$sddm_conf_dir/20-p3r-sddm.conf"
+# Written by setup.sh, or by hand after the guide. SDDM must not be left with a theme that is gone.
+remove_managed_file "$sddm_conf_dir/40-p3r-login.conf" '^Current=p3r-reload$'
 
 remove_if_present "$bin_dir/p3r-daemon"
 remove_if_present "$bin_dir/p3r-niri-session"
@@ -79,6 +81,17 @@ if [[ -d "$share_dir/p3r-shell" ]]; then
   fi
 fi
 
+fonts="$(dirname "$share_dir")/fonts/p3r-desktop"
+if [[ -d "$fonts" ]]; then
+  if [[ "$dry_run" -eq 1 ]]; then
+    printf '[dry-run] remove the fonts in %s\n' "$fonts"
+  else
+    find "$fonts" -mindepth 2 -maxdepth 2 -type f \( -name '*.ttf' -o -name 'OFL.txt' \) -delete
+    find "$fonts" -maxdepth 1 -name .uuid -delete
+    find "$fonts" -depth -type d -empty -delete
+  fi
+fi
+
 if [[ -d "$share_dir" && "$dry_run" -eq 0 ]]; then
   rmdir --ignore-fail-on-non-empty "$share_dir" 2>/dev/null || true
 fi
@@ -90,7 +103,7 @@ if [[ -d "$target_theme_dir" ]]; then
       printf '[dry-run] remove managed SDDM theme dir %s\n' "$target_theme_dir"
     else
       find "$target_theme_dir" -maxdepth 2 -type f -delete
-      rmdir --ignore-fail-on-non-empty "$target_theme_dir/components" "$target_theme_dir/fonts" "$target_theme_dir" 2>/dev/null || true
+      rmdir --ignore-fail-on-non-empty "$target_theme_dir/components" "$target_theme_dir/fonts" "$target_theme_dir/art" "$target_theme_dir" 2>/dev/null || true
     fi
   else
     echo "warning: leaving unmanaged SDDM theme untouched: $target_theme_dir" >&2

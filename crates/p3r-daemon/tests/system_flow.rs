@@ -1,43 +1,16 @@
 //! Controller flow for System, Config, and Shortcuts screens (pure). End-to-end flows are in `nested_system.rs`.
+use p3r_daemon::pointer::ConfigHit;
 use p3r_actions::desktop::App;
-use p3r_actions::settings::{
-    AudioState, DisplayState, InputState, NetworkState, PowerState, SettingsSnapshot,
-};
+use p3r_actions::desk::{Desk, Id};
 use p3r_actions::system::PowerAction;
-use p3r_daemon::input::Intent;
+use p3r_daemon::input::{Intent, KeyMods, KeyPress, KeyMap};
 use p3r_daemon::policy::{Action, Controller, Screen};
+use p3r_data::UiCue;
 use p3r_ui::{
     categories_from, CampCommand, CampScreenKind, CampSnapshot, CampState, ConfigCommand,
     ConfigGroup, ConfirmChoice, MotionMode, RootEntry, SkillState,
 };
 use std::time::{Duration, Instant};
-
-fn ok_snapshot() -> SettingsSnapshot {
-    SettingsSnapshot {
-        audio: Ok(AudioState {
-            volume_pct: 50,
-            muted: false,
-            sink_name: "Stub Sink".into(),
-        }),
-        display: Ok(DisplayState {
-            brightness_pct: Some(80),
-            outputs: vec!["eDP-1 (1920x1080)".into()],
-        }),
-        network: Ok(NetworkState {
-            wifi_enabled: Some(true),
-            active_connections: vec!["HomeWiFi (wlan0)".into()],
-        }),
-        power: Ok(PowerState {
-            profile: Some("balanced".into()),
-            choices: vec!["low-power".into(), "balanced".into(), "performance".into()],
-            battery_summary: Some("90% (Discharging)".into()),
-        }),
-        input: Ok(InputState {
-            ime_status: "latin".into(),
-            keyboard_layout: "English (US)".into(),
-        }),
-    }
-}
 
 fn dummy_skill() -> SkillState {
     let app = App {
@@ -156,27 +129,27 @@ fn config_command_failure_shows_banner_and_keeps_config_open() {
     c.open_system(t);
     c.key_at(Some(Intent::Down), t); // CONFIG
     assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::OpenConfig(None));
-    c.open_config(None, ok_snapshot(), t);
+    c.open_config(None, Desk::default(), t);
     assert_eq!(c.screen, Screen::Config);
-    assert_eq!(c.config.as_ref().unwrap().selected_group(), ConfigGroup::Audio);
+    assert_eq!(c.config.as_ref().unwrap().selected_group(), ConfigGroup::Desktop);
 
-    // Enter detail, press Right -> SetVolume(55).
+    // Enter detail, press Right.
     assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
     assert!(c.config.as_ref().unwrap().in_detail());
     assert_eq!(
         c.key_at(Some(Intent::Right), t),
-        Action::RunConfig(ConfigCommand::SetVolume(55))
+        Action::RunConfig(ConfigCommand::Set(Id::Motion, 2))
     );
 
     // Failure shows banner and keeps Config open.
     c.policy.after_present(t);
     assert_eq!(
-        c.finish_action(Err("wpctl failed (exit 1): sink missing".into()), false, t),
+        c.finish_action(Err("settings.json: denied".into()), false, t),
         Action::None
     );
     assert!(c.is_visible());
     assert_eq!(c.screen, Screen::Config);
-    assert!(c.banner(t).unwrap().contains("wpctl failed"));
+    assert!(c.banner(t).unwrap().contains("settings.json"));
     assert!(c.policy.wants_frame(t));
 
     // Subsequent success clears banner and keeps Config open without lingering animation timer.
@@ -198,8 +171,8 @@ fn escape_walks_config_detail_to_list_to_system_to_root_to_hide() {
     c.open_system(t);
     c.key_at(Some(Intent::Down), t); // CONFIG
     assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::OpenConfig(None));
-    c.open_config(Some(ConfigGroup::Network), ok_snapshot(), t);
-    assert_eq!(c.config.as_ref().unwrap().selected_group(), ConfigGroup::Network);
+    c.open_config(Some(ConfigGroup::Screens), Desk::default(), t);
+    assert_eq!(c.config.as_ref().unwrap().selected_group(), ConfigGroup::Screens);
     assert!(!c.config.as_ref().unwrap().in_detail());
 
     assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
@@ -271,7 +244,6 @@ fn config_shortcuts_and_m10_camp_opened_from_root_return_to_root_on_escape() {
     let camp = CampState::new(
         CampScreenKind::Item,
         CampSnapshot::Item(ItemSnapshot::default()),
-        MotionMode::Reduced,
     );
     c.open_camp(camp, t);
     assert_eq!(c.screen, Screen::Camp(CampScreenKind::Item));
@@ -280,7 +252,7 @@ fn config_shortcuts_and_m10_camp_opened_from_root_return_to_root_on_escape() {
     assert_eq!(c.screen, Screen::Root);
     assert!(c.camp.is_none());
 
-    c.open_config(Some(ConfigGroup::Audio), ok_snapshot(), t);
+    c.open_config(Some(ConfigGroup::Sound), Desk::default(), t);
     assert_eq!(c.screen, Screen::Config);
     assert!(c.system.is_none());
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
@@ -294,26 +266,138 @@ fn config_shortcuts_and_m10_camp_opened_from_root_return_to_root_on_escape() {
 }
 
 #[test]
-fn the_mouse_opens_a_group_and_sets_its_values() {
-    use p3r_daemon::pointer::ConfigHit;
+fn the_mouse_turns_pages_by_click_and_sets_values_at_once() {
     let mut c = Controller::default();
     let t = Instant::now();
     c.shown();
-    c.open_config(None, ok_snapshot(), t);
+    c.open_config(None, Desk::default(), t);
     c.policy.after_present(t);
+    let page = |c: &Controller| c.config.as_ref().unwrap().selected_group();
+    c.hover_config(Some(ConfigHit::Group(3)), t);
+    assert_eq!(page(&c), ConfigGroup::Desktop, "the pointer only passes over the names");
+    c.click_config(ConfigHit::Group(1), t);
+    assert_eq!(page(&c), ConfigGroup::Sound);
+    c.click_config(ConfigHit::Group(0), t);
     c.hover_config(Some(ConfigHit::Row(1)), t);
-    assert!(!c.config.as_ref().unwrap().in_detail(), "rows belong to an open group");
-    assert_eq!(c.click_config(ConfigHit::Group(0), t), Action::None);
     assert!(c.config.as_ref().unwrap().in_detail());
-    c.policy.after_present(t);
-    c.hover_config(Some(ConfigHit::Row(1)), t);
     assert_eq!(c.config.as_ref().unwrap().setting_row(), 1);
-    assert_eq!(c.click_config(ConfigHit::Row(1), t), Action::RunConfig(ConfigCommand::ToggleMute));
-    assert_eq!(c.click_config(ConfigHit::Level(0, 0.4), t), Action::RunConfig(ConfigCommand::SetVolume(60)));
+    c.take_cues();
+    assert_eq!(c.click_config(ConfigHit::Row(1), t), Action::None, "a name is only chosen");
+    assert_eq!(c.take_cues(), [UiCue::Cursor], "but no click is silent");
+    assert_eq!(c.click_config(ConfigHit::Pick(1, 1), t), Action::RunConfig(ConfigCommand::Set(Id::Backdrop, 1)));
+    assert_eq!(c.click_config(ConfigHit::Pick(1, 1), t), Action::None, "it is that already");
+    c.click_config(ConfigHit::Group(1), t);
+    assert_eq!(c.click_config(ConfigHit::Level(0, 0.6), t), Action::RunConfig(ConfigCommand::Set(Id::MenuSound, 60)), "straight from the list of pages");
+    c.click_config(ConfigHit::Group(3), t);
+    assert_eq!(c.click_config(ConfigHit::Press(4), t), Action::RunConfig(ConfigCommand::Set(Id::Tap, 0)), "a switch");
 }
 
 #[test]
-fn makoto_reaches_his_place_on_system_before_the_menu_may_rest() {
+fn a_slider_follows_the_pointer_until_the_button_is_let_go() {
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_config(Some(ConfigGroup::Sound), Desk::default(), t);
+    let [x, _, w, _] = p3r_ui::config::layout::track_rect(0.0);
+    assert_eq!(c.drag_config(x, t), None, "nothing is held");
+    c.click_config(ConfigHit::Level(0, 0.6), t);
+    assert_eq!(c.drag_config(x + w * 0.8, t), Some(Action::RunConfig(ConfigCommand::Set(Id::MenuSound, 80))));
+    assert_eq!(c.drag_config(x + w * 0.8, t), Some(Action::None), "no further step, nothing to do");
+    assert_eq!(c.drag_config(x + w * 9.0, t), Some(Action::RunConfig(ConfigCommand::Set(Id::MenuSound, 100))));
+    c.release_pointer();
+    assert_eq!(c.drag_config(x, t), None);
+}
+
+#[test]
+fn an_open_list_takes_a_click_or_closes_beside_it() {
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_config(Some(ConfigGroup::Away), Desk::default(), t);
+    let rows = |c: &Controller| c.config.as_ref().unwrap().popup().len();
+    assert_eq!(c.click_config(ConfigHit::Press(0), t), Action::None);
+    assert!(rows(&c) > 3);
+    c.hover_config(Some(ConfigHit::Choice(0, 5)), t);
+    assert!(c.config.as_ref().unwrap().popup().iter().any(|p| p.0 == 5 && p.2));
+    c.click_config(ConfigHit::Beside, t);
+    assert_eq!((rows(&c), c.screen), (0, Screen::Config));
+    c.click_config(ConfigHit::Press(0), t);
+    assert_eq!(c.click_config(ConfigHit::Choice(0, 5), t), Action::RunConfig(ConfigCommand::Set(Id::ScreensOff, 5)));
+    assert_eq!(rows(&c), 0);
+}
+
+#[test]
+fn tab_goes_to_the_next_group_del_to_the_first_value_and_space_mutes() {
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_config(Some(ConfigGroup::Sound), Desk::default(), t);
+    c.key_at(Some(Intent::Confirm), t);
+    c.take_cues();
+    assert_eq!(c.key_at(Some(Intent::Mute), t), Action::RunConfig(ConfigCommand::Set(Id::MenuSound, 0)));
+    assert_eq!(c.key_at(Some(Intent::Delete), t), Action::RunConfig(ConfigCommand::Set(Id::MenuSound, 40)));
+    c.take_cues();
+    c.key_at(Some(Intent::NextTab), t);
+    assert_eq!((c.config.as_ref().unwrap().selected_group(), c.take_cues()), (ConfigGroup::Screens, vec![UiCue::Page]));
+    c.key_at(Some(Intent::PrevTab), t);
+    assert_eq!(c.config.as_ref().unwrap().selected_group(), ConfigGroup::Sound);
+    c.key_at(Some(Intent::Last), t);
+    assert_eq!(c.config.as_ref().unwrap().setting_row(), 2);
+}
+
+/// The keys of the game, as its `DefaultInput.ini` names them.
+const INI: &str = concat!(
+    "[/Script/Engine.InputSettings]\n",
+    "+ActionMappings=(ActionName=\"PM_LU\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=W)\n",
+    "+ActionMappings=(ActionName=\"PM_LD\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=S)\n",
+    "+ActionMappings=(ActionName=\"PM_LL\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=A)\n",
+    "+ActionMappings=(ActionName=\"PM_LR\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=D)\n",
+    "+ActionMappings=(ActionName=\"PM_RR\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=SpaceBar)\n",
+    "+ActionMappings=(ActionName=\"PM_RD\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=L)\n",
+    "+ActionMappings=(ActionName=\"PM_RL\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=K)\n",
+    "+ActionMappings=(ActionName=\"PM_RU\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=O)\n",
+    "+ActionMappings=(ActionName=\"PM_L1\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=Z)\n",
+    "+ActionMappings=(ActionName=\"PM_R1\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=M)\n",
+    "+ActionMappings=(ActionName=\"PM_OPTION\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=E)\n",
+    "+ActionMappings=(ActionName=\"PM_TOUCH\",bShift=False,bCtrl=False,bAlt=False,bCmd=False,Key=R)\n",
+);
+
+#[test]
+fn letters_go_to_the_field_of_the_keyboard_page_and_nowhere_else() {
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_config(Some(ConfigGroup::Pointer), Desk::default(), t);
+    let live = |c: &Controller| c.config.as_ref().unwrap().live.clone();
+    let clean = live(&c);
+    let map = KeyMap::from_pack_and_config(INI.as_bytes(), None).unwrap();
+    let press = |c: &mut Controller, sym: u32, text: &str| c.press(&map, &KeyPress { keysym: sym, text: Some(text.into()) }, KeyMods::default(), t);
+    press(&mut c, 'e' as u32, "e");
+    assert!(live(&c) == clean);
+    c.click_config(ConfigHit::Group(4), t);
+    // In the list of pages the letters still move, as everywhere in the menu.
+    press(&mut c, 'l' as u32, "l");
+    assert!(c.config.as_ref().unwrap().in_detail() && live(&c) == clean);
+    // On the page they are letters, also those that move elsewhere: on Layout, l would change the keyboard.
+    for l in "hjklwasdzme ".chars() {
+        let before = live(&c);
+        assert_eq!(press(&mut c, l as u32, &l.to_string()), Action::None, "{l:?}");
+        assert!(live(&c) != before, "{l:?}");
+        assert_eq!(c.config.as_ref().unwrap().setting_row(), 0, "{l:?}");
+    }
+    let typed = live(&c);
+    press(&mut c, 0xff54, "");
+    assert_eq!((c.config.as_ref().unwrap().setting_row(), live(&c) == typed), (1, true), "arrows still move");
+    c.click_config(ConfigHit::Press(0), t);
+    press(&mut c, 'j' as u32, "j");
+    assert!(live(&c) == typed && c.config.as_ref().unwrap().popup().iter().any(|p| p.2 && p.0 == 1), "in an open list they move again");
+    c.key_at(Some(Intent::Cancel), t);
+    c.click_config(ConfigHit::Group(3), t);
+    assert!(live(&c) == clean, "another page forgets it");
+}
+
+#[test]
+fn makoto_and_the_words_are_gone_from_system_before_the_menu_may_rest() {
     let t0 = Instant::now();
     let fall = Duration::from_secs_f32(p3r_daemon::screens::SYSTEM_FALL);
     let open = |mode| {
@@ -326,8 +410,48 @@ fn makoto_reaches_his_place_on_system_before_the_menu_may_rest() {
     };
     let mut c = open(MotionMode::Balanced);
     let nearly = t0 + fall - Duration::from_millis(100);
-    assert!(c.policy.wants_frame(nearly), "still sinking");
+    assert!(c.policy.wants_frame(nearly), "still falling");
     c.policy.after_present(t0 + fall);
-    assert!(!c.policy.wants_frame(t0 + fall + Duration::from_secs(1)), "then it rests");
+    // The words behind him are still on their way down: resting now would leave them standing in the water.
+    assert!(c.policy.wants_frame(t0 + fall + Duration::from_secs(1)), "the words still sink");
+    let empty = t0 + Duration::from_secs_f32(p3r_ui::system::WORDS_SINK);
+    c.policy.after_present(empty);
+    assert!(!c.policy.wants_frame(empty + Duration::from_secs(1)), "then it rests");
     assert!(!open(MotionMode::Reduced).policy.wants_frame(t0 + Duration::from_secs(1)));
+}
+
+#[test]
+fn new_keys_are_taken_as_pressed_and_every_way_out_says_so() {
+    use p3r_ui::KeyRow;
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_shortcuts();
+    let row = |id, what: &str| KeyRow { id, keys: "Super+D".into(), what: what.into(), changed: false };
+    c.keys.set_rows(vec![row("search", "Search"), row("files", "Files")]);
+    let _ = c.take_cues();
+    assert!(!c.waits_for_keys());
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
+    assert!(c.waits_for_keys());
+    c.hover_keys(Some(1), t);
+    c.scroll_active(1, t);
+    assert!(c.waits_for_keys(), "a passing pointer does not end it");
+    assert_eq!(c.take_combo(Ok("Mod+G".into()), t), Action::SetKey("search", Some("Mod+G".into())));
+    assert!(!c.waits_for_keys(), "one press is enough");
+    c.told_key(Ok("Search is now on Super+G".into()), t);
+    assert_eq!(c.banner(t), Some("Search is now on Super+G"));
+
+    assert_eq!(c.click_keys(1, t), Action::None);
+    assert!(c.waits_for_keys() && c.keys.chosen() == 1, "a click chooses the row and asks at once");
+    let _ = c.take_cues();
+    assert_eq!(c.take_combo(Ok("Escape".into()), t), Action::None);
+    assert!(!c.waits_for_keys() && c.screen == Screen::Shortcuts && !c.take_cues().is_empty());
+    assert_eq!(c.key_at(Some(Intent::Delete), t), Action::SetKey("files", None));
+    c.key_at(Some(Intent::Confirm), t);
+    assert_eq!(c.take_combo(Err(()), t), Action::None);
+    assert!(c.banner(t).is_some_and(|b| b.contains("cannot be used")));
+    c.key_at(Some(Intent::Last), t);
+    let _ = c.take_cues();
+    assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
+    assert!(!c.waits_for_keys() && !c.take_cues().is_empty(), "a key that stays is not silent");
 }

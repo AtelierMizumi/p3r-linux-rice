@@ -7,8 +7,8 @@ use p3r_actions::camp::{
 use p3r_actions::settings::{AudioState, DisplayState, PowerState};
 use p3r_data::Plg;
 use p3r_ui::{
-    camp_scene, CampCommand, CampEvent, CampOutcome, CampScreenKind, CampSnapshot, CampState,
-    MotionMode, RootEntry,
+    camp_scene, CampCommand, CampEvent, CampOutcome, CampScreenKind, CampSnapshot, CampState, DisplayRow,
+    RootEntry,
 };
 
 fn test_plg() -> Plg {
@@ -78,9 +78,11 @@ fn sample_equip() -> EquipSnapshot {
                 is_default: false,
             },
         ],
+        mics: vec![AudioSink { id: 79, name: "Laptop microphone".into(), volume_pct: Some(74), muted: false, is_default: false }],
         display: Ok(DisplayState {
             brightness_pct: Some(70),
             outputs: vec!["eDP-1 (1920x1080)".into()],
+            ..Default::default()
         }),
         bluetooth: vec![BluetoothDevice {
             mac: "AA:BB:CC:11:22:33".into(),
@@ -109,6 +111,7 @@ fn sample_persona() -> PersonaSnapshot {
             is_active: true,
             is_focused: true,
             window_count: 1,
+            front: None,
         }],
     }
 }
@@ -170,14 +173,18 @@ fn sample_commu() -> CommuSnapshot {
             conn_type: "802-11-wireless".into(),
             device: "wlan0".into(),
             active: true,
+            uuid: "u-home".into(),
         }],
         wifi_aps: vec![WifiAp {
             in_use: true,
             ssid: "HomeWiFi".into(),
             signal: 86,
             security: "WPA2".into(),
+            saved: Some("u-home".into()),
+            ..Default::default()
         }],
         bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None }],
+        ..Default::default()
     }
 }
 
@@ -218,7 +225,7 @@ fn root_entry_maps_all_seven_daily_driver_camp_screens() {
 
 #[test]
 fn item_and_quest_and_persona_state_transitions_emit_expected_commands() {
-    let mut item = CampState::new(CampScreenKind::Item, CampSnapshot::Item(sample_item()), MotionMode::Balanced);
+    let mut item = CampState::new(CampScreenKind::Item, CampSnapshot::Item(sample_item()));
     assert_eq!(
         item.apply(CampEvent::Confirm),
         CampOutcome::Run(CampCommand::CopyClipboard(sample_item().clipboard[0].clone()))
@@ -230,14 +237,14 @@ fn item_and_quest_and_persona_state_transitions_emit_expected_commands() {
         CampOutcome::Run(CampCommand::OpenFile("/home/u/Documents/notes.md".into()))
     );
 
-    let mut persona = CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(sample_persona()), MotionMode::Balanced);
+    let mut persona = CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(sample_persona()));
     assert_eq!(persona.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::FocusWindow(42)));
     assert_eq!(persona.apply(CampEvent::NextTab), CampOutcome::None);
     assert_eq!(persona.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::ToggleOverview));
     assert_eq!(persona.apply(CampEvent::Down), CampOutcome::None);
     assert_eq!(persona.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::FocusWorkspace(1)));
 
-    let mut quest = CampState::new(CampScreenKind::Quest, CampSnapshot::Quest(sample_quest()), MotionMode::Balanced);
+    let mut quest = CampState::new(CampScreenKind::Quest, CampSnapshot::Quest(sample_quest()));
     assert_eq!(quest.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::ToggleQuestTask("q1".into())));
     assert_eq!(quest.apply(CampEvent::NextTab), CampOutcome::None);
     assert_eq!(quest.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::RestartUserService("pipewire.service".into())));
@@ -245,7 +252,7 @@ fn item_and_quest_and_persona_state_transitions_emit_expected_commands() {
 
 #[test]
 fn equip_status_commu_and_calendar_state_transitions() {
-    let mut equip = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip()), MotionMode::Balanced);
+    let mut equip = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip()));
     assert_eq!(equip.apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetVolume(65)));
     assert_eq!(equip.apply(CampEvent::Mute), CampOutcome::Run(CampCommand::ToggleMute));
     assert_eq!(equip.apply(CampEvent::Confirm), CampOutcome::None, "Enter only ever chooses a device");
@@ -254,8 +261,6 @@ fn equip_status_commu_and_calendar_state_transitions() {
     assert_eq!(equip.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::SetDefaultSink(61)));
     equip.apply(CampEvent::NextTab); // Displays
     assert_eq!(equip.apply(CampEvent::Left), CampOutcome::Run(CampCommand::SetBrightness(65)));
-    equip.apply(CampEvent::Down); // Motion Budget
-    assert_eq!(equip.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::SetMotionMode(MotionMode::Reduced)));
     equip.apply(CampEvent::NextTab); // Bluetooth
     assert_eq!(
         equip.apply(CampEvent::Confirm),
@@ -265,17 +270,18 @@ fn equip_status_commu_and_calendar_state_transitions() {
         })
     );
 
-    let mut status = CampState::new(CampScreenKind::Status, CampSnapshot::Status(sample_status()), MotionMode::Balanced);
+    let mut status = CampState::new(CampScreenKind::Status, CampSnapshot::Status(sample_status()));
     assert_eq!(status.apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetPowerProfile("performance".into())));
     assert_eq!(status.apply(CampEvent::Refresh), CampOutcome::Run(CampCommand::Refresh { rescan_wifi: false }));
 
-    let mut commu = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(sample_commu()), MotionMode::Balanced);
+    let mut commu = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(sample_commu()));
     assert_eq!(commu.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::SetWifi(false)));
     commu.apply(CampEvent::Down);
     assert_eq!(
         commu.apply(CampEvent::Confirm),
         CampOutcome::Run(CampCommand::SetConnectionActive {
             name: "HomeWiFi".into(),
+            uuid: "u-home".into(),
             up: false
         })
     );
@@ -284,7 +290,7 @@ fn equip_status_commu_and_calendar_state_transitions() {
         CampOutcome::Run(CampCommand::Refresh { rescan_wifi: true })
     );
 
-    let mut cal = CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(sample_calendar()), MotionMode::Balanced);
+    let mut cal = CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(sample_calendar()));
     assert_eq!((cal.cal_view_year(), cal.cal_view_month(), cal.cal_selected_day()), (2026, 12, 8));
     cal.apply(CampEvent::NextTab);
     assert_eq!((cal.cal_view_year(), cal.cal_view_month()), (2027, 1));
@@ -295,7 +301,7 @@ fn equip_status_commu_and_calendar_state_transitions() {
 
 #[test]
 fn on_equip_the_arrows_only_adjust_and_space_only_mutes() {
-    let mut equip = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip()), MotionMode::Balanced);
+    let mut equip = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip()));
     equip.apply(CampEvent::SelectRow(2)); // Headphones, id 61, 80%, not the one in use
     assert_eq!(equip.apply(CampEvent::Left), CampOutcome::Run(CampCommand::SetSinkVolume { id: 61, pct: 75 }));
     assert_eq!(equip.apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetSinkVolume { id: 61, pct: 85 }));
@@ -313,22 +319,64 @@ fn on_equip_the_arrows_only_adjust_and_space_only_mutes() {
     }
 }
 
+fn equip_with(audio: Result<p3r_actions::settings::AudioState, String>) -> CampState {
+    CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(p3r_actions::camp::EquipSnapshot { audio, ..sample_equip() }))
+}
+
 #[test]
-fn the_last_row_of_audio_sets_how_loud_the_menu_is() {
-    let mut equip = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip()), MotionMode::Balanced);
-    equip.set_menu_sound(5);
-    equip.apply(CampEvent::SelectRow(equip.row_count() - 1));
-    let sound = |p| CampOutcome::Run(CampCommand::SetMenuSound(p));
-    // Two quick presses count twice, even before the first has been carried out.
-    assert_eq!((equip.apply(CampEvent::Right), equip.apply(CampEvent::Right)), (sound(10), sound(15)));
-    assert_eq!(equip.apply(CampEvent::Mute), sound(0));
-    assert_eq!(equip.apply(CampEvent::Left), sound(0));
-    assert_eq!(equip.apply(CampEvent::Mute), sound(40), "Space brings it back");
+fn the_volume_stays_between_0_and_150_and_can_be_unreadable() {
+    let at = |volume_pct| equip_with(Ok(p3r_actions::settings::AudioState { volume_pct, muted: false, sink_name: "Speaker".into() }));
+    assert_eq!(at(2).apply(CampEvent::Left), CampOutcome::Run(CampCommand::SetVolume(0)));
+    assert_eq!(at(148).apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetVolume(150)));
+    let mut none = equip_with(Err("wpctl not found".into()));
+    assert_eq!((none.apply(CampEvent::Left), none.apply(CampEvent::Right)), (CampOutcome::None, CampOutcome::None));
+    assert!(camp_scene(&none, &test_plg()).unwrap().texts.iter().any(|t| t.text.contains("wpctl not found")), "it says why");
+}
+
+#[test]
+fn the_brightness_is_never_nothing_and_can_be_unknown() {
+    let at = |p| {
+        let mut snap = sample_equip();
+        snap.display = Ok(DisplayState { brightness_pct: p, ..Default::default() });
+        let mut st = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(snap));
+        st.apply(CampEvent::SelectTab(1));
+        st
+    };
+    assert_eq!(at(Some(3)).apply(CampEvent::Left), CampOutcome::Run(CampCommand::SetBrightness(1)));
+    assert_eq!(at(Some(98)).apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetBrightness(100)));
+    assert_eq!(at(None).apply(CampEvent::Left), CampOutcome::None);
+    assert_eq!(at(Some(50)).display_rows(), [DisplayRow::Overall], "how the menu moves is Config's to say");
+}
+
+#[test]
+fn wifi_that_cannot_be_read_is_asked_again_and_the_rest_of_the_settings_open_all_the_same() {
+    for snap in [sample_commu(), CommuSnapshot::default()] {
+        let known = snap.wifi_enabled.is_some();
+        let mut st = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(snap));
+        if !known {
+            assert_eq!(st.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::Refresh { rescan_wifi: true }));
+        }
+        st.apply(CampEvent::Last);
+        assert_eq!(st.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::OpenNetworkSettings));
+        let sc = camp_scene(&st, &test_plg()).unwrap();
+        assert!(sc.texts.iter().any(|t| t.text == "More" && t.selected));
+        assert!(sc.shapes.iter().any(|s| s.name == "help:Open"));
+    }
+}
+
+#[test]
+fn power_without_profiles_does_nothing() {
+    let mut s = sample_status();
+    s.power = Ok(p3r_actions::settings::PowerState { profile: None, choices: vec![], battery_summary: None });
+    let mut st = CampState::new(CampScreenKind::Status, CampSnapshot::Status(s));
+    for ev in [CampEvent::Left, CampEvent::Right, CampEvent::Confirm] {
+        assert!(!matches!(st.apply(ev), CampOutcome::Run(CampCommand::SetPowerProfile(_))), "{ev:?}");
+    }
 }
 
 #[test]
 fn wifi_is_switched_by_enter_and_not_by_an_arrow() {
-    let mut commu = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(sample_commu()), MotionMode::Balanced);
+    let mut commu = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(sample_commu()));
     assert_eq!(commu.apply(CampEvent::Right), CampOutcome::None);
     assert_eq!(commu.tab(), 1);
 }
@@ -337,13 +385,13 @@ fn wifi_is_switched_by_enter_and_not_by_an_arrow() {
 fn camp_scene_builds_clean_single_line_layout_for_all_seven_screens() {
     let plg = test_plg();
     let states = [
-        CampState::new(CampScreenKind::Item, CampSnapshot::Item(sample_item()), MotionMode::Balanced),
-        CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip()), MotionMode::Balanced),
-        CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(sample_persona()), MotionMode::Balanced),
-        CampState::new(CampScreenKind::Status, CampSnapshot::Status(sample_status()), MotionMode::Balanced),
-        CampState::new(CampScreenKind::Quest, CampSnapshot::Quest(sample_quest()), MotionMode::Balanced),
-        CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(sample_commu()), MotionMode::Balanced),
-        CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(sample_calendar()), MotionMode::Balanced),
+        CampState::new(CampScreenKind::Item, CampSnapshot::Item(sample_item())),
+        CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip())),
+        CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(sample_persona())),
+        CampState::new(CampScreenKind::Status, CampSnapshot::Status(sample_status())),
+        CampState::new(CampScreenKind::Quest, CampSnapshot::Quest(sample_quest())),
+        CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(sample_commu())),
+        CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(sample_calendar())),
     ];
 
     for st in &states {
@@ -364,7 +412,7 @@ fn camp_scene_builds_clean_single_line_layout_for_all_seven_screens() {
 }
 
 fn all_states() -> Vec<CampState> {
-    let new = |k, s| CampState::new(k, s, MotionMode::Balanced);
+    let new = |k, s| CampState::new(k, s);
     vec![
         new(CampScreenKind::Item, CampSnapshot::Item(sample_item())),
         new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip())),
@@ -414,7 +462,7 @@ fn the_selected_row_shows_its_whole_text_below_the_list() {
     let long = "a long clipboard entry that no single row could ever show in full, with the part that matters at the very end: XYZZY";
     let mut s = sample_item();
     s.clipboard[0].preview = long.into();
-    let st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(s), MotionMode::Balanced);
+    let st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(s));
     let sc = camp_scene(&st, &test_plg()).unwrap();
     let info: Vec<&str> = sc.texts.iter().filter(|t| t.role == "camp_info").map(|t| t.text.as_str()).collect();
     assert!(info.len() > 1 && info.join(" ").ends_with("XYZZY"), "{info:?}");
@@ -424,7 +472,7 @@ fn the_selected_row_shows_its_whole_text_below_the_list() {
 fn a_list_longer_than_the_screen_gets_a_scrollbar_that_moves() {
     let mut s = sample_item();
     s.clipboard = (0..40).map(|i| ClipboardEntry { id: i.to_string(), preview: format!("clip {i}") }).collect();
-    let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(s), MotionMode::Balanced);
+    let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(s));
     let top = |st: &CampState| {
         let sc = camp_scene(st, &test_plg()).unwrap();
         sc.shapes.iter().find(|s| s.name == "scroll_thumb").expect("a thumb").vertices[0].pos[1]
@@ -456,7 +504,7 @@ fn window(id: u64, ws: u64, place: Option<(u16, u16)>) -> NiriWindow {
 }
 
 fn workspace(id: u64) -> NiriWorkspace {
-    NiriWorkspace { id, idx: id as u8, name: None, output: None, is_active: id == 1, is_focused: id == 1, window_count: 0 }
+    NiriWorkspace { id, idx: id as u8, name: None, output: None, is_active: id == 1, is_focused: id == 1, window_count: 0, front: None }
 }
 
 /// The seven screens holding `n` of everything.
@@ -479,7 +527,7 @@ fn filled(n: usize) -> Vec<CampState> {
         (status.swap_total_mib, status.net_bytes, status.gpu_mhz) = (0, None, None);
         status.disks.clear();
     }
-    let new = |k, s| CampState::new(k, s, MotionMode::Balanced);
+    let new = |k, s| CampState::new(k, s);
     vec![
         new(CampScreenKind::Item, CampSnapshot::Item(item)),
         new(CampScreenKind::Persona, CampSnapshot::Persona(persona)),
@@ -517,7 +565,7 @@ fn every_page_stays_on_the_screen_and_off_the_guide_with_nothing_one_and_twenty(
 fn the_item_screen_opens_the_file_of_the_page_it_shows() {
     let mut s = sample_item();
     s.folders[2] = vec![RecentFile { name: "shot.png".into(), path: "/shots/shot.png".into(), folder: "Screenshots".into() }];
-    let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(s), MotionMode::Balanced);
+    let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(s));
     st.apply(CampEvent::SelectTab(4));
     assert_eq!((st.tabs()[4], st.row_count()), ("Screenshots", 1));
     assert_eq!(st.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::OpenFile("/shots/shot.png".into())));
@@ -527,8 +575,8 @@ fn the_item_screen_opens_the_file_of_the_page_it_shows() {
 
 #[test]
 fn a_paired_device_follows_the_saved_networks() {
-    let mut st = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(sample_commu()), MotionMode::Balanced);
-    assert_eq!(st.row_count(), 3); // Wi-Fi, one network, one headset
+    let mut st = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(sample_commu()));
+    assert_eq!(st.row_count(), 4); // Wi-Fi, one network, one headset, the rest of the settings
     st.apply(CampEvent::Down);
     assert!(matches!(st.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::SetConnectionActive { .. })));
     st.apply(CampEvent::Down);
@@ -538,7 +586,7 @@ fn a_paired_device_follows_the_saved_networks() {
 #[test]
 fn the_map_shows_the_chosen_window_among_the_others() {
     let s = PersonaSnapshot { windows: vec![window(1, 1, Some((2, 1))), window(2, 1, Some((1, 1))), window(3, 1, Some((1, 2))), window(4, 2, None)], workspaces: vec![workspace(1), workspace(2)] };
-    let mut st = CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(s), MotionMode::Balanced);
+    let mut st = CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(s));
     let tiles = |st: &CampState| camp_scene(st, &test_plg()).unwrap().shapes.into_iter().filter(|s| s.name == "map_window").map(|s| (s.vertices[0].pos, s.vertices[0].rgba)).collect::<Vec<_>>();
     let white = |t: &[([f32; 2], [u8; 4])]| t.iter().position(|t| t.1 == [255; 4]).unwrap();
     let t = tiles(&st);
@@ -553,7 +601,7 @@ fn the_map_shows_the_chosen_window_among_the_others() {
 #[test]
 fn the_calendar_names_the_next_two_notes_and_then_the_moon() {
     let titles = |cal: CalendarSnapshot| {
-        let st = CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(cal), MotionMode::Balanced);
+        let st = CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(cal));
         camp_scene(&st, &test_plg()).unwrap().texts.into_iter().filter(|t| t.role.starts_with("coming")).map(|t| t.text).collect::<Vec<_>>()
     };
     let mut cal = sample_calendar(); // today is 8 December; its only note is today's
@@ -568,7 +616,7 @@ fn bluetooth_lists_only_the_owners_devices_until_a_search() {
     let dev = |name: &str, paired, connected| BluetoothDevice { mac: name.into(), name: name.into(), connected, paired, battery: None };
     let mut snap = sample_equip();
     snap.bluetooth = vec![dev("Keyboard", true, true), dev("Phone", true, false), dev("Neighbour", false, false)];
-    let mut st = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(snap), MotionMode::Balanced);
+    let mut st = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(snap));
     st.apply(CampEvent::SelectTab(2));
     assert_eq!(st.row_count(), 3, "two devices and the search");
     st.apply(CampEvent::SelectRow(2));
@@ -590,10 +638,28 @@ fn bluetooth_lists_only_the_owners_devices_until_a_search() {
 
 #[test]
 fn what_waits_for_another_device_never_runs_in_the_drawing_loop() {
-    for c in [CampCommand::SetBluetooth { mac: "x".into(), connect: true }, CampCommand::ConnectWifi("x".into()), CampCommand::SetConnectionActive { name: "x".into(), up: true }, CampCommand::Refresh { rescan_wifi: true }] {
+    for c in [CampCommand::SetBluetooth { mac: "x".into(), connect: true }, CampCommand::Forget { name: "x".into(), uuid: "x".into() }, CampCommand::ConnectWifi(p3r_actions::camp::WifiJoin { ssid: "x".into(), security: "OPEN".into(), saved: None, password: None }), CampCommand::SetConnectionActive { name: "x".into(), uuid: "x".into(), up: true }, CampCommand::Refresh { rescan_wifi: true }] {
         assert!(c.is_slow(), "{c:?}");
     }
     assert!(!CampCommand::SetVolume(5).is_slow());
+}
+
+#[test]
+fn a_task_is_removed_with_del_pressed_twice() {
+    let quest = || CampState::new(CampScreenKind::Quest, CampSnapshot::Quest(sample_quest()));
+    let mut st = quest();
+    assert_eq!((st.apply(CampEvent::Delete), st.asks_to_remove()), (CampOutcome::None, true));
+    assert_eq!(st.apply(CampEvent::Delete), CampOutcome::Run(CampCommand::RemoveQuestTask("q1".into())));
+    assert!(!st.asks_to_remove());
+    // Anything else in between takes the question back.
+    let mut st = quest();
+    st.apply(CampEvent::Delete);
+    st.apply(CampEvent::Up);
+    assert_eq!((st.asks_to_remove(), st.apply(CampEvent::Delete)), (false, CampOutcome::None));
+    assert_eq!((st.apply(CampEvent::Back), st.asks_to_remove()), (CampOutcome::None, false), "Esc only answers no");
+    // Services are not removed.
+    st.apply(CampEvent::NextTab);
+    assert_eq!((st.apply(CampEvent::Delete), st.apply(CampEvent::Delete), st.asks_to_remove()), (CampOutcome::None, CampOutcome::None, false));
 }
 
 #[test]
@@ -603,7 +669,7 @@ fn enter_goes_into_the_day_and_ticks_a_task_off() {
         CalendarNote { date: "2026-12-08".into(), title: "Exam".into(), time: "14:00".into(), ..Default::default() },
         CalendarNote { title: "Water".into(), task: Some("todo:0:Water".into()), ..Default::default() },
     ];
-    let mut st = CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(cal), MotionMode::Balanced);
+    let mut st = CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(cal));
     assert_eq!((st.apply(CampEvent::Confirm), st.cal_line()), (CampOutcome::None, Some(1)), "the open task");
     assert_eq!(st.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::ToggleQuestTask("todo:0:Water".into())));
     st.apply(CampEvent::Up);
@@ -625,7 +691,7 @@ fn enter_goes_into_the_day_and_ticks_a_task_off() {
 fn a_full_day_keeps_the_chosen_line_in_sight() {
     let mut cal = sample_calendar();
     cal.notes = (0..12).map(|i| CalendarNote { date: "2026-12-08".into(), title: format!("Entry {i:02} with a long name that will not fit on a single line of it"), time: format!("{:02}:00", 8 + i), detail: "Room".into(), ..Default::default() }).collect();
-    let mut st = CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(cal), MotionMode::Balanced);
+    let mut st = CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(cal));
     st.apply(CampEvent::Confirm);
     for i in 0..12 {
         let sc = camp_scene(&st, &test_plg()).unwrap();
@@ -634,4 +700,132 @@ fn a_full_day_keeps_the_chosen_line_in_sight() {
         assert!(mine.iter().all(|t| t.y >= 660.0 && t.y + t.h <= 920.0));
         st.apply(CampEvent::Down);
     }
+}
+
+/// Displays with a laptop at 80 % and a monitor at 40 %.
+fn two_screens() -> CampState {
+    use p3r_actions::displays::{Mode, Screen};
+    let mode = |width, height, mhz| Mode { width, height, mhz };
+    let screen = |name: &str, modes: Vec<Mode>, level| Screen {
+        name: name.into(),
+        label: name.into(),
+        id: format!("id {name}"),
+        mode: modes.first().copied(),
+        modes,
+        scale: 100,
+        pos: (0, 0),
+        width: 1920,
+        level: Some(level),
+        vrr: None,
+    };
+    let mut snap = sample_equip();
+    snap.display = Ok(DisplayState {
+        brightness_pct: Some(80),
+        screens: vec![
+            screen("eDP-1", vec![mode(1920, 1080, 144_000), mode(1920, 1080, 60_000)], 80_000),
+            screen("HDMI-A-1", vec![mode(1920, 1080, 60_000), mode(1920, 1080, 119_982), mode(1280, 720, 60_000)], 40_000),
+        ],
+        ..Default::default()
+    });
+    let mut st = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(snap));
+    st.apply(CampEvent::SelectTab(1));
+    st
+}
+
+fn on(st: &mut CampState, row: DisplayRow) {
+    let i = st.display_rows().iter().position(|r| *r == row).unwrap();
+    st.apply(CampEvent::SelectRow(i));
+}
+
+#[test]
+fn dimming_all_screens_keeps_their_shares() {
+    let mut st = two_screens();
+    assert_eq!(st.apply(CampEvent::Left), CampOutcome::Run(CampCommand::SetBrightness(75)));
+    for want in [70, 65, 60, 55, 50, 45, 40] {
+        assert_eq!(st.apply(CampEvent::Left), CampOutcome::Run(CampCommand::SetBrightness(want)), "a second press counts before the first has run");
+    }
+    let pct: Vec<_> = st.display().unwrap().screens.iter().map(|s| s.percent()).collect();
+    assert_eq!(pct, [Some(40), Some(20)]);
+    on(&mut st, DisplayRow::Screen);
+    st.apply(CampEvent::Right);
+    on(&mut st, DisplayRow::Brightness);
+    assert_eq!(st.apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetScreenBrightness { id: "id HDMI-A-1".into(), pct: 25 }));
+    assert_eq!(st.display().unwrap().brightness_pct, Some(40));
+}
+
+#[test]
+fn a_new_mode_is_chosen_with_the_arrows_tried_with_enter_and_kept_only_on_a_second_enter() {
+    let mut st = two_screens();
+    on(&mut st, DisplayRow::Screen);
+    st.apply(CampEvent::Right);
+    on(&mut st, DisplayRow::Rate);
+    assert_eq!(st.apply(CampEvent::Confirm), CampOutcome::None, "nothing chosen yet");
+    assert_eq!(st.apply(CampEvent::Right), CampOutcome::None, "an arrow alone changes no screen");
+    on(&mut st, DisplayRow::Scale);
+    st.apply(CampEvent::Right);
+    let CampOutcome::Run(CampCommand::TryScreen { name, mode, scale, .. }) = st.apply(CampEvent::Confirm) else { panic!() };
+    assert_eq!((name.as_str(), mode.unwrap().mhz, scale), ("HDMI-A-1", 119_982, 125));
+
+    st.set_trial(Some(15));
+    for ev in [CampEvent::Left, CampEvent::Down, CampEvent::NextTab, CampEvent::SelectRow(0), CampEvent::Refresh] {
+        assert_eq!(st.apply(ev), CampOutcome::None);
+    }
+    assert_eq!(st.tab(), 1);
+    assert_eq!(st.apply(CampEvent::Back), CampOutcome::Run(CampCommand::TakeBackScreen));
+    assert_eq!(st.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::KeepScreen));
+    st.set_trial(None);
+    assert!(!st.has_wish());
+    assert_eq!(st.apply(CampEvent::Back), CampOutcome::Back);
+}
+
+#[test]
+fn another_resolution_takes_a_rate_it_has() {
+    let mut st = two_screens();
+    on(&mut st, DisplayRow::Screen);
+    st.apply(CampEvent::Right);
+    on(&mut st, DisplayRow::Rate);
+    st.apply(CampEvent::Right);
+    on(&mut st, DisplayRow::Size);
+    st.apply(CampEvent::Left);
+    assert_eq!(st.wished().unwrap().0.unwrap().to_niri(), "1280x720@60.000");
+    // Another screen starts from what it shows, not from what was chosen for this one.
+    on(&mut st, DisplayRow::Screen);
+    st.apply(CampEvent::Left);
+    assert!(!st.has_wish());
+}
+
+#[test]
+fn equip_only_switches_the_night_light_and_says_when_and_how_warm_it_is() {
+    use p3r_actions::displays::Night;
+    let mut st = two_screens();
+    on(&mut st, DisplayRow::Night);
+    for (ev, is) in [(CampEvent::Confirm, true), (CampEvent::Left, false), (CampEvent::Right, true)] {
+        assert_eq!(st.apply(ev), CampOutcome::Run(CampCommand::SetNight(Night { on: is, ..Night::default() })));
+    }
+    let info = camp_scene(&st, &test_plg()).unwrap().texts.into_iter().map(|t| t.text).collect::<Vec<_>>().join(" ");
+    assert!(info.contains("all day") && info.contains("4500 K"), "{info}");
+}
+
+#[test]
+fn an_item_page_that_is_still_reading_does_not_say_that_there_is_nothing() {
+    let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(Default::default()));
+    let words = |st: &CampState| camp_scene(st, &test_plg()).unwrap().texts.iter().filter(|t| t.role == "camp_empty").map(|t| t.text.clone()).collect::<Vec<_>>();
+    assert_eq!(words(&st), ["Nothing has been copied yet"]);
+    st.set_loading(true);
+    assert_eq!(words(&st), ["Looking…"]);
+    st.update_snapshot(CampSnapshot::Item(sample_item()));
+    assert!(words(&st).is_empty());
+}
+
+#[test]
+fn a_microphone_is_chosen_muted_and_turned_up_like_an_output() {
+    let mut e = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip()));
+    // Master volume, two outputs, the microphone.
+    for _ in 0..3 {
+        e.apply(CampEvent::Down);
+    }
+    assert_eq!(e.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::SetDefaultMic(79)));
+    assert_eq!(e.apply(CampEvent::Mute), CampOutcome::Run(CampCommand::ToggleSinkMute(79)));
+    assert_eq!(e.apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetSinkVolume { id: 79, pct: 79 }));
+    assert_eq!(e.row_count(), 4, "how loud the menu is, is Config's to say");
 }

@@ -1,7 +1,11 @@
 //! The resident process: connects the compositor, the command socket, the renderer and the UI scenes.
+use p3r_render::camp_light::ShardOn;
 use crate::audio::{build_audio_player, CuePlayer};
 use crate::ime::ime_should_be_active;
 use crate::input::{KeyMap, KeyMapError};
+use crate::item_page::{ItemPage, PATIENCE};
+use crate::link_watch::LinkWatch;
+use crate::keeper::{Chore, Keeper};
 use crate::ipc::{socket_path, DeepLinkTarget, IpcError, Listener};
 use crate::policy::{Action, Controller, Screen};
 use crate::pointer::{
@@ -13,30 +17,33 @@ pub use crate::screens::{
     build_root_items, build_root_scrim, build_root_vfx_layers, build_shortcuts_items, CampLight,
     build_skill_items, build_system_items, fit_viewport, icon_px, ICONS_ID_BASE, hero_style, load_sheet, identified_bindings,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, project_raised_hand, push_m7_backdrop,
-    push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, snapshot_texture, text_specs, water_surface,
-    to_output, CampStageAssets, RootVfxAssets, CANVAS,
+    push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, stand_aside, snapshot_texture, text_specs, water_surface,
+    to_output, CampStageAssets, RootVfxAssets, SystemClock, CANVAS,
 };
 use crate::search::extras;
 use crate::snapshot::SnapshotImage;
+use crate::soul::{program_of, Guests, Soul, Turn};
 use crate::icon_sheet::Icons;
 use crate::wallpaper::Wallpapers;
 use crate::surface::{Surface, SurfaceError, Wl};
-use crate::policy::MIN_FRAME_INTERVAL;
-use crate::wipe::{Wipe, WipeKind};
+use crate::wipe::{Wipe, WipeArt, WipeKind};
 use p3r_actions::camp::{
-    connect_wifi_ssid, copy_clipboard_entry, default_calendar_notes_path, default_quests_path,
+    set_warp,
+    forget_connection, join_wifi, copy_clipboard_entry, ItemSnapshot, default_calendar_notes_path, default_quests_path,
     default_item_folders, default_recent_fallback_dirs, default_xbel_path, focus_niri_window, focus_niri_workspace,
-    open_recent_file, read_calendar, read_commu, read_equip, read_items, read_niri_windows,
+    open_recent_file, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
     read_persona, read_quests,
     read_status, pair_bluetooth, restart_user_service, search_bluetooth, set_bluetooth_connected, set_connection_active,
-    set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
+    open_network_settings, set_default_mic, set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, remove_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
 };
+use p3r_actions::displays::{default_displays_path, Displays};
 use p3r_actions::desktop::{scan, xdg_app_dirs, App};
 use p3r_actions::recents::Recents;
-use p3r_actions::runner::{ActionError, CmdRunner, OsRunner};
+use p3r_actions::runner::{CmdRunner, OsRunner};
+use p3r_actions::desk::{Desk, Group, Id};
 use p3r_actions::settings::{
-    default_settings_path, load_menu_sound, load_motion_mode, save_menu_sound, read_all_settings, read_status_badge, save_motion_mode,
-    set_brightness, set_power_profile, set_volume, set_wifi, toggle_mute, MotionMode,
+    default_settings_path, load_menu_backdrop, load_menu_sound, MenuBackdrop, load_motion_mode, read_status_badge,
+    read_display, set_power_profile, set_volume, set_wifi, toggle_mute, MotionMode,
 };
 use p3r_actions::system::run_power_action;
 use p3r_data::{
@@ -45,9 +52,13 @@ use p3r_data::{
 use p3r_render::present::{PresentError, PresentTarget};
 use p3r_render::text::FontSet;
 use p3r_render::{BackdropPass, HeroPass, KeptUi, Policy, Renderer, UiItem};
+use p3r_actions::keys::{reset_key, set_key, write_for_niri};
+use crate::input::combo;
+use p3r_ui::key_row_at;
+use crate::screens::key_rows;
 use p3r_ui::{
     categories_from, CampCommand, CampScreenKind, CampSnapshot, CampState, ConfigCommand,
-    ConfigData, ConfirmChoice, RootAnimClock, RootData, RootStatusText, SkillData, SkillState,
+    ConfirmChoice, RootAnimClock, RootData, RootStatusText, SkillData, SkillState,
     SystemData, SystemParams,
 };
 use std::os::fd::AsRawFd;
@@ -114,37 +125,34 @@ pub fn load_system(pack: &Pack, plg: Plg) -> Result<SystemData, AppError> {
     })
 }
 
-pub fn load_config(pack: &Pack, plg: Plg) -> Result<ConfigData, AppError> {
-    let read = |id: String| pack.read(&id).map_err(|e| AppError::Pack(format!("{id}: {e}")));
-    Ok(ConfigData {
-        plg,
-        layout: UiLayout::from_json(&read(format!("{CAMP}/Layout/DT_UILayout_CampConfig.json"))?)
-            .map_err(|e| AppError::Pack(e.to_string()))?,
-    })
+/// Everything the Config page can change, as it is now.
+fn read_desk(settings: &Path) -> Desk {
+    Desk::load(settings, &Displays::from_env(&OsRunner).screens().unwrap_or_default(), &OsRunner)
 }
 
-fn run_config_command(
-    cmd: &ConfigCommand,
-    runner: &dyn CmdRunner,
-    sysfs_root: &Path,
-) -> Result<(), ActionError> {
-    match cmd {
-        ConfigCommand::SetVolume(pct) => set_volume(*pct, runner),
-        ConfigCommand::ToggleMute => toggle_mute(runner),
-        ConfigCommand::SetBrightness(pct) => set_brightness(*pct, runner),
-        ConfigCommand::SetMotionMode(_) => Ok(()),
-        ConfigCommand::SetWifi(on) => set_wifi(*on, runner),
-        ConfigCommand::SetPowerProfile(profile) => set_power_profile(sysfs_root, profile),
-        ConfigCommand::Refresh => Ok(()),
+/// How often the bars of Config, Sound move.
+const HEAR: Duration = Duration::from_millis(33);
+
+fn read_item_lists() -> ItemSnapshot {
+    read_items(&OsRunner, default_xbel_path().as_deref(), &default_recent_fallback_dirs(), &default_item_folders())
+}
+
+/// A page with its lists. Item alone reads from places that can be slow: it opens without them if it must.
+fn open_camp_page(kind: CampScreenKind, item_page: &mut ItemPage) -> CampState {
+    if kind != CampScreenKind::Item {
+        return CampState::new(kind, read_camp_snapshot(kind, false));
     }
+    let lists = item_page.open(PATIENCE);
+    let loading = lists.is_none();
+    let mut camp = CampState::new(kind, CampSnapshot::Item(lists.unwrap_or_default()));
+    camp.set_loading(loading);
+    camp
 }
 
 fn read_camp_snapshot(kind: CampScreenKind, rescan_wifi: bool) -> CampSnapshot {
     match kind {
         CampScreenKind::Item => {
-            let xbel = default_xbel_path();
-            let dirs = default_recent_fallback_dirs();
-            CampSnapshot::Item(read_items(&OsRunner, xbel.as_deref(), &dirs, &default_item_folders()))
+            CampSnapshot::Item(read_item_lists())
         }
         CampScreenKind::Equip => CampSnapshot::Equip(read_equip(&OsRunner)),
         CampScreenKind::Persona => {
@@ -160,7 +168,8 @@ fn read_camp_snapshot(kind: CampScreenKind, rescan_wifi: bool) -> CampSnapshot {
         CampScreenKind::Quest => {
             let own = default_quests_path();
             let mut quests = read_quests(&own, Path::new("/var/log/pacman.log"), &OsRunner);
-            add_shared_tasks(&mut quests, own.exists(), SharedDays::from_env().tasks());
+            let shared = SharedDays::from_env();
+            add_shared_tasks(&mut quests, own.exists(), shared.has_task_list(), shared.tasks());
             CampSnapshot::Quest(quests)
         }
         CampScreenKind::Commu => CampSnapshot::Commu(read_commu(&OsRunner, rescan_wifi)),
@@ -228,8 +237,10 @@ fn run_slow(cmd: &CampCommand) -> Result<(), String> {
         CampCommand::PairBluetooth(mac) => pair_bluetooth(mac, &OsRunner),
         CampCommand::RestartUserService(unit) => restart_user_service(unit, &OsRunner),
         CampCommand::SetWifi(on) => set_wifi(*on, &OsRunner),
-        CampCommand::SetConnectionActive { name, up } => set_connection_active(name, *up, &OsRunner),
-        CampCommand::ConnectWifi(ssid) => connect_wifi_ssid(ssid, &OsRunner),
+        CampCommand::SetWarp(on) => set_warp(*on, Duration::from_millis(500), &OsRunner),
+        CampCommand::SetConnectionActive { uuid, up, .. } => set_connection_active(uuid, *up, &OsRunner),
+        CampCommand::ConnectWifi(join) => join_wifi(join, &OsRunner),
+        CampCommand::Forget { uuid, .. } => forget_connection(uuid, &OsRunner),
         CampCommand::SyncCalendar { asked } => match sync_calendar(&calendar_script(), &OsRunner) {
             Err(e) if *asked => {
                 eprintln!("p3r-daemon: calendar: {e}");
@@ -245,10 +256,7 @@ fn run_slow(cmd: &CampCommand) -> Result<(), String> {
 /// Executes a M10 Camp command. Returns `(result, hide_on_ok, rescan_wifi)`.
 fn execute_camp_command(
     cmd: &CampCommand,
-    settings_path: &Path,
     sysfs_root: &Path,
-    ctl: &mut Controller,
-    audio: &dyn CuePlayer,
 ) -> (Result<(), String>, bool, bool) {
     match cmd {
         CampCommand::CopyClipboard(entry) => {
@@ -259,6 +267,9 @@ fn execute_camp_command(
         }
         CampCommand::SetDefaultSink(id) => {
             (set_default_sink(*id, &OsRunner).map_err(|e| e.to_string()), false, false)
+        }
+        CampCommand::SetDefaultMic(id) => {
+            (set_default_mic(*id, &OsRunner).map_err(|e| e.to_string()), false, false)
         }
         CampCommand::SetSinkVolume { id, pct } => {
             (set_sink_volume(*id, *pct, &OsRunner).map_err(|e| e.to_string()), false, false)
@@ -272,24 +283,7 @@ fn execute_camp_command(
         CampCommand::ToggleMute => {
             (toggle_mute(&OsRunner).map_err(|e| e.to_string()), false, false)
         }
-        CampCommand::SetMenuSound(pct) => {
-            // Set before the cue of this very key press plays, so that it tells how loud the menu now is.
-            audio.set_percent(*pct);
-            if let Some(camp) = ctl.camp.as_mut() {
-                camp.set_menu_sound(*pct);
-            }
-            (save_menu_sound(settings_path, *pct), false, false)
-        }
-        CampCommand::SetBrightness(pct) => {
-            (set_brightness(*pct, &OsRunner).map_err(|e| e.to_string()), false, false)
-        }
-        CampCommand::SetMotionMode(mode) => {
-            ctl.policy.set_motion_mode(*mode);
-            if let Some(camp_state) = ctl.camp.as_mut() {
-                camp_state.set_motion_mode(*mode);
-            }
-            (save_motion_mode(settings_path, *mode), false, false)
-        }
+        CampCommand::OpenNetworkSettings => (open_network_settings().map_err(|e| e.to_string()), true, false),
         CampCommand::FocusWindow(id) => {
             (focus_niri_window(*id, &OsRunner).map_err(|e| e.to_string()), true, false)
         }
@@ -305,7 +299,7 @@ fn execute_camp_command(
             false,
         ),
         CampCommand::SetPowerProfile(profile) => (
-            set_power_profile(sysfs_root, profile).map_err(|e| e.to_string()),
+            set_power_profile(sysfs_root, &OsRunner, profile).map_err(|e| e.to_string()),
             false,
             false,
         ),
@@ -315,9 +309,31 @@ fn execute_camp_command(
             false,
             false,
         ),
+        CampCommand::RemoveQuestTask(id) => {
+            let gone = if SharedDays::owns(id) { SharedDays::from_env().remove(id) } else { remove_quest_task(&default_quests_path(), id) };
+            (gone.map_err(|e| e.to_string()), false, false)
+        }
         CampCommand::Refresh { .. } => (Ok(()), false, false),
+        // `Keeper::run` has taken these.
+        CampCommand::SetBrightness(_) | CampCommand::SetScreenBrightness { .. } | CampCommand::SetNight(_) | CampCommand::TryScreen { .. } | CampCommand::KeepScreen | CampCommand::TakeBackScreen => (Ok(()), false, false),
         slow => (run_slow(slow), false, false),
     }
+}
+
+/// Reads the screens again, where they are shown.
+fn refresh_displays(ctl: &mut Controller) {
+    if let Some(camp) = ctl.camp.as_mut().filter(|c| c.kind() == CampScreenKind::Equip) {
+        camp.set_display(read_display(&OsRunner).map_err(|e| e.to_string()));
+        ctl.policy.mark_dirty();
+    }
+}
+
+/// Runs a command about screens; false when it is about something else.
+fn keeper_runs(keeper: &mut Keeper, cmd: &CampCommand, ctl: &mut Controller) -> bool {
+    let Some(result) = keeper.run(cmd, &OsRunner, Instant::now()) else { return false };
+    refresh_displays(ctl);
+    let _ = ctl.finish_action(result, false, Instant::now());
+    true
 }
 
 fn write_stats(
@@ -353,6 +369,7 @@ fn write_stats(
         let v = serde_json::json!({
             "device": device,
             "frames_presented": frames,
+            "frame_work_ms": ctl.policy.frame_work().as_secs_f32() * 1000.0,
             "visible": ctl.is_visible(),
             "focus": focus,
             "fallback_chars": fallback,
@@ -419,7 +436,6 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let audio = build_audio_player(&pack, runtime_dir)?;
     let data = load_root(&pack)?;
     let system_data = load_system(&pack, data.plg.clone())?;
-    let config_data = load_config(&pack, data.plg.clone())?;
     let read = |id: &str| pack.read(id).map_err(|e| AppError::Pack(format!("{id}: {e}")));
     let spr = Spr::from_json(&read(&format!("{CAMP}/Root/Texture/SPR_UI_Camp.json"))?)
         .map_err(|e| AppError::Pack(e.to_string()))?;
@@ -427,8 +443,17 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let param = CampParamSkill::from_json(&read(&format!("{CAMP}/Param/DT_CampParamSkill.json"))?)
         .map_err(|e| AppError::Pack(e.to_string()))?;
     let mut skill_data = SkillData { crosshair: placeholder_crosshair(&param), param };
-    let stage = CampStageAssets::load(&pack)?;
+    let mut stage = CampStageAssets::load(&pack)?;
+    let soul = match Soul::open(&cfg.pack.with_file_name("soul")).and_then(|s| stage.give_card(&s).map(|()| s)) {
+        Ok(s) => Some(Arc::new(s)),
+        Err(e) => {
+            eprintln!("p3r-daemon: no Personas and no tarot card, run scripts/build-soul.py: {e}");
+            None
+        }
+    };
+    let mut guests = Guests::new(soul);
     let root_vfx = RootVfxAssets::load(&pack)?;
+    let wipe_art = WipeArt::load(&data.plg, &spr, &root_vfx)?;
     let font_bytes: Result<Vec<Vec<u8>>, AppError> = ["Amrys-Medium", "FOT-SkipPro-E", "Font_FOT-SkipStd-E"]
         .iter()
         .map(|n| read(&format!("Xrd777/Font/{n}.otf")))
@@ -441,7 +466,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
 
     let mut wl = Wl::connect()?;
     // SAFETY: the display pointer belongs to `wl`, which outlives the renderer (declared later, dropped first).
-    let renderer = unsafe { Renderer::new_for_present(Policy::intel_igpu(), wl.display_ptr()) }
+    let renderer = unsafe { Renderer::new_for_present(Policy::for_this_machine(), wl.display_ptr()) }
         .map_err(|e| AppError::Render(e.to_string()))?;
     let mut backdrop_pass = BackdropPass::new(&renderer, stage.backdrop_textures())
         .map_err(|e| AppError::Render(e.to_string()))?;
@@ -453,9 +478,27 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         let _ = light_tx.send(made);
     });
     let mut camp_light: Option<CampLight> = None;
+    let mut closing_drawn = Instant::now();
     // One slow command at a time, away from this loop: the menu has every key and must go on answering.
     let (job_tx, job_rx) = std::sync::mpsc::channel::<Done>();
     let mut job: Option<CampCommand> = None;
+    let mut keeper = Keeper::start(default_displays_path());
+    let mut item_page = ItemPage::start(read_item_lists);
+    // What `ConfigState::age` is counted from.
+    let mut config_moved = (0u32, Instant::now());
+    let mut listener_of_sound: Option<(Option<crate::listen::Listener>, Instant)> = None;
+    let may_listen = std::env::var_os("P3R_NO_AUDIO").is_none_or(|v| v != "1");
+    let classroom = match crate::soul::picture(&cfg.pack.with_file_name("hud"), "classroom.png") {
+        Ok(t) => Some(Arc::new(Texture { srgb: false, ..t })),
+        Err(e) => {
+            eprintln!("p3r-daemon: Config, Screens shows plain white, run scripts/build-hud.py: {e}");
+            None
+        }
+    };
+    let mut link_watch = LinkWatch::new(|scan| read_links(&OsRunner, scan));
+    if Displays::from_env(&OsRunner).night().on {
+        keeper.ask(Chore::Night);
+    }
     let mut hero_pass = HeroPass::new(&renderer, &stage.hero)
         .map_err(|e| AppError::Render(e.to_string()))?;
     let device = renderer.device_info().name.clone();
@@ -466,9 +509,14 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut apps: Vec<App> = Vec::new();
     let mut ctl = Controller::default();
     ctl.policy.set_motion_mode(load_motion_mode(&settings_path));
+    ctl.keys.set_rows(key_rows(&settings_path));
+    if let Err(e) = write_for_niri(&settings_path) {
+        eprintln!("p3r-daemon: keys: {e}");
+    }
     audio.set_percent(load_menu_sound(&settings_path));
     let mut present: Option<PresentTarget> = None;
     let mut snapshot: Option<(u64, Arc<Texture>)> = None;
+    let mut live = false; // the snapshot shows the screen, not the wallpaper
     let mut wallpapers = Wallpapers::from_env();
     let mut icons = Icons::default();
     let mut backdrop_gen = 0u64;
@@ -479,6 +527,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut screen_entered_at = overlay_shown_at;
     let mut last_drawn = overlay_shown_at;
     let mut last_screen = ctl.screen;
+    let mut system_clock = SystemClock::default();
     let mut root_initial_enter = true;
     let mut root_last_selection = ctl.selection;
     let mut root_selected_at = overlay_shown_at;
@@ -495,6 +544,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     // The items of the last frame: the picture a wipe starts from. Their textures stay valid until the next draw.
     let mut last_items: Vec<UiItem> = Vec::new();
     let mut wipe: Option<Wipe> = None;
+    // Nothing of the wipe has been seen yet. The first picture of a page can take longer than half a wipe, so the clock
+    // runs from the moment that picture is on the screen.
+    let mut unseen = false;
     let mut kept: Option<KeptUi> = None;
     let mut kept_count = 0u64;
     // The menu is already closed for every key and command; only its picture is still going away.
@@ -535,6 +587,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             }
         }
         // Compositor events.
+        if wl.take_new_output() {
+            keeper.ask(Chore::Look);
+        }
         if wl.take_closed() {
             // Releases the Vulkan surface before the wl_surface it sits on goes away.
             unmap!();
@@ -550,19 +605,28 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         let leaving = closing.is_some() || should_skip_keys_for_pending_actions(&actions);
         if !leaving {
             for (k, mods) in wl.take_keys_with_mods() {
-                let intent = keymap.intent_for(ctl.screen, &k, mods);
+                if ctl.waits_for_keys() {
+                    if let Some(keys) = combo(&k, mods) {
+                        actions.push(ctl.take_combo(keys, now));
+                    }
+                    continue;
+                }
+                let intent = keymap.intent_for(ctl.key_screen(), &k, mods);
                 if ime_committed && matches!(intent, Some(crate::input::Intent::Text(_))) {
                     continue;
                 }
-                actions.push(ctl.key_at(intent, now));
+                actions.push(ctl.press(&keymap, &k, mods, now));
             }
             if ctl.is_visible() {
                 for (k, mods) in wl.poll_repeats(now) {
-                    let intent = keymap.intent_for(ctl.screen, &k, mods);
+                    if !ctl.takes_repeats() || ctl.waits_for_keys() {
+                        continue;
+                    }
+                    let intent = keymap.intent_for(ctl.key_screen(), &k, mods);
                     if ime_committed && matches!(intent, Some(crate::input::Intent::Text(_))) {
                         continue;
                     }
-                    actions.push(ctl.key_at(intent, now));
+                    actions.push(ctl.press(&keymap, &k, mods, now));
                 }
                 let ptr_events = wl.take_pointer_events();
                 if !ptr_events.is_empty() {
@@ -589,6 +653,10 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                             ctl.hover_system(hit, now);
                                         }
                                         Screen::Config => {
+                                            if let Some(act) = ctl.drag_config(canvas[0], now) {
+                                                actions.push(act);
+                                                continue;
+                                            }
                                             let hit = ctl.config.as_ref().and_then(|c| hit_test_config(canvas, c));
                                             ctl.hover_config(hit, now);
                                         }
@@ -596,7 +664,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                             let hit = ctl.camp.as_ref().and_then(|c| hit_test_camp(canvas, c));
                                             ctl.hover_camp(hit, now);
                                         }
-                                        Screen::Shortcuts => {}
+                                        Screen::Shortcuts => ctl.hover_keys(key_row_at(&ctl.keys, canvas), now),
                                     }
                                 }
                             }
@@ -625,14 +693,18 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                             .as_ref()
                                             .and_then(|c| hit_test_camp(canvas, c))
                                             .map_or(Action::None, |h| ctl.click_camp(h, now)),
-                                        Screen::Shortcuts => Action::None,
+                                        Screen::Shortcuts => key_row_at(&ctl.keys, canvas).map_or(Action::None, |i| ctl.click_keys(i, now)),
                                     };
                                     if !matches!(act, Action::None) {
                                         actions.push(act);
-                                        break;
+                                        // What follows on Config still counts: the button may be let go already.
+                                        if ctl.screen != Screen::Config {
+                                            break;
+                                        }
                                     }
                                 }
                             }
+                            PointerInput::Release => ctl.release_pointer(),
                             PointerInput::RightClick { .. } => {
                                 let act = ctl.key_at(Some(crate::input::Intent::Cancel), now);
                                 if !matches!(act, Action::None) {
@@ -652,6 +724,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             let _ = wl.take_pointer_events();
             let _ = wl.poll_repeats(now);
         }
+        wl.hold_shortcuts(ctl.waits_for_keys());
         if wl.take_resized() || wl.take_scale_changed() {
             if let (Some(t), Some((w, h))) = (present.as_mut(), wl.physical_size()) {
                 match t.resize(w, h) {
@@ -667,6 +740,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
 
         // Any command or key may have changed menu state: publish it now, not at the next (possibly slow) present.
         let had_actions = !actions.is_empty();
+        // The sound of this very key press tells how loud the menu now is.
+        for a in &actions {
+            if let Action::RunConfig(ConfigCommand::Set(Id::MenuSound, v)) = a {
+                audio.set_percent((*v).clamp(0, 100) as u8);
+            }
+        }
         // A key's sound starts before its action runs: loading apps or reading settings takes a third of a second.
         drain_cues(&mut ctl, audio.as_ref());
         for action in actions {
@@ -680,8 +759,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     if closing.is_some() {
                         unmap!();
                     }
-                    match show(&mut wl, &renderer, &mut wallpapers) {
-                        Ok((snap, target)) => {
+                    match show(&mut wl, &renderer, &mut wallpapers, load_menu_backdrop(&settings_path)) {
+                        Ok((snap, is_live, target)) => {
+                            live = is_live;
                             forget_backdrop(&renderer, &mut snapshot);
                             backdrop_gen = backdrop_gen.wrapping_add(1);
                             snapshot = Some((BACKDROP_ID_BASE + backdrop_gen, snap));
@@ -714,15 +794,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     }
                                     Action::OpenSystem => ctl.open_system(now_show),
                                     Action::OpenConfig(group) => {
-                                        let cfg_snap = read_all_settings(&OsRunner, Path::new("/sys"));
-                                        ctl.open_config(group, cfg_snap, now_show);
+                                        ctl.open_config(group, read_desk(&settings_path), now_show);
                                     }
                                     Action::OpenShortcuts => ctl.open_shortcuts(),
                                     Action::OpenCamp(kind) => {
-                                        let snap = read_camp_snapshot(kind, false);
-                                        let mut camp = CampState::new(kind, snap, ctl.policy.motion_mode());
+                                        let mut camp = open_camp_page(kind, &mut item_page);
                                         camp.set_busy(job.clone());
-                    camp.set_menu_sound(load_menu_sound(&settings_path));
                                         ctl.open_camp(camp, now_show);
                                         sync_if_old(&mut ctl, &mut job, &job_tx);
                                     }
@@ -733,6 +810,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             }
                             kept = None;
                             wipe = (ctl.policy.motion_mode() != MotionMode::Reduced).then(|| Wipe::new(WipeKind::Open, Instant::now()));
+                            unseen = wipe.is_some();
                         }
                         Err(e) => eprintln!("p3r-daemon: cannot show: {e}"),
                     }
@@ -771,25 +849,39 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     ctl.open_system(Instant::now());
                 }
                 Action::OpenConfig(group) => {
-                    let snap = read_all_settings(&OsRunner, Path::new("/sys"));
-                    ctl.open_config(group, snap, Instant::now());
+                    ctl.open_config(group, read_desk(&settings_path), Instant::now());
                 }
                 Action::OpenShortcuts => {
                     ctl.open_shortcuts();
                 }
+                Action::SetKey(id, keys) => {
+                    let said = match keys {
+                        Some(k) => set_key(&settings_path, id, &k),
+                        None => reset_key(&settings_path, id),
+                    };
+                    ctl.keys.set_rows(key_rows(&settings_path));
+                    ctl.told_key(said, Instant::now());
+                }
                 Action::OpenCamp(kind) => {
-                    let snap = read_camp_snapshot(kind, false);
-                    let mut camp = CampState::new(kind, snap, ctl.policy.motion_mode());
+                    let mut camp = open_camp_page(kind, &mut item_page);
                     camp.set_busy(job.clone());
-                    camp.set_menu_sound(load_menu_sound(&settings_path));
                     ctl.open_camp(camp, Instant::now());
                     sync_if_old(&mut ctl, &mut job, &job_tx);
                 }
+                // A search must not keep a connection waiting, so it does not count as the one slow command.
+                Action::RunCamp(CampCommand::Refresh { rescan_wifi: true }) if ctl.screen == Screen::Camp(CampScreenKind::Commu) => {
+                    link_watch.ask();
+                    if let Some(camp) = ctl.camp.as_mut() {
+                        camp.set_scanning(true);
+                    }
+                    ctl.policy.mark_dirty();
+                }
                 Action::RunCamp(cmd) if cmd.is_slow() => start_job(cmd, &mut ctl, &mut job, &job_tx),
+                Action::RunCamp(cmd) if keeper_runs(&mut keeper, &cmd, &mut ctl) => {}
                 Action::RunCamp(cmd) => {
                     let kind = ctl.camp.as_ref().map(|c| c.kind());
                     let (res, hide_on_ok, rescan_wifi) =
-                        execute_camp_command(&cmd, &settings_path, Path::new("/sys"), &mut ctl, audio.as_ref());
+                        execute_camp_command(&cmd, Path::new("/sys"));
                     if !hide_on_ok {
                         if let (Some(k), Some(camp_state)) = (kind, ctl.camp.as_mut()) {
                             camp_state.update_snapshot(read_camp_snapshot(k, rescan_wifi));
@@ -814,22 +906,22 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         close_menu!(false);
                     }
                 }
-                Action::RunConfig(cmd) => {
-                    let res = if let ConfigCommand::SetMotionMode(mode) = cmd {
-                        ctl.policy.set_motion_mode(mode);
-                        if let Some(cfg_state) = ctl.config.as_mut() {
-                            cfg_state.set_motion_mode(mode);
+                Action::RunConfig(ConfigCommand::Set(id, _)) => {
+                    let Some(desk) = ctl.config.as_ref().map(|c| c.desk().clone()) else { continue };
+                    let res = desk.keep(id, &settings_path, &OsRunner);
+                    match (&res, id) {
+                        // What was not kept is not shown either.
+                        (Err(_), _) => {
+                            audio.set_percent(load_menu_sound(&settings_path));
+                            if let Some(c) = ctl.config.as_mut() {
+                                c.set_desk(read_desk(&settings_path));
+                            }
                         }
-                        save_motion_mode(&settings_path, mode)
-                    } else {
-                        let out_res = run_config_command(&cmd, &OsRunner, Path::new("/sys"))
-                            .map_err(|e| e.to_string());
-                        let snap = read_all_settings(&OsRunner, Path::new("/sys"));
-                        if let Some(cfg_state) = ctl.config.as_mut() {
-                            cfg_state.update_snapshot(snap);
-                        }
-                        out_res
-                    };
+                        (_, Id::Motion) => ctl.policy.set_motion_mode(desk.motion()),
+                        (_, Id::NightOn | Id::Warmth | Id::WarmFrom | Id::WarmUntil) => keeper.ask(Chore::Night),
+                        _ if Group::Pointer.has(id) || Group::Keyboard.has(id) => keeper.ask(Chore::Input),
+                        _ => {}
+                    }
                     let _ = ctl.finish_action(res, false, Instant::now());
                 }
                 Action::None => {}
@@ -870,6 +962,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     Ok(k) => {
                         kept = Some(k);
                         wipe = Some(Wipe::new(WipeKind::between(last_screen, ctl.screen), Instant::now()));
+                        unseen = true;
                     }
                     Err(e) => eprintln!("p3r-daemon: screen changes without a wipe: {e}"),
                 }
@@ -892,27 +985,101 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 root_last_selection = ctl.selection;
                 root_selected_at = now;
             }
+            let entered = system_clock.entered(last_screen, ctl.screen, screen_entered_at, now);
             last_screen = ctl.screen;
             // Behind the drops that lead back, Makoto already hangs in place, as in the game.
             let there = if ctl.screen == Screen::Root { stage.steady_elapsed(Screen::Root) } else { 0.0 };
-            screen_entered_at = now.checked_sub(Duration::from_secs_f32(there)).unwrap_or(now);
+            screen_entered_at = entered.checked_sub(Duration::from_secs_f32(there)).unwrap_or(entered);
         }
         if ctl.screen == Screen::Root && ctl.selection != root_last_selection {
             root_last_selection = ctl.selection;
             root_selected_at = now;
         }
         ctl.expire(now);
+        while let Some(result) = keeper.poll() {
+            if let Err(e) = &result {
+                eprintln!("p3r-daemon: screens: {e}");
+            }
+            if let (true, true, Err(e)) = (ctl.is_visible(), ctl.config.is_some(), &result) {
+                if let Some(c) = ctl.config.as_mut() {
+                    c.set_desk(read_desk(&settings_path));
+                }
+                let _ = ctl.finish_action(Err(e.clone()), false, now);
+                drain_cues(&mut ctl, audio.as_ref());
+            } else if ctl.is_visible() && ctl.camp.is_some() {
+                refresh_displays(&mut ctl);
+                if result.is_err() {
+                    let _ = ctl.finish_action(result, false, now);
+                    drain_cues(&mut ctl, audio.as_ref());
+                }
+            }
+        }
+        // The previews of Config: what is playing, and whether the screens are warm already.
+        let hears = ctl.is_visible() && ctl.config.as_ref().is_some_and(|c| c.selected_group() == Group::Sound);
+        if !hears {
+            listener_of_sound = None;
+        } else if listener_of_sound.is_none() {
+            listener_of_sound = Some((may_listen.then(|| crate::listen::Listener::start().map_err(|e| eprintln!("p3r-daemon: {e}")).ok()).flatten(), now));
+        }
+        if let Some(c) = ctl.config.as_mut() {
+            let mut live = c.live.clone();
+            live.warm_now = keeper.is_warm();
+            if let Some((Some(l), looked)) = listener_of_sound.as_mut().filter(|l| now >= l.1 + HEAR) {
+                live.heard = l.heard();
+                *looked = now;
+            }
+            if live != c.live {
+                c.live = live;
+                ctl.policy.mark_dirty();
+            }
+        }
+        let trial = keeper.seconds_left(now);
+        if trial == Some(0) || trial.is_some() && !ctl.is_visible() {
+            if let Err(e) = keeper.take_back(&OsRunner) {
+                eprintln!("p3r-daemon: screens: {e}");
+            }
+            refresh_displays(&mut ctl);
+        }
+        let trial = keeper.seconds_left(now);
+        if let Some(camp) = ctl.camp.as_mut().filter(|c| c.trial() != trial) {
+            camp.set_trial(trial);
+            ctl.policy.mark_dirty();
+        }
         if let Ok(done) = job_rx.try_recv() {
-            job = None;
+            let cmd = job.take();
+            let mut told = false;
             if let Some(camp) = ctl.camp.as_mut() {
                 camp.set_busy(None);
+                told = cmd.is_some_and(|c| camp.finish(&c, &done.result));
                 if let (true, Some(snap)) = (Some(camp.kind()) == done.kind, done.snapshot) {
-                    camp.update_snapshot(snap);
+                    camp.update_live(snap);
                 }
             }
             if ctl.is_visible() {
-                let _ = ctl.finish_action(done.result, false, now);
+                if told && matches!(ctl.screen, Screen::Camp(_)) {
+                    ctl.told_by_page(done.result.is_ok());
+                } else {
+                    let _ = ctl.finish_action(done.result, false, now);
+                }
                 drain_cues(&mut ctl, audio.as_ref());
+            }
+        }
+        let on_links = ctl.is_visible() && ctl.screen == Screen::Camp(CampScreenKind::Commu);
+        if let Some(links) = link_watch.tick(on_links, job.is_some(), now) {
+            if let Some(camp) = ctl.camp.as_mut() {
+                let before = camp.snapshot().clone();
+                let searched = !link_watch.is_searching();
+                camp.set_scanning(!searched);
+                camp.update_live(CampSnapshot::Commu(links));
+                if *camp.snapshot() != before || searched {
+                    ctl.policy.mark_dirty();
+                }
+            }
+        }
+        if let Some(lists) = item_page.poll() {
+            if let Some(camp) = ctl.camp.as_mut().filter(|c| c.kind() == CampScreenKind::Item) {
+                camp.update_snapshot(CampSnapshot::Item(lists));
+                ctl.policy.mark_dirty();
             }
         }
         match light_rx.try_recv() {
@@ -928,6 +1095,21 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             renderer.forget_ui_texture(ICONS_ID_BASE + old);
             ctl.policy.mark_dirty();
         }
+        let on_page = ctl.is_visible() && ctl.screen == Screen::Camp(CampScreenKind::Persona);
+        if guests.turn(on_page, ctl.camp.as_ref().and_then(program_of), now) == Turn::Other {
+            hero_pass.set_guest(guests.assets()).map_err(|e| AppError::Render(e.to_string()))?;
+            guests.old_words().for_each(|id| renderer.forget_ui_texture(id));
+            if let Some(t) = guests.moving_until() {
+                ctl.policy.animate_until(t);
+            }
+            ctl.policy.mark_dirty();
+        }
+        if let (true, Some(w)) = (unseen, wipe.as_mut()) {
+            w.start = now;
+            if w.kind == WipeKind::Open {
+                screen_entered_at = now;
+            }
+        }
         if let Some(w) = wipe {
             if now >= w.end() {
                 wipe = None;
@@ -936,6 +1118,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 ctl.policy.animate_until(w.end());
             }
         }
+        ctl.policy.set_refresh(wl.refresh_mhz());
         if ctl.policy.due(now) {
             if let (Some(t), Some((snap_id, snap_tex))) = (present.as_mut(), snapshot.as_ref()) {
                 let mut attempt = 0;
@@ -966,11 +1149,24 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         out,
                         bg_time,
                         water_surface(ctl.screen),
+                        live,
                         &mut items,
                     )?;
+                    let still = ctl.policy.motion_mode() == MotionMode::Reduced;
+                    if let Some(c) = ctl.config.as_mut() {
+                        if config_moved.0 != c.turns() {
+                            config_moved = (c.turns(), now);
+                        }
+                        c.age = if still { p3r_ui::config::AT_REST } else { now.duration_since(config_moved.1).as_secs_f32() };
+                    }
                     let banner = ctl.banner(now);
                     let still = ctl.policy.motion_mode() == MotionMode::Reduced;
-                    let glass = camp_light.as_ref().map(|l| l.shard_items(ctl.screen, hero_elapsed, still, vp)).unwrap_or_default();
+                    let glass = |on| camp_light.as_ref().map(|l| l.shard_items(ctl.screen, on, hero_elapsed, still, vp)).unwrap_or_default();
+                    items.extend(glass(ShardOn::Water));
+                    if let Some(l) = &camp_light {
+                        hero_pass.set_glass(&l.sheet).map_err(|e| AppError::Render(e.to_string()))?;
+                        hero_pass.set_window(Some(l.window(ctl.screen, hero_elapsed, still, vp, out)));
+                    }
                     let specs = match ctl.screen {
                         Screen::Root => {
                             let root_clock = if ctl.policy.motion_mode() == MotionMode::Reduced {
@@ -998,7 +1194,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 vp,
                             )?;
                             items.extend(pre_hero);
-                            items.extend(glass);
+                            items.extend(glass(ShardOn::Shapes));
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
@@ -1031,10 +1227,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 vp,
                             )
                             .unwrap_or_else(|| placeholder_crosshair(&skill_data.param).anchor);
-                            let (clock, _) = ctl.skill_time(now);
-                            let l = build_skill_items(sk, &skill_data, &data.plg, &sheet, &icons.sheet, clock, banner, &white, vp)?;
-                            items.extend(l.under);
-                            items.extend(glass);
+                            // First, so that the GPU draws him while the page is put together.
+                            let mut his = Vec::new();
                             push_m7_hero(
                                 &backdrop_pass,
                                 &mut hero_pass,
@@ -1048,13 +1242,40 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 hero_look,
                                 mask_id,
                                 mask_tex,
-                                &mut items,
+                                &mut his,
                             )?;
+                            let (clock, _) = ctl.skill_time(now);
+                            let l = build_skill_items(sk, &skill_data, &data.plg, &sheet, &icons.sheet, clock, banner, &white, vp)?;
+                            items.extend(l.under);
+                            items.extend(glass(ShardOn::Shapes));
+                            items.extend(his);
                             items.extend(l.over);
                             Some(l.specs)
                         }
                         Screen::System | Screen::Config | Screen::Shortcuts | Screen::Camp(_) => {
                             let missing = |what: &str| PresentError::Other(format!("{what} screen without state"));
+                            // First, so that the GPU draws him while the page is put together.
+                            let mut his = Vec::new();
+                            if guests.takes_the_stage() {
+                                guests.draw(&mut hero_pass, &white, out, now, still, &mut his)?;
+                            } else {
+                                push_m7_hero(
+                                    &backdrop_pass,
+                                    &mut hero_pass,
+                                    &stage,
+                                    &white,
+                                    out,
+                                    hero_style(ctl.screen),
+                                    clip,
+                                    clip_t,
+                                    &hero_cam,
+                                    hero_look,
+                                    mask_id,
+                                    mask_tex,
+                                    &mut his,
+                                )?;
+                            }
+                            stand_aside(&mut his, ctl.screen, vp);
                             let l = match ctl.screen {
                                 Screen::System => {
                                     let Some(sys) = ctl.system.as_ref() else { break Err(missing("system")) };
@@ -1064,31 +1285,17 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 }
                                 Screen::Config => {
                                     let Some(cfg_state) = ctl.config.as_ref() else { break Err(missing("config")) };
-                                    build_config_items(cfg_state, &config_data, &sheet, &icons.sheet, banner, &white, vp)?
+                                    build_config_items(cfg_state, &data.plg, classroom.as_ref(), &sheet, &icons.sheet, banner, &white, vp)?
                                 }
-                                Screen::Shortcuts => build_shortcuts_items(&config_data, &sheet, &icons.sheet, banner, &white, vp)?,
+                                Screen::Shortcuts => build_shortcuts_items(&ctl.keys, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?,
                                 _ => {
                                     let Some(camp_state) = ctl.camp.as_ref() else { break Err(missing("camp")) };
                                     build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?
                                 }
                             };
                             items.extend(l.under);
-                            items.extend(glass);
-                            push_m7_hero(
-                                &backdrop_pass,
-                                &mut hero_pass,
-                                &stage,
-                                &white,
-                                out,
-                                hero_style(ctl.screen),
-                                clip,
-                                clip_t,
-                                &hero_cam,
-                                hero_look,
-                                mask_id,
-                                mask_tex,
-                                &mut items,
-                            )?;
+                            items.extend(glass(ShardOn::Shapes));
+                            items.extend(his);
                             items.extend(l.over);
                             Some(l.specs)
                         }
@@ -1114,8 +1321,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         }
                     }
                     if let Some(w) = &wipe {
-                        items.extend(w.items(now, out, &white, kept.as_ref().map(KeptUi::id)));
+                        items.extend(w.items(now, out, &wipe_art, &white, kept.as_ref().map(KeptUi::id)));
                     }
+                    wl.set_opaque(!wipe.is_some_and(|w| w.kind.shows_desktop()));
                     let r = t.draw_and_present(
                         [out.0 as f32, out.1 as f32],
                         [0.0, 0.0, out.0 as f32, out.1 as f32],
@@ -1141,9 +1349,15 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         }
                         frames_total += 1;
                         let done = Instant::now();
+                        if let (true, Some(w)) = (std::mem::take(&mut unseen), wipe.as_mut()) {
+                            w.start = done;
+                            if w.kind == WipeKind::Open {
+                                screen_entered_at = done;
+                            }
+                        }
                         // The deadline test uses the time the scene was built: a banner whose deadline passed while
                         // this frame was being drawn still needs the frame that erases it.
-                        ctl.policy.after_present_at(now, done);
+                        ctl.policy.after_frame(now, done, done.saturating_duration_since(now).saturating_sub(t.waited));
                         if scrolling {
                             // Measured from the end of the frame: a slow present must not let the deadline lapse.
                             ctl.policy.animate_until(done + Duration::from_millis(100));
@@ -1175,13 +1389,15 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             }
         }
 
-        if let Some(w) = closing {
+        if let Some(w) = closing.filter(|_| closing_drawn.elapsed() >= ctl.policy.full_interval()) {
             let now = Instant::now();
+            closing_drawn = now;
+            wl.set_opaque(false);
             let drawn = match present.as_mut() {
                 Some(t) if now < w.end() => {
                     let out = t.extent();
                     let mut items = last_items.clone();
-                    items.extend(w.items(now, out, &white, None));
+                    items.extend(w.items(now, out, &wipe_art, &white, None));
                     let size = [out.0 as f32, out.1 as f32];
                     t.draw_and_present(size, [0.0, 0.0, size[0], size[1]], [0.0, 0.0, 0.0, 1.0], &items)
                 }
@@ -1193,16 +1409,17 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         }
 
         let now = Instant::now();
-        let closing_wake = closing.is_some().then_some(MIN_FRAME_INTERVAL);
+        let closing_wake = closing.is_some().then(|| ctl.policy.full_interval().saturating_sub(closing_drawn.elapsed()));
         let repeat_wake = if ctl.is_visible() {
             wl.next_repeat_timeout(now)
         } else {
             None
         };
         // Nothing else wakes the loop when the pictures are ready.
-        let icons_wake = icons.is_waiting().then_some(Duration::from_millis(30));
-        let job_wake = job.is_some().then_some(Duration::from_millis(100));
-        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(icons_wake, job_wake));
+        let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting()).then_some(Duration::from_millis(30));
+        let hear_wake = listener_of_sound.as_ref().filter(|l| l.0.is_some()).map(|l| (l.1 + HEAR).saturating_duration_since(now));
+        let job_wake = (job.is_some() || keeper.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
+        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(link_watch.wake(now), hear_wake)));
         wl.wait(Some(listener.as_raw_fd()), timeout)?;
     }
 }
@@ -1259,9 +1476,19 @@ pub fn fallback_backdrop() -> SnapshotImage {
     }
 }
 
-/// Opens the overlay and says what stands in the water: the wallpaper if the shell left it, else the whole screen.
-fn show<'r>(wl: &mut Wl, renderer: &'r Renderer, wallpapers: &mut Wallpapers) -> Result<(Arc<Texture>, PresentTarget<'r>), AppError> {
-    let wallpaper = wl.next_output().and_then(|(name, size)| wallpapers.load(&name, size));
+/// Opens the overlay and says what stands in the water: the screen as it is now, or the wallpaper if that is chosen and
+/// the shell left it. The flag tells that it is the screen.
+fn show<'r>(
+    wl: &mut Wl,
+    renderer: &'r Renderer,
+    wallpapers: &mut Wallpapers,
+    backdrop: MenuBackdrop,
+) -> Result<(Arc<Texture>, bool, PresentTarget<'r>), AppError> {
+    let wallpaper = match backdrop {
+        MenuBackdrop::Screen => None,
+        MenuBackdrop::Wallpaper => wl.next_output().and_then(|(name, size)| wallpapers.load(&name, size)),
+    };
+    let live = wallpaper.is_none();
     let snap = match wallpaper.map_or_else(|| wl.snapshot().map(snapshot_texture), Ok) {
         Ok(s) => s,
         Err(e) => {
@@ -1276,7 +1503,7 @@ fn show<'r>(wl: &mut Wl, renderer: &'r Renderer, wallpapers: &mut Wallpapers) ->
     // before hiding it.
     let target = unsafe { renderer.present_target(wl.display_ptr(), surface, w, h) }.map_err(|e| AppError::Render(e.to_string()));
     match target {
-        Ok(t) => Ok((snap, t)),
+        Ok(t) => Ok((snap, live, t)),
         Err(e) => {
             wl.hide();
             Err(e)
@@ -1293,22 +1520,10 @@ mod tests {
         assert_eq!(fit_viewport((1920, 1080)), [0.0, 0.0, 1920.0, 1080.0]);
         let wide = fit_viewport((2560, 1080));
         assert_eq!(wide, [320.0, 0.0, 1920.0, 1080.0]);
-        let tall = fit_viewport((1920, 1200));
-        assert!(
-            (tall[0] - (-106.666_664)).abs() < 1e-2
-                && tall[1] == 0.0
-                && (tall[2] - 2133.333_3).abs() < 1e-2
-                && tall[3] == 1200.0,
-            "{tall:?}"
-        );
-        let small = fit_viewport((942, 1010));
-        assert!(
-            (small[0] - (-426.777_77)).abs() < 1e-2
-                && small[1] == 0.0
-                && (small[2] - 1795.555_5).abs() < 1e-2
-                && small[3] == 1010.0,
-            "{small:?}"
-        );
+        // Nothing is ever cut off: 16:10, 3:2 and upright screens get room above and below.
+        assert_eq!(fit_viewport((1920, 1200)), [0.0, 60.0, 1920.0, 1080.0]);
+        let upright = fit_viewport((1080, 1920));
+        assert!(upright[0] == 0.0 && upright[2] == 1080.0 && (upright[1] * 2.0 + upright[3] - 1920.0).abs() < 1e-2, "{upright:?}");
     }
 
     #[test]
@@ -1325,10 +1540,7 @@ mod tests {
                 (b[0] - (vp[0] + vp[2])).abs() < 1e-2 && (b[1] - (vp[1] + vp[3])).abs() < 1e-2,
                 "{out:?}: {b:?} vs {vp:?}"
             );
-            assert!(
-                (vp[3] - out.1 as f32).abs() < 1e-3
-                    && ((vp[0] + vp[2] / 2.0) - out.0 as f32 / 2.0).abs() < 1e-2
-            );
+            assert!(vp[0] >= 0.0 && vp[1] >= 0.0 && ((vp[0] + vp[2] / 2.0) - out.0 as f32 / 2.0).abs() < 1e-2);
         }
     }
 

@@ -16,6 +16,8 @@
 *.utoc
 *.otf
 *.ttf
+# Open fonts of the interface, not from the game.
+!fonts/*/*.ttf
 *.wav
 # Synthesised by scripts/build-chime.py, not from the game.
 !shell/p3r-shell/chime.wav
@@ -24,6 +26,8 @@
 *.awb
 *.acb
 *.mp4
+# Recorded from the running desktop.
+!docs/videos/showcase.mp4
 *.mkv
 
 # Build & tool caches
@@ -40,3 +44,5 @@ __pycache__/
 tools/**/obj/
 tools/**/bin/
 out/
+# Recordings of the running desktop for the showcase page.
+!site/media/*.mp4

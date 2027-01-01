@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cuts the game's date display and floor numbers into the pictures GameDate.qml and HudBar.qml read.
+"""Cuts the game's date display and floor numbers into the pictures GameDate.qml, HudBar.qml and the Config page read.
 
 usage: build-hud.py [--store EXTRACT_DIR] [--out DIR]
 
@@ -13,6 +13,9 @@ UI, WAVE = "P3R/Content/L10N/en/Xrd777/UI", "P3R/Content/Xrd777/UI/Facility/DAY_
 SOURCES = {"day": (f"{UI}/Field/Day/T_UI_Field_Day_00_texture.png", (2048, 1024)),
            "brush": (f"{UI}/Field/Day/T_UI_Field_Day_02_texture.png", (1024, 512)),
            "floor": (f"{UI}/MiniMap/T_UI_MiniMap_00_texture.png", (1024, 512)),
+           "mail": (f"{UI}/Mail/Texture/T_UI_Mail_Main_00_texture.png", (2048, 1024)),
+           "party": ("P3R/Content/Xrd777/UI/PartyPanel/T_UI_Battle_PartyPanel_00_texture.png", (1024, 512)),
+           "classroom": ("P3R/Content/Xrd777/UI/Configuration/Textures/T_UI_Camp_Config_Brightness.png", (1024, 512)),
            "all": (f"{WAVE}MaskAll_00.png", (1024, 256)),
            **{f"form{i}": (f"{WAVE}Form_0{i}.png", (1024, 256)) for i in range(4)},
            **{f"mask{i}": (f"{WAVE}Form_Mask_0{i}.png", (1024, 256)) for i in range(4)},
@@ -23,6 +26,10 @@ TIMES = {"EarlyMorning": (967, 323), "Morning": (1209, 323), "LunchTime": (1451,
 FLOOR = {"0": (18, 11, 98, 123), "1": (142, 11, 197, 123), "2": (237, 11, 322, 123), "3": (346, 11, 428, 123), "4": (15, 142, 95, 254),
          "5": (127, 142, 209, 254), "6": (240, 142, 322, 254), "7": (360, 142, 436, 254), "8": (15, 273, 97, 385), "9": (125, 273, 208, 385),
          "F": (235, 273, 284, 340)}
+# The mail screen: titles, the mark of a new one, the envelope, the shape a sender's picture is cut to, and the picture of
+# a sender nobody knows.
+MAIL = {"word": (9, 145, 647, 335), "today": (383, 66, 695, 125), "new": (1036, 4, 1300, 50), "bang": (664, 140, 688, 184),
+        "envelope": (1420, 167, 1590, 273), "chip": (5, 349, 216, 472), "stranger": (1165, 877, 1376, 1000)}
 CYAN, GREEN = (22, 226, 234), (77, 238, 139)
 
 
@@ -60,6 +67,16 @@ def pictures(src):
         yield f"brush-{name}", tint(brush.crop((1, 254, 877, 506)), colour)
     for name, box in FLOOR.items():
         yield f"floor-{name}", src["floor"].convert("RGBA").crop(box)
+    for name, box in MAIL.items():
+        im = src["mail"].convert("RGBA").crop(box)
+        yield f"mail-{name}", im.crop(im.getchannel("A").point(lambda v: 255 * (v > 20)).getbbox()) if name in ("envelope", "new") else im
+    party = src["party"].convert("RGBA")
+    for i in range(10):  # HP and SP: thin figures on a bold black shape of themselves
+        x = 488 + round(53.3 * i)
+        yield f"bold-{i}", tint(party.crop((x, 4, x + 53, 56)), (0, 0, 0))
+        yield f"thin-{i}", party.crop((x, 62, x + 53, 106))
+    yield "max", party.crop((840, 344, 1001, 388))
+    yield "classroom", src["classroom"].convert("RGBA").crop((140, 70, 884, 442))  # inside its empty rim; what Config shows the night light on
     grey = {k: v.convert("L") for k, v in src.items() if k[:4] in ("form", "mask", "warp") or k == "all"}
     yield "forms", Image.merge("RGB", [grey[f"form{i}"] for i in range(3)])
     yield "masks", Image.merge("RGB", [grey[f"mask{i}"] for i in range(3)])

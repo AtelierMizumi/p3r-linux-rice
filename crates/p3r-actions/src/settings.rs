@@ -1,4 +1,5 @@
 //! Desktop settings backends: audio, display, network, power profiles, and input.
+use crate::displays::{overall, Displays, Night, Screen};
 use crate::runner::{ActionError, CmdRunner};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -12,10 +13,13 @@ pub struct AudioState {
     pub sink_name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DisplayState {
+    /// All screens together: that of the brightest.
     pub brightness_pct: Option<u8>,
     pub outputs: Vec<String>,
+    pub screens: Vec<Screen>,
+    pub night: Night,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,15 +39,6 @@ pub struct PowerState {
 pub struct InputState {
     pub ime_status: String,
     pub keyboard_layout: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SettingsSnapshot {
-    pub audio: Result<AudioState, String>,
-    pub display: Result<DisplayState, String>,
-    pub network: Result<NetworkState, String>,
-    pub power: Result<PowerState, String>,
-    pub input: Result<InputState, String>,
 }
 
 pub fn read_audio(runner: &dyn CmdRunner) -> Result<AudioState, ActionError> {
@@ -137,16 +132,16 @@ pub fn toggle_mute(runner: &dyn CmdRunner) -> Result<(), ActionError> {
 }
 
 pub fn read_display(runner: &dyn CmdRunner) -> Result<DisplayState, ActionError> {
-    let brightness_pct = read_brightness_pct(runner)?;
+    let laptop = read_brightness_pct(runner)?;
     let out = runner.run("niri", &["msg", "--json", "outputs"])?;
     let outputs = parse_niri_outputs(&out.stdout)?;
-    Ok(DisplayState {
-        brightness_pct,
-        outputs,
-    })
+    let displays = Displays::from_env(runner);
+    let screens = displays.screens_of(&out.stdout, laptop)?;
+    let brightness_pct = overall(&screens).or(laptop);
+    Ok(DisplayState { brightness_pct, outputs, screens, night: displays.night() })
 }
 
-fn read_brightness_pct(runner: &dyn CmdRunner) -> Result<Option<u8>, ActionError> {
+pub(crate) fn read_brightness_pct(runner: &dyn CmdRunner) -> Result<Option<u8>, ActionError> {
     let cur_out = match runner.run("brightnessctl", &["get"]) {
         Ok(o) => o,
         Err(ActionError::Spawn { .. } | ActionError::Failed { .. }) => return Ok(None),
@@ -304,7 +299,26 @@ pub fn set_wifi(on: bool, runner: &dyn CmdRunner) -> Result<(), ActionError> {
     Ok(())
 }
 
-pub fn read_power(sysfs_root: &Path) -> Result<PowerState, ActionError> {
+/// The service of power-profiles-daemon, which tuned-ppd offers too. It may write the profile; the menu, which is not
+/// root, may not.
+const POWER_SERVICE: [&str; 3] = ["net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"];
+
+/// The profile in use and those there are, or `None` without the service.
+fn service_power(runner: &dyn CmdRunner) -> Option<(String, Vec<String>)> {
+    let [name, path, interface] = POWER_SERVICE;
+    let out = runner
+        .run_within(3, "busctl", &["--system", "--json=short", "call", name, path, "org.freedesktop.DBus.Properties", "GetAll", "s", interface])
+        .ok()?;
+    let v: serde_json::Value = serde_json::from_str(&out.stdout).ok()?;
+    let props = &v["data"][0];
+    let choices: Vec<String> = props["Profiles"]["data"].as_array()?.iter().filter_map(|p| Some(p["Profile"]["data"].as_str()?.to_string())).collect();
+    (!choices.is_empty()).then_some((props["ActiveProfile"]["data"].as_str()?.to_string(), choices))
+}
+
+pub fn read_power(sysfs_root: &Path, runner: &dyn CmdRunner) -> Result<PowerState, ActionError> {
+    if let Some((profile, choices)) = service_power(runner) {
+        return Ok(PowerState { profile: Some(profile), choices, battery_summary: read_battery_summary(sysfs_root)? });
+    }
     let acpi_dir = sysfs_root.join("firmware/acpi");
     let profile = read_optional_trimmed(&acpi_dir.join("platform_profile"))?;
     let choices = match read_optional_trimmed(&acpi_dir.join("platform_profile_choices"))? {
@@ -366,7 +380,14 @@ fn read_battery_summary(sysfs_root: &Path) -> Result<Option<String>, ActionError
     })
 }
 
-pub fn set_power_profile(sysfs_root: &Path, profile: &str) -> Result<(), ActionError> {
+pub fn set_power_profile(sysfs_root: &Path, runner: &dyn CmdRunner, profile: &str) -> Result<(), ActionError> {
+    if let Some((_, choices)) = service_power(runner) {
+        if !choices.iter().any(|c| c == profile) {
+            return Err(ActionError::Unavailable(format!("unsupported power profile {profile:?}; available: {}", choices.join(", "))));
+        }
+        let [name, path, interface] = POWER_SERVICE;
+        return runner.run_within(5, "busctl", &["--system", "set-property", name, path, interface, "ActiveProfile", "s", profile]).map(|_| ());
+    }
     let acpi_dir = sysfs_root.join("firmware/acpi");
     let choices_path = acpi_dir.join("platform_profile_choices");
     let choices_text = match std::fs::read_to_string(&choices_path) {
@@ -442,16 +463,6 @@ fn parse_niri_keyboard_layout(stdout: &str) -> Result<String, ActionError> {
     Ok(active.to_string())
 }
 
-pub fn read_all_settings(runner: &dyn CmdRunner, sysfs_root: &Path) -> SettingsSnapshot {
-    SettingsSnapshot {
-        audio: read_audio(runner).map_err(|e| e.to_string()),
-        display: read_display(runner).map_err(|e| e.to_string()),
-        network: read_network(runner).map_err(|e| e.to_string()),
-        power: read_power(sysfs_root).map_err(|e| e.to_string()),
-        input: read_input(runner).map_err(|e| e.to_string()),
-    }
-}
-
 /// Compact top-left live desktop telemetry captured on Show / Config exit (zero idle polling).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusBadgeSnapshot {
@@ -513,9 +524,9 @@ pub fn read_status_badge(sysfs_root: &Path, runner: &dyn CmdRunner) -> StatusBad
 /// Adaptive animation pacing budget for the overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MotionMode {
-    /// Continuous 60 fps while visible (`16_667` us).
+    /// Every refresh of the screen while visible, or every second one where drawing takes longer than a refresh.
     Full,
-    /// 60 fps for 2 s after input, 30 fps for 2.5 s more, then sleeps at 0 fps until input.
+    /// The rate of the screen for 1.5 s after input, 30 fps until 3 s, then sleeps at 0 fps until input.
     #[default]
     Balanced,
     /// Only draws on state change or transition deadlines; rests at 0 fps otherwise.
@@ -533,8 +544,8 @@ impl MotionMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Full => "Full (60 fps)",
-            Self::Balanced => "Balanced (Adaptive 60->30->0 fps)",
+            Self::Full => "Full (rate of the screen)",
+            Self::Balanced => "Balanced (rate of the screen, then 30, then 0 fps)",
             Self::Reduced => "Reduced (Event-driven 0 fps)",
         }
     }
@@ -609,8 +620,32 @@ pub fn save_menu_sound(path: &Path, pct: u8) -> Result<(), String> {
     save_key(path, "menu_sound", Value::from(pct.min(100)))
 }
 
-/// Writes one setting and keeps the others.
-fn save_key(path: &Path, key: &str, value: Value) -> Result<(), String> {
+/// What stands in the water behind the menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MenuBackdrop {
+    /// The screen as it was when the menu opened, windows and all.
+    #[default]
+    Screen,
+    /// The wallpaper alone.
+    Wallpaper,
+}
+
+/// `"menu_backdrop": "screen"` or `"wallpaper"`. Edited by hand; the menu reads it each time it opens.
+pub fn load_menu_backdrop(path: &Path) -> MenuBackdrop {
+    let value = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    match value.as_ref().and_then(|v| v.get("menu_backdrop")).and_then(Value::as_str) {
+        Some("wallpaper") => MenuBackdrop::Wallpaper,
+        _ => MenuBackdrop::Screen,
+    }
+}
+
+/// Takes one setting out again.
+pub(crate) fn drop_key(path: &Path, key: &str) -> Result<(), String> {
+    save_key(path, key, Value::Null)
+}
+
+/// Writes one setting and keeps the others; `Null` takes it out.
+pub(crate) fn save_key(path: &Path, key: &str, value: Value) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -619,7 +654,11 @@ fn save_key(path: &Path, key: &str, value: Value) -> Result<(), String> {
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    obj.insert(key.to_string(), value);
+    if value.is_null() {
+        obj.remove(key);
+    } else {
+        obj.insert(key.to_string(), value);
+    }
     let body = serde_json::to_vec_pretty(&Value::Object(obj)).map_err(|e| e.to_string())?;
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
     std::fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;
@@ -632,6 +671,22 @@ fn save_key(path: &Path, key: &str, value: Value) -> Result<(), String> {
 #[cfg(test)]
 mod motion_tests {
     use super::*;
+
+    #[test]
+    fn the_live_screen_stands_behind_the_menu_unless_the_wallpaper_is_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert_eq!(load_menu_backdrop(&path), MenuBackdrop::Screen, "no file");
+        for (body, want) in [
+            (r#"{"menu_backdrop":"wallpaper"}"#, MenuBackdrop::Wallpaper),
+            (r#"{"menu_backdrop":"screen"}"#, MenuBackdrop::Screen),
+            (r#"{"menu_backdrop":"moon"}"#, MenuBackdrop::Screen),
+            ("{", MenuBackdrop::Screen),
+        ] {
+            std::fs::write(&path, body).unwrap();
+            assert_eq!(load_menu_backdrop(&path), want, "{body}");
+        }
+    }
 
     #[test]
     fn the_menu_sound_is_kept_beside_the_other_settings() {

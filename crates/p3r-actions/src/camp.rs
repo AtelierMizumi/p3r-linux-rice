@@ -204,6 +204,26 @@ fn newest_files(dirs: &[PathBuf]) -> Vec<RecentFile> {
     collected.into_iter().take(40).map(|(_, f)| f).collect()
 }
 
+/// True when only the autofs trap covers `path`, by `/proc/self/mountinfo`: a look at the path would then make systemd
+/// mount the drive, and wait for the device timeout when the drive is unplugged.
+fn waits_for_a_mount(path: &Path, mountinfo: &str) -> bool {
+    mountinfo
+        .lines()
+        .filter_map(|l| {
+            let (mount, fs) = l.split_once(" - ")?;
+            let point = mount.split(' ').nth(4)?.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\");
+            path.starts_with(&point).then(|| (Path::new(&point).components().count(), fs.starts_with("autofs ")))
+        })
+        // The deepest mount point holds the path; of several mounts on it, `max_by_key` keeps the last, which is on top.
+        .max_by_key(|(depth, _)| *depth)
+        .is_some_and(|(_, autofs)| autofs)
+}
+
+/// The files that are there. Files on a drive that is not mounted are left out without a look at them.
+pub fn reachable_files(files: Vec<RecentFile>, mountinfo: &str, mut exists: impl FnMut(&Path) -> bool) -> Vec<RecentFile> {
+    files.into_iter().filter(|f| !waits_for_a_mount(Path::new(&f.path), mountinfo) && exists(Path::new(&f.path))).collect()
+}
+
 pub fn read_items(
     runner: &dyn CmdRunner,
     xbel_path: Option<&Path>,
@@ -229,10 +249,8 @@ pub fn read_items(
     let mut recent_files = Vec::new();
     if let Some(xp) = xbel_path {
         if let Ok(xml) = std::fs::read_to_string(xp) {
-            recent_files = parse_recently_used_xbel(&xml)
-                .into_iter()
-                .filter(|f| Path::new(&f.path).exists())
-                .collect();
+            let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+            recent_files = reachable_files(parse_recently_used_xbel(&xml), &mountinfo, Path::exists);
         }
     }
     if recent_files.is_empty() {
@@ -295,14 +313,28 @@ pub fn copy_clipboard_entry(entry: &ClipboardEntry) -> Result<(), ActionError> {
 }
 
 pub fn open_recent_file(path: &str, _runner: &dyn CmdRunner) -> Result<(), ActionError> {
-    let mut cmd = Command::new("xdg-open");
-    cmd.arg(path)
+    start("xdg-open", path)
+}
+
+/// NetworkManager's own editor, in the session's terminal, for all that Social Link leaves out: hidden networks,
+/// those with an account, DNS, WireGuard.
+pub fn open_network_settings() -> Result<(), ActionError> {
+    start_with("p3r-niri-session", &["--terminal", "nmtui"])
+}
+
+fn start(program: &str, arg: &str) -> Result<(), ActionError> {
+    start_with(program, &[arg])
+}
+
+fn start_with(program: &str, args: &[&str]) -> Result<(), ActionError> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     strip_daemon_env(&mut cmd);
     cmd.spawn().map_err(|e| ActionError::Spawn {
-        program: "xdg-open".into(),
+        program: program.into(),
         message: e.to_string(),
     })?;
     Ok(())
@@ -335,6 +367,8 @@ pub struct BluetoothDevice {
 pub struct EquipSnapshot {
     pub audio: Result<AudioState, String>,
     pub sinks: Vec<AudioSink>,
+    /// Microphones and other inputs, in the same words.
+    pub mics: Vec<AudioSink>,
     pub display: Result<DisplayState, String>,
     pub bluetooth: Vec<BluetoothDevice>,
 }
@@ -411,6 +445,8 @@ pub fn parse_wpctl_sinks(stdout: &str) -> Vec<AudioSink> {
 pub fn parse_pactl_sinks(json: &str, default: &str) -> Vec<AudioSink> {
     let all: Vec<Value> = serde_json::from_str(json).unwrap_or_default();
     all.iter()
+        // Each output is also an input that records what it plays; nobody speaks into that.
+        .filter(|s| s["properties"]["device.class"].as_str() != Some("monitor"))
         .filter_map(|s| {
             let id = s["properties"]["object.id"].as_str()?.parse().ok()?;
             let name = s["description"].as_str().or_else(|| s["name"].as_str())?;
@@ -439,15 +475,26 @@ fn friendly_sink_name(name: &str) -> String {
         if name.ends_with("Headphones") {
             return "Headphone jack".into();
         }
+        if name.ends_with("Digital Microphone") {
+            return "Laptop microphone".into();
+        }
+        if name.ends_with("Stereo Microphone") {
+            return "Headset jack microphone".into();
+        }
     }
     name.to_string()
 }
 
-fn read_sinks(runner: &dyn CmdRunner) -> Vec<AudioSink> {
+/// `kind` is "sink" or "source".
+fn read_pactl(kind: &str, runner: &dyn CmdRunner) -> Vec<AudioSink> {
     // In a locale with decimal commas pactl writes numbers that are not JSON.
     let pactl = |args: &[&str]| runner.run("env", &[&["LC_ALL=C", "pactl"], args].concat()).map(|o| o.stdout);
-    let default = pactl(&["get-default-sink"]).unwrap_or_default();
-    let sinks = pactl(&["--format=json", "list", "sinks"]).map(|j| parse_pactl_sinks(&j, default.trim())).unwrap_or_default();
+    let default = pactl(&[&format!("get-default-{kind}")]).unwrap_or_default();
+    pactl(&["--format=json", "list", &format!("{kind}s")]).map(|j| parse_pactl_sinks(&j, default.trim())).unwrap_or_default()
+}
+
+fn read_sinks(runner: &dyn CmdRunner) -> Vec<AudioSink> {
+    let sinks = read_pactl("sink", runner);
     if !sinks.is_empty() {
         return sinks;
     }
@@ -516,6 +563,7 @@ pub fn read_equip(runner: &dyn CmdRunner) -> EquipSnapshot {
     EquipSnapshot {
         audio,
         sinks,
+        mics: read_pactl("source", runner),
         display,
         bluetooth,
     }
@@ -526,6 +574,12 @@ pub fn set_default_sink(id: u32, runner: &dyn CmdRunner) -> Result<(), ActionErr
     let id_s = id.to_string();
     runner.run("wpctl", &["set-default", &id_s])?;
     runner.run("wpctl", &["set-mute", &id_s, "0"])?;
+    Ok(())
+}
+
+/// Listens to this microphone from now on. One that is muted stays muted: nobody should be heard by surprise.
+pub fn set_default_mic(id: u32, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner.run("wpctl", &["set-default", &id.to_string()])?;
     Ok(())
 }
 
@@ -610,12 +664,22 @@ pub struct NiriWorkspace {
     pub is_active: bool,
     pub is_focused: bool,
     pub window_count: usize,
+    /// The window in front there.
+    pub front: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PersonaSnapshot {
     pub windows: Vec<NiriWindow>,
     pub workspaces: Vec<NiriWorkspace>,
+}
+
+impl PersonaSnapshot {
+    /// The window that stands for a workspace: the one in front there, or any while niri has not said which.
+    pub fn front_window(&self, workspace: &NiriWorkspace) -> Option<&NiriWindow> {
+        let mut here = self.windows.iter().filter(|w| w.workspace_id == Some(workspace.id));
+        here.clone().find(|w| Some(w.id) == workspace.front).or_else(|| here.next())
+    }
 }
 
 pub fn parse_niri_windows(json: &str) -> Result<Vec<NiriWindow>, ActionError> {
@@ -702,6 +766,7 @@ pub fn parse_niri_workspaces(
             is_active,
             is_focused,
             window_count,
+            front: item.get("active_window_id").and_then(Value::as_u64),
         });
     }
     wss.sort_by_key(|w| (w.output.clone(), w.idx));
@@ -984,7 +1049,7 @@ pub fn read_status(
     };
 
     let temp_c = read_max_thermal_c(sys_root);
-    let power = read_power(sys_root).map_err(|e| e.to_string());
+    let power = read_power(sys_root, runner).map_err(|e| e.to_string());
 
     StatusSnapshot {
         cpu_model,
@@ -1088,6 +1153,7 @@ pub fn load_quest_tasks(path: &Path) -> Vec<QuestTask> {
     let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&bytes) else {
         return default_quest_tasks();
     };
+    let was_empty = arr.is_empty();
     let parsed: Vec<QuestTask> = arr
         .into_iter()
         .enumerate()
@@ -1116,16 +1182,18 @@ pub fn load_quest_tasks(path: &Path) -> Vec<QuestTask> {
             })
         })
         .collect();
-    if parsed.is_empty() {
+    // An empty list is one that its owner emptied; one without a single readable task is broken.
+    if parsed.is_empty() && !was_empty {
         default_quest_tasks()
     } else {
         parsed
     }
 }
 
-/// Puts the shared task list first. The examples are only for a desktop that has neither list.
-pub fn add_shared_tasks(quests: &mut QuestSnapshot, own_list: bool, shared: Vec<QuestTask>) {
-    if !shared.is_empty() && !own_list {
+/// Puts the shared task list first. The examples are only for a desktop that has neither list; an emptied one
+/// is a list too.
+pub fn add_shared_tasks(quests: &mut QuestSnapshot, own_list: bool, has_shared: bool, shared: Vec<QuestTask>) {
+    if has_shared && !own_list {
         quests.tasks.clear();
     }
     quests.tasks.splice(0..0, shared);
@@ -1162,6 +1230,13 @@ pub fn toggle_quest_task(path: &Path, id: &str) -> Result<(), ActionError> {
     if let Some(task) = tasks.iter_mut().find(|t| t.id == id) {
         task.done = !task.done;
     }
+    save_quest_tasks(path, &tasks)
+}
+
+/// Takes a task off the list for good.
+pub fn remove_quest_task(path: &Path, id: &str) -> Result<(), ActionError> {
+    let mut tasks = load_quest_tasks(path);
+    tasks.retain(|t| t.id != id);
     save_quest_tasks(path, &tasks)
 }
 
@@ -1250,21 +1325,86 @@ pub fn restart_user_service(unit: &str, runner: &dyn CmdRunner) -> Result<(), Ac
 // 6. COMMU (Social Link) — Network, Saved Connections & Wi-Fi Scan
 // ============================================================================
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WifiAp {
     pub in_use: bool,
     pub ssid: String,
     pub signal: u8,
     pub security: String,
+    /// The UUID of the profile that is kept for this network.
+    pub saved: Option<String>,
+    /// 0 when it is not known.
+    pub freq_mhz: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl WifiAp {
+    pub fn band(&self) -> Option<&'static str> {
+        match self.freq_mhz {
+            2400..=2500 => Some("2.4 GHz"),
+            4900..=5924 => Some("5 GHz"),
+            5925..=7125 => Some("6 GHz"),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SavedConnection {
     pub name: String,
     pub conn_type: String,
     pub device: String,
     pub active: bool,
+    pub uuid: String,
 }
+
+/// What it takes to join a network that is not saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WifiLock {
+    Open,
+    Password,
+    /// A company login or an old kind of key.
+    Other,
+}
+
+pub fn wifi_lock(security: &str) -> WifiLock {
+    if security.contains("802.1X") || security.contains("WEP") {
+        WifiLock::Other
+    } else if security.contains("WPA") {
+        WifiLock::Password
+    } else {
+        WifiLock::Open
+    }
+}
+
+/// A password. It never shows in a log.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+/// How to join a network: `saved` is its profile, `password` a new one that was typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WifiJoin {
+    pub ssid: String,
+    pub security: String,
+    pub saved: Option<String>,
+    pub password: Option<Secret>,
+}
+
+/// Whether a reading looks for networks again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scan {
+    No,
+    /// When the last search is half a minute old. Takes some seconds then.
+    Auto,
+    Yes,
+}
+
+pub const WRONG_PASSWORD: &str = "The password is not right.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CommuSnapshot {
@@ -1272,6 +1412,76 @@ pub struct CommuSnapshot {
     pub connections: Vec<SavedConnection>,
     pub wifi_aps: Vec<WifiAp>,
     pub bluetooth: Vec<BluetoothDevice>,
+    /// Of this machine in the Wi-Fi network in use.
+    pub address: Option<String>,
+    /// The network wants a sign-in on a web page first.
+    pub portal: bool,
+    /// `None` on a machine without Cloudflare WARP.
+    pub warp: Option<Warp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WarpState {
+    On,
+    Connecting,
+    Off,
+    /// The program is there, its service does not answer.
+    Stopped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Warp {
+    pub state: WarpState,
+    /// Why it is off, in words for the page; empty when there is nothing to say.
+    pub reason: String,
+}
+
+/// The tunnel of WARP as NetworkManager sees it. Only WARP's own service can switch it.
+const WARP_TUNNEL: &str = "CloudflareWARP";
+
+/// One answer of `warp-cli -j status`. The shell reads the same in `Hud.js`, `warpState`.
+pub fn parse_warp(json: &str) -> Option<Warp> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let state = match v["status"].as_str()? {
+        "Connected" => WarpState::On,
+        "Connecting" => WarpState::Connecting,
+        _ => WarpState::Off,
+    };
+    let key = v["reason"].as_str().or_else(|| v["reason"].as_object()?.keys().next().map(String::as_str)).unwrap_or("");
+    let reason = match key {
+        _ if state != WarpState::Off => "",
+        "InternalTunnelError" => "The tunnel broke",
+        "SettingsChanged" => "Its settings changed",
+        "Manual" => "Turned off by hand",
+        "NoNetwork" => "There is no network",
+        _ => "",
+    };
+    Some(Warp { state, reason: reason.into() })
+}
+
+pub fn read_warp(runner: &dyn CmdRunner) -> Option<Warp> {
+    match runner.run_within(3, "warp-cli", &["-j", "status"]) {
+        Ok(o) => parse_warp(&o.stdout),
+        // 127 is what `timeout` says when there is no such program.
+        Err(ActionError::Spawn { .. } | ActionError::Failed { code: Some(127), .. }) => None,
+        Err(_) => Some(Warp { state: WarpState::Stopped, reason: String::new() }),
+    }
+}
+
+/// Switches WARP and looks every `pause` whether it has done so. Its terms are for the owner to accept, never for this menu.
+pub fn set_warp(on: bool, pause: std::time::Duration, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner.run_within(10, "warp-cli", &[if on { "connect" } else { "disconnect" }]).map_err(|e| {
+        let terms = matches!(&e, ActionError::Failed { stderr, .. } if stderr.to_lowercase().contains("terms of service"));
+        ActionError::Unavailable(if terms { "Open the WARP app once and accept its terms." } else { "The WARP service does not answer." }.into())
+    })?;
+    for _ in 0..30 {
+        let wanted = if on { WarpState::On } else { WarpState::Off };
+        if read_warp(runner).is_some_and(|w| w.state == wanted) {
+            return Ok(());
+        }
+        std::thread::sleep(pause);
+    }
+    Err(ActionError::Unavailable(format!("{} connected after 15 seconds.", if on { "Not" } else { "Still" })))
 }
 
 pub fn parse_nmcli_wifi_list(stdout: &str) -> Vec<WifiAp> {
@@ -1298,6 +1508,8 @@ pub fn parse_nmcli_wifi_list(stdout: &str) -> Vec<WifiAp> {
             ssid: ssid.clone(),
             signal,
             security,
+            saved: None,
+            freq_mhz: fields.get(4).and_then(|f| f.split_whitespace().next()?.parse().ok()).unwrap_or(0),
         };
         match best_by_ssid.get(&ssid) {
             Some(prev) if prev.in_use || (!entry.in_use && prev.signal >= entry.signal) => {}
@@ -1316,7 +1528,32 @@ pub fn parse_nmcli_wifi_list(stdout: &str) -> Vec<WifiAp> {
     aps
 }
 
+/// The SSID of each saved Wi-Fi profile, with the profile. One in use comes first where several are for one network.
+fn saved_ssids(connections: &[SavedConnection], runner: &dyn CmdRunner) -> Vec<(String, String)> {
+    let wifi: Vec<&str> = connections.iter().filter(|c| c.conn_type == "802-11-wireless").map(|c| c.uuid.as_str()).collect();
+    if wifi.is_empty() {
+        return Vec::new();
+    }
+    let mut args = vec!["-g", "connection.uuid,802-11-wireless.ssid", "connection", "show"];
+    args.extend(wifi.iter().flat_map(|u| ["uuid", *u]));
+    let Ok(out) = runner.run("nmcli", &args) else { return Vec::new() };
+    let mut lines = out.stdout.lines();
+    let mut found = Vec::new();
+    while let Some(line) = lines.next() {
+        if wifi.contains(&line) {
+            if let Some(ssid) = lines.next().and_then(|l| split_nmcli_terse_line(l).into_iter().next()) {
+                found.push((ssid, line.to_string()));
+            }
+        }
+    }
+    found
+}
+
 pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
+    read_links(runner, if rescan { Scan::Yes } else { Scan::No })
+}
+
+pub fn read_links(runner: &dyn CmdRunner, scan: Scan) -> CommuSnapshot {
     let wifi_enabled = runner
         .run("nmcli", &["radio", "wifi"])
         .ok()
@@ -1329,49 +1566,55 @@ pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
     let mut active_devices: BTreeMap<String, String> = BTreeMap::new();
     if let Ok(act) = runner.run(
         "nmcli",
-        &["-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"],
+        &["-t", "-f", "UUID,TYPE,DEVICE", "connection", "show", "--active"],
     ) {
         for line in act.stdout.lines() {
             let f = split_nmcli_terse_line(line.trim_end());
-            if let Some(name) = f.first() {
+            if let Some(uuid) = f.first() {
                 let dev = f.get(2).cloned().unwrap_or_default();
-                active_devices.insert(name.clone(), dev);
+                active_devices.insert(uuid.clone(), dev);
             }
         }
     }
 
     let mut connections = Vec::new();
-    if let Ok(all) = runner.run("nmcli", &["-t", "-f", "NAME,TYPE", "connection", "show"]) {
+    if let Ok(all) = runner.run("nmcli", &["-t", "-f", "NAME,UUID,TYPE", "connection", "show"]) {
         for line in all.stdout.lines() {
             let f = split_nmcli_terse_line(line.trim_end());
             let Some(name) = f.first().filter(|n| !n.is_empty()) else {
                 continue;
             };
-            let conn_type = f.get(1).cloned().unwrap_or_default();
+            let uuid = f.get(1).cloned().unwrap_or_default();
+            let conn_type = f.get(2).cloned().unwrap_or_default();
             // Plumbing of containers and of the machine itself, nothing to connect with.
-            if matches!(conn_type.as_str(), "bridge" | "loopback" | "veth") {
+            if matches!(conn_type.as_str(), "bridge" | "loopback" | "veth") || (conn_type == "tun" && name == WARP_TUNNEL) {
                 continue;
             }
-            let device = active_devices.get(name).cloned().unwrap_or_default();
-            let active = active_devices.contains_key(name);
+            let device = active_devices.get(&uuid).cloned().unwrap_or_default();
+            let active = active_devices.contains_key(&uuid);
             connections.push(SavedConnection {
                 name: name.clone(),
                 conn_type,
                 device,
                 active,
+                uuid,
             });
         }
     }
     connections.sort_by(|a, b| b.active.cmp(&a.active).then_with(|| a.name.cmp(&b.name)));
 
-    let rescan_arg = if rescan { "yes" } else { "no" };
-    let wifi_aps = runner
+    let rescan_arg = match scan {
+        Scan::No => "no",
+        Scan::Auto => "auto",
+        Scan::Yes => "yes",
+    };
+    let mut wifi_aps = runner
         .run(
             "nmcli",
             &[
                 "-t",
                 "-f",
-                "IN-USE,SSID,SIGNAL,SECURITY",
+                "IN-USE,SSID,SIGNAL,SECURITY,FREQ",
                 "device",
                 "wifi",
                 "list",
@@ -1382,7 +1625,23 @@ pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
         .map(|o| parse_nmcli_wifi_list(&o.stdout))
         .unwrap_or_default();
 
+    let saved = saved_ssids(&connections, runner);
+    for ap in &mut wifi_aps {
+        ap.saved = saved.iter().find(|(ssid, _)| *ssid == ap.ssid).map(|(_, uuid)| uuid.clone());
+    }
+    let address = connections
+        .iter()
+        .find(|c| c.active && c.conn_type == "802-11-wireless" && !c.device.is_empty())
+        .and_then(|c| runner.run("nmcli", &["-g", "IP4.ADDRESS", "device", "show", &c.device]).ok())
+        .and_then(|o| o.stdout.trim().split('/').next().map(str::to_string))
+        .filter(|a| !a.is_empty());
+    // Only this answer is of use: "limited" also comes when a firewall or a VPN keeps the check from its server.
+    let portal = runner.run("nmcli", &["networking", "connectivity"]).is_ok_and(|o| o.stdout.trim() == "portal");
+
     CommuSnapshot {
+        address,
+        portal,
+        warp: read_warp(runner),
         wifi_enabled,
         connections,
         wifi_aps,
@@ -1390,19 +1649,94 @@ pub fn read_commu(runner: &dyn CmdRunner, rescan: bool) -> CommuSnapshot {
     }
 }
 
+/// Waits for NetworkManager at most this long, in seconds.
+const LINK_WAIT: &str = "30";
+
+/// `nmcli` for something that takes its time. Its reasons are read here, so they must not be translated.
+fn nmcli_waiting(args: &[&str], runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner
+        .run_within(40, "env", &[&["LC_ALL=C", "nmcli", "-w", LINK_WAIT], args].concat())
+        .map(|_| ())
+        .map_err(|e| ActionError::Unavailable(link_error(&e).into()))
+}
+
+/// Why a connection failed, in words for the page. The text of `nmcli` itself is never shown.
+fn link_error(e: &ActionError) -> &'static str {
+    let ActionError::Failed { stderr, code, .. } = e else { return "No answer. Try again." };
+    let says = |words: &[&str]| words.iter().any(|w| stderr.contains(w));
+    if says(&["Secrets were required", "secrets", "psk"]) {
+        WRONG_PASSWORD
+    } else if says(&["could not be found", "No network with SSID", "No suitable device"]) {
+        "Out of reach."
+    } else if *code == Some(3) || says(&["Timeout expired"]) {
+        "No answer in 30 seconds."
+    } else if says(&["IP configuration"]) {
+        "It gave this machine no address."
+    } else if says(&["Not authorized", "Insufficient privileges", "not authorized"]) {
+        "You are not allowed to change this."
+    } else {
+        "It did not work."
+    }
+}
+
+/// By UUID: two profiles may have the same name.
 pub fn set_connection_active(
-    name: &str,
+    uuid: &str,
     up: bool,
     runner: &dyn CmdRunner,
 ) -> Result<(), ActionError> {
-    let verb = if up { "up" } else { "down" };
-    runner.run("nmcli", &["connection", verb, name])?;
-    Ok(())
+    nmcli_waiting(&["connection", if up { "up" } else { "down" }, "uuid", uuid], runner)
 }
 
-pub fn connect_wifi_ssid(ssid: &str, runner: &dyn CmdRunner) -> Result<(), ActionError> {
-    runner.run("nmcli", &["device", "wifi", "connect", ssid])?;
-    Ok(())
+/// Deletes the profile, and the password with it.
+pub fn forget_connection(uuid: &str, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    runner
+        .run_within(10, "env", &["LC_ALL=C", "nmcli", "connection", "delete", "uuid", uuid])
+        .map(|_| ())
+        .map_err(|e| ActionError::Unavailable(link_error(&e).into()))
+}
+
+/// Joins a network. A password goes to `nmcli` through its standard input: the command line of a program can be read by
+/// every other one.
+pub fn join_wifi(join: &WifiJoin, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    let Some(password) = &join.password else {
+        return match &join.saved {
+            Some(uuid) => nmcli_waiting(&["connection", "up", "uuid", uuid], runner),
+            None => nmcli_waiting(&["device", "wifi", "connect", &join.ssid], runner),
+        };
+    };
+    // `nmcli` cuts such spaces off, and a line break would be a command to it.
+    if password.0.trim() != password.0 || password.0.chars().any(char::is_control) {
+        return Err(ActionError::Unavailable("Spaces at its ends do not work here.".into()));
+    }
+    let nmcli = |args: &[&str]| runner.run_within(10, "env", &[&["LC_ALL=C", "nmcli"], args].concat());
+    let uuid = match &join.saved {
+        Some(uuid) => uuid.clone(),
+        // Not joined by itself until it has worked once.
+        None => {
+            let key = if join.security.contains("WPA1") || join.security.contains("WPA2") { "wpa-psk" } else { "sae" };
+            let added = nmcli(&["connection", "add", "type", "wifi", "con-name", &join.ssid, "ssid", &join.ssid, "autoconnect", "no", "wifi-sec.key-mgmt", key])
+                .map_err(|e| ActionError::Unavailable(link_error(&e).into()))?;
+            added
+                .stdout
+                .rsplit(['(', ')'])
+                .find(|w| w.len() == 36 && w.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+                .map(str::to_string)
+                .ok_or_else(|| ActionError::Unavailable("It did not work.".into()))?
+        }
+    };
+    // Its exit code says nothing about whether the password was kept; going up does. Typed at a terminal, its commands go
+    // to a history file in the home directory: here there is no such place, whatever a later version does.
+    let _ = runner.run_typing(10, &format!("set wifi-sec.psk {}\nsave persistent\nquit\n", password.0), "env", &["HOME=/nonexistent", "nmcli", "connection", "edit", "uuid", &uuid]);
+    let joined = nmcli_waiting(&["connection", "up", "uuid", &uuid], runner);
+    if join.saved.is_none() {
+        // A failure here leaves a network that works now and is not joined by itself later: no reason to say it failed.
+        let _ = match joined {
+            Ok(()) => nmcli(&["connection", "modify", "uuid", &uuid, "connection.autoconnect", "yes"]),
+            Err(_) => nmcli(&["connection", "delete", "uuid", &uuid]),
+        };
+    }
+    joined
 }
 
 // ============================================================================
@@ -1678,18 +2012,33 @@ impl SharedDays {
         id.starts_with("todo:") || id.starts_with("card:")
     }
 
+    /// Whether there is a shared task list, be it empty.
+    pub fn has_task_list(&self) -> bool {
+        self.json("todo.json").is_some_and(|v| v["items"].is_array())
+    }
+
     /// Ticks a task off, or back on. Everything else in the file stays.
     pub fn toggle(&self, id: &str) -> Result<(), ActionError> {
+        self.change(id, |tasks, i| tasks[i]["done"] = Value::Bool(tasks[i]["done"] != true))
+    }
+
+    /// Takes a task off the list for good. Everything else in the file stays.
+    pub fn remove(&self, id: &str) -> Result<(), ActionError> {
+        self.change(id, |tasks, i| {
+            tasks.remove(i);
+        })
+    }
+
+    fn change(&self, id: &str, edit: impl FnOnce(&mut Vec<Value>, usize)) -> Result<(), ActionError> {
         let gone = || ActionError::Parse("this task is no longer there".into());
         let (name, list) = if id.starts_with("todo:") { ("todo.json", "items") } else { ("calendarcard.json", "events") };
         let mut v = self.json(name).ok_or_else(gone)?;
         let items = v[list].as_array_mut().ok_or_else(gone)?;
-        let hit = items.iter_mut().enumerate().find(|(i, t)| match id.strip_prefix("card:") {
+        let hit = items.iter().enumerate().position(|(i, t)| match id.strip_prefix("card:") {
             Some(card) => t["id"] == card,
             None => id == format!("todo:{i}:{}", t["title"].as_str().unwrap_or("")),
         });
-        let (_, task) = hit.ok_or_else(gone)?;
-        task["done"] = Value::Bool(task["done"] != true);
+        edit(items, hit.ok_or_else(gone)?);
         let (path, tmp) = (self.dir.join(name), self.dir.join(format!("{name}.p3r.{}", std::process::id())));
         std::fs::write(&tmp, v.to_string() + "\n").and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);

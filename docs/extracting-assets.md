@@ -30,9 +30,10 @@ needed. Run it once after converting, and again after a change to the script. Tr
 
 ## The HUD's art
 
-`scripts/build-hud.py` cuts the date display, moons, words, water and floor digits into
-`~/.local/share/p3r-desktop/hud`. No key is needed; it needs Pillow. The shell reads the folder at its next start. Without
-it the bar keeps its drawn date.
+`scripts/build-hud.py` cuts the date display, moons, words, water, floor digits, mail screen, party figures and the
+classroom of the brightness setting into `~/.local/share/p3r-desktop/hud`. No key is needed; it needs Pillow. The shell and
+the daemon read the folder at their next start. Without it the bar keeps its drawn date and Config shows the night light on
+plain white.
 
 ## The title screen: desktop and lock
 
@@ -49,3 +50,31 @@ real password: `scripts/off-screen.sh -- scripts/test-lock.sh out/lock`.
 `scripts/build-day-change.py` turns the game's day change into `~/.local/share/p3r-desktop/day-change` in a second or two; no
 key is needed. It plays at the first unlock of a new day over an empty desktop. Try it with `p3r-niri-session --day-change`.
 The date last shown is in `~/.local/state/p3r-desktop/day-shown`.
+
+## The floors of Tartarus
+
+`scripts/build-space.py` puts the screen for choosing a floor into `~/.local/share/p3r-desktop/space` in a few seconds: the tower
+joined from its three pictures, sky, clouds, moon and its shadows, digits and words. No key is needed; it needs Pillow and numpy.
+Without the folder `Super+Tab` opens niri's overview. The places of the clouds are the game's own (`DT_DungeonTransferTable`); the
+moon, the tower and the alarm mark were measured on footage.
+
+## Personas and the tarot card
+
+`scripts/build-soul.py` puts seventeen Personas (the hero's, his friends' and the best known others) and the card Makoto holds on Social Link into `~/.local/share/p3r-desktop/soul`
+(about 115 MB) from the extracted game files, `--store`, and the raw card model, `--card-store`. No key is needed. Another machine
+gets the folder with `setup.sh --assets`. The places, turns and words of the Personas are the game's own (`PersonaListLayoutDataAsset`,
+`DT_CampParamPersona`), and so are their three pictures, their light and the formula of their material (`MB_CH_SiBaMkPs`). A program keeps its Persona: which one follows from its name.
+Without the folder both pages show Makoto alone.
+
+## The boot menu
+
+`scripts/build-boot.py` puts the picture of the Limine boot menu into `~/.local/share/p3r-desktop/boot`: the night classroom made
+by `build-title.py` with the game's logo where the title menu has it. No key is needed; it needs Pillow and numpy. See
+[`install-limine.md`](install-limine.md).
+
+## The login screen
+
+`scripts/build-login.py` puts the art of the Load-style login screen into `~/.local/share/p3r-desktop/login`: two atlases, the
+word LOAD, the game's list font, and the wallpaper Mizu remembers in the colours of the save screen (`--wallpaper FILE` for
+another). No key is needed; it needs Pillow and numpy. `install-session.sh` copies the folder into the SDDM theme, so run both
+again after changing the wallpaper: the greeter never reads a home folder.

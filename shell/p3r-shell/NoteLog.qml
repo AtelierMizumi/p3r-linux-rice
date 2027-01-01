@@ -2,12 +2,13 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 
-// The messages of this session, newest first: a white plane that slides out under the count. One white-on-dark row is
-// the chosen one; Enter opens it, Delete closes it, Esc goes back to work.
+// The messages of this session as the game's TODAY'S MAIL: a dark sheet in a thick white frame leans into view from the
+// left. The white row is the chosen one; Enter opens it, Delete closes it, Esc goes back to work.
 PanelWindow {
     id: win
     required property var theme
     required property var notes
+    required property string art
     property string output: ""
 
     screen: Quickshell.screens.find(s => s.name === output) || Quickshell.screens[0]
@@ -20,17 +21,21 @@ PanelWindow {
     visible: notes.logOpen || slide > 0
 
     property real slide: notes.logOpen ? 1 : 0
-    Behavior on slide { NumberAnimation { duration: 260; easing.type: Easing.OutQuart } }
+    Behavior on slide { NumberAnimation { duration: 340; easing.type: Easing.OutQuart } }
 
     MouseArea { anchors.fill: parent; onClicked: win.notes.logOpen = false }
 
+    // The game's 1920 x 1080 units, scaled to this screen: the sheet stands at the left, whole on an upright one too.
     Item {
         id: panel
         focus: true
-        x: -40 - (1 - win.slide) * 760
-        y: 56
-        width: 720
-        height: parent.height - 56
+        readonly property real k: Math.min(win.height / 1080, win.width / 1060)
+        width: 960
+        height: 1080
+        scale: k
+        transformOrigin: Item.TopLeft
+        x: -1100 * k * (1 - win.slide)
+        transform: Rotation { origin.x: 0; origin.y: 1080; angle: -14 * (1 - win.slide) }
         Keys.onPressed: event => {
             const n = win.notes.log[list.currentIndex];
             if (event.key === Qt.Key_Escape || event.key === Qt.Key_Q)
@@ -62,36 +67,60 @@ PanelWindow {
         }
         MouseArea { anchors.fill: parent }
 
-        // The planes start left of the screen: only their right edge may lean into view.
-        Slab { x: -178; width: parent.width + 200; height: parent.height; slant: 150; color: win.theme.shadow; opacity: 0.75 }
-        Slab { x: -191; width: parent.width + 200; height: parent.height; slant: 150; color: win.theme.red }
-        Slab { x: -200; width: parent.width + 200; height: parent.height; slant: 150; color: "#f7fbff" }
+        Rectangle { x: -300; y: -420; width: 1290; height: 1760; rotation: -13; color: "black"; opacity: 0.5; antialiasing: true }
+        Rectangle { x: 37; y: -301; width: 913; height: 1360; rotation: -7.9; radius: 5; color: "#1e1e20"; border.width: 17; border.color: "white"; antialiasing: true }
 
-        Stamp {
-            theme: win.theme
-            x: 58
-            y: -8
-            size: 78
-            spacing: -0.02
-            text: "SOCIAL LINK"
-            color: win.theme.ink
+        component Art: Image {
+            property string name
+            source: win.art === "" ? "" : "file://" + win.art + "/" + name + ".png"
+            smooth: true
+            mipmap: true
         }
+        Item {
+            x: 46
+            y: 34
+            width: 638
+            height: 190
+            rotation: -7.9
+            Art { id: word; name: "mail-word"; visible: false }
+            Tint { source: word; color: "#68686c"; visible: word.status === Image.Ready }
+        }
+        Canvas {
+            x: 632
+            y: 120
+            width: 262
+            height: 134
+            onPaint: {
+                const g = getContext("2d");
+                g.reset();
+                g.fillStyle = "#1716f0";
+                g.moveTo(0, 0);
+                g.lineTo(width, 0);
+                g.lineTo(width / 2, height);
+                g.fill();
+            }
+        }
+        Art { x: 506; y: 138; name: "mail-today" }
+        Art { x: 606; y: 198; name: "mail-new" }
+        Stamp { visible: win.art === ""; theme: win.theme; x: 500; y: 110; size: 80; text: "TODAY'S MAIL" }
+
         Text {
-            x: 64
-            y: 86
-            text: win.notes.log.length === 0 ? "Nothing new. Enjoy the quiet." : win.notes.log.length === 1 ? "1 message" : win.notes.log.length + " messages"
+            visible: win.notes.log.length === 0
+            x: 230
+            y: 330
+            text: "Nothing new. Enjoy the quiet."
             font.family: win.theme.mainFont
-            font.pixelSize: 17
+            font.pixelSize: 32
             font.weight: Font.DemiBold
-            color: "#3d4a68"
+            color: "#c8c8cc"
         }
 
         ListView {
             id: list
-            x: 64
-            y: 126
-            width: 500
-            height: parent.height - 126 - 74
+            x: 100
+            y: 268
+            width: 800
+            height: 1080 - 268 - 96
             clip: true
             spacing: 8
             boundsBehavior: Flickable.StopAtBounds
@@ -101,46 +130,19 @@ PanelWindow {
                 id: row
                 required property var modelData
                 required property int index
-                readonly property bool on: ListView.isCurrentItem
                 width: list.width
-                height: 82
-
-                Slab { x: 6; y: 6; width: parent.width - 8; height: 74; slant: 14; color: row.on ? "#c2cbe0" : "transparent" }
-                Slab { width: parent.width - 8; height: 74; slant: 14; color: row.on ? win.theme.ink : "#e6ecf7" }
-                Slab { width: 20; height: 74; slant: 14; color: row.modelData.urgent ? win.theme.red : row.on ? win.theme.hi : "#9aa8c6" }
-                Text {
-                    id: who
-                    x: 34; y: 10
-                    width: 340
-                    elide: Text.ElideRight
-                    textFormat: Text.PlainText
-                    text: row.modelData.app + (row.modelData.title && row.modelData.title !== row.modelData.app ? "  ·  " + row.modelData.title : "")
-                    font.family: win.theme.mainFont
-                    font.pixelSize: 16
-                    font.weight: Font.DemiBold
-                    color: row.on ? win.theme.hi : "#23407f"
-                }
-                Text {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 26
-                    anchors.baseline: who.baseline
-                    text: win.theme.timeLabel(row.modelData.time)
-                    font.family: win.theme.mainFont
-                    font.pixelSize: 15
-                    font.weight: Font.Medium
-                    color: row.on ? "#c4d0ec" : "#4a5878"
-                }
-                Text {
-                    x: 32; y: 38
-                    width: parent.width - 62
-                    elide: Text.ElideRight
-                    maximumLineCount: 1
-                    textFormat: Text.PlainText
-                    text: row.modelData.body || row.modelData.title
-                    font.family: win.theme.mainFont
-                    font.pixelSize: 19
-                    font.weight: Font.Medium
-                    color: row.on ? "white" : win.theme.ink
+                height: 134
+                MailRow {
+                    // The rows follow the lean of the sheet.
+                    x: 64
+                    y: 4
+                    theme: win.theme
+                    art: win.art
+                    note: row.modelData
+                    lit: row.ListView.isCurrentItem
+                    fresh: row.index < win.notes.fresh
+                    time: win.theme.timeLabel(row.modelData.time)
+                    width: 720
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -153,15 +155,30 @@ PanelWindow {
             }
         }
 
-        Text {
-            x: 64
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 24
-            text: (win.notes.log.length > 0 ? "Enter Open     Del Close     Shift Del Close all     " : "") + (win.notes.quietByHand ? "M Speak again" : "M Quiet")
-            font.family: win.theme.mainFont
-            font.pixelSize: 16
-            font.weight: Font.Medium
-            color: "#23304f"
+        Row {
+            x: 46
+            y: 1018
+            spacing: 22
+            component Key: Row {
+                property string key
+                property string does
+                spacing: 7
+                Rectangle {
+                    width: label.width + 20
+                    height: 32
+                    radius: 16
+                    color: "#0a0d2e"
+                    border.width: 2.5
+                    border.color: "white"
+                    Text { id: label; anchors.centerIn: parent; text: parent.parent.key; font.family: win.theme.mainFont; font.pixelSize: 17; font.weight: Font.Bold; color: "white" }
+                }
+                Text { anchors.verticalCenter: parent.verticalCenter; text: parent.does; font.family: win.theme.mainFont; font.pixelSize: 23; font.weight: Font.Bold; font.italic: true; color: "white"; style: Text.Outline; styleColor: "#0a0d2e" }
+            }
+            Key { visible: win.notes.log.length > 0; key: "Enter"; does: "Open" }
+            Key { visible: win.notes.log.length > 0; key: "Del"; does: "Close" }
+            Key { visible: win.notes.log.length > 1; key: "Shift Del"; does: "Close all" }
+            Key { key: "M"; does: win.notes.quietByHand ? "Speak again" : "Quiet" }
+            Key { key: "Esc"; does: "Back" }
         }
     }
 }

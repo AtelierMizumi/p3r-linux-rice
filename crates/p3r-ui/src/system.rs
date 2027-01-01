@@ -338,27 +338,32 @@ fn day_number(data: &SystemData, params: &SystemParams) -> Result<Vec<SceneItem>
             uv: [0.0, 0.0],
             rgba: DAY,
         });
-        Ok(SceneItem { name: format!("day:{d}"), vertices: vertices.collect(), indices: p.indices.clone() })
+        Ok(SceneItem { name: format!("day:{d}"), vertices: vertices.collect(), indices: p.indices.clone().into() })
     }).collect()
 }
 
-/// The words of the Root menu sink through the water behind everything, one after the other, without end.
-/// `SystemTopInTopMenuFrame1` is 1200 frames for the way down, `RotFrame` 400 for a swing; places from footage 7200 to 7456.
+/// Seconds until the last of the sinking words has left the screen.
+pub const WORDS_SINK: f32 = 21.5;
+
+/// The words of the Root menu sink through the water behind everything, once, two and two, as in footage 7130 to 8100.
+/// `SystemTopInTopMenuFrame1` is 1200 frames for the way down, `RotFrame` 400 for a swing.
 fn sinking_words(elapsed: f32) -> Vec<SceneItem> {
-    const WORDS: [(&str, f32, f32); 9] = [
-        ("CALENDAR", 765.0, 24.0), ("SYSTEM", 735.0, 4.0), ("QUEST", 732.0, -20.0), ("SOCIAL LINK", 800.0, 6.0), ("STATS", 760.0, -8.0),
-        ("EQUIP", 900.0, -24.0), ("PERSONA", 745.0, 14.0), ("ITEM", 850.0, -12.0), ("SKILL", 730.0, 18.0),
+    // Text, place across, start above the first word, lean.
+    const WORDS: [(&str, f32, f32, f32); 9] = [
+        ("CALENDAR", 772.0, 0.0, 29.0), ("SYSTEM", 742.0, 102.0, 3.0), ("QUEST", 735.0, 330.0, -20.0), ("SOCIAL LINK", 800.0, 455.0, 11.0),
+        ("EQUIP", 905.0, 700.0, -24.0), ("STATS", 790.0, 750.0, -8.0), ("PERSONA", 745.0, 960.0, 14.0), ("ITEM", 850.0, 1130.0, -12.0), ("SKILL", 730.0, 1220.0, 18.0),
     ];
-    const GAP: f32 = 155.0;
     const SPEED: f32 = 114.0; // canvas pixels a second
-    let round = GAP * 11.0;
-    WORDS.iter().enumerate().map(|(i, (text, x, lean))| {
+    WORDS.iter().enumerate().map(|(i, (text, x, behind, lean))| {
         let phase = i as f32 * 2.4;
-        // Each waits above the screen for its turn; the first is just out of sight when the screen opens.
-        let gone = elapsed * SPEED - i as f32 * GAP;
-        let y = if gone < 0.0 { gone } else { gone.rem_euclid(round) } - 80.0;
+        let y = elapsed * SPEED - behind - 80.0;
         let swing = ((elapsed / 6.7 * std::f32::consts::TAU) + phase).sin();
-        Word { text, centre: [x + 14.0 * swing, y], cap: [46.0, 46.0], angle: lean + 7.0 * swing }.shape(format!("sinking:{text}"), [0, 4, 48, 190])
+        let word = Word { text, centre: [x + 14.0 * swing, y], cap: [46.0, 46.0], angle: lean + 5.0 * swing };
+        if y < -60.0 || y > 1140.0 {
+            // Still a shape, so that what comes after it keeps its place in the list.
+            return SceneItem { name: format!("sinking:{text}"), vertices: Vec::new().into(), indices: Vec::new().into() };
+        }
+        word.under_water(format!("sinking:{text}"), [0, 4, 48, 215], elapsed + phase, 1.6 + 2.4 * (y / 1080.0).clamp(0.0, 1.0))
     }).collect()
 }
 
@@ -372,18 +377,16 @@ fn arrived(i: usize, elapsed: f32) -> f32 {
 pub fn system_scene(state: &SystemState, data: &SystemData, params: &SystemParams) -> Result<Art, SceneError> {
     let mut a = Art::default();
     a.under.extend(sinking_words(params.elapsed).into_iter().map(Piece::Shape));
-    let first = a.under.len();
-    for (name, pos, tint) in [
-        ("blue", [960.0, 515.0], [0, 10, 77, 245]),
-        ("white", [960.0, 515.0], WHITE),
-        ("SYSTEM", [1550.0, -210.0], BLACK),
-    ] {
-        data.plg.polygon(name).ok_or_else(|| SceneError::MissingPolygon(name.to_string()))?;
-        a.under.push(Piece::Plg { name, pos, scale: 1.0, angle: 0.0, tint });
-    }
-    // The white plane of the game ends inside a 16:9 screen when it does not swing in.
-    a.under.insert(first + 2, Piece::Plate(slab("white_left", [0.0, 0.0, 340.0, 1080.0], 0.0, WHITE)));
-    a.under.insert(first + 3, Piece::Plate(slab("white_floor", [0.0, 1100.0, 1920.0, 10.0], 0.0, WHITE)));
+    let game = |name: &str, pos, tint| Ok::<_, SceneError>(SceneItem { name: name.into(), ..plg_shape(&data.plg, name, pos, 1.0, 0.0, tint)? });
+    // Places measured on the footage: lettering and disc lie on those of frames 7110 to 7450.
+    data.plg.polygon("blue").ok_or_else(|| SceneError::MissingPolygon("blue".into()))?;
+    a.under.push(Piece::Plg { name: "blue", pos: [960.0, 540.0], scale: 1.0, angle: 0.0, tint: [0, 10, 77, 245] });
+    a.under.push(Piece::Plate(game("white", [960.0, 540.0], WHITE)?));
+    // The white plane of the game ends inside a 16:9 screen when it does not swing in; on other shapes it has to go on.
+    a.under.push(Piece::Plate(slab("white_left", [-3000.0, -2400.0, 3340.0, 5880.0], 0.0, WHITE)));
+    a.under.push(Piece::Plate(slab("white_floor", [-3000.0, 1079.0, 7920.0, 2400.0], 0.0, WHITE)));
+    // The disc cuts the letters along its edge.
+    a.under.push(Piece::OnPlate(game("SYSTEM", [1550.0, -194.0], BLACK)?));
 
     a.shapes.extend(day_number(data, params)?);
 

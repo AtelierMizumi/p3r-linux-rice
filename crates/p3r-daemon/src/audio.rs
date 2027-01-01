@@ -292,9 +292,7 @@ mod tests {
     use crate::input::Intent;
     use crate::policy::{Action, Controller};
     use p3r_actions::desktop::App;
-    use p3r_actions::settings::{
-        AudioState, DisplayState, InputState, NetworkState, PowerState, SettingsSnapshot,
-    };
+    use p3r_actions::desk::Desk;
     use p3r_data::{Class, Entry, Manifest, SCHEMA};
     use p3r_ui::{categories_from, ConfigGroup, RootEntry, SkillState};
     use std::time::{Duration, Instant};
@@ -379,33 +377,6 @@ mod tests {
         ]
     }
 
-    fn ok_snapshot() -> SettingsSnapshot {
-        SettingsSnapshot {
-            audio: Ok(AudioState {
-                volume_pct: 50,
-                muted: false,
-                sink_name: "Stub".into(),
-            }),
-            display: Ok(DisplayState {
-                brightness_pct: Some(80),
-                outputs: vec!["eDP-1".into()],
-            }),
-            network: Ok(NetworkState {
-                wifi_enabled: Some(true),
-                active_connections: vec![],
-            }),
-            power: Ok(PowerState {
-                profile: Some("balanced".into()),
-                choices: vec!["low-power".into(), "balanced".into()],
-                battery_summary: None,
-            }),
-            input: Ok(InputState {
-                ime_status: "latin".into(),
-                keyboard_layout: "us".into(),
-            }),
-        }
-    }
-
     #[test]
     fn fake_player_records_played_cues_and_null_player_is_noop() {
         let fake = FakePlayer::new();
@@ -459,12 +430,12 @@ mod tests {
             ctl.key_at(Some(Intent::Confirm), t),
             Action::OpenConfig(None)
         ); // Confirm
-        ctl.open_config(Some(ConfigGroup::Audio), ok_snapshot(), t);
-        assert_eq!(ctl.key_at(Some(Intent::Confirm), t), Action::None); // enter Audio detail -> Confirm
+        ctl.open_config(Some(ConfigGroup::Sound), Desk::default(), t);
+        assert_eq!(ctl.key_at(Some(Intent::Confirm), t), Action::None); // enter Sound -> Confirm
         assert!(matches!(
             ctl.key_at(Some(Intent::Right), t),
             Action::RunConfig(_)
-        )); // volume +5 -> ConfigSwitch
+        )); // louder -> ConfigSwitch
         let _ = ctl.finish_action(Err("wpctl failed".into()), false, t); // Error
         assert_eq!(ctl.key_at(Some(Intent::Cancel), t), Action::None); // exit detail -> Cancel
         assert_eq!(ctl.key_at(Some(Intent::Cancel), t), Action::None); // back to System -> Cancel
@@ -553,6 +524,7 @@ mod tests {
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         // Set daemon env vars with RAII guard so they never leak to parallel tests.
+        let _alone = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let _env = EnvGuard::set(&[
             ("P3R_PACK", "/tmp/secret-pack"),
             ("P3R_APPS_DIR", "/tmp/secret-apps"),

@@ -11,7 +11,7 @@ pub fn nvidia_device_fds() -> usize {
 }
 
 pub fn report() -> Result<String, String> {
-    let r = Renderer::new(Policy::intel_igpu()).map_err(|e| e.to_string())?;
+    let r = Renderer::new(Policy::for_this_machine()).map_err(|e| e.to_string())?;
     let i = r.device_info();
     Ok(format!("device: {}\nvendor: 0x{:04x}\nnvidia_device_fds: {}\n", i.name, i.vendor_id, nvidia_device_fds()))
 }

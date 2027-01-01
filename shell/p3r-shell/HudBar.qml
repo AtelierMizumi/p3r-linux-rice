@@ -25,6 +25,10 @@ Variants {
     required property var nowDate
     required property string sessionBin
     required property var notes
+    required property var net
+    signal trayMenu(var item, real x, var screen)
+    property real recordingSince: 0
+    property bool recordingStops: false
     property bool darkHour: true
     property string art: ""
     property bool mayMove: true // false on battery or behind the lock: the water stands still
@@ -53,6 +57,7 @@ Variants {
             width: bar.width
             height: hud.stripHeight
             Region { x: bar.width - (bar.bare ? 550 : 0); width: bar.bare ? 550 : 0; height: bar.bare ? 136 : 0 }
+            Region { item: callOut.open ? callOut : null } // a message hangs out below the strip
         }
 
         readonly property string outputName: modelData && modelData.name ? modelData.name : ""
@@ -67,15 +72,14 @@ Variants {
                 .sort((a, b) => a.idx - b.idx);
         }
 
-        // What a floor holds: its own name, or the program in front on it.
+        property real plateWidth: 0
+        // Up to the readings, less the 90 units of the unread messages. A bare desktop moves the readings, not the names.
+        readonly property real nameRoom: Hud.floorRoom(right.x + right.shift - 90, plateWidth, floors.length - 1)
+
+        // A floor is called after the program in front on it. Names given to workspaces in niri's file are for its rules.
+        Programs { id: programs }
         function floorName(ws) {
-            if (ws.name)
-                return ws.name;
-            const w = hud.windows.find(w => w.id === ws.active_window_id) || hud.windows.find(w => w.workspace_id === ws.id);
-            if (!w)
-                return "";
-            const last = (w.app_id || "").split(".").pop().replace(/[-_]/g, " ");
-            return last.charAt(0).toUpperCase() + last.slice(1);
+            return programs.nameOf(Hud.frontWindow(ws, hud.windows));
         }
 
         Item {
@@ -89,9 +93,7 @@ Variants {
             Item {
                 y: -72 * (1 - bar.tuck)
                 width: parent.width
-                Rectangle { y: 64; width: parent.width; height: 7; color: hud.theme.shadow; opacity: 0.6 }
                 Rectangle { width: parent.width; height: 64; color: hud.theme.strip }
-                Rectangle { y: 62; width: parent.width; height: 2; color: hud.theme.main; opacity: 0.45 }
             }
 
             Row {
@@ -108,8 +110,10 @@ Variants {
                         readonly property bool first: index === 0
                         readonly property bool plated: here && hud.art !== ""
                         readonly property bool drawn: here && !plated
-                        width: plated ? plate.width : here ? num.implicitWidth + title.width + 62 : small.implicitWidth + 30
+                        readonly property real frontWidth: plated ? plate.width : num.implicitWidth + title.width + 62
+                        width: here ? frontWidth : small.width + 30
                         height: 64
+                        Binding { target: bar; property: "plateWidth"; value: floor.frontWidth; when: floor.here; restoreMode: Binding.RestoreNone }
 
                         // "Thebel 16F" as in the game's dungeon: the digits stand over the plate's upper edge.
                         Rectangle {
@@ -189,7 +193,9 @@ Variants {
                             style: bar.tuck < 0.5 ? Text.Raised : Text.Normal
                             styleColor: "#c0000014"
                             textFormat: Text.PlainText
-                            text: floor.modelData.idx + "F" + (floor.name ? " " + (floor.name.length > 14 ? floor.name.slice(0, 13) + "…" : floor.name) : "")
+                            width: bar.nameRoom > 0 ? Math.min(implicitWidth, bar.nameRoom) : implicitWidth
+                            elide: Text.ElideRight
+                            text: floor.modelData.idx + "F" + (floor.name && bar.nameRoom > 0 ? " " + floor.name : "")
                             font.family: hud.theme.mainFont
                             font.pixelSize: 18
                             font.weight: Font.Medium
@@ -218,19 +224,22 @@ Variants {
                 id: count
                 anchors.left: floorRow.right
                 anchors.leftMargin: 14
-                width: hud.notes.unread > 0 || hud.notes.quiet ? 48 : 0
+                width: hud.notes.unread > 0 || hud.notes.quiet ? 66 : 0
                 height: 64
                 readonly property bool on: hud.notes.unread > 0 && !(bar.speaks && hud.notes.current)
-                Slab { x: 5; y: 18; width: 44; height: 36; slant: 8; color: hud.theme.shadow; visible: count.on }
-                Slab { x: 0; y: 14; width: 44; height: 36; slant: 8; color: hud.notes.quiet ? hud.theme.mid : hud.theme.red; visible: count.on }
+                Image { id: letter; visible: false; y: 17; width: 48; height: 30; source: hud.art === "" ? "" : "file://" + hud.art + "/mail-envelope.png"; smooth: true; mipmap: true }
+                Tint { source: letter; color: hud.notes.quiet ? hud.theme.dim : "white"; visible: count.on }
+                Rectangle { visible: count.on; x: 34; y: 4; width: Math.max(26, number.implicitWidth + 12); height: 26; radius: 13; color: hud.notes.quiet ? hud.theme.mid : "#19e3f2" }
                 Stamp {
+                    id: number
                     theme: hud.theme
                     visible: count.on
-                    anchors.horizontalCenter: parent.horizontalCenter
+                    x: 34 + (Math.max(26, implicitWidth + 12) - implicitWidth) / 2 - 1
                     anchors.baseline: parent.top
-                    anchors.baselineOffset: 42
-                    size: hud.notes.unread > 99 ? 18 : hud.notes.unread > 9 ? 23 : 27
+                    anchors.baselineOffset: 24
+                    size: 21
                     text: Notes.countLabel(hud.notes.unread)
+                    color: hud.notes.quiet ? "white" : "#0d1a8c"
                 }
                 Text {
                     visible: hud.notes.quiet && hud.notes.unread === 0
@@ -251,10 +260,13 @@ Variants {
             }
 
             CallOut {
+                id: callOut
                 theme: hud.theme
+                art: hud.art
                 anchors.left: floorRow.right
                 anchors.leftMargin: 10
-                room: right.x - x - 24
+                z: 2 // on a small screen it lies over the readings for a moment
+                room: Math.max(right.x - x - 24, Math.min(620, strip.width - x - 20))
                 note: bar.speaks ? hud.notes.current : null
                 beat: hud.notes.beat
                 onFinished: hud.notes.fold()
@@ -265,49 +277,68 @@ Variants {
             Row {
                 id: right
                 anchors.right: date.left
-                anchors.rightMargin: 2 + (hud.art === "" ? 0 : 230 * (1 - bar.tuck))
+                readonly property real shift: hud.art === "" ? 0 : 230 * (1 - bar.tuck)
+                anchors.rightMargin: 2 + shift
                 // On a bare desktop only what is in danger stays.
                 readonly property real away: -72 * (1 - bar.tuck)
                 height: 64
                 spacing: 12
 
-                // Sound and input language: two quiet lines, wheel and click as before.
-                Column {
-                    y: 11 + right.away
-                    width: 70
-                    Text {
-                        width: parent.width
-                        horizontalAlignment: Text.AlignRight
-                        text: hud.muted ? "Muted" : "Vol " + hud.volumePct
-                        font.family: hud.theme.mainFont
-                        font.pixelSize: 15
-                        font.weight: Font.DemiBold
-                        color: hud.muted ? "#ff8fa6" : hud.theme.dim
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: hud.open("equip")
-                            onWheel: wheel => Quickshell.execDetached([hud.sessionBin, "--vol", wheel.angleDelta.y > 0 ? "+5%" : "-5%"])
-                        }
-                    }
-                    Text {
-                        width: parent.width
-                        horizontalAlignment: Text.AlignRight
-                        text: hud.imeLabel
-                        font.family: hud.theme.mainFont
-                        font.pixelSize: 15
-                        font.weight: Font.DemiBold
-                        color: hud.imeLabel !== "EN" ? hud.theme.hi : hud.theme.dim
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: Quickshell.execDetached([hud.sessionBin, "--ime", "next"])
-                        }
-                    }
+                Tray {
+                    theme: hud.theme
+                    y: right.away
+                    most: strip.width >= 1700 ? 4 : 2
+                    onMenuAsked: (item, x) => hud.trayMenu(item, x, bar.screen)
                 }
-                Vital { visible: hud.cpuPct >= 0 && strip.width >= 1500; theme: hud.theme; y: danger ? 0 : right.away; kind: "cpu"; label: "CPU"; value: Math.max(0, hud.cpuPct); onClicked: hud.open("status") }
-                Vital { visible: hud.memPct >= 0 && strip.width >= 1500; theme: hud.theme; y: danger ? 0 : right.away; kind: "memory"; label: "RAM"; value: Math.max(0, hud.memPct); onClicked: hud.open("status") }
-                Vital { visible: hud.batteryPct >= 0; theme: hud.theme; y: danger ? 0 : right.away; kind: "battery"; label: "BAT"; value: Math.max(0, hud.batteryPct); charging: hud.batteryStatus === "Charging" || hud.batteryStatus === "Full"; onClicked: hud.open("status") }
+                NetPanel {
+                    theme: hud.theme
+                    net: hud.net
+                    wide: strip.width >= 1700
+                    y: net.trouble ? 0 : right.away
+                    onChosen: hud.open("commu")
+                }
+                // The language being typed, on the small plate the game puts an item's picture on.
+                Item {
+                    y: right.away
+                    width: 62
+                    height: 64
+                    Slab { y: 18; width: 58; height: 28; slant: 11; color: hud.imeLabel !== "EN" ? "#1f3fe8" : "#232a78" }
+                    Stamp {
+                        theme: hud.theme
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.horizontalCenterOffset: -2
+                        anchors.baseline: parent.top
+                        anchors.baselineOffset: 40
+                        size: 23
+                        text: hud.imeLabel
+                        color: hud.imeLabel !== "EN" ? "white" : hud.theme.dim
+                    }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Quickshell.execDetached([hud.sessionBin, "--ime", "next"]) }
+                }
+                PartyPanel {
+                    visible: hud.cpuPct >= 0 && hud.memPct >= 0 && strip.width >= 1500
+                    theme: hud.theme
+                    art: hud.art
+                    y: danger ? 0 : right.away
+                    readings: [{ kind: "cpu", label: "CPU", value: Math.max(0, hud.cpuPct), target: "status" }, { kind: "memory", label: "RAM", value: Math.max(0, hud.memPct), target: "status" }]
+                    onChosen: target => hud.open(target)
+                }
+                PartyPanel {
+                    theme: hud.theme
+                    art: hud.art
+                    y: danger ? 0 : right.away
+                    readonly property var sound: ({ kind: "sound", label: hud.muted ? "MUTE" : "VOL", value: hud.muted ? 0 : hud.volumePct, target: "equip" })
+                    readings: hud.batteryPct >= 0 ? [{ kind: "battery", label: "BAT", value: hud.batteryPct, charging: hud.batteryStatus === "Charging" || hud.batteryStatus === "Full", target: "status" }, sound] : [sound]
+                    onChosen: target => hud.open(target)
+                    onTurned: up => Quickshell.execDetached([hud.sessionBin, "--vol", up ? "up" : "down"])
+                }
+                // Last, beside the date: a message that slides in from the left does not reach it.
+                RecordPlate {
+                    theme: hud.theme
+                    since: hud.recordingSince
+                    stopping: hud.recordingStops
+                    onStopAsked: Quickshell.execDetached([hud.sessionBin, "--record"])
+                }
             }
 
             Item {
@@ -414,7 +445,8 @@ Variants {
                 darkHour: hud.darkHour
                 tuck: bar.tuck
                 stripHeight: hud.stripHeight
-                moving: hud.mayMove
+                // In the strip the water rests: with windows open the bar costs nothing.
+                moving: hud.mayMove && bar.tuck < 1
                 onClicked: hud.open("calendar")
             }
         }

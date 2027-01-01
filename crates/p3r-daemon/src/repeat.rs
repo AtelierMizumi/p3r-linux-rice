@@ -150,7 +150,7 @@ mod tests {
         r.set_rate(20, 300); // 50 ms period after 300 ms delay
         let t0 = Instant::now();
         let down = kp(0xff54, None);
-        let mods = KeyMods { shift: true, ctrl: false, alt: false };
+        let mods = KeyMods { shift: true, ctrl: false, alt: false, logo: false };
 
         r.key_down(108, down.clone(), mods, t0);
         assert_eq!(r.next_deadline(), Some(t0 + Duration::from_millis(300)));

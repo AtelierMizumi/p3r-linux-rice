@@ -15,6 +15,55 @@ Item {
     implicitWidth: Math.round(460 * uiScale)
     implicitHeight: Math.round(48 * uiScale)
 
+    // Keyboard use, from the Load screen. -1: nothing is marked.
+    readonly property var actions: [
+        { key: "suspend", label: "SLEEP", enabled: canSuspend, danger: false },
+        { key: "reboot", label: "RESTART", enabled: canReboot, danger: true },
+        { key: "poweroff", label: "SHUT DOWN", enabled: canPowerOff, danger: true }
+    ]
+    property int current: -1
+    signal closed()
+
+    function open() {
+        pendingAction = "";
+        current = actions.findIndex(a => a.enabled);
+        visible = true;
+    }
+    function close() {
+        pendingAction = "";
+        visible = false;
+        closed();
+    }
+    function start(action) {
+        if (action.key === "suspend")
+            sddm.suspend();
+        else
+            pendingAction = action.key;
+    }
+    /** True if the bar used the key. Any other key closes it and belongs to the password. */
+    function key(k) {
+        if (k === Qt.Key_Escape && pendingAction !== "") {
+            clearPending();
+        } else if (k === Qt.Key_Escape || k === Qt.Key_F10) {
+            close();
+        } else if (k === Qt.Key_Return || k === Qt.Key_Enter) {
+            if (pendingAction !== "") {
+                executeConfirmed();
+            } else if (current >= 0) {
+                const action = actions[current];
+                if (action.key === "suspend") close();
+                start(action);
+            }
+        } else if (k === Qt.Key_Left || k === Qt.Key_Right) {
+            for (let i = current + (k === Qt.Key_Left ? -1 : 1); pendingAction === "" && i >= 0 && i < actions.length; i += k === Qt.Key_Left ? -1 : 1)
+                if (actions[i].enabled) { current = i; break; }
+        } else {
+            close();
+            return false;
+        }
+        return true;
+    }
+
     function clearPending() {
         pendingAction = "";
     }
@@ -42,18 +91,16 @@ Item {
             spacing: Math.round(14 * powerRoot.uiScale)
 
             Repeater {
-                model: [
-                    { key: "suspend", label: "SLEEP", enabled: powerRoot.canSuspend, danger: false },
-                    { key: "reboot", label: "RESTART", enabled: powerRoot.canReboot, danger: true },
-                    { key: "poweroff", label: "SHUT DOWN", enabled: powerRoot.canPowerOff, danger: true }
-                ]
+                model: powerRoot.actions
 
                 delegate: Rectangle {
                     required property var modelData
+                    required property int index
+                    readonly property bool lit: modelData.enabled && (btnMouse.containsMouse || index === powerRoot.current)
                     width: Math.round(132 * powerRoot.uiScale)
                     height: Math.round(34 * powerRoot.uiScale)
                     opacity: modelData.enabled ? 1.0 : 0.38
-                    color: btnMouse.containsMouse && modelData.enabled
+                    color: lit
                         ? (modelData.danger ? "#FA1D49" : "#FFFFFF")
                         : Qt.rgba(22/255, 34/255, 73/255, 0.9)
 
@@ -64,7 +111,7 @@ Item {
                         font.pixelSize: Math.round(15 * powerRoot.uiScale)
                         font.weight: Font.ExtraBold
                         font.letterSpacing: 1 * powerRoot.uiScale
-                        color: btnMouse.containsMouse && modelData.enabled
+                        color: lit
                             ? (modelData.danger ? "#FFFFFF" : "#000000")
                             : "#6AF8FD"
                     }
@@ -75,13 +122,7 @@ Item {
                         enabled: modelData.enabled
                         hoverEnabled: true
                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: {
-                            if (modelData.key === "suspend") {
-                                sddm.suspend();
-                            } else {
-                                powerRoot.pendingAction = modelData.key;
-                            }
-                        }
+                        onClicked: powerRoot.start(modelData)
                     }
                 }
             }

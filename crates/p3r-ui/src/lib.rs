@@ -3,12 +3,13 @@ pub mod root;
 pub use root::{
     evaluate_anim_frames, root_scene, root_vfx_scene, ColourOrder, RootAnimClock, RootBindings,
     RootCursorAnim, RootData, RootEntry, RootParams, RootScene, RootSpritePlacement,
-    RootStatusText, RootVfxSpec, SceneError, SceneItem, SceneVertex, ROOT_CRISP_SPRITES, ROOT_SUITEKI_FRAMES, ROOT_SUITEKI_START,
+    RootStatusText, RootVfxSpec, SceneError, SceneItem, SceneVertex, ROOT_CRISP_SPRITES,
 };
 
 pub mod art;
+pub mod keys;
 mod letters;
-pub use art::{plg_shape, Art, IconAt, Piece, SpriteAt, Word, ICON_SIDE};
+pub use art::{plg_shape, Art, IconAt, PictureAt, Piece, SpriteAt, Word, ICON_SIDE};
 mod camp_art;
 pub mod skill;
 pub use skill::{
@@ -20,7 +21,13 @@ pub mod system;
 pub use system::{system_scene, ConfirmChoice, PendingConfirm, SystemData, SystemEntry, SystemEntryKind, SystemEvent, SystemOutcome, SystemParams, SystemState, SYSTEM_ENTRIES};
 
 pub mod config;
-pub use config::{config_scene, shortcuts_scene, ConfigCommand, ConfigData, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState};
+pub mod config_preview;
+pub use keys::{key_row_at, shortcuts_scene, KeyRow, KeysEvent, KeysOutcome, KeysState};
+pub use config_preview::{warm_white, Live, BARS};
+pub use config::{config_scene, ConfigCommand, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState};
 pub mod camp;
-pub use camp::{camp_scene, CampCommand, CampEvent, CampOutcome, CampScene, CampScreenKind, CampSnapshot, CampState};
+mod links;
+mod shared;
+pub use shared::Shared;
+pub use camp::{camp_scene, CampCommand, CampEvent, CampOutcome, CampScene, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 pub use p3r_actions::settings::MotionMode;
