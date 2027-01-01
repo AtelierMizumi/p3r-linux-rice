@@ -20,7 +20,7 @@ use p3r_render::{
     BackdropParams, BackdropPass, BackdropTextures, Blend, HeroAssets, HeroBlitParams, HeroCamera,
     HeroPass, StencilMode, UiItem, UiVertex, FLAT_U,
 };
-use p3r_ui::art::SHADOW_GREY;
+use p3r_ui::art::{sprite, SHADOW_GREY};
 use p3r_ui::{
     camp_scene, plg_shape, Art, Piece, SpriteAt, config_scene, root_scene, root_vfx_scene, shortcuts_scene, skill_scene,
     system_scene, CampScreenKind, CampState, ColourOrder, ConfigState,
@@ -743,15 +743,18 @@ fn camp_layers(
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
     let sprite = |s: &SpriteAt| {
-        let quad = sheet.quad(s).ok_or_else(|| AppError::Render(format!("sprite {} is not in the sheet", s.id)))?;
-        Ok::<_, AppError>(UiItem {
+        // An older pack has no pictures of items.
+        let Some(quad) = sheet.quad(s) else {
+            return if s.id >= sprite::ITEM_ICON { Ok(None) } else { Err(AppError::Render(format!("sprite {} is not in the sheet", s.id))) };
+        };
+        Ok::<_, AppError>(Some(UiItem {
             vertices: quad.map(|(pos, uv)| UiVertex { pos: to_output(pos, viewport), uv, rgba: s.tint }).to_vec(),
             indices: vec![0, 1, 2, 2, 1, 3],
             texture: Arc::clone(&sheet.texture),
             texture_id: Some(SHEET_ID),
             blend: Blend::Alpha,
             stencil: StencilMode::None,
-        })
+        }))
     };
     let mut under = Vec::with_capacity(art.under.len());
     let mut plates = false;
@@ -764,7 +767,10 @@ fn camp_layers(
             // Later planes cover the earlier ones, so they also take the shadow away.
             Piece::Shape(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(SHAPE_STENCIL)),
             Piece::OnPlate(s) => shape_to_item_stencil(s, white, viewport, StencilMode::TestEqual(PLATE_STENCIL)),
-            Piece::Sprite(s) => sprite(s)?,
+            Piece::Sprite(s) => match sprite(s)? {
+                Some(i) => i,
+                None => continue,
+            },
             Piece::Picture(which, s) => {
                 let Some(c) = party.and_then(|p| p.picture(*which)) else { continue };
                 let size = [c.texture.width as f32, c.texture.height as f32];
@@ -785,10 +791,10 @@ fn camp_layers(
     }
     // The banner lies where the keys are.
     let covered = |s: &SceneItem| banner.is_some() && ["help", "key", "guide_l"].iter().any(|n| s.name.starts_with(n));
-    let mut over: Vec<UiItem> = art.front.iter().map(sprite).collect::<Result<_, _>>()?;
+    let mut over: Vec<UiItem> = art.front.iter().filter_map(|s| sprite(s).transpose()).collect::<Result<_, _>>()?;
     over.extend(joined(crisp(art.shapes.iter().filter(|s| !covered(s)), viewport, |s| shape_to_item(s, white, viewport)).into_iter()));
     for s in &art.sprites {
-        over.push(sprite(s)?);
+        over.extend(sprite(s)?);
     }
     let mut texts = art.texts;
     let mut quads = Vec::new();
@@ -923,7 +929,11 @@ pub fn build_camp_items(
 
 /// The sprite sheet of the sub-screens.
 pub fn load_sheet(pack: &Pack, spr: &Spr) -> Result<Sheet, AppError> {
-    Sheet::build(spr, |name| load_tex(pack, &format!("Xrd777/UI/Camp/Root/Texture/{name}")))
+    const ICONS: &str = "Xrd777/UI/Common/ItemIcon/Platforms/_XSX";
+    let icons = pack.read(&format!("{ICONS}/SPR_UI_ItemIcon_00.json")).ok().and_then(|b| Spr::from_json(&b).ok());
+    Sheet::build(spr, icons.as_ref(), |name| {
+        load_tex(pack, &if name.starts_with("T_UI_ItemIcon") { format!("{ICONS}/{name}") } else { format!("Xrd777/UI/Camp/Root/Texture/{name}") })
+    })
 }
 
 /// On Config he stands further right than in the game: the pages and their controls need the room.

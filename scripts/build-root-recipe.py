@@ -23,6 +23,9 @@ JSON_ASSETS = [
 # Textures outside the sprite atlas: the glass shards.
 TEXTURES = [f"Material/Textures/Hologram/T_UI_HologramMask_{m}_00_Alp" for m in "ABCD"]
 
+# The icons of the things on Item and Equip: a sprite atlas of its own with one texture.
+ICONS = "Xrd777/UI/Common/ItemIcon/Platforms/_XSX"
+
 # Makoto's own pose on Equip, Stats, Quest and Social Link.
 ANIM_DIR = "Xrd777/Characters/Player/PC0051/AnmUI"
 ANIMS = [
@@ -120,6 +123,10 @@ def main():
     for rel in TEXTURES:
         for ext in ("png", "tex.json"):
             add(f"{CAMP}/{rel}.{ext}", f"textures/{CAMP}/{rel}.{ext}", f"P3R/Content/{CAMP}/{rel}.uasset")
+
+    add(f"{ICONS}/SPR_UI_ItemIcon_00.json", f"json/{ICONS}/SPR_UI_ItemIcon_00.json", f"P3R/Content/{ICONS}/SPR_UI_ItemIcon_00.uasset")
+    for ext in ("png", "tex.json"):
+        add(f"{ICONS}/T_UI_ItemIcon_00_texture.{ext}", f"textures/{ICONS}/T_UI_ItemIcon_00_texture.{ext}", f"P3R/Content/{ICONS}/T_UI_ItemIcon_00_texture.uasset")
 
     for name in ANIMS:
         add(f"{ANIM_DIR}/{name}.glb", f"raw/anims/{ANIM_DIR}/{name}.glb", f"P3R/Content/{ANIM_DIR}/{name}.uasset")

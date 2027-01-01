@@ -27,6 +27,7 @@ pub use config_preview::{warm_white, Live, BARS};
 pub use config::{config_scene, ConfigCommand, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState};
 pub mod camp;
 mod links;
+pub mod item_icon;
 pub mod detail;
 pub mod stats;
 mod detail_art;

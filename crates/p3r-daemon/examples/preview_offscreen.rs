@@ -573,7 +573,7 @@ fn run() -> Result<(), String> {
                     ClipboardEntry { id: "111".into(), preview: "ffmpeg -i in.mkv -c copy out.mp4".into() },
                 ],
                 recent_files: vec![
-                    RecentFile { name: "README.md".into(), path: "/home/u/README.md".into(), folder: "p3r-desktop-fresh".into() },
+                    RecentFile { name: "README.md".into(), path: "/home/u/README.md".into(), folder: "p3r-desktop-fresh".into(), size: None },
                 ],
         folders: Default::default(),
             }),
@@ -584,12 +584,12 @@ fn run() -> Result<(), String> {
             CampSnapshot::Equip(EquipSnapshot {
                 audio: Ok(AudioState { volume_pct: 60, muted: false, sink_name: "Tiger Lake Smart Sound".into() }),
                 sinks: vec![
-                    AudioSink { id: 48, name: "Built-in Speakers (Tiger Lake)".into(), volume_pct: Some(60), muted: false, is_default: true },
-                    AudioSink { id: 61, name: "Sony WH-1000XM5 Bluetooth".into(), volume_pct: Some(75), muted: false, is_default: false },
+                    AudioSink { id: 48, name: "Built-in Speakers (Tiger Lake)".into(), volume_pct: Some(60), muted: false, is_default: true, more: Default::default() },
+                    AudioSink { id: 61, name: "Sony WH-1000XM5 Bluetooth".into(), volume_pct: Some(75), muted: false, is_default: false, more: Default::default() },
                 ],
-                mics: vec![AudioSink { id: 79, name: "Laptop microphone".into(), volume_pct: Some(74), muted: false, is_default: true }],
+                mics: vec![AudioSink { id: 79, name: "Laptop microphone".into(), volume_pct: Some(74), muted: false, is_default: true, more: Default::default() }],
                 display: Ok(DisplayState { brightness_pct: Some(75), outputs: vec!["eDP-1 (1920x1080)".into()], ..Default::default() }),
-                bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: true, paired: true, battery: None }],
+                bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: true, paired: true, battery: None, sort: String::new() }],
             }),
             "m10-equip.png",
         ),
@@ -644,7 +644,7 @@ fn run() -> Result<(), String> {
                     WifiAp { in_use: true, ssid: "Atelier-5G".into(), signal: 92, security: "WPA2".into(), saved: Some("Atelier-5G".into()), freq_mhz: 5280 },
                     WifiAp { in_use: false, ssid: "Cafe-Guest".into(), signal: 54, security: "WPA2".into(), ..Default::default() },
                 ],
-        bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None }],
+        bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None, sort: String::new() }],
                 address: Some("192.168.1.5".into()),
                 warp: Some(p3r_actions::camp::Warp { state: p3r_actions::camp::WarpState::On, reason: String::new() }),
                 ..Default::default()

@@ -1998,6 +1998,24 @@
       "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0009.tex.json",
       "class": "asset",
       "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0009.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Common/ItemIcon/Platforms/_XSX/SPR_UI_ItemIcon_00.json",
+      "from": "json/Xrd777/UI/Common/ItemIcon/Platforms/_XSX/SPR_UI_ItemIcon_00.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Common/ItemIcon/Platforms/_XSX/SPR_UI_ItemIcon_00.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Common/ItemIcon/Platforms/_XSX/T_UI_ItemIcon_00_texture.png",
+      "from": "textures/Xrd777/UI/Common/ItemIcon/Platforms/_XSX/T_UI_ItemIcon_00_texture.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Common/ItemIcon/Platforms/_XSX/T_UI_ItemIcon_00_texture.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Common/ItemIcon/Platforms/_XSX/T_UI_ItemIcon_00_texture.tex.json",
+      "from": "textures/Xrd777/UI/Common/ItemIcon/Platforms/_XSX/T_UI_ItemIcon_00_texture.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Common/ItemIcon/Platforms/_XSX/T_UI_ItemIcon_00_texture.uasset"
     }
   ]
 }

@@ -3,6 +3,7 @@
 use crate::art::*;
 use crate::detail::Move;
 use crate::detail_art::layers;
+use crate::item_icon;
 use crate::links::arcana_of;
 use crate::stats_art::{ramp, up2};
 use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState, DisplayRow};
@@ -10,6 +11,7 @@ use crate::root::SceneError;
 use crate::links::{warp_line, MORE, WARP};
 use p3r_actions::camp::{days_in_month, AudioSink, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, WarpState};
 use p3r_actions::displays::Mode;
+use p3r_actions::peek::size_words;
 use p3r_data::Plg;
 
 const MUTED: Rgba = [150, 154, 167, 255];
@@ -26,10 +28,18 @@ struct Row {
     active: bool,
     /// What the lower part of the screen says while the row is selected.
     info: String,
+    /// One of the game's pictures of items, on Item and Equip.
+    icon: usize,
 }
 
 fn row(left: impl Into<String>, right: impl Into<String>, tag: impl Into<String>, active: bool, info: impl Into<String>) -> Row {
-    Row { left: left.into(), right: right.into(), tag: tag.into(), active, info: info.into() }
+    Row { left: left.into(), right: right.into(), tag: tag.into(), active, info: info.into(), icon: item_icon::PLATE }
+}
+
+impl Row {
+    fn icon(self, icon: usize) -> Self {
+        Self { icon, ..self }
+    }
 }
 
 fn bluetooth_row(b: &BluetoothDevice, busy: Option<&CampCommand>) -> Row {
@@ -100,11 +110,17 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
     match (state.snapshot(), state.tab()) {
         (CampSnapshot::Item(_), _) if state.loading() => (Vec::new(), "Looking…"),
         (CampSnapshot::Item(s), 0) => (
-            s.clipboard.iter().enumerate().map(|(i, c)| row(c.preview.split_whitespace().collect::<Vec<_>>().join(" "), "", (i + 1).to_string(), i == 0, c.preview.clone())).collect(),
+            s.clipboard.iter().enumerate().map(|(i, c)| row(item_icon::clip_line(c), "", (i + 1).to_string(), i == 0, c.preview.clone()).icon(item_icon::of_clip(c).icon)).collect(),
             "Nothing has been copied yet",
         ),
         (CampSnapshot::Item(s), t) => (
-            files_of(s, t).iter().map(|f| row(&f.name, &f.folder, "", false, &f.path)).collect(),
+            files_of(s, t)
+                .iter()
+                .map(|f| {
+                    let size = f.size.map(size_words).unwrap_or_default();
+                    row(&f.name, if t == 1 { f.folder.clone() } else { size }, "", false, &f.path).icon(item_icon::of_file(&f.name).icon)
+                })
+                .collect(),
             if t == 1 { "No recent files" } else { "No files here" },
         ),
         (CampSnapshot::Equip(s), 0) => {
@@ -117,22 +133,32 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
                 Ok(_) => "The output in use. Left and Right change it by 5%, Space mutes it.".to_string(),
                 Err(e) => e.clone(),
             };
-            let mut v = vec![row("Master volume", value, "", on, note)];
+            let mut v = vec![row("Master volume", value, "", on, note).icon(item_icon::SOUND)];
             let level = |k: &AudioSink| match (k.volume_pct, k.muted) {
                 (_, true) => "Muted".to_string(),
                 (Some(p), _) => format!("{p}%"),
                 _ => String::new(),
             };
             let tag = |k: &AudioSink| if k.is_default { "E" } else { "" };
-            v.extend(s.sinks.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Sound comes out here now. Left and Right change it, Space mutes it." } else { "Enter sends the sound here. Left and Right change its own volume." })));
-            v.extend(s.mics.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Programs hear you through this one. Left and Right change it, Space mutes it." } else { "Enter makes this the microphone. A muted one stays muted." })));
+            v.extend(s.sinks.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Sound comes out here now. Left and Right change it, Space mutes it." } else { "Enter sends the sound here. Left and Right change its own volume." }).icon(item_icon::of_sound(k, false).icon)));
+            v.extend(s.mics.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Programs hear you through this one. Left and Right change it, Space mutes it." } else { "Enter makes this the microphone. A muted one stays muted." }).icon(item_icon::of_sound(k, true).icon)));
             (v, "No sound devices")
         }
-        (CampSnapshot::Equip(s), 1) => (state.display_rows().into_iter().map(|r| display_row(state, s, r)).collect(), "No screens"),
+        (CampSnapshot::Equip(s), 1) => (state.display_rows().into_iter().map(|r| {
+            let icon = match r {
+                DisplayRow::Overall | DisplayRow::Brightness => item_icon::LIGHT,
+                DisplayRow::Screen => item_icon::SCREEN,
+                DisplayRow::Rate => item_icon::RATE,
+                DisplayRow::Size => item_icon::SIZE,
+                DisplayRow::Scale => item_icon::SCALE,
+                DisplayRow::Night => item_icon::MOON,
+            };
+            display_row(state, s, r).icon(icon)
+        }).collect(), "No screens"),
         (CampSnapshot::Equip(_), _) => {
-            let mut v: Vec<Row> = state.bluetooth_rows().iter().map(|b| bluetooth_row(b, state.busy())).collect();
+            let mut v: Vec<Row> = state.bluetooth_rows().iter().map(|b| bluetooth_row(b, state.busy()).icon(item_icon::of_bluetooth(b).icon)).collect();
             let looking = state.busy() == Some(&CampCommand::SearchBluetooth);
-            v.push(row("Look for new devices", if looking { "Searching…" } else { "" }, "", false, "Put the device in pairing mode, then press Enter. It takes 8 seconds."));
+            v.push(row("Look for new devices", if looking { "Searching…" } else { "" }, "", false, "Put the device in pairing mode, then press Enter. It takes 8 seconds.").icon(item_icon::SEARCH));
             (v, "")
         }
         (CampSnapshot::Persona(s), 0) => (
@@ -293,13 +319,8 @@ fn item(state: &CampState, a: &mut Art) {
             a.focus([b[0] - 14.0, b[1] - 5.0, 1960.0 - b[0], b[3] + 11.0], 0.0);
         }
         let x = 1112.0 - 9.0 * slot as f32;
-        a.shapes.push(poly("icon", &[[x + 24.0, b[1] + 10.0], [x + 112.0, b[1] + 10.0], [x + 88.0, b[1] + 46.0], [x, b[1] + 46.0]], [8, 14, 58, 255]));
+        a.item_icon(r.icon, [x + 56.0, b[1] + 28.0], 0.78);
         let folder = !r.right.is_empty();
-        if folder {
-            a.text("icon_centre", r.left.rsplit('.').next().filter(|e| e.len() <= 4 && r.left.contains('.')).unwrap_or("file").to_uppercase(), [x + 4.0, b[1] + 10.0, 104.0, 36.0], 21.0, CYAN);
-        } else {
-            a.digits(r.tag.parse().unwrap_or(0), x + 56.0 + 12.0 * r.tag.len() as f32, b[1] + 9.0, 1.0, if r.active { [255, 230, 46, 255] } else { CYAN });
-        }
         if r.active {
             a.sprite_at(sprite::NEW, [1024.0, b[1] - 8.0], 1.0, WHITE);
         }
@@ -366,11 +387,9 @@ fn equip(state: &CampState, a: &mut Art) {
         if sel {
             a.focus([0.0, b[1] - 6.0, b[2], b[3] + 12.0], -8.0);
         }
-        a.shapes.push(poly("icon", &[[178.0, b[1] + 8.0], [276.0, b[1] + 8.0], [252.0, b[1] + 46.0], [154.0, b[1] + 46.0]], [20, 40, 214, 255]));
+        a.item_icon(r.icon, [215.0, b[1] + 27.0], 0.83);
         if r.tag == "E" {
-            a.text("icon_centre", "Now", [154.0, b[1] + 8.0, 122.0, 38.0], 23.0, WHITE);
-        } else {
-            a.digits(l.first + slot + 1, 226.0 + 12.0 * (l.first + slot > 8) as u8 as f32, b[1] + 9.0, 0.9, CYAN);
+            a.sprite(sprite::WORN, [215.0, b[1] + 27.0], 0.83, WHITE);
         }
         left_text(a, r.left.clone(), [292.0, b[1], 560.0, b[3]], 33.0, if sel { BLACK } else { CYAN }, sel);
         let pct = r.right.strip_suffix('%').and_then(|p| p.parse::<f32>().ok());

@@ -134,13 +134,17 @@ pub mod sprite {
     pub const TODAY: usize = 1246;
     pub const SUNDAY: usize = 1253;
     pub const CALENDAR: usize = 1279;
+    /// The pictures of items have an atlas of their own (`item_icon::USED`): they are counted from here on.
+    pub const ITEM_ICON: usize = 10_000;
+    /// The round mark with an E on what is worn, for the same place as the picture.
+    pub const WORN: usize = 1117;
 
     pub fn all() -> Vec<usize> {
         let mut v = vec![
             STREAK_ACROSS, STREAK_UP, STREAK_LONG, INFO, SLASH, NEW, DOT, DOT_RING, CARD, CARD_EDGE, RANK, LIST, SOCIAL_LINK, COL_NO,
             COL_QUEST, COL_NAME, COL_STATUS, BOX, MOON_FULL, MOON_NEW, MOON_LAST, MOON_FIRST, TRIANGLE, NOTE_DOT, TODAY, CALENDAR,
         ];
-        v.extend([LINE, TAROT, TAROT_SPARK, PAGE_ARROW, PAGE_ARROW_EDGE, PAGE_DOT, TALL_SLASH, PIERCE, STRIKE, SLASHING]);
+        v.extend([WORN, LINE, TAROT, TAROT_SPARK, PAGE_ARROW, PAGE_ARROW_EDGE, PAGE_DOT, TALL_SLASH, PIERCE, STRIKE, SLASHING]);
         v.extend([LINK_ARROW, LINK_ARROW_EDGE, ARCANA, LINK_ARCANA, SHEET_ARROW, SHEET_ARROW_EDGE, STAR, LINK_LIST]);
         v.extend(ARCANA_NAME0..ARCANA_NAME0 + 22);
         v.extend(RANK_EDGE1..RANK_EDGE1 + 10);
@@ -704,6 +708,16 @@ impl Art {
     pub fn focus(&mut self, [x, y, w, h]: [f32; 4], lean: f32) {
         self.shapes.push(slab("focus_edge", [x + 5.0, y - 7.0, w, h * 0.7], lean * 0.7, EDGE_RED));
         self.shapes.push(slab("focus", [x, y, w, h], lean, WHITE));
+    }
+
+    /// A picture of the game's items on its slanted plate. The plate is drawn too, for packs without the pictures.
+    pub fn item_icon(&mut self, icon: usize, [x, y]: [f32; 2], scale: f32) {
+        let (w, h, lean) = (76.0 * scale, 21.0 * scale, 8.0 * scale);
+        self.shapes.push(poly("icon", &[[x - w + 2.0 * lean, y - h], [x + w, y - h], [x + w - 2.0 * lean, y + h], [x - w, y + h]], [8, 14, 88, 255]));
+        if icon == crate::item_icon::MOON {
+            self.sprite(sprite::ITEM_ICON + crate::item_icon::PLATE, [x, y], scale, WHITE);
+        }
+        self.sprite(sprite::ITEM_ICON + icon, [x, y], scale, WHITE);
     }
 
     /// Red arrows on both sides of the tabs.

@@ -75,7 +75,7 @@ fn recent_files_on_a_drive_that_is_not_mounted_are_never_touched() {
 92 91 8:1 / /mnt/Here rw shared:4 - fuseblk /dev/sda1 rw
 93 24 0:52 / /mnt/My\\040Disk rw - autofs systemd-1 rw,direct
 ";
-    let file = |path: &str| RecentFile { name: String::new(), path: path.into(), folder: String::new() };
+    let file = |path: &str| RecentFile { name: String::new(), path: path.into(), folder: String::new(), size: None };
     let paths = ["/home/u/a", "/mnt/Gone/b", "/mnt/Here/c", "/mnt/My Disk/d", "/mnt/Gone2/e", "/home/u/deleted"];
     let mut touched = vec![];
     let kept = reachable_files(paths.map(file).to_vec(), mountinfo, |p| {
@@ -129,9 +129,10 @@ fn the_battery_of_a_connected_device_is_read() {
         ("bluetoothctl devices", Ok("Device AA:00:00:00:00:03 Keyboard\n")),
         ("bluetoothctl devices Paired", Ok("Device AA:00:00:00:00:03 Keyboard\n")),
         ("bluetoothctl devices Connected", Ok("Device AA:00:00:00:00:03 Keyboard\n")),
-        ("bluetoothctl info AA:00:00:00:00:03", Ok("\tConnected: yes\n\tBattery Percentage: 0x64 (100)\n")),
+        ("bluetoothctl info AA:00:00:00:00:03", Ok("\tIcon: input-keyboard\n\tConnected: yes\n\tBattery Percentage: 0x64 (100)\n")),
     ]);
-    assert_eq!(p3r_actions::camp::read_bluetooth(&r)[0].battery, Some(100));
+    let d = p3r_actions::camp::read_bluetooth(&r).remove(0);
+    assert_eq!((d.battery, d.sort.as_str()), (Some(100), "input-keyboard"));
 }
 
 #[test]

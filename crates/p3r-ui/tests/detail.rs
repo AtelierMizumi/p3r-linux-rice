@@ -28,7 +28,7 @@ fn links(aps: &[&str]) -> CampSnapshot {
         wifi_enabled: Some(true),
         connections: vec![SavedConnection { name: "Dorm".into(), conn_type: "802-11-wireless".into(), device: String::new(), active: false, uuid: "u".into() }],
         wifi_aps: aps.iter().map(|s| ap(s)).collect(),
-        bluetooth: vec![BluetoothDevice { mac: "AA".into(), name: "Headphones".into(), connected: false, paired: true, battery: Some(60) }],
+        bluetooth: vec![BluetoothDevice { mac: "AA".into(), name: "Headphones".into(), connected: false, paired: true, battery: Some(60), sort: String::new() }],
         ..Default::default()
     })
 }

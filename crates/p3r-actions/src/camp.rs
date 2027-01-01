@@ -30,6 +30,8 @@ pub struct RecentFile {
     pub name: String,
     pub path: String,
     pub folder: String,
+    /// In bytes, where it was looked at.
+    pub size: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -138,6 +140,7 @@ pub fn parse_recently_used_xbel(xml: &str) -> Vec<RecentFile> {
                 name,
                 path: decoded,
                 folder,
+                size: None,
             },
         ));
     }
@@ -198,7 +201,7 @@ fn newest_files(dirs: &[PathBuf]) -> Vec<RecentFile> {
             let Some(meta) = entry.metadata().ok().filter(|m| m.is_file() && !name.starts_with('.')) else {
                 continue;
             };
-            collected.push((meta.modified().unwrap_or(UNIX_EPOCH), RecentFile { name, path: entry.path().to_string_lossy().into_owned(), folder: folder.clone() }));
+            collected.push((meta.modified().unwrap_or(UNIX_EPOCH), RecentFile { name, path: entry.path().to_string_lossy().into_owned(), folder: folder.clone(), size: Some(meta.len()) }));
         }
     }
     collected.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
@@ -207,7 +210,7 @@ fn newest_files(dirs: &[PathBuf]) -> Vec<RecentFile> {
 
 /// True when only the autofs trap covers `path`, by `/proc/self/mountinfo`: a look at the path would then make systemd
 /// mount the drive, and wait for the device timeout when the drive is unplugged.
-fn waits_for_a_mount(path: &Path, mountinfo: &str) -> bool {
+pub(crate) fn waits_for_a_mount(path: &Path, mountinfo: &str) -> bool {
     mountinfo
         .lines()
         .filter_map(|l| {
@@ -252,6 +255,9 @@ pub fn read_items(
         if let Ok(xml) = std::fs::read_to_string(xp) {
             let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
             recent_files = reachable_files(parse_recently_used_xbel(&xml), &mountinfo, Path::exists);
+            for f in &mut recent_files {
+                f.size = std::fs::metadata(&f.path).ok().filter(|m| m.is_file()).map(|m| m.len());
+            }
         }
     }
     if recent_files.is_empty() {
@@ -265,28 +271,38 @@ pub fn read_items(
     }
 }
 
-pub fn copy_clipboard_entry(entry: &ClipboardEntry) -> Result<(), ActionError> {
-    let bytes = if entry.id.is_empty() {
-        entry.preview.as_bytes().to_vec()
-    } else {
-        let mut dec = Command::new("cliphist");
-        dec.args(["decode", &entry.id]).stdin(Stdio::null());
-        strip_daemon_env(&mut dec);
-        let out = dec.output().map_err(|e| ActionError::Spawn {
+/// What an entry holds, whole.
+pub fn clip_bytes(entry: &ClipboardEntry) -> Result<Vec<u8>, ActionError> {
+    if entry.id.is_empty() {
+        return Ok(entry.preview.as_bytes().to_vec());
+    }
+    let mut dec = Command::new("cliphist");
+    dec.args(["decode", &entry.id]).stdin(Stdio::null());
+    strip_daemon_env(&mut dec);
+    let out = dec.output().map_err(|e| ActionError::Spawn {
+        program: "cliphist".into(),
+        message: e.to_string(),
+    })?;
+    if !out.status.success() {
+        return Err(ActionError::Failed {
             program: "cliphist".into(),
-            message: e.to_string(),
-        })?;
-        if !out.status.success() {
-            return Err(ActionError::Failed {
-                program: "cliphist".into(),
-                code: out.status.code(),
-                stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
-            });
-        }
-        out.stdout
-    };
+            code: out.status.code(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        });
+    }
+    Ok(out.stdout)
+}
 
+pub fn copy_clipboard_entry(entry: &ClipboardEntry) -> Result<(), ActionError> {
+    copy_bytes(&clip_bytes(entry)?, None)
+}
+
+/// `kind` is the MIME type; without one `wl-copy` looks for itself.
+fn copy_bytes(bytes: &[u8], kind: Option<&str>) -> Result<(), ActionError> {
     let mut copy = Command::new("wl-copy");
+    if let Some(k) = kind {
+        copy.args(["--type", k]);
+    }
     copy.stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -297,7 +313,7 @@ pub fn copy_clipboard_entry(entry: &ClipboardEntry) -> Result<(), ActionError> {
     })?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
-            .write_all(&bytes)
+            .write_all(bytes)
             .map_err(|e| ActionError::Io(format!("wl-copy stdin: {e}")))?;
     }
     let status = child
@@ -311,6 +327,74 @@ pub fn copy_clipboard_entry(entry: &ClipboardEntry) -> Result<(), ActionError> {
         });
     }
     Ok(())
+}
+
+/// The address of a file as file managers and the clipboard want it.
+pub fn file_uri(path: &str) -> String {
+    let mut out = String::from("file://");
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Puts the file itself on the clipboard, to be pasted in a file manager or a chat.
+pub fn copy_file(path: &str) -> Result<(), ActionError> {
+    copy_bytes(format!("{}\r\n", file_uri(path)).as_bytes(), Some("text/uri-list"))
+}
+
+pub fn copy_path(path: &str) -> Result<(), ActionError> {
+    copy_bytes(path.as_bytes(), Some("text/plain;charset=utf-8"))
+}
+
+/// Opens the folder with the file chosen in it, or only the folder where the file manager cannot do that.
+pub fn show_in_folder(path: &str) -> Result<(), ActionError> {
+    const ASK: &str = r#"gdbus call --session --timeout 5 --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.FileManager1.ShowItems "['$1']" "" || exec xdg-open "$2""#;
+    let folder = Path::new(path).parent().unwrap_or(Path::new("/")).to_string_lossy();
+    // Nothing in the address can end the quotes: `file_uri` leaves only letters, digits and `/-_.~%`.
+    start_with("sh", &["-c", ASK, "sh", &file_uri(path), &folder])
+}
+
+/// The one web address a text consists of.
+pub fn link_in(text: &str) -> Option<&str> {
+    let t = text.trim();
+    let rest = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://"))?;
+    (!rest.is_empty() && !t.chars().any(|c| c.is_whitespace() || c.is_control())).then_some(t)
+}
+
+/// The list knows only the beginning of a long address, so the entry is read again.
+pub fn open_clip_link(entry: &ClipboardEntry) -> Result<(), ActionError> {
+    let bytes = clip_bytes(entry)?;
+    let link = std::str::from_utf8(&bytes).ok().and_then(link_in).ok_or_else(|| ActionError::Parse("This is not a link any more.".into()))?;
+    start("xdg-open", link)
+}
+
+/// Writes a copied picture into `folder` under a name that is free.
+pub fn save_clip_picture(entry: &ClipboardEntry, folder: &Path) -> Result<PathBuf, ActionError> {
+    let bytes = clip_bytes(entry)?;
+    let ext = crate::peek::picture_kind(&bytes).ok_or_else(|| ActionError::Parse("This is not a picture.".into()))?;
+    save_new(&bytes, folder, ext)
+}
+
+fn save_new(bytes: &[u8], folder: &Path, ext: &str) -> Result<PathBuf, ActionError> {
+    let io = |e: std::io::Error| ActionError::Io(format!("{}: {e}", folder.display()));
+    std::fs::create_dir_all(folder).map_err(io)?;
+    for n in 1..10_000 {
+        let path = folder.join(format!("clipboard-{n}.{ext}"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                f.write_all(bytes).map_err(io)?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(io(e)),
+        }
+    }
+    Err(ActionError::Io("No free name for the picture.".into()))
 }
 
 pub fn open_recent_file(path: &str, _runner: &dyn CmdRunner) -> Result<(), ActionError> {
@@ -352,6 +436,68 @@ pub struct AudioSink {
     pub volume_pct: Option<u8>,
     pub muted: bool,
     pub is_default: bool,
+    pub more: SoundMore,
+}
+
+/// What PulseAudio tells of a sound device besides. Empty where only `wpctl` answers.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SoundMore {
+    /// How it is connected, in words.
+    pub via: &'static str,
+    pub channels: u8,
+    pub hertz: u32,
+    /// "Playing" and the like.
+    pub state: &'static str,
+    /// Worn on the head.
+    pub worn: bool,
+}
+
+impl SoundMore {
+    pub fn channel_words(&self) -> String {
+        match self.channels {
+            0 => String::new(),
+            1 => "Mono".into(),
+            2 => "Stereo".into(),
+            6 => "5.1".into(),
+            8 => "7.1".into(),
+            n => format!("{n} channels"),
+        }
+    }
+
+    pub fn rate_words(&self) -> String {
+        if self.hertz == 0 {
+            return String::new();
+        }
+        format!("{} kHz", self.hertz as f32 / 1000.0)
+    }
+}
+
+fn sound_more(s: &Value) -> SoundMore {
+    let prop = |k: &str| s["properties"][k].as_str().unwrap_or("");
+    let port = s["active_port"].as_str().unwrap_or("").to_lowercase();
+    let source = s["properties"]["media.class"].as_str() == Some("Audio/Source");
+    let spec: Vec<&str> = s["sample_specification"].as_str().unwrap_or("").split(' ').collect();
+    let number = |unit: &str| spec.iter().find_map(|p| p.strip_suffix(unit)?.parse::<u32>().ok()).unwrap_or(0);
+    SoundMore {
+        via: match prop("device.bus") {
+            _ if port.contains("hdmi") || prop("device.profile.name").contains("hdmi") => "HDMI",
+            "pci" => "Built in",
+            "usb" => "USB",
+            "bluetooth" => "Bluetooth",
+            "" => "Software",
+            _ => "Other",
+        },
+        channels: number("ch").min(255) as u8,
+        hertz: number("Hz"),
+        state: match s["state"].as_str() {
+            Some("RUNNING") if source => "Listening",
+            Some("RUNNING") => "Playing",
+            Some("IDLE") => "Quiet",
+            Some("SUSPENDED") => "Asleep",
+            _ => "",
+        },
+        worn: ["headset", "headphone", "hands-free"].contains(&prop("device.form_factor")) || port.contains("headphone") || port.contains("headset"),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,6 +508,8 @@ pub struct BluetoothDevice {
     /// Only paired devices are the owner's; the others are just near.
     pub paired: bool,
     pub battery: Option<u8>,
+    /// What BlueZ takes it for, `audio-headset`; empty when it does not say.
+    pub sort: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -436,6 +584,7 @@ pub fn parse_wpctl_sinks(stdout: &str) -> Vec<AudioSink> {
                 volume_pct,
                 muted,
                 is_default,
+                more: SoundMore::default(),
             });
         }
     }
@@ -458,6 +607,7 @@ pub fn parse_pactl_sinks(json: &str, default: &str) -> Vec<AudioSink> {
                 volume_pct: loudest.filter_map(|c| c["value_percent"].as_str()?.trim_end_matches('%').parse::<u32>().ok()).max().map(|v| v.min(200) as u8),
                 muted: s["mute"].as_bool().unwrap_or(false),
                 is_default: s["name"].as_str() == Some(default),
+                more: sound_more(s),
             })
         })
         .collect()
@@ -522,6 +672,7 @@ pub fn parse_bluetooth_devices(all_out: &str, paired_out: &str, connected_out: &
             connected: connected.contains(&mac),
             paired: paired.contains(&mac),
             battery: None,
+            sort: String::new(),
             mac,
             name,
         })
@@ -542,8 +693,10 @@ pub fn read_bluetooth(runner: &dyn CmdRunner) -> Vec<BluetoothDevice> {
     let paired = ask(&["devices", "Paired"]).unwrap_or_default();
     let connected = ask(&["devices", "Connected"]).unwrap_or_default();
     let mut out = parse_bluetooth_devices(&all, &paired, &connected);
-    for d in out.iter_mut().filter(|d| d.connected) {
-        d.battery = ask(&["info", &d.mac]).ok().and_then(|i| parse_battery(&i));
+    for d in out.iter_mut().filter(|d| d.connected || d.paired) {
+        let Ok(info) = ask(&["info", &d.mac]) else { continue };
+        d.battery = parse_battery(&info).filter(|_| d.connected);
+        d.sort = info.lines().find_map(|l| l.trim().strip_prefix("Icon:")).map(|i| i.trim().to_string()).unwrap_or_default();
     }
     out
 }
@@ -2137,4 +2290,44 @@ impl SharedDays {
 /// Fetches Google Calendar; slow. Without links in `~/.config/mizu/gcal.json` it does nothing.
 pub fn sync_calendar(script: &Path, runner: &dyn CmdRunner) -> Result<(), ActionError> {
     runner.run_within(60, "python3", &["-I", &script.to_string_lossy()]).map(|_| ())
+}
+
+#[cfg(test)]
+mod item_tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_opened_only_when_it_is_all_there_is() {
+        assert_eq!(link_in(" https://a.b/c?d=e \n"), Some("https://a.b/c?d=e"));
+        for no in ["https://", "see https://a.b", "https://a.b and more", "file:///etc/passwd", "javascript:x", "-h"] {
+            assert_eq!(link_in(no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn no_file_name_can_end_the_quotes_around_its_address() {
+        assert_eq!(file_uri("/a b/it's \"$(x)\" é.txt"), "file:///a%20b/it%27s%20%22%24%28x%29%22%20%C3%A9.txt");
+    }
+
+    #[test]
+    fn a_saved_picture_never_replaces_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let names: Vec<_> = (0..3).map(|i| save_new(&[i], dir.path(), "png").unwrap().file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["clipboard-1.png", "clipboard-2.png", "clipboard-3.png"]);
+        assert_eq!(std::fs::read(dir.path().join("clipboard-1.png")).unwrap(), [0]);
+        let text = ClipboardEntry { id: String::new(), preview: "no picture".into() };
+        assert!(save_clip_picture(&text, dir.path()).is_err());
+    }
+
+    #[test]
+    fn pactl_tells_how_a_device_is_connected_and_what_it_does() {
+        let json = r#"[
+ {"name":"a","description":"DAC","state":"RUNNING","sample_specification":"s32le 2ch 44100Hz","active_port":"analog-output","properties":{"object.id":"1","device.bus":"usb"}},
+ {"name":"b","description":"TV","state":"SUSPENDED","sample_specification":"s32le 6ch 48000Hz","active_port":"hdmi-output-0","properties":{"object.id":"2","device.bus":"pci"}},
+ {"name":"c","description":"Buds","state":"IDLE","sample_specification":"s16le 1ch 16000Hz","active_port":"headset-output","properties":{"object.id":"3","device.bus":"bluetooth","device.form_factor":"headset"}},
+ {"name":"d","description":"EQ","properties":{"object.id":"4"}}]"#;
+        let got: Vec<_> = parse_pactl_sinks(json, "a").into_iter().map(|k| (k.more.via, k.more.channel_words(), k.more.rate_words(), k.more.state, k.more.worn)).collect();
+        let w = |a: &'static str, b: &str, c: &str, d: &'static str, e| (a, b.to_string(), c.to_string(), d, e);
+        assert_eq!(got, [w("USB", "Stereo", "44.1 kHz", "Playing", false), w("HDMI", "5.1", "48 kHz", "Asleep", false), w("Bluetooth", "Mono", "16 kHz", "Quiet", true), w("Software", "", "", "", false)]);
+    }
 }

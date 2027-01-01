@@ -50,8 +50,7 @@ fn sample_item() -> ItemSnapshot {
         recent_files: vec![RecentFile {
             name: "notes.md".into(),
             path: "/home/u/Documents/notes.md".into(),
-            folder: "Documents".into(),
-        }],
+            folder: "Documents".into(), size: None }],
         folders: Default::default(),
     }
 }
@@ -69,17 +68,15 @@ fn sample_equip() -> EquipSnapshot {
                 name: "Speakers".into(),
                 volume_pct: Some(60),
                 muted: false,
-                is_default: true,
-            },
+                is_default: true, more: Default::default() },
             AudioSink {
                 id: 61,
                 name: "Headphones".into(),
                 volume_pct: Some(80),
                 muted: false,
-                is_default: false,
-            },
+                is_default: false, more: Default::default() },
         ],
-        mics: vec![AudioSink { id: 79, name: "Laptop microphone".into(), volume_pct: Some(74), muted: false, is_default: false }],
+        mics: vec![AudioSink { id: 79, name: "Laptop microphone".into(), volume_pct: Some(74), muted: false, is_default: false, more: Default::default() }],
         display: Ok(DisplayState {
             brightness_pct: Some(70),
             outputs: vec!["eDP-1 (1920x1080)".into()],
@@ -88,8 +85,7 @@ fn sample_equip() -> EquipSnapshot {
         bluetooth: vec![BluetoothDevice {
             mac: "AA:BB:CC:11:22:33".into(),
             name: "Sony WH-1000XM5".into(),
-            connected: false, paired: true, battery: None
-        }],
+            connected: false, paired: true, battery: None, sort: String::new() }],
     }
 }
 
@@ -183,7 +179,7 @@ fn sample_commu() -> CommuSnapshot {
             saved: Some("u-home".into()),
             ..Default::default()
         }],
-        bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None }],
+        bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None, sort: String::new() }],
         ..Default::default()
     }
 }
@@ -513,7 +509,7 @@ fn workspace(id: u64) -> NiriWorkspace {
 
 /// The seven screens holding `n` of everything.
 fn filled(n: usize) -> Vec<CampState> {
-    let file = |i: usize| RecentFile { name: format!("a rather long file name number {i}.tar.gz"), path: format!("/home/u/{i}"), folder: "Downloads".into() };
+    let file = |i: usize| RecentFile { name: format!("a rather long file name number {i}.tar.gz"), path: format!("/home/u/{i}"), folder: "Downloads".into(), size: None };
     let files = || (0..n).map(file).collect::<Vec<_>>();
     let mut item = sample_item();
     item.clipboard = (0..n).map(|i| ClipboardEntry { id: i.to_string(), preview: format!("clip {i}") }).collect();
@@ -522,7 +518,7 @@ fn filled(n: usize) -> Vec<CampState> {
     let mut quest = sample_quest();
     quest.tasks = (0..n).map(|i| QuestTask { id: i.to_string(), title: format!("task {i}"), detail: "why ".repeat(80), done: i % 2 == 0 }).collect();
     let mut commu = sample_commu();
-    commu.bluetooth = (0..n).map(|i| BluetoothDevice { mac: format!("{i}"), name: format!("Headset {i}"), connected: false, paired: true, battery: None }).collect();
+    commu.bluetooth = (0..n).map(|i| BluetoothDevice { mac: format!("{i}"), name: format!("Headset {i}"), connected: false, paired: true, battery: None, sort: String::new() }).collect();
     let mut cal = sample_calendar();
     cal.notes = (0..n).map(|i| CalendarNote { date: format!("2026-12-{:02}", 9 + i % 20), title: format!("Appointment {i} with a long name that goes on"), category: "X".into(), ..Default::default() }).collect();
     let persona = PersonaSnapshot { windows: (1..=n as u64).map(|i| window(i, 1 + i % 7, (i % 5 != 0).then_some((i as u16, 1)))).collect(), workspaces: (1..=n as u64).map(workspace).collect() };
@@ -568,7 +564,7 @@ fn every_page_stays_on_the_screen_and_off_the_guide_with_nothing_one_and_twenty(
 #[test]
 fn the_item_screen_opens_the_file_of_the_page_it_shows() {
     let mut s = sample_item();
-    s.folders[2] = vec![RecentFile { name: "shot.png".into(), path: "/shots/shot.png".into(), folder: "Screenshots".into() }];
+    s.folders[2] = vec![RecentFile { name: "shot.png".into(), path: "/shots/shot.png".into(), folder: "Screenshots".into(), size: None }];
     let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(s));
     st.apply(CampEvent::SelectTab(4));
     assert_eq!((st.tabs()[4], st.row_count()), ("Screenshots", 1));
@@ -617,7 +613,7 @@ fn the_calendar_names_the_next_two_notes_and_then_the_moon() {
 
 #[test]
 fn bluetooth_lists_only_the_owners_devices_until_a_search() {
-    let dev = |name: &str, paired, connected| BluetoothDevice { mac: name.into(), name: name.into(), connected, paired, battery: None };
+    let dev = |name: &str, paired, connected| BluetoothDevice { mac: name.into(), name: name.into(), connected, paired, battery: None, sort: String::new() };
     let mut snap = sample_equip();
     snap.bluetooth = vec![dev("Keyboard", true, true), dev("Phone", true, false), dev("Neighbour", false, false)];
     let mut st = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(snap));

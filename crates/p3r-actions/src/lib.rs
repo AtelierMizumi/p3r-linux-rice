@@ -7,6 +7,7 @@ pub mod exec;
 pub mod icons;
 pub mod keys;
 pub mod launch;
+pub mod peek;
 pub mod prefs;
 pub mod recents;
 pub mod runner;

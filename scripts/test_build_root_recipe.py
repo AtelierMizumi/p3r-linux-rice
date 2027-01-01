@@ -5,6 +5,7 @@ import json, os, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "build-root-recipe.py")
 CAMP = "Xrd777/UI/Camp"
+ICONS = "Xrd777/UI/Common/ItemIcon/Platforms/_XSX"
 
 BASE_JSON = (
     "Root/Plg/PLG_UI_Camp",
@@ -89,6 +90,9 @@ def fake_raw(root, textures, en=(), base=(), en_json=L10N_JSON, base_spr_only=Fa
     for rel in SHARD_MASKS:
         for ext in ("png", "tex.json"):
             write(os.path.join(root, f"textures/{CAMP}/{rel}.{ext}"))
+    write(os.path.join(root, f"json/{ICONS}/SPR_UI_ItemIcon_00.json"))
+    for ext in ("png", "tex.json"):
+        write(os.path.join(root, f"textures/{ICONS}/T_UI_ItemIcon_00_texture.{ext}"))
     for rel in ANIMS:
         write(os.path.join(root, f"raw/anims/{rel}"), b"GLB")
     for f in ("Amrys-Medium", "FOT-SkipPro-E", "Font_FOT-SkipStd-E"):
@@ -124,6 +128,8 @@ class BuildRootRecipeTests(unittest.TestCase):
             tb = by_id[f"{CAMP}/Root/Texture/T_B.png"]
             self.assertEqual(tb["from"], f"textures/{CAMP}/Root/Texture/T_B.png")
             self.assertTrue(tb["source"].endswith("Root/Texture/T_B.uasset"))
+
+            self.assertEqual({i for i in by_id if "ItemIcon" in i}, {f"{ICONS}/{n}" for n in ("SPR_UI_ItemIcon_00.json", "T_UI_ItemIcon_00_texture.png", "T_UI_ItemIcon_00_texture.tex.json")})
 
             # L10N/en JSON preference
             for rel in L10N_JSON:
