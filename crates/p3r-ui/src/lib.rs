@@ -9,7 +9,7 @@ pub use root::{
 pub mod art;
 pub mod keys;
 mod letters;
-pub use art::{plg_shape, Art, IconAt, PictureAt, Piece, SpriteAt, Word, ICON_SIDE};
+pub use art::{plg_shape, Art, IconAt, PartyPicture, PictureAt, Piece, SpriteAt, Word, ICON_SIDE};
 mod camp_art;
 pub mod skill;
 pub use skill::{
@@ -27,6 +27,9 @@ pub use config_preview::{warm_white, Live, BARS};
 pub use config::{config_scene, ConfigCommand, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState};
 pub mod camp;
 mod links;
+pub mod stats;
+mod stats_art;
+pub use stats_art::{neighbour_at, MEMBERS};
 mod shared;
 pub use shared::Shared;
 pub use camp::{camp_scene, CampCommand, CampEvent, CampOutcome, CampScene, CampScreenKind, CampSnapshot, CampState, DisplayRow};

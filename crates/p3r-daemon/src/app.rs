@@ -17,7 +17,7 @@ pub use crate::screens::{
     build_root_items, build_root_scrim, build_root_vfx_layers, build_shortcuts_items, CampLight,
     build_skill_items, build_system_items, fit_viewport, icon_px, ICONS_ID_BASE, hero_style, load_sheet, identified_bindings,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, project_raised_hand, push_m7_backdrop,
-    push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, stand_aside, snapshot_texture, text_specs, water_surface,
+    push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, glass_face, stand_aside, snapshot_texture, text_specs, water_surface,
     to_output, CampStageAssets, RootVfxAssets, SystemClock, CANVAS,
 };
 use crate::search::extras;
@@ -25,6 +25,8 @@ use crate::snapshot::SnapshotImage;
 use crate::soul::{program_of, Guests, Soul, Turn};
 use crate::icon_sheet::Icons;
 use crate::wallpaper::Wallpapers;
+use crate::party::{wanted, Party};
+use crate::stats_watch::StatsWatch;
 use crate::surface::{Surface, SurfaceError, Wl};
 use crate::wipe::{Wipe, WipeArt, WipeKind};
 use p3r_actions::camp::{
@@ -495,6 +497,10 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             None
         }
     };
+    let mut stats_watch = StatsWatch::default();
+    let mut party = Party::new(&cfg.pack);
+    // What the ages of `StatsPage` are counted from: its last move and its last reading.
+    let (mut stats_moved, mut stats_read) = ((0u32, Instant::now()), (0u32, Instant::now()));
     let mut link_watch = LinkWatch::new(|scan| read_links(&OsRunner, scan));
     if Displays::from_env(&OsRunner).night().on {
         keeper.ask(Chore::Night);
@@ -1082,6 +1088,44 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 ctl.policy.mark_dirty();
             }
         }
+        let on_stats = ctl.is_visible() && ctl.screen == Screen::Camp(CampScreenKind::Status);
+        let shown = match ctl.camp.as_ref().map(|c| c.snapshot()) {
+            Some(CampSnapshot::Status(s)) if on_stats => Some(s),
+            _ => None,
+        };
+        if let Some(s) = stats_watch.tick(shown, now) {
+            if let Some(camp) = ctl.camp.as_mut() {
+                camp.update_snapshot(CampSnapshot::Status(s));
+                ctl.policy.mark_dirty();
+            }
+        }
+        if let Some(camp) = ctl.camp.as_mut().filter(|_| on_stats) {
+            let chosen = camp.selected();
+            let was_settled = party.is_settled(chosen);
+            party.keep(&wanted(camp.stats(), chosen)).into_iter().for_each(|id| renderer.forget_ui_texture(id));
+            let page = camp.stats_mut();
+            if page.turns() == 0 {
+                stats_moved = (0, screen_entered_at);
+            } else if stats_moved.0 != page.turns() {
+                stats_moved = (page.turns(), now);
+                ctl.policy.animate_until(now + Duration::from_secs_f32(page.moved().seconds()));
+            }
+            if page.readings() == 0 {
+                stats_read.0 = 0;
+            } else if stats_read.0 != page.readings() {
+                stats_read = (page.readings(), now);
+                ctl.policy.animate_until(now + Duration::from_secs_f32(p3r_ui::stats::EASE));
+            }
+            // The grey stays on the glass until the portrait behind it is there.
+            let wait = Duration::from_secs_f32(page.moved().waits_at().unwrap_or(0.0));
+            if page.on_card() && page.moved().waits_at().is_some() && !party.is_settled(chosen) && now.saturating_duration_since(stats_moved.1) > wait {
+                stats_moved.1 = now - wait;
+            } else if !was_settled && page.on_card() {
+                ctl.policy.animate_until(now + Duration::from_secs_f32(page.moved().seconds()));
+            }
+        } else {
+            party.keep(&[]).into_iter().for_each(|id| renderer.forget_ui_texture(id));
+        }
         match light_rx.try_recv() {
             Ok(Ok(mut l)) => {
                 backdrop_pass.set_water_light(&l.water).map_err(|e| AppError::Render(e.to_string()))?;
@@ -1135,7 +1179,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 } else {
                     now.saturating_duration_since(screen_entered_at).as_secs_f32()
                 };
-                let (clip, clip_t, hero_cam, hero_look, mask_id, mask_tex) =
+                let (clip, clip_t, mut hero_cam, hero_look, mask_id, mask_tex) =
                     stage.pose_for(ctl.screen, hero_elapsed);
                 let result = loop {
                     let out = t.extent();
@@ -1158,6 +1202,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                             config_moved = (c.turns(), now);
                         }
                         c.age = if still { p3r_ui::config::AT_REST } else { now.duration_since(config_moved.1).as_secs_f32() };
+                    }
+                    if let Some(c) = ctl.camp.as_mut().filter(|_| ctl.screen == Screen::Camp(CampScreenKind::Status)) {
+                        let since = |t: Instant| if still { p3r_ui::stats::AT_REST } else { now.saturating_duration_since(t).as_secs_f32() };
+                        let (age, read_age) = (since(stats_moved.1), since(stats_read.1));
+                        (c.stats_mut().age, c.stats_mut().read_age) = (age, read_age);
+                        hero_cam.face = glass_face(c);
                     }
                     let banner = ctl.banner(now);
                     let still = ctl.policy.motion_mode() == MotionMode::Reduced;
@@ -1255,8 +1305,11 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         Screen::System | Screen::Config | Screen::Shortcuts | Screen::Camp(_) => {
                             let missing = |what: &str| PresentError::Other(format!("{what} screen without state"));
                             // First, so that the GPU draws him while the page is put together.
+                            let card = ctl.screen == Screen::Camp(CampScreenKind::Status) && ctl.camp.as_ref().is_some_and(|c| c.stats().shows_card());
                             let mut his = Vec::new();
-                            if guests.takes_the_stage() {
+                            if card {
+                                // The portrait has his place.
+                            } else if guests.takes_the_stage() {
                                 guests.draw(&mut hero_pass, &white, out, now, still, &mut his)?;
                             } else {
                                 push_m7_hero(
@@ -1290,11 +1343,13 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 Screen::Shortcuts => build_shortcuts_items(&ctl.keys, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?,
                                 _ => {
                                     let Some(camp_state) = ctl.camp.as_ref() else { break Err(missing("camp")) };
-                                    build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?
+                                    build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, Some(&party), &white, vp)?
                                 }
                             };
                             items.extend(l.under);
-                            items.extend(glass(ShardOn::Shapes));
+                            if !card {
+                                items.extend(glass(ShardOn::Shapes));
+                            }
                             items.extend(his);
                             items.extend(l.over);
                             Some(l.specs)
@@ -1416,10 +1471,10 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             None
         };
         // Nothing else wakes the loop when the pictures are ready.
-        let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting()).then_some(Duration::from_millis(30));
+        let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting() || party.is_waiting()).then_some(Duration::from_millis(30));
         let hear_wake = listener_of_sound.as_ref().filter(|l| l.0.is_some()).map(|l| (l.1 + HEAR).saturating_duration_since(now));
         let job_wake = (job.is_some() || keeper.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
-        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(link_watch.wake(now), hear_wake)));
+        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(opt_min(link_watch.wake(now), stats_watch.wake(now)), hear_wake)));
         wl.wait(Some(listener.as_raw_fd()), timeout)?;
     }
 }

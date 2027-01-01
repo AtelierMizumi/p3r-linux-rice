@@ -40,6 +40,15 @@ pub enum Piece {
     Sprite(SpriteAt),
     /// A polygon of `PLG_UI_Camp`.
     Plg { name: &'static str, pos: [f32; 2], scale: f32, angle: f32, tint: Rgba },
+    /// A part of a picture, its corners with their places on it in pixels. Nothing is drawn while it is not loaded.
+    Picture(PartyPicture, SceneItem),
+}
+
+/// The pictures of the Stats card, by the number of the member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PartyPicture {
+    Portrait(usize),
+    Shadow(usize),
 }
 
 /// A sprite of `SPR_UI_Camp` by index.
@@ -58,6 +67,21 @@ pub struct SpriteAt {
 /// Every sprite a sub-screen draws. The daemon packs exactly these into one small texture.
 pub mod sprite {
     pub const DIGIT0: usize = 970;
+    /// Profiles of the party for a row of the list, black and then white, in the order of `stats_art::MEMBERS`.
+    pub const PROFILES: [usize; 9] = [200, 201, 202, 203, 204, 209, 207, 205, 206];
+    pub const PROFILE_CHOSEN: usize = 20;
+    pub const LINE: usize = 261;
+    /// The card of the protagonist and the spark on it.
+    pub const TAROT: usize = 355;
+    pub const TAROT_SPARK: usize = 356;
+    pub const PAGE_ARROW: usize = 604;
+    pub const PAGE_ARROW_EDGE: usize = 605;
+    pub const PAGE_DOT: usize = 606;
+    pub const TALL_SLASH: usize = 608;
+    /// The marks of the ways to attack: pierce, strike, slash.
+    pub const PIERCE: usize = 668;
+    pub const STRIKE: usize = 669;
+    pub const SLASHING: usize = 670;
     /// The light streaks of the Evoker on Skill: across, to the upper right, and the long one to the lower left.
     pub const STREAK_ACROSS: usize = 171;
     pub const STREAK_UP: usize = 172;
@@ -101,6 +125,8 @@ pub mod sprite {
             STREAK_ACROSS, STREAK_UP, STREAK_LONG, INFO, SLASH, NEW, DOT, DOT_RING, CARD, CARD_EDGE, RANK, LIST, SOCIAL_LINK, COL_NO,
             COL_QUEST, COL_NAME, COL_STATUS, BOX, MOON_FULL, MOON_NEW, MOON_LAST, MOON_FIRST, TRIANGLE, NOTE_DOT, TODAY, CALENDAR,
         ];
+        v.extend([LINE, TAROT, TAROT_SPARK, PAGE_ARROW, PAGE_ARROW_EDGE, PAGE_DOT, TALL_SLASH, PIERCE, STRIKE, SLASHING]);
+        v.extend(PROFILES.iter().flat_map(|p| [*p, *p + PROFILE_CHOSEN]));
         v.extend(DIGIT0..DIGIT0 + 10);
         v.extend(RANK1..RANK1 + 10);
         v.extend(ARCANA0..ARCANA0 + 21);
@@ -518,7 +544,7 @@ fn around(r: f32) -> [[f32; 2]; 6] {
     })
 }
 
-fn mesh<'a>(name: impl Into<String>, polys: impl Iterator<Item = &'a [[f32; 2]]>, rgba: Rgba) -> SceneItem {
+pub(crate) fn mesh<'a>(name: impl Into<String>, polys: impl Iterator<Item = &'a [[f32; 2]]>, rgba: Rgba) -> SceneItem {
     let (mut vertices, mut indices) = (Vec::new(), Vec::new());
     for p in polys.filter(|p| p.len() > 2) {
         let first = vertices.len() as u32;
@@ -528,8 +554,34 @@ fn mesh<'a>(name: impl Into<String>, polys: impl Iterator<Item = &'a [[f32; 2]]>
     SceneItem { name: name.into(), vertices: vertices.into(), indices: indices.into() }
 }
 
+/// The triangles of a plane that may bend inwards, by cutting off its ears.
+pub(crate) fn ears(pts: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
+    let cross = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let turn = (0..pts.len()).map(|i| pts[i][0] * pts[(i + 1) % pts.len()][1] - pts[(i + 1) % pts.len()][0] * pts[i][1]).sum::<f32>().signum();
+    let mut left = pts.to_vec();
+    let mut out = Vec::new();
+    while left.len() > 3 {
+        let n = left.len();
+        let ear = (0..n).find(|&i| {
+            let [a, b, c] = [left[(i + n - 1) % n], left[i], left[(i + 1) % n]];
+            cross(a, b, c) * turn > 0.0
+                && left.iter().filter(|p| ![a, b, c].contains(p)).all(|&p| ![cross(a, b, p), cross(b, c, p), cross(c, a, p)].iter().all(|v| v * turn >= 0.0))
+        });
+        // Corners in one line have no ear: any of them may go.
+        let i = ear.unwrap_or(0);
+        if ear.is_some() {
+            out.push([left[(i + n - 1) % n], left[i], left[(i + 1) % n]]);
+        }
+        left.remove(i);
+    }
+    if let [a, b, c] = left[..] {
+        out.push([a, b, c]);
+    }
+    out
+}
+
 /// `poly` cut to the convex `plane` (Sutherland and Hodgman).
-fn clip(poly: &[[f32; 2]], plane: &[[f32; 2]]) -> Vec<[f32; 2]> {
+pub(crate) fn clip(poly: &[[f32; 2]], plane: &[[f32; 2]]) -> Vec<[f32; 2]> {
     let side = |a: [f32; 2], b: [f32; 2], p: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
     let n = plane.len();
     let turn = (1..n - 1).map(|i| side(plane[0], plane[i], plane[i + 1])).sum::<f32>().signum();
@@ -720,6 +772,16 @@ pub const WEDGES: [Rgba; 5] = [[41, 158, 235, 255], [191, 36, 178, 255], [45, 70
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plane_that_bends_inwards_is_covered_once() {
+        let arrow = [[0.0, 0.0], [10.0, 0.0], [4.0, 4.0], [0.0, 10.0]];
+        for pts in [arrow.to_vec(), arrow.iter().rev().copied().collect()] {
+            let t = ears(&pts);
+            let area: f32 = t.iter().map(|[a, b, c]| ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0).sum();
+            assert_eq!((t.len(), area), (2, 40.0));
+        }
+    }
 
     fn bounds(s: &SceneItem) -> [f32; 4] {
         s.vertices.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, v| [b[0].min(v.pos[0]), b[1].min(v.pos[1]), b[2].max(v.pos[0]), b[3].max(v.pos[1])])

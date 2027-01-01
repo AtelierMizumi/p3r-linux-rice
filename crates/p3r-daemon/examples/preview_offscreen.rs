@@ -283,6 +283,8 @@ fn run() -> Result<(), String> {
         None => snapshot_texture(backdrop.clone()),
     };
 
+    // What Stats does to Makoto: the face in his glass, and whether a card stands in his place.
+    let stats_look = std::cell::Cell::new((None, false));
     let mut save_m7 = |screen: Screen,
                        elapsed: f32,
                        bg_time: f32,
@@ -302,7 +304,9 @@ fn run() -> Result<(), String> {
         }
         // P3R_PREVIEW_SECONDS: how long the screen has been open, to look for a pose.
         let elapsed = std::env::var("P3R_PREVIEW_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(elapsed);
-        let (clip, clip_t, cam, look, mask_id, mask_tex) = stage.pose_for(screen, elapsed);
+        let (clip, clip_t, mut cam, look, mask_id, mask_tex) = stage.pose_for(screen, elapsed);
+        let (face, card) = stats_look.get();
+        cam.face = face.unwrap_or_default();
         let mut items = Vec::new();
         push_m7_backdrop(&mut backdrop_pass, Some(9001), &snap_tex, &white, (OUT_W, OUT_H), bg_time, water_surface(screen), false, &mut items)
             .map_err(|e| e.to_string())?;
@@ -310,25 +314,27 @@ fn run() -> Result<(), String> {
         hero_pass.set_window(Some(camp_light.window(screen, 2.0, false, vp, (OUT_W, OUT_H))));
         let mut over = Vec::new();
         let specs = build(&hero_pass, clip, clip_t, &cam, &mut items, &mut over)?;
-        items.extend(camp_light.shard_items(screen, ShardOn::Shapes, 2.0, false, vp));
-        let before = items.len();
-        push_m7_hero(
-            &backdrop_pass,
-            &mut hero_pass,
-            &stage,
-            &white,
-            (OUT_W, OUT_H),
-            hero_style(screen),
-            clip,
-            clip_t,
-            &cam,
-            look,
-            mask_id,
-            mask_tex,
-            &mut items,
-        )
-        .map_err(|e| e.to_string())?;
-        stand_aside(&mut items[before..], screen, vp);
+        if !card {
+            items.extend(camp_light.shard_items(screen, ShardOn::Shapes, 2.0, false, vp));
+            let before = items.len();
+            push_m7_hero(
+                &backdrop_pass,
+                &mut hero_pass,
+                &stage,
+                &white,
+                (OUT_W, OUT_H),
+                hero_style(screen),
+                clip,
+                clip_t,
+                &cam,
+                look,
+                mask_id,
+                mask_tex,
+                &mut items,
+            )
+            .map_err(|e| e.to_string())?;
+            stand_aside(&mut items[before..], screen, vp);
+        }
         items.extend(over);
         if let Some(specs) = specs {
             let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
@@ -510,6 +516,27 @@ fn run() -> Result<(), String> {
     )?;
 
     // 9. M10 full 1920x1080 renders for all 7 remaining Root screens
+    let sample_status = StatusSnapshot {
+        cpu_model: "12th Gen Intel Core i5-12450H".into(),
+        load_avg: [0.85, 0.72, 0.64],
+        cpu_pct: 18,
+        mem_used_mib: 6240,
+        mem_total_mib: 16048,
+        mem_pct: 39,
+        disks: vec![DiskUsage { mount: "/".into(), used_gib: 112.4, total_gib: 450.0, pct: 25 }],
+        battery_pct: Some(88),
+        battery_status: "Charging (AC)".into(),
+        temp_c: Some(48.5),
+        uptime: "3h 42m".into(),
+        kernel: "6.12.1-cachyos".into(),
+        os_name: "Arch Linux".into(),
+        power: Ok(PowerState {
+            profile: Some("balanced".into()),
+            choices: vec!["low-power".into(), "balanced".into(), "performance".into()],
+            battery_summary: Some("88% (Charging)".into()),
+        }),
+        swap_used_mib: 812, swap_total_mib: 8192, net_bytes: Some((9_400_000_000, 1_100_000_000)), gpu_mhz: Some((650, 1300)), machine: Default::default(),
+    };
     let m10_samples = [
         (
             CampScreenKind::Item,
@@ -568,27 +595,7 @@ fn run() -> Result<(), String> {
         ),
         (
             CampScreenKind::Status,
-            CampSnapshot::Status(StatusSnapshot {
-                cpu_model: "12th Gen Intel Core i5-12450H".into(),
-                load_avg: [0.85, 0.72, 0.64],
-                cpu_pct: 18,
-                mem_used_mib: 6240,
-                mem_total_mib: 16048,
-                mem_pct: 39,
-                disks: vec![DiskUsage { mount: "/".into(), used_gib: 112.4, total_gib: 450.0, pct: 25 }],
-                battery_pct: Some(88),
-                battery_status: "Charging (AC)".into(),
-                temp_c: Some(48.5),
-                uptime: "3h 42m".into(),
-                kernel: "6.12.1-cachyos".into(),
-                os_name: "Arch Linux".into(),
-                power: Ok(PowerState {
-                    profile: Some("balanced".into()),
-                    choices: vec!["low-power".into(), "balanced".into(), "performance".into()],
-                    battery_summary: Some("88% (Charging)".into()),
-                }),
-                swap_used_mib: 812, swap_total_mib: 8192, net_bytes: Some((9_400_000_000, 1_100_000_000)), gpu_mhz: Some((650, 1300)), machine: Default::default(),
-            }),
+            CampSnapshot::Status(sample_status.clone()),
             "m10-status.png",
         ),
         (
@@ -680,13 +687,91 @@ fn run() -> Result<(), String> {
             elapsed,
             1.1 + i as f32 * 0.25,
             &mut |_, _, _, _, under, items| {
-                let l = build_camp_items(&st, &root_data.plg, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
+                let l = build_camp_items(&st, &root_data.plg, &sheet, &icons, None, None, &white, vp).map_err(|e| e.to_string())?;
                 under.extend(l.under);
                 items.extend(l.over);
                 Ok(Some(l.specs))
             },
             filename,
         )?;
+    }
+
+    // Stats: the list, every card, a machine that says little and one in trouble, and with P3R_STATS_FRAMES each of its
+    // movements at 30 frames a second.
+    {
+        use p3r_actions::vitals::{Battery, Machine, Net};
+        use p3r_ui::stats::{AT_REST, VITALS};
+        use p3r_ui::CampEvent::{Back, Confirm, Down, Right, SelectRow};
+        let mut party = p3r_daemon::party::Party::new(&default_pack());
+        party.load_now(&(0..VITALS).collect::<Vec<_>>());
+        let well = StatusSnapshot {
+            machine: Machine {
+                cpu_pct: Some(18), cores: 12, clock_mhz: Some((2100, 4400)), busiest: Some(("firefox".into(), 41.0)), tasks: 1284, cached_mib: 5120, available_mib: 9800,
+                shared_mib: 940, biggest: Some(("firefox".into(), 2310)), package_c: Some(48.0), crit_c: Some(100.0), hottest: Some(("Processor".into(), 48.0)), fans: vec![2400, 2300],
+                gpu_awake_pct: Some(23), gpu_driver: Some("i915".into()), disk_device: Some("nvme0n1p2".into()), disk_fs: Some("btrfs".into()), disk_rate: Some((3_400_000, 820_000)),
+                net: Some(Net { device: "wlan0".into(), down: 2_600_000, up: 140_000, received: 9_400_000_000, sent: 1_100_000_000 }),
+                battery: Some(Battery { now_wh: 46.0, full_wh: 52.0, design_wh: 57.0, watts: Some(28.4), cycles: Some(212), minutes: Some(74) }),
+                swap_device: Some("zram0".into()), swap_rate: Some((0, 20_000)),
+            },
+            battery_status: "Charging".into(),
+            ..sample_status.clone()
+        };
+        let silent = StatusSnapshot {
+            battery_pct: None, battery_status: String::new(), temp_c: None, swap_used_mib: 0, swap_total_mib: 0, gpu_mhz: None, net_bytes: None,
+            power: Err("powerprofilesctl is missing".into()), machine: Machine::default(), ..well.clone()
+        };
+        let mut bad = well.clone();
+        (bad.cpu_pct, bad.mem_pct, bad.battery_pct, bad.battery_status) = (100, 97, Some(6), "Discharging".into());
+        bad.cpu_model = "AMD Ryzen Threadripper PRO 7995WX 96-Cores Processor with Radeon Graphics".into();
+        bad.disks[0].pct = 96;
+        (bad.machine.package_c, bad.machine.cores, bad.load_avg[0]) = (Some(97.0), 192, 214.8);
+        bad.machine.busiest = Some(("org.gnome.SomethingVeryLong".into(), 1240.0));
+        bad.machine.disk_rate = Some((5_123_000_000, 4_900_000_000));
+        bad.machine.net = Some(Net { device: "enp0s20f0u1u4i3".into(), down: 987_000_000, up: 999_000_000, received: 9_400_000_000_000, sent: 1_100_000_000_000 });
+
+        let mut shoot = |st: &CampState, file: &str| {
+            let face = p3r_daemon::screens::glass_face(st);
+            stats_look.set((Some(face), st.stats().shows_card()));
+            let r = save_m7(
+                Screen::Camp(CampScreenKind::Status),
+                stage.steady_elapsed(Screen::Camp(CampScreenKind::Status)),
+                2.35,
+                &mut |_, _, _, _, under, items| {
+                    let l = build_camp_items(st, &root_data.plg, &sheet, &icons, None, Some(&party), &white, vp).map_err(|e| e.to_string())?;
+                    under.extend(l.under);
+                    items.extend(l.over);
+                    Ok(Some(l.specs))
+                },
+                file,
+            );
+            stats_look.set((None, false));
+            r
+        };
+        for (name, snap) in [("well", &well), ("silent", &silent), ("bad", &bad)] {
+            for i in 0..=VITALS {
+                let mut st = CampState::new(CampScreenKind::Status, CampSnapshot::Status(snap.clone()));
+                let _ = st.apply(SelectRow(i));
+                st.stats_mut().age = AT_REST;
+                if [0, 4, 6, VITALS].contains(&i) {
+                    shoot(&st, &format!("stats-{name}-list-{i}.png"))?;
+                }
+                if i < VITALS {
+                    let _ = st.apply(Confirm);
+                    st.stats_mut().age = AT_REST;
+                    shoot(&st, &format!("stats-{name}-card-{i}.png"))?;
+                }
+            }
+        }
+        if std::env::var_os("P3R_STATS_FRAMES").is_some() {
+            for (name, keys) in [("enter", vec![]), ("face", vec![Down]), ("open", vec![Confirm]), ("change", vec![Confirm, Right]), ("close", vec![Confirm, Back])] {
+                let mut st = CampState::new(CampScreenKind::Status, CampSnapshot::Status(well.clone()));
+                keys.into_iter().for_each(|k| drop(st.apply(k)));
+                for f in 0..=(st.stats().moved().seconds() * 30.0) as usize + 1 {
+                    st.stats_mut().age = f as f32 / 30.0;
+                    shoot(&st, &format!("stats-frames-{name}-{f:02}.png"))?;
+                }
+            }
+        }
     }
 
     // 10. M8 full 1920x1080 Root VFX renders (crisp T_UI_Camp_00 sprites, stencil cutout, Makoto depth sandwich, badge, suiteki)

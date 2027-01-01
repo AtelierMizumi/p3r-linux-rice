@@ -6,7 +6,7 @@ use p3r_ui::config::{layout as config_layout, control, Control};
 use p3r_ui::system::{confirm_rects, words};
 use p3r_ui::skill::layout as skill_layout;
 use p3r_ui::{
-    CampScreenKind, CampState, ConfigGroup, ConfigState, RootData, RootEntry, SkillState,
+    neighbour_at, CampScreenKind, CampSnapshot, CampState, ConfigGroup, ConfigState, RootData, RootEntry, SkillState,
     SystemData, SystemParams, SystemState,
 };
 
@@ -82,6 +82,8 @@ pub enum CampHit {
     Tab(usize),
     Row(usize),
     Day(u8),
+    /// The next card of Stats, or the one before.
+    Turn(bool),
 }
 
 /// Converts surface-local logical coordinates `(x, y)` to `1920x1080` canvas coordinates.
@@ -228,7 +230,10 @@ pub fn hit_test_camp(canvas: [f32; 2], state: &CampState) -> Option<CampHit> {
             let (y, m) = (state.cal_view_year(), state.cal_view_month());
             (1..=days_in_month(y, m)).find(|d| hit(camp_layout::day_rect(y, m, *d))).map(CampHit::Day)
         }
-        CampScreenKind::Status => hit(camp_layout::power_rect()).then_some(CampHit::Row(0)),
+        CampScreenKind::Status if state.stats().on_card() => match state.snapshot() {
+            CampSnapshot::Status(s) => neighbour_at(s, state.selected(), canvas).map(CampHit::Turn),
+            _ => None,
+        },
         _ => {
             let count = state.row_count().saturating_sub(state.scroll()).min(camp_layout::visible_rows(kind));
             (0..count).find(|slot| hit(camp_layout::row_rect(kind, *slot))).map(|slot| CampHit::Row(state.scroll() + slot))

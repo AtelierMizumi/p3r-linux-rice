@@ -7,6 +7,7 @@ use crate::pointer::{CampHit, ConfigHit, SkillHit, SystemHit};
 use p3r_actions::desk::Desk;
 use p3r_actions::settings::MotionMode;
 use p3r_actions::system::PowerAction;
+use p3r_ui::stats::POWER;
 use p3r_data::UiCue;
 use p3r_ui::{KeysEvent, KeysOutcome, KeysState};
 use p3r_ui::{
@@ -288,6 +289,8 @@ pub struct Controller {
     pending_search: String,
     /// The page of the next Camp screen, for a link that leads to one of them.
     open_tab: usize,
+    /// The next page opens with the cursor on the power profile.
+    open_on_power: bool,
     /// The line of Config whose slider the pointer holds.
     dragging: Option<usize>,
 }
@@ -313,6 +316,7 @@ impl Default for Controller {
             help_from: None,
             pending_search: String::new(),
             open_tab: 0,
+            open_on_power: false,
             dragging: None,
         }
     }
@@ -365,6 +369,7 @@ impl Controller {
 
     pub fn action_for_target(&mut self, target: DeepLinkTarget) -> Action {
         self.open_tab = usize::from(target == DeepLinkTarget::Display);
+        self.open_on_power = target == DeepLinkTarget::Power;
         match target {
             DeepLinkTarget::Root => {
                 self.return_to_root();
@@ -549,6 +554,9 @@ impl Controller {
         let tab = std::mem::take(&mut self.open_tab);
         if tab > 0 {
             let _ = state.apply(CampEvent::SelectTab(tab));
+        }
+        if std::mem::take(&mut self.open_on_power) && kind == CampScreenKind::Status {
+            state.start_on(POWER);
         }
         self.camp = Some(state);
         self.skill = None;
@@ -1095,6 +1103,7 @@ impl Controller {
         let old_sel = camp.selected();
         let old_day = (camp.cal_view_year(), camp.cal_view_month(), camp.cal_selected_day());
         let old_line = camp.cal_line();
+        let old_card = camp.stats().on_card();
         let old_question = camp.asks_to_remove();
         let old_wish = (camp.wished(), camp.chosen_screen().map(|s| s.name.clone()));
         match camp.apply(ev) {
@@ -1122,6 +1131,15 @@ impl Controller {
                 };
                 self.pending_cues.push(cue);
                 Action::RunCamp(cmd)
+            }
+            CampOutcome::None if camp.stats().on_card() != old_card || (old_card && camp.selected() != old_sel) => {
+                self.pending_cues.push(match (old_card, camp.stats().on_card()) {
+                    (false, _) => UiCue::Confirm,
+                    (_, true) => UiCue::Page,
+                    _ => UiCue::Cancel,
+                });
+                self.policy.mark_dirty();
+                Action::None
             }
             CampOutcome::None => {
                 let changed = camp.tab() != old_tab
@@ -1433,6 +1451,7 @@ impl Controller {
         }
         match hit {
             CampHit::Tab(t) => self.apply_camp_event(CampEvent::SelectTab(t)),
+            CampHit::Turn(on) => self.apply_camp_event(if on { CampEvent::Right } else { CampEvent::Left }),
             CampHit::Day(d) => self.apply_camp_event(CampEvent::SelectCalendarDay(d)),
             CampHit::Row(r) => {
                 let _ = self.apply_camp_event(CampEvent::SelectRow(r));

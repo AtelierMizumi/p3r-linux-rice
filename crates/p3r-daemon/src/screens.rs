@@ -1,5 +1,9 @@
 //! Scene-to-GPU item conversion, viewport mapping, Root missing sprites, and text specs.
 use crate::app::AppError;
+use crate::party::Party;
+use p3r_render::GlassFace;
+use p3r_ui::stats::Move;
+use p3r_ui::MEMBERS;
 use crate::policy::Screen;
 use crate::snapshot::SnapshotImage;
 use p3r_data::{
@@ -726,6 +730,7 @@ fn camp_layers(
     icons: &IconSheet,
     marquee_clock: Option<f32>,
     banner: Option<&str>,
+    party: Option<&Party>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
@@ -752,6 +757,17 @@ fn camp_layers(
             Piece::Shape(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(SHAPE_STENCIL)),
             Piece::OnPlate(s) => shape_to_item_stencil(s, white, viewport, StencilMode::TestEqual(PLATE_STENCIL)),
             Piece::Sprite(s) => sprite(s)?,
+            Piece::Picture(which, s) => {
+                let Some(c) = party.and_then(|p| p.picture(*which)) else { continue };
+                let size = [c.texture.width as f32, c.texture.height as f32];
+                let mut i = shape_to_item_stencil(s, white, viewport, StencilMode::None);
+                // Not the corners `reach_the_rim` may have moved: the picture would be stretched.
+                for (v, from) in i.vertices.iter_mut().zip(s.vertices.iter()) {
+                    *v = UiVertex { pos: to_output(from.pos, viewport), uv: [0, 1].map(|k| (from.uv[k] - c.from[k]) / size[k]), rgba: from.rgba };
+                }
+                (i.texture, i.texture_id) = (Arc::clone(&c.texture), Some(c.id));
+                i
+            }
             Piece::Plg { name, pos, scale, angle, tint } => {
                 let s = plg_shape(plg, name, *pos, *scale, *angle, *tint).map_err(|e| AppError::Render(e.to_string()))?;
                 // One that may lie on a plate leaves its mark, so that the shadow still falls on both.
@@ -807,7 +823,7 @@ pub fn build_skill_items(
 ) -> Result<CampLayers, AppError> {
     let s = skill_scene(state, data, clock).map_err(|e| AppError::Render(e.to_string()))?;
     let art = Art { under: s.under, front: s.front, shapes: s.shapes, sprites: s.sprites, icons: s.icons, texts: s.texts, picture: None };
-    camp_layers(art, plg, sheet, icons, Some(clock), banner, white, viewport)
+    camp_layers(art, plg, sheet, icons, Some(clock), banner, None, white, viewport)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -822,7 +838,7 @@ pub fn build_system_items(
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
     let art = system_scene(state, data, params).map_err(|e| AppError::Render(e.to_string()))?;
-    camp_layers(art, &data.plg, sheet, icons, None, banner, white, viewport)
+    camp_layers(art, &data.plg, sheet, icons, None, banner, None, white, viewport)
 }
 
 /// `classroom`: the picture of the game's brightness setting; without it the light is shown on plain white.
@@ -838,7 +854,7 @@ pub fn build_config_items(
 ) -> Result<CampLayers, AppError> {
     let art = config_scene(state);
     let picture = art.picture;
-    let mut layers = camp_layers(art, plg, sheet, icons, None, banner, white, viewport)?;
+    let mut layers = camp_layers(art, plg, sheet, icons, None, banner, None, white, viewport)?;
     if let Some(p) = picture {
         layers.over.extend(day_and_evening(&p, classroom.unwrap_or(white), viewport));
     }
@@ -879,7 +895,7 @@ pub fn build_shortcuts_items(
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
-    camp_layers(shortcuts_scene(keys), plg, sheet, icons, None, banner, white, viewport)
+    camp_layers(shortcuts_scene(keys), plg, sheet, icons, None, banner, None, white, viewport)
 }
 
 pub fn build_camp_items(
@@ -888,11 +904,12 @@ pub fn build_camp_items(
     sheet: &Sheet,
     icons: &IconSheet,
     banner: Option<&str>,
+    party: Option<&Party>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
     let art = camp_scene(state, plg).map_err(|e| AppError::Render(e.to_string()))?;
-    camp_layers(art, plg, sheet, icons, None, banner, white, viewport)
+    camp_layers(art, plg, sheet, icons, None, banner, party, white, viewport)
 }
 
 /// The sprite sheet of the sub-screens.
@@ -905,6 +922,19 @@ pub fn stand_aside(his: &mut [UiItem], screen: Screen, viewport: [f32; 4]) {
     if screen == Screen::Config {
         let by = 380.0 * viewport[2] / CANVAS[0];
         his.iter_mut().flat_map(|i| i.vertices.iter_mut()).for_each(|v| v.pos[0] += by);
+    }
+}
+
+/// Whose face the glass in his hand shows on Stats: that of the chosen row, which comes out of a white flash.
+pub fn glass_face(state: &CampState) -> GlassFace {
+    let page = state.stats();
+    let f = page.age * 60.0;
+    let ramp = |wait: f32| ((f - wait) / 5.0).clamp(0.0, 1.0);
+    let chosen = MEMBERS[state.selected().min(MEMBERS.len() - 1)] - 1;
+    match page.moved() {
+        Move::Face(from) => GlassFace { who: if f < 9.0 { MEMBERS[from] - 1 } else { chosen }, white: ramp(3.0), shown: ramp(13.0) },
+        Move::Close => GlassFace { who: chosen, white: 1.0, shown: ramp(46.0) },
+        _ => GlassFace { who: chosen, ..Default::default() },
     }
 }
 

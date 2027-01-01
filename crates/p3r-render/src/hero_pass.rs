@@ -112,6 +112,8 @@ pub struct HeroAssets {
     pub materials: BTreeMap<String, MaterialInstance>,
     pub textures: BTreeMap<String, Texture>,
     pub outline_material: Option<MaterialInstance>,
+    /// Faces for the broken glass, under each other in one picture.
+    pub faces: usize,
 }
 
 /// One picture for the whole mesh.
@@ -199,7 +201,7 @@ impl HeroAssets {
             material.colors.insert(name.into(), [r, g, b, 0.0]);
         }
         material.scalars.insert("RimHiLightBias".into(), l.high_bias);
-        Self { meshes: vec![mesh], materials: [(PERSONA_MATERIAL.to_string(), material)].into(), textures, outline_material: None }
+        Self { meshes: vec![mesh], materials: [(PERSONA_MATERIAL.to_string(), material)].into(), textures, outline_material: None, faces: 0 }
     }
 
     /// Puts the tarot card in his hand. It is drawn where [`HeroCamera::card`] asks for it.
@@ -276,6 +278,8 @@ impl HeroAssets {
             }
         }
 
+        let faces = stack_faces(pack, &mut textures)?;
+
         let outline_material = {
             let sm_id = format!("{MODELS}/MI_PC0051_OlOpCamp/shadermap.json");
             let inst_id = format!("{MODELS}/MI_PC0051_OlOpCamp.json");
@@ -297,7 +301,41 @@ impl HeroAssets {
             materials,
             textures,
             outline_material,
+            faces,
         })
+    }
+}
+
+/// Puts the faces for the glass under each other in the place of the first. Returns how many there are.
+fn stack_faces(pack: &Pack, textures: &mut BTreeMap<String, Texture>) -> Result<usize, RenderError> {
+    let Some(first) = textures.get_mut(GLASS_FACE) else { return Ok(0) };
+    let mut n = 1;
+    while let Some(t) = find_tex(pack, &format!("{}{:04}", GLASS_FACE.trim_end_matches("0001"), n + 1))? {
+        if (t.width, t.height * n as u32) != (first.width, first.height) {
+            break;
+        }
+        first.rgba8.extend(t.rgba8);
+        first.height += t.height;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// The face in the broken glass of the Status screen. White runs over the old one from the right, then the new one comes
+/// out of the white the same way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassFace {
+    /// Counted from 0, in the order of the game's pictures. One the pack lacks is the protagonist.
+    pub who: usize,
+    /// 0 to 1: how far the white has run.
+    pub white: f32,
+    /// 0 to 1: how far the face has come out of it again.
+    pub shown: f32,
+}
+
+impl Default for GlassFace {
+    fn default() -> Self {
+        Self { who: 0, white: 0.0, shown: 1.0 }
     }
 }
 
@@ -313,6 +351,8 @@ pub struct HeroCamera {
     pub contour: Option<OutlineParams>,
     /// The Status screen, where the broken glass shows a face.
     pub glass_face: bool,
+    /// Whose face it is, and how far it has changed from another one.
+    pub face: GlassFace,
     /// Seconds since the tarot card came up, where he holds one.
     pub card: Option<f32>,
 }
@@ -328,6 +368,7 @@ impl Default for HeroCamera {
             light_offset_view: camp_light_offset("Top"),
             contour: camp_contour("Top"),
             glass_face: false,
+            face: GlassFace::default(),
             card: None,
         }
     }
@@ -352,6 +393,7 @@ impl HeroCamera {
             light_offset_view: camp_light_offset(screen),
             contour: camp_contour(screen),
             glass_face: screen == "Status",
+            face: GlassFace::default(),
             card: None,
         }
     }
@@ -436,6 +478,7 @@ struct FrameUbo {
     camera_pos: [f32; 4],
     viewport_and_px: [f32; 4],
     glass: ShardWindow,
+    face: [f32; 4],
 }
 
 #[repr(C)]
@@ -1614,6 +1657,7 @@ impl<'r> HeroPass<'r> {
             camera_pos: camera.camera_pos.extend(1.0).to_array(),
             viewport_and_px: [drawn.0 as f32, drawn.1 as f32, 0.0, 0.0],
             glass: self.window.filter(|_| self.glass.is_some()).unwrap_or_default(),
+            face: [camera.face.who.min(assets.faces.max(1) - 1) as f32, assets.faces.max(1) as f32, camera.face.white, camera.face.shown],
         };
         self.frame_ubo.write_bytes(d, bytes_of(&frame))?;
 

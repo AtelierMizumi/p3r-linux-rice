@@ -7,6 +7,8 @@ pub mod repeat;
 pub mod audio;
 pub mod snapshot;
 pub mod soul;
+pub mod party;
+pub mod stats_watch;
 pub mod surface;
 pub mod policy;
 pub mod search;

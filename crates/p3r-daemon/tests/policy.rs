@@ -224,6 +224,15 @@ fn deep_link_commands_show_switch_and_toggle_targets() {
     assert_eq!(c.camp.as_ref().unwrap().tab(), 0);
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Network)), Action::OpenCamp(CampScreenKind::Commu));
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Power)), Action::OpenCamp(CampScreenKind::Status));
+    let stats = || CampState::new(CampScreenKind::Status, CampSnapshot::Status(p3r_actions::camp::StatusSnapshot {
+        cpu_model: String::new(), load_avg: [0.0; 3], cpu_pct: 0, mem_used_mib: 0, mem_total_mib: 0, mem_pct: 0, disks: vec![], battery_pct: None, battery_status: String::new(),
+        temp_c: None, uptime: String::new(), kernel: String::new(), os_name: String::new(), power: Err(String::new()), swap_used_mib: 0, swap_total_mib: 0, net_bytes: None,
+        gpu_mhz: None, machine: Default::default(),
+    }));
+    c.open_camp(stats(), Instant::now());
+    assert_eq!(c.camp.as_ref().map(|s| (s.selected(), s.stats().turns())), Some((p3r_ui::stats::POWER, 0)));
+    c.open_camp(stats(), Instant::now());
+    assert_eq!(c.camp.as_ref().map(|s| s.selected()), Some(0), "only the page that was asked for");
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Input)), Action::OpenConfig(Some(ConfigGroup::Pointer)));
     c.open_config(Some(ConfigGroup::Pointer), Desk::default(), Instant::now());
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Input)), Action::Hide);
@@ -588,4 +597,32 @@ fn every_letter_of_a_password_is_a_letter_and_the_mouse_does_not_close_the_field
     c.key_at(Some(Intent::Confirm), t);
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
     assert_eq!((c.screen, c.camp.as_ref().unwrap().typing()), (camp, false), "Escape closes the field, not the page");
+}
+
+#[test]
+fn stats_cards_are_opened_turned_and_closed_by_the_pointer_and_each_has_its_sound() {
+    use p3r_data::UiCue;
+    let snap = p3r_actions::camp::StatusSnapshot {
+        cpu_model: String::new(), load_avg: [0.0; 3], cpu_pct: 0, mem_used_mib: 0, mem_total_mib: 0, mem_pct: 0, disks: vec![], battery_pct: None, battery_status: String::new(),
+        temp_c: None, uptime: String::new(), kernel: String::new(), os_name: String::new(), power: Err(String::new()), swap_used_mib: 0, swap_total_mib: 0, net_bytes: None,
+        gpu_mhz: None, machine: Default::default(),
+    };
+    let now = Instant::now();
+    let mut c = Controller::default();
+    c.policy.show();
+    c.open_camp(CampState::new(CampScreenKind::Status, CampSnapshot::Status(snap)), now);
+    c.take_cues();
+    c.hover_camp(Some(CampHit::Row(3)), now);
+    assert_eq!(c.take_cues(), [UiCue::Cursor]);
+    c.policy.after_present(now);
+    assert_eq!(c.click_camp(CampHit::Row(3), now), Action::None);
+    assert!(c.camp.as_ref().unwrap().stats().on_card() && c.policy.wants_frame(now));
+    assert_eq!(c.take_cues(), [UiCue::Confirm]);
+    c.click_camp(CampHit::Turn(true), now);
+    assert_eq!((c.camp.as_ref().unwrap().selected(), c.take_cues()), (4, vec![UiCue::Page]));
+    c.click_camp(CampHit::Turn(false), now);
+    assert_eq!((c.camp.as_ref().unwrap().selected(), c.take_cues()), (3, vec![UiCue::Page]));
+    assert_eq!(c.key(Some(Intent::Cancel)), Action::None);
+    assert!(!c.camp.as_ref().unwrap().stats().on_card() && c.screen == Screen::Camp(CampScreenKind::Status));
+    assert_eq!(c.take_cues(), [UiCue::Cancel]);
 }

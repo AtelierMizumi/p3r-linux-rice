@@ -1428,6 +1428,318 @@
       "from": "raw/anims/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0014_BASE_CommuLoop.glb",
       "class": "asset",
       "source": "P3R/Content/Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0014_BASE_CommuLoop.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0001.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0001.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0001.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0001.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0001.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0001.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0001.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0001.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0001.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0001.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0001.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0001.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0002.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0002.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0002.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0002.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0002.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0002.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0002.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0002.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0002.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0002.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0002.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0002.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0002.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0002.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0002.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0002.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0002.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0002.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0003.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0003.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0003.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0003.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0003.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0003.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0003.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0003.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0003.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0003.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0003.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0003.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0003.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0003.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0003.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0003.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0003.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0003.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0004.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0004.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0004.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0004.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0004.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0004.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0004.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0004.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0004.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0004.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0004.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0004.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0004.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0004.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0004.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0004.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0004.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0004.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0005.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0005.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0005.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0005.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0005.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0005.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0005.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0005.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0005.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0005.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0005.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0005.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0005.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0005.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0005.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0005.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0005.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0005.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0006.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0006.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0006.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0006.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0006.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0006.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0006.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0006.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0006.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0006.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0006.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0006.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0006.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0006.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0006.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0006.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0006.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0006.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0007.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0007.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0007.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0007.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0007.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0007.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0007.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0007.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0007.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0007.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0007.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0007.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0007.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0007.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0007.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0007.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0007.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0007.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0008.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0008.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0008.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0008.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0008.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0008.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0008.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0008.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0008.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0008.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0008.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0008.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0008.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0008.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0008.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0008.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0008.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0008.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0009.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0009.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0009.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0009.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0009.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_0009.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0009.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0009.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0009.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0009.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0009.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Shadow_0009.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0009.png",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0009.png",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0009.uasset"
+    },
+    {
+      "id": "Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0009.tex.json",
+      "from": "textures/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0009.tex.json",
+      "class": "asset",
+      "source": "P3R/Content/Xrd777/UI/Camp/Status/Textures/T_UI_Camp_Status_Character_Glass_0009.uasset"
     }
   ]
 }

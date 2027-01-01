@@ -4,7 +4,7 @@ use crate::art::*;
 use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 use crate::root::SceneError;
 use crate::links::{warp_line, MORE, WARP};
-use p3r_actions::camp::{days_in_month, AudioSink, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot, WarpState};
+use p3r_actions::camp::{days_in_month, AudioSink, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, WarpState};
 use p3r_actions::displays::Mode;
 use p3r_data::Plg;
 
@@ -492,65 +492,6 @@ fn workspace_map(a: &mut Art, s: &PersonaSnapshot, window: Option<u64>, workspac
     }
 }
 
-fn status(state: &CampState, s: &StatusSnapshot, a: &mut Art, plg: &Plg) -> Result<(), SceneError> {
-    const C: [f32; 2] = [1411.0, 118.0];
-    a.under.push(Piece::Plate(ring("disc", C, 0.0, 618.0, WHITE)));
-    a.under.push(Piece::Plate(ring("circle", C, 650.0, 811.0, WHITE)));
-    a.under.push(Piece::Shape(plg_shape(plg, "Status_STATUS", C, 1.0, -58.0, TITLE_GREY)?));
-
-    let disk = s.disks.first();
-    // Name, number, unit, fill of the line, in trouble, small print.
-    let gib = |b: u64| b as f32 / (1u64 << 30) as f32;
-    let share = |a: u64, b: u64| if b == 0 { 0.0 } else { a as f32 / b as f32 * 100.0 };
-    let swap = (s.swap_total_mib > 0).then(|| share(s.swap_used_mib, s.swap_total_mib));
-    let vitals: [(&str, Option<f32>, &str, f32, bool, String); 8] = [
-        ("CPU", Some(s.cpu_pct as f32), "%", s.cpu_pct as f32, s.cpu_pct >= 85, format!("load {:.2}", s.load_avg[0])),
-        ("Memory", Some(s.mem_pct as f32), "%", s.mem_pct as f32, s.mem_pct >= 85, format!("{:.1} of {:.1} GiB", s.mem_used_mib as f32 / 1024.0, s.mem_total_mib as f32 / 1024.0)),
-        ("Swap", swap, "%", swap.unwrap_or(0.0), swap.is_some_and(|p| p >= 85.0), if swap.is_some() { format!("{:.1} of {:.1} GiB", s.swap_used_mib as f32 / 1024.0, s.swap_total_mib as f32 / 1024.0) } else { "none set up".into() }),
-        ("Storage", disk.map(|d| d.pct as f32), "%", disk.map(|d| d.pct as f32).unwrap_or(0.0), disk.is_some_and(|d| d.pct >= 85), disk.map(|d| format!("{:.0} of {:.0} GiB", d.used_gib, d.total_gib)).unwrap_or_default()),
-        ("Battery", s.battery_pct.map(f32::from), "%", s.battery_pct.map(f32::from).unwrap_or(0.0), s.battery_pct.is_some_and(|p| p <= 20), s.battery_status.clone()),
-        ("Heat", s.temp_c, "\u{b0}C", s.temp_c.unwrap_or(0.0), s.temp_c.is_some_and(|t| t >= 85.0), "warmest part".into()),
-        ("GPU", s.gpu_mhz.map(|g| g.0 as f32), "MHz", s.gpu_mhz.map_or(0.0, |g| share(g.0 as u64, g.1 as u64)), false, s.gpu_mhz.map(|g| format!("Intel, up to {}", g.1)).unwrap_or_default()),
-        ("Received", s.net_bytes.map(|n| gib(n.0)), "GiB", s.net_bytes.map_or(0.0, |n| share(n.0, n.0 + n.1)), false, s.net_bytes.map(|n| format!("sent {:.1} GiB", gib(n.1))).unwrap_or_default()),
-    ];
-    for (i, (name, n, unit, fill, bad, note)) in vitals.into_iter().enumerate() {
-        let y = LEFT_Y + LEFT_STEP * i as f32;
-        a.left_row(format!("vital_{i}"), y, WEDGES[i % WEDGES.len()], name, false, "status_metric_label");
-        if !note.is_empty() {
-            let t = a.texts.last_mut().expect("the name");
-            t.h = 54.0;
-            a.text("status_note", note, [232.0, y + 46.0, 226.0, 28.0], 20.0, [186, 192, 208, 255]);
-        }
-        let c = if bad { [255, 60, 70, 255] } else if name == "Battery" { [255, 230, 46, 255] } else { CYAN };
-        match n {
-            Some(n) => a.digits(n.round().max(0.0) as usize, 745.0, y + 6.0, 1.3, c),
-            None => a.text("status_metric_val_right", "n/a", [560.0, y + 10.0, 190.0, 44.0], 32.0, MUTED),
-        }
-        if n.is_some() {
-            a.text("status_metric_val", unit, [752.0, y + 26.0, 60.0, 34.0], 23.0, c);
-        }
-        a.shapes.push(slab("vital_track", [520.0, y + 62.0, 284.0, 8.0], -3.0, [58, 62, 76, 255]));
-        a.shapes.push(slab("vital_fill", [520.0, y + 62.0, 284.0 * (fill / 100.0).clamp(0.0, 1.0), 8.0], -3.0, c));
-    }
-
-    let r = layout::power_rect();
-    let profile = s.power.as_ref().ok().and_then(|p| p.profile.clone());
-    a.focus([r[0], r[1], r[2], r[3]], -11.0);
-    a.text("status_pwr_label", "Power", [232.0, r[1], 200.0, r[3]], 33.0, BLACK);
-    a.texts.last_mut().expect("just added").selected = true;
-    a.chevrons([470.0, r[1] + r[3] / 2.0], [800.0, r[1] + r[3] / 2.0], 0.5);
-    a.text("status_pwr_centre", profile.as_deref().unwrap_or("n/a").replace('-', " "), [500.0, r[1], 270.0, r[3]], 33.0, BLACK);
-
-    for (i, (k, v)) in [("System", format!("{}, {}", s.os_name, s.kernel)), ("Running for", s.uptime.clone()), ("Processor", s.cpu_model.clone())].into_iter().enumerate() {
-        let y = 936.0 + 42.0 * i as f32;
-        a.text("status_hw_k", k, [70.0, y, 156.0, 40.0], 26.0, [130, 196, 255, 255]);
-        a.text("status_hw_v", v, [232.0, y, 620.0, 40.0], 27.0, WHITE);
-    }
-    let _ = state;
-    a.guide("How is the machine doing?", &[("\u{2190} \u{2192}", "Power"), ("R", "Refresh"), ("Esc", "Back")]);
-    Ok(())
-}
-
 fn quest(state: &CampState, a: &mut Art) {
     let l = Listing::of(state);
         a.under.push(Piece::Plate(poly("header", &[[0.0, 130.0], [560.0, 0.0], [860.0, 0.0], [770.0, 100.0], [0.0, 190.0]], WHITE)));
@@ -901,7 +842,7 @@ pub(crate) fn scene(state: &CampState, plg: &Plg) -> Result<Art, SceneError> {
         (CampScreenKind::Persona, _) => persona(state, &mut a),
         (CampScreenKind::Quest, _) => quest(state, &mut a),
         (CampScreenKind::Commu, _) => commu(state, &mut a),
-        (_, CampSnapshot::Status(s)) => status(state, s, &mut a, plg)?,
+        (_, CampSnapshot::Status(s)) => crate::stats_art::status(state, s, &mut a, plg)?,
         (_, CampSnapshot::Calendar(c)) => calendar(state, c, &mut a, plg)?,
         _ => {}
     }

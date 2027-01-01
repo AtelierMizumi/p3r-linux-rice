@@ -12,6 +12,7 @@ layout(set = 0, binding = 0) uniform FrameUbo {
     vec4 glass_pieces;
     vec4 glass_page;
     vec4 glass_gradient;
+    vec4 face; // x = which face from the top, y = how many, z = how far white has run over it, w = how far it is out again
 } u_frame;
 
 layout(set = 0, binding = 2) uniform sampler2D u_backdrop_tex;
@@ -204,7 +205,13 @@ void main() {
         vec2 q = vec2(dot(p, vec3(-4.097, 5.889, 0.387)), dot(p, vec3(10.647, 8.195, 0.513)));
         // The game shows this picture darker than it is stored: its skin (209,217,243) reads (159,175,224) on screen
         // and its grey hair black, which is the stored colour taken to linear light once more.
-        out_color = vec4(srgb_to_linear(texture(u_shadow_tex, clamp(q, 0.0, 1.0)).rgb), 1.0);
+        vec2 half_px = 0.5 / vec2(textureSize(u_shadow_tex, 0).x, float(textureSize(u_shadow_tex, 0).y) / u_frame.face.y);
+        q = clamp(q, half_px, 1.0 - half_px);
+        vec3 face = srgb_to_linear(textureLod(u_shadow_tex, vec2(q.x, (q.y + u_frame.face.x) / u_frame.face.y), 0.0).rgb);
+        // Both edges run from right to left and are soft over a third of the glass.
+        float covered = clamp((q.x - 1.0 + u_frame.face.z * 1.35) / 0.35, 0.0, 1.0);
+        float out_again = clamp((q.x - 1.0 + u_frame.face.w * 1.35) / 0.35, 0.0, 1.0);
+        out_color = vec4(mix(face, vec3(1.0), covered * (1.0 - out_again)), 1.0);
         return;
     }
 

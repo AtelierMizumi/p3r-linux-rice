@@ -2,6 +2,7 @@
 //! `ITEM`, `EQUIP`, `PERSONA`, `STATUS`, `QUEST`, `COMMU` (Social Link), and `CALENDAR`.
 
 use crate::links::Links;
+use crate::stats::{StatsPage, POWER};
 use p3r_actions::camp::WifiJoin;
 use crate::root::{RootEntry, SceneError};
 use p3r_actions::camp::{
@@ -26,7 +27,8 @@ pub mod layout {
             CampScreenKind::Equip | CampScreenKind::Quest => 7,
             CampScreenKind::Persona => 9,
             CampScreenKind::Commu => 5,
-            CampScreenKind::Status | CampScreenKind::Calendar => 1,
+            CampScreenKind::Status => crate::stats::ROWS,
+            CampScreenKind::Calendar => 1,
         }
     }
 
@@ -39,7 +41,7 @@ pub mod layout {
             CampScreenKind::Persona => [0.0, 300.0 + 62.0 * s, 890.0, 60.0],
             CampScreenKind::Quest => [74.0, 231.0 + 64.0 * s, 1266.0, 62.0],
             CampScreenKind::Commu => [83.0 + 25.0 * s, 262.0 + 150.0 * s, 583.0, 137.0],
-            CampScreenKind::Status | CampScreenKind::Calendar => power_rect(),
+            CampScreenKind::Status | CampScreenKind::Calendar => [0.0, LEFT_Y + LEFT_STEP * s, 870.0, LEFT_H],
         }
     }
 
@@ -55,11 +57,6 @@ pub mod layout {
             _ => (372.0, 66.0),
         };
         [centre - W * kind.tabs().len() as f32 / 2.0 + W * i as f32, y, W, 62.0]
-    }
-
-    /// The Stats screen's power profile.
-    pub fn power_rect() -> [f32; 4] {
-        [0.0, LEFT_Y + LEFT_STEP * 8.0 + 4.0, 850.0, LEFT_H]
     }
 
     /// The box of a day; weeks start on Monday. Six-week months stand closer together.
@@ -335,6 +332,7 @@ pub struct CampState {
     /// Del was pressed on this task; a second time removes it.
     removing: Option<String>,
     pub(crate) links: Links,
+    stats: StatsPage,
 }
 
 impl CampState {
@@ -361,6 +359,7 @@ impl CampState {
             trial: None,
             removing: None,
             links: Links::default(),
+            stats: StatsPage::default(),
         }
     }
 
@@ -379,6 +378,20 @@ impl CampState {
 
     pub fn set_loading(&mut self, loading: bool) {
         self.loading = loading;
+    }
+
+    /// The page opens with its cursor on this row, which is no movement.
+    pub fn start_on(&mut self, row: usize) {
+        self.put_cursor(row);
+    }
+
+    /// Where the keys have led on the Stats page.
+    pub fn stats(&self) -> &StatsPage {
+        &self.stats
+    }
+
+    pub fn stats_mut(&mut self) -> &mut StatsPage {
+        &mut self.stats
     }
 
     pub fn busy(&self) -> Option<&CampCommand> {
@@ -579,6 +592,9 @@ impl CampState {
     }
 
     pub fn update_snapshot(&mut self, snapshot: CampSnapshot) {
+        if let (CampSnapshot::Status(old), CampSnapshot::Status(_)) = (&self.snapshot, &snapshot) {
+            self.stats.read_again(old);
+        }
         self.snapshot = snapshot;
         self.loading = false;
         let n = self.cal_entries().len();
@@ -595,7 +611,7 @@ impl CampState {
             (CampScreenKind::Equip, CampSnapshot::Equip(_), _) => self.bluetooth_rows().len() + 1,
             (CampScreenKind::Persona, CampSnapshot::Persona(s), 0) => s.windows.len(),
             (CampScreenKind::Persona, CampSnapshot::Persona(s), _) => 1 + s.workspaces.len(),
-            (CampScreenKind::Status, CampSnapshot::Status(_), _) => 1,
+            (CampScreenKind::Status, CampSnapshot::Status(_), _) => crate::stats::ROWS,
             (CampScreenKind::Quest, CampSnapshot::Quest(s), 0) => s.tasks.len(),
             (CampScreenKind::Quest, CampSnapshot::Quest(s), 1) => s.services.len(),
             (CampScreenKind::Quest, CampSnapshot::Quest(_), _) => 2,
@@ -663,6 +679,9 @@ impl CampState {
             out => out,
         };
         if before != (self.tab, self.selected) {
+            if self.kind == CampScreenKind::Status && !self.stats.on_card() {
+                self.stats.cursor_went(before.1);
+            }
             self.links.left_row();
         }
         out
@@ -676,6 +695,22 @@ impl CampState {
                 CampEvent::Back => CampOutcome::Run(CampCommand::TakeBackScreen),
                 _ => CampOutcome::None,
             };
+        }
+        if self.kind == CampScreenKind::Status {
+            let ev = match ev {
+                CampEvent::PageUp => CampEvent::First,
+                CampEvent::PageDown => CampEvent::Last,
+                ev => ev,
+            };
+            if ev != CampEvent::Refresh {
+                if let Some(out) = self.stats.key(ev, &mut self.selected) {
+                    return out;
+                }
+            }
+            if ev == CampEvent::First || ev == CampEvent::Last {
+                self.put_cursor(if ev == CampEvent::First { 0 } else { POWER });
+                return CampOutcome::None;
+            }
         }
         // Any other key takes the question back.
         let asked = self.removing.take();

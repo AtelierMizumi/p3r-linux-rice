@@ -23,6 +23,7 @@ fn test_plg() -> Plg {
         "Equip".to_string(),
         "PersonaList_PERSONA".to_string(),
         "Status_STATUS".to_string(),
+        "Status_SenterCircle".to_string(),
         "QUEST".to_string(),
         "COMMU".to_string(),
     ];
@@ -270,6 +271,9 @@ fn equip_status_commu_and_calendar_state_transitions() {
     );
 
     let mut status = CampState::new(CampScreenKind::Status, CampSnapshot::Status(sample_status()));
+    // The power profile is the last row; the rows over it have cards instead.
+    assert_eq!(status.apply(CampEvent::Right), CampOutcome::None);
+    status.apply(CampEvent::Last);
     assert_eq!(status.apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetPowerProfile("performance".into())));
     assert_eq!(status.apply(CampEvent::Refresh), CampOutcome::Run(CampCommand::Refresh { rescan_wifi: false }));
 
@@ -368,6 +372,7 @@ fn power_without_profiles_does_nothing() {
     let mut s = sample_status();
     s.power = Ok(p3r_actions::settings::PowerState { profile: None, choices: vec![], battery_summary: None });
     let mut st = CampState::new(CampScreenKind::Status, CampSnapshot::Status(s));
+    st.apply(CampEvent::Last);
     for ev in [CampEvent::Left, CampEvent::Right, CampEvent::Confirm] {
         assert!(!matches!(st.apply(ev), CampOutcome::Run(CampCommand::SetPowerProfile(_))), "{ev:?}");
     }
