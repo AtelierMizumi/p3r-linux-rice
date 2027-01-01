@@ -361,7 +361,7 @@ fn told(s: &StatusSnapshot, i: usize) -> Vital {
             let health = b.map(|b| share(b.full_wh, b.design_wh) * 100.0);
             Vital {
                 name: "Battery", value: pct, unit: "%", fill: pct.unwrap_or(0.0) / 100.0, bad, calm: pct.is_none(),
-                word: if pct.is_none() { "PLUGGED IN" } else if charging { "CHARGING" } else if bad { "LOW" } else if s.battery_status == "Discharging" { "IN USE" } else { "CHARGED" },
+                word: if pct.is_none() { "PLUGGED IN" } else if charging { "CHARGING" } else if bad { "LOW" } else if s.battery_status == "Discharging" { "IN USE" } else if s.battery_status == "Full" { "CHARGED" } else { "PLUGGED IN" },
                 note: if pct.is_some() { s.battery_status.to_lowercase() } else { String::new() },
                 pools: b.map(|b| vec![pool(format!("{:.0} of {:.0}", b.now_wh, b.full_wh), "WATT HOURS", share(b.now_wh, b.full_wh)), pool(format!("{:.0}%", health.unwrap_or(0.0)), "HEALTH", health.unwrap_or(0.0) / 100.0)]).unwrap_or_default(),
                 line: b.map(|b| ("When new", format!("{:.0} watt hours", b.design_wh))),

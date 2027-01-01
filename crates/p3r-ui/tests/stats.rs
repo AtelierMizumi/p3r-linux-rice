@@ -202,3 +202,11 @@ fn the_names_over_the_card_can_be_clicked() {
     }
     assert_eq!(neighbour_at(&s, 0, [400.0, 500.0]), None);
 }
+
+#[test]
+fn a_battery_held_below_full_is_not_called_charged() {
+    let word = |status: &str, pct| vital(&StatusSnapshot { battery_pct: Some(pct), battery_status: status.into(), ..snapshot() }, 6).word;
+    assert_eq!(word("Not charging", 80), "PLUGGED IN");
+    assert_eq!(word("Full", 100), "CHARGED");
+    assert_eq!(word("Discharging", 60), "IN USE");
+}
