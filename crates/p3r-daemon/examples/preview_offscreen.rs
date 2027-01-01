@@ -503,6 +503,8 @@ fn run() -> Result<(), String> {
                     Some(p3r_ui::ConfigGroup::Keyboard) if line > 1 => st.live.type_in("eeeeeeee"),
                     _ => {}
                 }
+                // P3R_CONFIG_WARMED=4500: as on a screen that is warmed to this.
+                st.live.warmed = std::env::var("P3R_CONFIG_WARMED").ok().and_then(|v| v.parse().ok());
                 // P3R_CONFIG_LIST=1: with the list of values open.
                 if std::env::var_os("P3R_CONFIG_LIST").is_some() && matches!(st.chosen().map(|e| p3r_ui::config::control(&e)), Some(p3r_ui::config::Control::List)) {
                     st.apply(ConfigEvent::Confirm);

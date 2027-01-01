@@ -1044,7 +1044,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         }
         if let Some(c) = ctl.config.as_mut() {
             let mut live = c.live.clone();
-            live.warm_now = keeper.is_warm();
+            live.warmed = keeper.warmed();
             if let Some((Some(l), looked)) = listener_of_sound.as_mut().filter(|l| now >= l.1 + HEAR) {
                 live.heard = l.heard();
                 *looked = now;

@@ -358,7 +358,7 @@ pub(crate) fn item_page(state: &CampState, a: &mut Art) {
     let words = |a: &mut Art, text: &str| a.text("look_centre", text, [x, y, w, h], 29.0, CYAN);
     match (&d.look, d.picture) {
         _ if swatch.is_some() => a.shapes.push(poly("swatch", &[[x, y], [x + w, y], [x + w - 60.0, y + h], [x, y + h]], swatch.expect("just asked"))),
-        (_, Some([pw, ph])) => a.picture = Some(PictureAt { rect: [x + (w - pw) / 2.0, y + (h - ph) / 2.0, pw, ph], lean: 0.0, light: [come; 3] }),
+        (_, Some([pw, ph])) => a.picture = Some(PictureAt { rect: [x + (w - pw) / 2.0, y + (h - ph) / 2.0, pw, ph], lean: 0.0, light: [come; 3], day: [come; 3] }),
         // Most are there before anybody would read this.
         (None, _) if d.age > 0.5 => words(a, "Looking\u{2026}"),
         (None, _) => {}

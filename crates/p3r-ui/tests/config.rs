@@ -236,7 +236,7 @@ fn a_page_that_is_too_long_scrolls_no_further_than_it_must() {
     let names: Vec<String> = (0..9).map(|i| format!("DP-{i}")).collect();
     let mut st = open(desk_with("long", "{}", "", &names.iter().map(|n| screen(n, Some(false))).collect::<Vec<_>>()), ConfigGroup::Screens);
     let (n, seen) = (st.entries().len(), st.lines().len());
-    assert!(n > seen && seen >= 7);
+    assert!(n > seen && seen >= 6, "the picture under them keeps its room");
     for _ in 1..seen {
         st.apply(ConfigEvent::Down);
     }
@@ -374,14 +374,63 @@ fn displays_shows_the_classroom_in_the_chosen_warmth() {
     let mut st = open(desk, ConfigGroup::Screens);
     let picture = |st: &ConfigState| config_scene(st).picture.unwrap();
     let light = picture(&st).light;
-    assert_eq!(light, warm_white(4500));
+    assert_eq!((picture(&st).day, light), ([1.0; 3], warm_white(4500)));
     at(&mut st, Id::Warmth);
     st.apply(ConfigEvent::SetLevel(1, 0.0));
     assert!(picture(&st).light[2] < light[2], "warmer has less blue");
-    let [x, y, w, h] = picture(&st).rect;
-    assert!(x >= layout::BOX_X && x + w <= layout::BOX_X + layout::BOX_W && y + h <= layout::END_Y && h > 150.0);
-    st.live.warm_now = true;
-    assert!(config_scene(&st).picture.is_none(), "the screen itself is tinted already: both halves would look the same");
+}
+
+/// Toggling the light, dragging its temperature, an open list of hours, a scrolled page: the picture is there through all.
+#[test]
+fn the_picture_of_the_night_light_never_goes_away() {
+    for screens in 0..5 {
+        let list: Vec<Screen> = (0..screens).map(|i| screen(&format!("DP-{i}"), Some(false))).collect();
+        for on in [0, 1] {
+            for warmed in [None, Some(2500), Some(4500), Some(6000)] {
+                let mut desk = desk_with(&format!("stays{screens}{on}"), "{}", "", &list);
+                desk.put(Id::NightOn, on);
+                let n = desk.entries(ConfigGroup::Screens).len();
+                for row in 0..n {
+                    for popup in [false, true] {
+                        let mut st = open(desk.clone(), ConfigGroup::Screens);
+                        st.live.warmed = warmed;
+                        st.apply(ConfigEvent::SelectRow(row));
+                        if popup && matches!(control(&st.entries()[row]), Control::List) {
+                            st.apply(ConfigEvent::Confirm);
+                        }
+                        let what = format!("{screens} screens, on {on}, warmed {warmed:?}, row {row}, list {popup}");
+                        let p = config_scene(&st).picture.unwrap_or_else(|| panic!("no picture: {what}"));
+                        let [x, y, w, h] = p.rect;
+                        assert!(h > 200.0 && x >= layout::BOX_X && y + h <= layout::END_Y, "{what}: {:?}", p.rect);
+                        assert!(st.lines().iter().all(|l| l.y + layout::ROW_H < y), "over a line: {what}");
+                        assert!(st.popup().iter().all(|(_, r, _)| r[0] - 3.0 >= x + w), "under the list: {what}");
+                        assert!(p.day.iter().chain(&p.light).all(|c| (0.0..=1.0).contains(c)), "{what}: {p:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// While the screens are warmed the picture is drawn against it: what reaches the eye is still day at the left and the
+/// chosen light at the right.
+#[test]
+fn on_a_warmed_screen_the_picture_still_compares_day_with_evening() {
+    let mut desk = Desk::default();
+    desk.put(Id::NightOn, 1);
+    let mut st = open(desk, ConfigGroup::Screens);
+    for warmed in [3500, 4500, 6000] {
+        st.live.warmed = Some(warmed);
+        let p = config_scene(&st).picture.unwrap();
+        let seen = |c: [f32; 3]| { let w = warm_white(warmed); [c[0] * w[0], c[1] * w[1], c[2] * w[2]] };
+        let (day, eve, want) = (seen(p.day), seen(p.light), warm_white(4500));
+        let blue = |c: [f32; 3]| c[2] / c[0];
+        assert!(blue(day) > blue(eve) + 0.1, "{warmed}: {day:?} {eve:?}");
+        if warmed >= 4500 {
+            assert!((blue(day) - 1.0).abs() < 0.02 && (blue(eve) - want[2]).abs() < 0.02, "{warmed}: {day:?} {eve:?}");
+        }
+        assert!(p.day.iter().all(|c| *c >= 0.54), "too dark to judge: {p:?}");
+    }
 }
 
 #[test]

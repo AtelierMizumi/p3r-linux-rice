@@ -181,6 +181,8 @@ pub struct PictureAt {
     pub lean: f32,
     /// What each of its colours is multiplied by, as the screen counts them.
     pub light: [f32; 3],
+    /// The same for its left half, where it has two.
+    pub day: [f32; 3],
 }
 
 /// The picture of an application on top of the shapes; its first letter where there is none.

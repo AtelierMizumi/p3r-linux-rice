@@ -4,7 +4,7 @@
 //! the same edge. The letters (`FOT-SkipPro-E`), the white bar with its red edge and the colours are the game's.
 
 use crate::art::*;
-use crate::config_preview::{preview, Live};
+use crate::config_preview::{preview, Live, PICTURE};
 use p3r_actions::desk::{Desk, Entry, Group, Id, Kind};
 
 pub use p3r_actions::desk::Group as ConfigGroup;
@@ -226,9 +226,18 @@ impl ConfigState {
         self.entries().into_iter().nth(self.row).filter(|_| self.in_detail)
     }
 
+    /// The lines go no further down than this. Under those of Displays the picture of the night light keeps its place.
+    fn lines_end(&self) -> f32 {
+        match self.selected_group() {
+            Group::Screens => layout::END_Y - PICTURE[1] - layout::HEAD_H - layout::GAP,
+            _ => layout::END_Y,
+        }
+    }
+
     /// The lines that can be seen now, with the headings.
     pub fn lines(&self) -> Vec<Line> {
         let entries = self.entries();
+        let end = self.lines_end();
         let (mut out, mut y): (Vec<Line>, f32) = (Vec::new(), layout::TOP);
         for (row, e) in entries.iter().enumerate().skip(self.scroll) {
             // The heading stays above the first line that is seen, also when its own first line is not.
@@ -236,7 +245,7 @@ impl ConfigState {
             if head.is_some() {
                 y += layout::HEAD_H + if out.is_empty() { 0.0 } else { layout::GAP };
             }
-            if y + layout::ROW_H > layout::END_Y {
+            if y + layout::ROW_H > end {
                 break;
             }
             out.push(Line { row, y, head });
@@ -507,7 +516,7 @@ pub fn config_scene(state: &ConfigState) -> Art {
         }
     }
     if lines.len() < entries.len() {
-        a.scrollbar([to - 22.0, layout::TOP, 8.0, layout::END_Y - layout::TOP], 0.0, state.scroll(), lines.len(), entries.len());
+        a.scrollbar([to - 22.0, layout::TOP, 8.0, state.lines_end() - layout::TOP], 0.0, state.scroll(), lines.len(), entries.len());
     }
     let chosen = state.chosen();
     if let (Some(_), Some(l)) = (&chosen, lines.iter().find(|l| l.row == state.setting_row())) {
@@ -534,8 +543,12 @@ pub fn config_scene(state: &ConfigState) -> Art {
         }
         draw_control(&mut a, desk, e, y, on, idle);
     }
-    if let Some(last) = lines.last().filter(|l| l.row + 1 == entries.len()) {
-        preview(&mut a, state, group, last.y + layout::ROW_H + layout::GAP);
+    if let Some(last) = lines.last() {
+        // On a page that scrolls it stays where it is.
+        let under = if lines.len() < entries.len() { state.lines_end() } else { last.y + layout::ROW_H };
+        if group == Group::Screens || lines.len() == entries.len() {
+            preview(&mut a, state, group, under + layout::GAP);
+        }
     }
 
     let popup = state.popup();
@@ -543,7 +556,6 @@ pub fn config_scene(state: &ConfigState) -> Art {
         let [x, y, w, h] = [top[0], top[1], top[2], foot[1] + foot[3] - top[1]];
         // Words are drawn over all shapes: those under the list go.
         a.texts.retain(|t| t.x + words_end(t) <= x || t.y + t.h * 0.5 < y - 12.0 || t.y + t.h * 0.5 > y + h + 12.0);
-        a.picture = a.picture.take().filter(|p| p.rect[0] + p.rect[2] <= x || p.rect[1] >= y + h);
         a.shapes.push(slab("popup_edge", [x - 3.0, y - 3.0, w + 6.0, h + 6.0], 0.0, CYAN));
         a.shapes.push(slab("popup", [x, y, w, h], 0.0, SIDE));
         for (v, r, marked) in &popup {

@@ -892,7 +892,7 @@ fn day_and_evening(p: &p3r_ui::PictureAt, texture: &Arc<Texture>, viewport: [f32
             stencil: StencilMode::None,
         }
     };
-    [part([[0.0, top], [0.0, foot]], [1.0; 3]), part([[top, 1.0], [foot, 1.0]], p.light)]
+    [part([[0.0, top], [0.0, foot]], p.day), part([[top, 1.0], [foot, 1.0]], p.light)]
 }
 
 /// The changeable keys as they are now, for the Shortcuts page.

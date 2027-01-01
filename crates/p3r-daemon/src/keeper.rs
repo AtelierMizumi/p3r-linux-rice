@@ -6,7 +6,7 @@ use p3r_actions::runner::{CmdRunner, OsRunner};
 use p3r_actions::settings::set_brightness;
 use p3r_ui::CampCommand;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -44,7 +44,8 @@ pub struct Keeper {
     rx: Receiver<Result<(), String>>,
     pending: usize,
     trial: Option<Trial>,
-    warm: Arc<AtomicBool>,
+    /// How many kelvin the screens are warmed to, 0 when they are not.
+    warm: Arc<AtomicU32>,
 }
 
 /// Tells niri what was chosen. What it does not take goes back to what it took before, `good`.
@@ -65,7 +66,7 @@ fn is_warm(night: Night, runner: &dyn CmdRunner) -> bool {
     night.on && (night.from == night.until || minute_now(runner).is_none_or(|m| night.warm_at(m)))
 }
 
-fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Result<(), String>>, warm: Arc<AtomicBool>) {
+fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Result<(), String>>, warm: Arc<AtomicU32>) {
     let settings = path.with_file_name("settings.json");
     let mut good = load_prefs(&settings);
     let mut night = Night::default();
@@ -76,9 +77,9 @@ fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Result<(), String>>
                 Ok(c) => c,
                 Err(RecvTimeoutError::Timeout) => {
                     let to = is_warm(night, &OsRunner);
-                    if to != warm.load(Ordering::Relaxed) {
+                    if to != (warm.load(Ordering::Relaxed) != 0) {
                         match show_night(Night { on: to, ..night }) {
-                            Ok(()) => warm.store(to, Ordering::Relaxed),
+                            Ok(()) => warm.store(if to { night.kelvin } else { 0 }, Ordering::Relaxed),
                             Err(e) => eprintln!("p3r-daemon: {e}"),
                         }
                     }
@@ -117,7 +118,7 @@ fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Result<(), String>>
             night = d.night();
             let to = is_warm(night, &OsRunner);
             let shown = show_night(Night { on: to, ..night });
-            warm.store(to && shown.is_ok(), Ordering::Relaxed);
+            warm.store(if to && shown.is_ok() { night.kelvin } else { 0 }, Ordering::Relaxed);
             keep(shown);
         }
         if all.contains(&Chore::Input) {
@@ -137,7 +138,7 @@ impl Keeper {
     pub fn start(path: PathBuf) -> Self {
         let (tx, chores) = channel();
         let (done, rx) = channel();
-        let warm = Arc::new(AtomicBool::new(false));
+        let warm = Arc::new(AtomicU32::new(0));
         let (p, w) = (path.clone(), Arc::clone(&warm));
         std::thread::spawn(move || work(p, chores, done, w));
         Self { path, tx, rx, pending: 0, trial: None, warm }
@@ -149,9 +150,9 @@ impl Keeper {
         }
     }
 
-    /// The night light tints the screens right now.
-    pub fn is_warm(&self) -> bool {
-        self.warm.load(Ordering::Relaxed)
+    /// To how many kelvin the night light warms the screens right now. While a new light is on its way it is the old one.
+    pub fn warmed(&self) -> Option<i32> {
+        Some(self.warm.load(Ordering::Relaxed) as i32).filter(|k| *k > 0)
     }
 
     pub fn is_waiting(&self) -> bool {
