@@ -863,6 +863,15 @@ fn run() -> Result<(), String> {
             let _ = st.apply(SelectTab(tab));
             shoot(&st, &format!("thing-list-equip-{tab}.png"))?;
         }
+        // Many devices, with the cursor on the last.
+        let CampSnapshot::Equip(mut busy) = gear.clone() else { unreachable!() };
+        busy.bluetooth.extend((5..15).map(|i| bt(&i.to_string(), if i == 14 { "Tai nghe chống ồn của phòng khách tầng hai" } else { "Speaker in the next room" }, false, true, "audio-card")));
+        let mut st = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(busy));
+        [SelectTab(2), SelectRow(1), Info].into_iter().for_each(|k| drop(st.apply(k)));
+        let last = st.beside().0.len() - 1;
+        let _ = st.apply(p3r_ui::CampEvent::Choose(last));
+        rest(&mut st);
+        shoot(&st, "thing-many.png")?;
         let mut st = CampState::new(CampScreenKind::Item, things.clone());
         let _ = st.apply(SelectTab(1));
         shoot(&st, "thing-list-item-1.png")?;

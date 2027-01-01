@@ -117,7 +117,7 @@ impl CampState {
     }
 
     /// The names on the left of the page of Equip, and which of them is shown.
-    pub(crate) fn beside(&self) -> (Vec<Thing>, usize) {
+    pub fn beside(&self) -> (Vec<Thing>, usize) {
         let all: Vec<Thing> = match self.tab() {
             1 => self.display().map(|d| d.screens.iter().map(|s| Thing::Screen(s.name.clone())).collect()).unwrap_or_default(),
             _ => (0..self.row_count()).filter_map(|r| self.thing_at(r)).collect(),

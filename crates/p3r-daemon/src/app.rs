@@ -1159,7 +1159,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             let want = ctl.camp.as_ref().filter(|_| ctl.is_visible()).and_then(|c| c.shown_thing());
             // So many pixels as the screen has for it.
             let k = present.as_ref().map_or(1.0, |t| fit_viewport(t.extent())[2] / 1920.0);
-            let (old, news) = preview.tick(want, [(p3r_ui::FRAME[2] * k) as u32, (p3r_ui::FRAME[3] * k) as u32], now);
+            let told = ctl.camp.as_ref().is_some_and(|c| c.detail().look.is_some());
+            let (old, news) = preview.tick(want, told, [(p3r_ui::FRAME[2] * k) as u32, (p3r_ui::FRAME[3] * k) as u32], now);
             old.into_iter().for_each(|id| renderer.forget_ui_texture(id));
             if let (Some(n), Some(c)) = (news, ctl.camp.as_mut()) {
                 c.detail_mut().saw(n.look, n.size.map(|s| s.map(|v| v as f32 / k)));

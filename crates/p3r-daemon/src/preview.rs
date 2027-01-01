@@ -19,6 +19,7 @@ const MOST_PIXELS: u64 = 60_000_000;
 type Seen = (Look, Option<Texture>);
 
 /// What the page is to know after a step.
+#[derive(Clone)]
 pub struct News {
     pub look: Look,
     /// Width and height of the picture in the pixels of the screen.
@@ -30,19 +31,19 @@ pub struct Preview {
     want: Option<(Thing, Instant)>,
     coming: Option<(Thing, Instant, Receiver<Seen>)>,
     /// What has been read, and its picture under an id of its own.
-    seen: Option<Thing>,
+    seen: Option<(Thing, News)>,
     picture: Option<(Arc<Texture>, u64)>,
     made: u64,
 }
 
 impl Preview {
     /// `want` is what the page shows, `room` the most pixels its picture may have. Returns the picture that is not needed
-    /// any more, and what has been found out.
-    pub fn tick(&mut self, want: Option<Thing>, room: [u32; 2], now: Instant) -> (Option<u64>, Option<News>) {
-        self.tick_with(want, now, move |t| look_at(t, room))
+    /// any more, and what has been found out. `told` says that the page still knows it.
+    pub fn tick(&mut self, want: Option<Thing>, told: bool, room: [u32; 2], now: Instant) -> (Option<u64>, Option<News>) {
+        self.tick_with(want, told, now, move |t| look_at(t, room))
     }
 
-    fn tick_with(&mut self, want: Option<Thing>, now: Instant, read: impl FnOnce(&Thing) -> Seen + Send + 'static) -> (Option<u64>, Option<News>) {
+    fn tick_with(&mut self, want: Option<Thing>, told: bool, now: Instant, read: impl FnOnce(&Thing) -> Seen + Send + 'static) -> (Option<u64>, Option<News>) {
         let want = want.filter(|t| matches!(t, Thing::Clip(_) | Thing::File(_)));
         let mut old = None;
         if want.as_ref() != self.want.as_ref().map(|w| &w.0) {
@@ -50,24 +51,24 @@ impl Preview {
             self.seen = None;
             old = self.picture.take().map(|p| p.1);
         }
-        let mut news = None;
-        if let Some((thing, since, rx)) = &self.coming {
+                if let Some((thing, since, rx)) = &self.coming {
             match rx.try_recv() {
                 Err(TryRecvError::Empty) if now.saturating_duration_since(*since) < GIVE_UP => {}
                 got => {
                     if self.want.as_ref().is_some_and(|w| w.0 == *thing) {
                         let (look, t) = got.unwrap_or_else(|_| (Look { note: "It does not answer", ..Default::default() }, None));
                         self.made += 1;
-                        news = Some(News { look, size: t.as_ref().map(|t| [t.width, t.height]) });
+                        let found = News { look, size: t.as_ref().map(|t| [t.width, t.height]) };
                         self.picture = t.map(|t| (Arc::new(t), ID_BASE + self.made));
-                        self.seen = Some(thing.clone());
+                        self.seen = Some((thing.clone(), found));
                     }
                     self.coming = None;
                 }
             }
         }
+        let news = self.seen.as_ref().filter(|_| !told).map(|s| s.1.clone());
         if let (None, Some((thing, since))) = (&self.coming, &self.want) {
-            if self.seen.as_ref() != Some(thing) && now.saturating_duration_since(*since) >= REST {
+            if self.seen.is_none() && now.saturating_duration_since(*since) >= REST {
                 let (tx, rx) = channel();
                 let asked = thing.clone();
                 std::thread::spawn(move || tx.send(read(&asked)));
@@ -79,7 +80,7 @@ impl Preview {
 
     /// Something is still to come.
     pub fn is_waiting(&self) -> bool {
-        self.coming.is_some() || self.want.as_ref().is_some_and(|w| self.seen.as_ref() != Some(&w.0))
+        self.coming.is_some() || (self.want.is_some() && self.seen.is_none())
     }
 
     pub fn picture(&self) -> Option<(&Arc<Texture>, u64)> {
@@ -252,18 +253,22 @@ mod tests {
         let mut p = Preview::default();
         let seen = |_: &Thing| (Look::default(), Some(picture(2, 2)));
         for (i, n) in ["a", "b", "c"].iter().enumerate() {
-            p.tick_with(file(n), at(50 * i as u64), |_| panic!("passed by"));
+            p.tick_with(file(n), false, at(50 * i as u64), |_| panic!("passed by"));
         }
         assert!(p.coming.is_none() && p.is_waiting());
-        p.tick_with(file("c"), at(300), seen);
+        p.tick_with(file("c"), false, at(300), seen);
         let news = (0..200).find_map(|_| {
             std::thread::sleep(Duration::from_millis(5));
-            p.tick_with(file("c"), at(310), seen).1
+            p.tick_with(file("c"), false, at(310), seen).1
         });
         assert_eq!(news.unwrap().size, Some([2, 2]));
         let id = p.picture().unwrap().1;
         assert!(!p.is_waiting());
-        assert_eq!(p.tick_with(None, at(400), seen).0, Some(id));
+        assert!(p.tick_with(file("c"), true, at(320), |_| panic!("read already")).1.is_none());
+        // On and back again between two frames: the page has forgotten, the thing is the same.
+        let again = p.tick_with(file("c"), false, at(330), |_| panic!("read already"));
+        assert_eq!((again.0, again.1.expect("told again").size, p.picture().unwrap().1), (None, Some([2, 2]), id));
+        assert_eq!(p.tick_with(None, false, at(400), seen).0, Some(id));
         assert!(p.picture().is_none() && !p.is_waiting());
     }
 }

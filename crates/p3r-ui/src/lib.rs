@@ -29,7 +29,7 @@ pub mod camp;
 mod links;
 pub mod thing;
 mod thing_art;
-pub use thing_art::{beside_at, item_act_rect, FLASH_SECONDS, FRAME};
+pub use thing_art::{beside_at, beside_rect, item_act_rect, FLASH_SECONDS, FRAME};
 pub mod item_icon;
 pub mod detail;
 pub mod stats;

@@ -450,6 +450,50 @@ mod tests {
     }
 
     #[test]
+    fn the_mouse_finds_the_devices_and_the_acts_on_an_open_page() {
+        use p3r_actions::camp::{BluetoothDevice, ClipboardEntry, EquipSnapshot, ItemSnapshot};
+        use p3r_actions::settings::{AudioState, DisplayState};
+        use p3r_ui::{CampEvent::*, CampSnapshot};
+        let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+        let bluetooth = (0..14)
+            .map(|i| BluetoothDevice { mac: format!("{i}"), name: format!("Thing {i}"), connected: false, paired: true, battery: None, sort: "phone".into() })
+            .collect();
+        let gear = EquipSnapshot {
+            audio: Ok(AudioState { volume_pct: 50, muted: false, sink_name: "A".into() }),
+            sinks: vec![], mics: vec![], display: Ok(DisplayState::default()), bluetooth,
+        };
+        let mut st = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(gear));
+        for e in [SelectTab(2), SelectRow(2), Info] {
+            let _ = st.apply(e);
+        }
+        assert!(st.detail().is_open());
+        let (all, at) = st.beside();
+        let n = all.len();
+        assert_eq!(n, 14);
+        for _ in at..n {
+            let (_, at) = st.beside();
+            let seen: Vec<usize> = (0..10).filter_map(|i| match hit_test_camp(mid(p3r_ui::beside_rect(i)), &st) { Some(CampHit::Beside(d)) => Some(d), _ => None }).collect();
+            assert!(seen.len() == 10 && seen.contains(&at), "{at} is not among {seen:?}");
+            let _ = st.apply(Down);
+        }
+        // What is clicked is what is shown.
+        let Some(CampHit::Beside(d)) = hit_test_camp(mid(p3r_ui::beside_rect(3)), &st) else { panic!("a name") };
+        let _ = st.apply(Choose(d));
+        assert_eq!(st.beside().1, d);
+        assert_eq!(hit_test_camp([1500.0, 300.0], &st), None);
+
+        let clipboard = vec![ClipboardEntry { id: "1".into(), preview: "https://persona.atlus.com".into() }];
+        let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(ItemSnapshot { clipboard, ..Default::default() }));
+        let _ = st.apply(Info);
+        let acts = st.item_acts().len();
+        assert_eq!(acts, 2);
+        for i in 0..acts {
+            assert_eq!(hit_test_camp(mid(p3r_ui::item_act_rect(i)), &st), Some(CampHit::Act(i)));
+        }
+        assert_eq!(hit_test_camp(mid(p3r_ui::item_act_rect(acts)), &st), None);
+    }
+
+    #[test]
     fn hit_test_camp_detects_tabs_rows_and_calendar_days() {
         use p3r_actions::camp::{CalendarDate, CalendarSnapshot, ClipboardEntry, ItemSnapshot};
         use p3r_ui::CampSnapshot;
