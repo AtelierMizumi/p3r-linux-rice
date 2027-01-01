@@ -736,7 +736,7 @@ fn calendar(state: &CampState, cal: &CalendarSnapshot, a: &mut Art, plg: &Plg) -
 
     // The game counts part-time jobs here; this desktop counts down to the full moon.
     let moon = moon_phase_for(sel);
-    a.text("cal_moon_right", "Full moon in", [1370.0, 60.0, 250.0, 50.0], 32.0, NAVY);
+    a.text("cal_moon_right", if moon.days_to_full_moon == 0 { "Full moon" } else { "Full moon in" }, [1370.0, 60.0, 250.0, 50.0], 32.0, NAVY);
     let left = moon.days_to_full_moon.to_string();
     if moon.days_to_full_moon == 0 {
         a.text("cal_moon_right", "tonight", [1650.0, 56.0, 220.0, 50.0], 40.0, NAVY);

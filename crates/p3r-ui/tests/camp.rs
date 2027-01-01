@@ -833,3 +833,17 @@ fn a_microphone_is_chosen_muted_and_turned_up_like_an_output() {
     assert_eq!(e.apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetSinkVolume { id: 79, pct: 79 }));
     assert_eq!(e.row_count(), 4, "how loud the menu is, is Config's to say");
 }
+
+#[test]
+fn on_the_day_of_the_full_moon_the_calendar_says_so_in_plain_words() {
+    let moon = |day| {
+        let mut cal = sample_calendar();
+        cal.today.day = day;
+        let st = CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(cal));
+        let words: Vec<_> = camp_scene(&st, &test_plg()).unwrap().texts.iter().filter(|t| t.role.starts_with("cal_moon") && t.role != "cal_moon_name").map(|t| t.text.clone()).collect();
+        words.join(" ")
+    };
+    assert_eq!(moon(24), "Full moon tonight");
+    assert_eq!(moon(23), "Full moon in day");
+    assert_eq!(moon(20), "Full moon in days");
+}
