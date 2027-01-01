@@ -4,7 +4,7 @@ Desktop Linux có giao diện và chuyển động như Camp Menu của *Persona
 
 ![Menu mở trên desktop rồi mở một ứng dụng, sau đó là trang chuyển cửa sổ, các workspace và màn hình khoá](docs/screenshots/2027-01-tour.webp)
 
-[Cài đặt](#cài-đặt) · [Chơi thử menu trên web](https://p3r-menu.minhthuan.dev/) · [Toàn bộ ảnh](docs/SHOWCASE.md) · [Hướng dẫn sử dụng](docs/HUONG-DAN.md) · [Phím tắt](docs/keybindings.md) · [English](README.md)
+[Trang web](https://p3r.minhthuan.dev/) · [Cài đặt](#cài-đặt) · [Chơi thử menu trên web](https://p3r-menu.minhthuan.dev/) · [Toàn bộ ảnh](docs/SHOWCASE.md) · [Hướng dẫn sử dụng](docs/HUONG-DAN.md) · [Phím tắt](docs/keybindings.md) · [English](README.md)
 
 > [!IMPORTANT]
 > Bạn cần có bản Persona 3 Reload của riêng mình. Repo **không chứa file nào của game**; bạn tự dựng asset từ bản game đó. Đây là dự án fan không chính thức, không liên quan đến ATLUS, SEGA hay Microsoft.
