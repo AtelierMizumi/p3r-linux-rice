@@ -725,7 +725,13 @@ impl Renderer {
             let (timg, tview, staging, mip_levels) = if let Some((view, _)) = ext_view {
                 (vk::Image::null(), view, None, 1)
             } else {
-                let cached = key.and_then(|k| self.resources.borrow().textures.get(&k).filter(|x| x.extent == (t.width, t.height)).map(|x| (x.image, x.view)));
+                // Also what an earlier item of this very frame brings: the sheet of sprites is large, and dozens share it.
+                let cached = key.and_then(|k| {
+                    let cache = self.resources.borrow();
+                    let new = pending.iter().filter(|p| p.0 == k).map(|p| &p.1);
+                    let found = cache.textures.get(&k).into_iter().chain(new).find(|x| x.extent == (t.width, t.height));
+                    found.map(|x| (x.image, x.view))
+                });
                 match cached {
                     Some((img, view)) => (img, view, None, 1),
                     None => {
@@ -1011,6 +1017,25 @@ mod tests {
         let img = r.draw_ui(4, 4, [0.0; 4], &[item(tex(0))]).unwrap();
         assert_eq!(r.resources.borrow().textures.len(), 1, "uploaded afresh after being forgotten");
         assert!(img.rgba[0..3].iter().all(|c| *c == 0.0), "the new bytes are used, not the freed texture");
+    }
+
+    #[test]
+    fn a_texture_many_items_share_is_uploaded_once_in_its_first_frame() {
+        let r = match Renderer::new(Policy::intel_igpu()) {
+            Ok(r) => r,
+            Err(e) => {
+                assert!(std::env::var("P3R_REQUIRE_GPU").as_deref() != Ok("1"), "no gpu: {e}");
+                return;
+            }
+        };
+        // An id stands for one picture. Giving it two shows which of them went to the GPU.
+        let square = |x: f32, c: [u8; 4]| {
+            let v = |x: f32, y: f32| UiVertex { pos: [x, y], uv: [0.0, 0.0], rgba: [255; 4] };
+            let texture = Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: c.to_vec() });
+            UiItem { vertices: vec![v(x, 0.0), v(x + 4.0, 0.0), v(x, 8.0), v(x + 4.0, 8.0)], indices: vec![0, 1, 2, 2, 1, 3], texture, texture_id: Some(5), blend: Blend::Alpha, stencil: StencilMode::None }
+        };
+        let img = r.draw_ui(8, 8, [0.0; 4], &[square(0.0, [255, 0, 0, 255]), square(4.0, [0, 0, 255, 255])]).unwrap();
+        assert_eq!(&img.rgba[7 * 4..7 * 4 + 3], &[1.0, 0.0, 0.0]);
     }
 
     #[test]
