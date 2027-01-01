@@ -94,13 +94,14 @@ pub fn fit_viewport(out: (u32, u32)) -> [f32; 4] {
 }
 
 /// On a screen that is not 16:9 a plane cut off at the rim of the canvas goes on along its own edges to the rim of the
-/// screen. Only plain polygons, whose corners stand in order; everything else keeps its place.
+/// screen. Only plain polygons, whose corners stand in order; everything else keeps its place, and so does what is named
+/// `far:`, which is drawn beyond every rim.
 fn reach_the_rim(shape: &SceneItem, viewport: [f32; 4]) -> Vec<[f32; 2]> {
     let mut pos: Vec<[f32; 2]> = shape.vertices.iter().map(|v| v.pos).collect();
     let n = pos.len();
     let s = viewport[2] / CANVAS[0];
     let fan = (3..=48).contains(&n) && shape.indices.len() == 3 * (n - 2) && shape.indices.chunks_exact(3).enumerate().all(|(i, t)| t == [0, i as u32 + 1, i as u32 + 2]);
-    if s <= 0.0 || n < 3 {
+    if s <= 0.0 || n < 3 || shape.name.starts_with("far:") {
         return pos;
     }
     if !fan {
@@ -1544,6 +1545,9 @@ mod tests {
         // On 16:10 the same plane reaches the lower rim, and its upright side stays at the right one.
         let tall = at(&[[1920.0, 500.0], [1920.0, 1080.0], [1340.0, 1080.0]], (1920, 1200));
         assert_eq!(tall, vec![[1920.0, 560.0], [1920.0, 1200.0], [1280.0, 1200.0]]);
+        // What is named `far:` is drawn beyond every rim already.
+        let far = poly("far:bar", &[[0.0, 0.0], [300.0, 0.0], [0.0, 200.0]], [0; 4]);
+        assert_eq!(reach_the_rim(&far, fit_viewport((1080, 1920))), far.vertices.iter().map(|v| v.pos).collect::<Vec<_>>());
         // A plane in the middle, and any plane on 16:9, stays as it is.
         let inside = [[100.0, 100.0], [300.0, 100.0], [300.0, 200.0]];
         assert_eq!(at(&inside, (2560, 1080))[0], [420.0, 100.0]);

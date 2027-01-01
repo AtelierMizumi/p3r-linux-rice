@@ -222,7 +222,7 @@ fn short(s: &str, most: usize) -> String {
 }
 
 /// The name without what every processor says of itself.
-fn model(s: &str) -> String {
+pub(crate) fn model(s: &str) -> String {
     let s = s.replace("(R)", "").replace("(TM)", "").replace(" CPU", "").replace(" Processor", "");
     let s = s.split(" @ ").next().unwrap_or(&s);
     short(&s.split_whitespace().collect::<Vec<_>>().join(" "), 34)

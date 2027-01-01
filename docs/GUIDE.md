@@ -36,7 +36,7 @@ Arrow keys move, `Enter` chooses, `Tab` goes to the next page, `Escape` goes bac
 | **Item** | Clipboard history, recent files | `Super+Shift+V` |
 | **Equip** | Volume, outputs, microphones, displays, Bluetooth | `Super+S` |
 | **Persona** | Open windows and workspaces | |
-| **Stats** | CPU, memory, battery, heat, power profile | |
+| **Stats** | Processor, memory, heat, graphics, storage, network, battery, swap; the power profile on the last row | `Enter` opens the card of a row, arrows turn to the next one, `Esc` goes back to the list |
 | **Quest** | Tasks, services, package updates | `Enter` ticks a task, `Del` twice removes it |
 | **Social Link** | Wi-Fi, WARP, VPN and Bluetooth (`Super+W`): the bar at the top says what is connected, being connected or has failed | `Enter` connects; on the network in use, `Enter` twice disconnects. `Del` twice forgets a saved one, `R` searches. A new network asks for its password (`Tab` shows it) |
 | **Calendar** | Appointments, tasks, moon phases | |

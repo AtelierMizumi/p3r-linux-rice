@@ -3,7 +3,7 @@
 use crate::art::*;
 use crate::camp::{layout, CampScreenKind, CampState};
 use crate::root::{SceneError, SceneItem};
-use crate::stats::{vital, Move, StatsPage, Vital, POWER, VITALS};
+use crate::stats::{model, vital, Move, StatsPage, Vital, POWER, VITALS};
 use p3r_actions::camp::StatusSnapshot;
 use p3r_data::Plg;
 
@@ -38,20 +38,20 @@ const BADGE: Rgba = [16, 16, 16, 255];
 const BADGE_RED: Rgba = [235, 0, 10, 255];
 const BADGE_GREY: Rgba = [104, 104, 104, 255];
 
-/// The glass the portrait stands behind, carried on past the foot and the head of the screen.
-const GLASS: [[f32; 2]; 13] = [
+/// The glass the portrait stands behind. On a tall screen it goes on above and ends below where the portraits do.
+const GLASS: [[f32; 2]; 14] = [
     [1235.0, 15.0], [1995.0, -521.0], [1966.0, 23.0], [1975.0, 174.0], [1995.0, 374.0], [1998.0, 426.0], [1855.0, 574.0],
-    [1760.0, 674.0], [1676.0, 774.0], [1600.0, 874.0], [1408.0, 1080.0], [888.0, 1638.0], [848.0, 861.0],
+    [1760.0, 674.0], [1676.0, 774.0], [1600.0, 874.0], [1408.0, 1080.0], [1231.0, 1270.0], [869.0, 1270.0], [848.0, 861.0],
 ];
 const GLASS_EDGES: [(&[[f32; 2]], Rgba); 3] = [
     (&[[1995.0, -126.0], [2006.0, -126.0], [1977.0, 23.0], [1986.0, 174.0], [2006.0, 374.0], [1998.0, 426.0], [1995.0, 374.0], [1975.0, 174.0], [1966.0, 23.0]], [5, 5, 8, 145]),
-    (&[[1998.0, 426.0], [2008.0, 440.0], [1881.0, 574.0], [1786.0, 674.0], [1702.0, 774.0], [1626.0, 874.0], [924.0, 1638.0], [888.0, 1638.0], [1600.0, 874.0], [1676.0, 774.0], [1760.0, 674.0], [1855.0, 574.0]], [5, 5, 8, 145]),
-    (&[[848.0, 861.0], [857.0, 861.0], [895.0, 1620.0], [886.0, 1620.0]], [200, 205, 214, 102]),
+    (&[[1998.0, 426.0], [2008.0, 440.0], [1881.0, 574.0], [1786.0, 674.0], [1702.0, 774.0], [1626.0, 874.0], [1262.0, 1270.0], [1231.0, 1270.0], [1408.0, 1080.0], [1600.0, 874.0], [1676.0, 774.0], [1760.0, 674.0], [1855.0, 574.0]], [5, 5, 8, 145]),
+    (&[[848.0, 861.0], [857.0, 861.0], [878.0, 1270.0], [869.0, 1270.0]], [200, 205, 214, 102]),
 ];
 /// The piece of glass in Makoto's hand, for the outline that runs to it.
-const IN_HAND: [[f32; 2]; 13] = [
+const IN_HAND: [[f32; 2]; 14] = [
     [1290.0, 250.0], [1480.0, 206.0], [1640.0, 190.0], [1605.0, 230.0], [1580.0, 268.0], [1560.0, 300.0], [1540.0, 340.0],
-    [1500.0, 400.0], [1440.0, 428.0], [1380.0, 440.0], [1300.0, 452.0], [1180.0, 462.0], [1060.0, 430.0],
+    [1500.0, 400.0], [1440.0, 428.0], [1380.0, 440.0], [1300.0, 452.0], [1250.0, 458.0], [1180.0, 462.0], [1060.0, 430.0],
 ];
 /// Where the whole pictures of 2048 and 1024 pixels lie, and how large one of their pixels is.
 const PORTRAIT: ([f32; 2], f32, f32) = ([476.0, -774.0], 1.0, 2048.0);
@@ -162,7 +162,7 @@ fn list(state: &CampState, s: &StatusSnapshot, a: &mut Art, plg: &Plg) -> Result
         row(state, s, a, i, [row_step(page, i, chosen), y + drop], i == chosen);
     }
     if page.moved() != Move::Open {
-        for (i, (k, v)) in [("System", format!("{}, {}", s.os_name, s.kernel)), ("Running for", s.uptime.clone()), ("Processor", s.cpu_model.clone())].into_iter().enumerate() {
+        for (i, (k, v)) in [("System", format!("{}, {}", s.os_name, s.kernel)), ("Running for", s.uptime.clone()), ("Processor", model(&s.cpu_model))].into_iter().enumerate() {
             let y = 938.0 + 40.0 * i as f32;
             a.text("status_hw_k", k, [70.0, y, 156.0, 40.0], 25.0, [130, 196, 255, 255]);
             a.text("status_hw_v", v, [232.0, y, 620.0, 40.0], 26.0, WHITE);
@@ -241,7 +241,7 @@ fn outline(a: &mut Art, f: f32) {
             [b, c, [c[0] + o[0], c[1] + o[1]], [b[0] + o[0], b[1] + o[1]]]
         })
         .collect();
-    a.shapes.push(mesh("glass_outline", sides.iter().map(|s| &s[..]), faded(WHITE, alpha)));
+    a.shapes.push(mesh("far:outline", sides.iter().map(|s| &s[..]), faded(WHITE, alpha)));
 }
 
 // ---- the card ----
@@ -342,7 +342,7 @@ fn picture(which: PartyPicture, from: f32, to: f32) -> Piece {
     let (r, b) = (x + side * scale, y + side * scale);
     let whole = [[x, y], [r, y], [r, b], [x, b]];
     let parts: Vec<_> = ears(&GLASS).iter().map(|t| clip(&clip(t, &band(from, to)), &whole)).collect();
-    let mut m = mesh("party_picture", parts.iter().map(|p| p.as_slice()), [255, 255, 255, alpha]);
+    let mut m = mesh("far:picture", parts.iter().map(|p| p.as_slice()), [255, 255, 255, alpha]);
     m.vertices = m.vertices.iter().map(|v| crate::root::SceneVertex { uv: [(v.pos[0] - x) / scale, (v.pos[1] - y) / scale], ..*v }).collect::<Vec<_>>().into();
     Piece::Picture(which, m)
 }
@@ -365,16 +365,16 @@ fn card(state: &CampState, s: &StatusSnapshot, a: &mut Art, plg: &Plg) -> Result
     u.push(Piece::Shape(plg_shape(plg, "Status_SenterCircle", DISC, 1.0, 76.9, CHECKER)?));
     u.push(Piece::Shape(ring("dark_circle", DISC, 650.0, 811.0, FLOOR)));
     u.push(Piece::Shape(plg_shape(plg, "Status_STATUS", DISC, 1.0, -58.0, CHECKER)?));
-    let floor = [[722.0, 748.0], [576.0, 920.0], [486.0, 1080.0], [-31.0, 2000.0], [3600.0, 2000.0], [3600.0, 152.0]];
-    u.push(Piece::Shape(mesh("floor", ears(&floor).iter().map(|t| &t[..]), FLOOR)));
+    let floor = [[722.0, 748.0], [576.0, 920.0], [486.0, 1080.0], [-1078.0, 4000.0], [3600.0, 4000.0], [3600.0, 152.0]];
+    u.push(Piece::Shape(mesh("far:floor", ears(&floor).iter().map(|t| &t[..]), FLOOR)));
 
     if l.chrome > 0.0 {
-        u.push(Piece::Shape(sheet.lay(flat("shade", [-4000.0, -1800.0, 4000.0, -414.0], faded([5, 5, 55, 140], l.chrome)))));
+        u.push(Piece::Shape(sheet.lay(flat("far:shade", [-4000.0, -4000.0, 4000.0, -414.0], faded([5, 5, 55, 140], l.chrome)))));
     }
-    u.push(Piece::Shape(sheet.lay(flat("card", [-4000.0, -408.0, 4000.0, 153.0], wet(WHITE)))));
+    u.push(Piece::Shape(sheet.lay(flat("far:card", [-4000.0, -408.0, 4000.0, 153.0], wet(WHITE)))));
     if l.chrome > 0.0 {
         for (x0, x1, c0, c1) in [(-4000.0, -1100.0, LINE_LEFT, LINE_LEFT), (-1100.0, 420.0, LINE_LEFT, LINE_RIGHT), (420.0, 4000.0, LINE_RIGHT, LINE_RIGHT)] {
-            let mut line = flat("red_line", [x0, -414.0, x1, -408.0], WHITE);
+            let mut line = flat("far:line", [x0, -414.0, x1, -408.0], WHITE);
             line.vertices = line.vertices.iter().zip([c0, c1, c1, c0]).map(|(v, c)| crate::root::SceneVertex { rgba: faded(c, l.chrome), ..*v }).collect::<Vec<_>>().into();
             u.push(Piece::Shape(sheet.lay(line)));
         }
@@ -387,7 +387,7 @@ fn card(state: &CampState, s: &StatusSnapshot, a: &mut Art, plg: &Plg) -> Result
         [[0.0, -48.0], [4000.0, -48.0], [4000.0, 8.0], [0.0, 8.0]],
         [[0.0, -371.0], [4000.0, -371.0], [4000.0, -200.0], [0.0, -200.0]],
     ] {
-        u.push(Piece::Shape(aside.lay(poly("card_bar", &bar, black))));
+        u.push(Piece::Shape(aside.lay(poly("far:bar", &bar, black))));
     }
     u.push(Piece::Shape(aside.lay(plg_shape(plg, &format!("Status_{}", l.number + 1), [-1099.7, -369.5], 1.0, 0.0, black)?)));
 
@@ -397,32 +397,32 @@ fn card(state: &CampState, s: &StatusSnapshot, a: &mut Art, plg: &Plg) -> Result
         let foot = if shut { START + 2000.0 } else { l.cover };
         if page.moved() == Move::Close {
             // Here the grey takes the pane with it.
-            u.push(Piece::Shape(on_glass("pane", l.clear, 4000.0, PANE)));
+            u.push(Piece::Shape(on_glass("far:pane", l.clear, 4000.0, PANE)));
             if l.clear <= START {
                 u.push(picture(PartyPicture::Shadow(now), l.cover, 4000.0));
                 u.push(picture(PartyPicture::Portrait(now), l.cover, 4000.0));
             }
             if l.cover > l.clear {
-                u.push(Piece::Shape(on_glass("wipe", if l.clear <= START { 0.0 } else { l.clear }, l.cover, WIPE)));
+                u.push(Piece::Shape(on_glass("far:wipe", if l.clear <= START { 0.0 } else { l.clear }, l.cover, WIPE)));
             }
         } else {
-            u.push(Piece::Shape(on_glass("pane", 0.0, foot, PANE)));
+            u.push(Piece::Shape(on_glass("far:pane", 0.0, foot, PANE)));
             if let Some(who) = l.pane {
                 u.push(picture(PartyPicture::Shadow(who), 0.0, 4000.0));
                 u.push(picture(PartyPicture::Portrait(who), 0.0, 4000.0));
             }
             let from = if l.clear <= START { 0.0 } else { l.clear };
             if l.cover > l.clear {
-                u.push(Piece::Shape(on_glass("wipe", from, l.cover, WIPE)));
+                u.push(Piece::Shape(on_glass("far:wipe", from, l.cover, WIPE)));
             }
             if l.deep > l.clear {
-                u.push(Piece::Shape(on_glass("wipe_deep", from, l.deep, WIPE_DEEP)));
+                u.push(Piece::Shape(on_glass("far:wipe_deep", from, l.deep, WIPE_DEEP)));
             }
         }
     }
     if l.edges {
         for (pts, c) in GLASS_EDGES {
-            a.shapes.push(mesh("glass_edge", ears(pts).iter().map(|t| &t[..]), c));
+            a.shapes.push(mesh("far:edge", ears(pts).iter().map(|t| &t[..]), c));
         }
     }
 

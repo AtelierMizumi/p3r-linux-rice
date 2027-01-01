@@ -26,10 +26,10 @@
 | **Skill.** Apps | **Item.** Clipboard, recent files, folders |
 | ![Equip](screenshots/2026-12-equip.jpg) | ![Displays](screenshots/2026-12-displays.jpg) |
 | **Equip.** Sound, displays, Bluetooth | **Displays.** Refresh rate, resolution, scaling, night light, brightness |
-| ![Persona](screenshots/2026-12-persona.jpg) | |
-| **Persona.** Windows and workspaces | |
-| ![Stats](screenshots/2026-12-stats.jpg) | ![Quest](screenshots/2026-12-quest.jpg) |
-| **Stats.** How the machine is doing | **Quest.** Tasks, services, packages |
+| ![Persona](screenshots/2026-12-persona.jpg) | ![Quest](screenshots/2026-12-quest.jpg) |
+| **Persona.** Windows and workspaces | **Quest.** Tasks, services, packages |
+| ![Stats](screenshots/2027-01-stats.jpg) | ![A card of Stats](screenshots/2027-01-stats-card.jpg) |
+| **Stats.** How the machine is doing | **A closer look.** Each part has a card of its own |
 | ![Social Link](screenshots/2026-12-social-link.jpg) | ![Calendar](screenshots/2026-12-calendar.jpg) |
 | **Social Link.** Networks | **Calendar.** Appointments and the moon |
 | ![System](screenshots/2026-12-system.jpg) | ![Config](screenshots/2026-12-config.jpg) |
