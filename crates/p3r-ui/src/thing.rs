@@ -37,7 +37,7 @@ impl QuestAct {
             Self::Done => ("Mark as done", "It stays in the list"),
             Self::Reopen => ("Open again", "It is not done after all"),
             Self::Remove => ("Remove", "Takes it off the list for good"),
-            Self::Service(ServiceAct::Start) => ("Start", "Now, not at every login"),
+            Self::Service(ServiceAct::Start) => ("Start", "Runs it now"),
             Self::Service(ServiceAct::Stop) => ("Stop", "Until something starts it again"),
             Self::Service(ServiceAct::Restart) => ("Restart", "Ends it and starts it anew"),
         }
