@@ -35,6 +35,8 @@ pub enum Piece {
     /// An opaque plane that catches Makoto's shadow.
     Plate(SceneItem),
     Shape(SceneItem),
+    /// Drawn only where a plate can be seen.
+    OnPlate(SceneItem),
     Sprite(SpriteAt),
     /// A polygon of `PLG_UI_Camp`.
     Plg { name: &'static str, pos: [f32; 2], scale: f32, angle: f32, tint: Rgba },
@@ -119,6 +121,17 @@ pub struct Art {
     pub sprites: Vec<SpriteAt>,
     pub icons: Vec<IconAt>,
     pub texts: Vec<TextRun>,
+    /// The classroom of the game's brightness setting, over the shapes.
+    pub picture: Option<PictureAt>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PictureAt {
+    pub rect: [f32; 4],
+    /// How far the upper edge is moved to the right.
+    pub lean: f32,
+    /// What each of its colours is multiplied by, as the screen counts them.
+    pub light: [f32; 3],
 }
 
 /// The picture of an application on top of the shapes; its first letter where there is none.
@@ -651,15 +664,22 @@ impl Art {
         self.shapes.extend(row);
     }
 
+    /// The names of the keys alone.
+    pub fn keys(&mut self, keys: &[(&str, &str)]) {
+        self.guide_named("", "", keys);
+    }
+
     fn draw_guide(&mut self, label: &str, question: &str, keys: &[(&str, &str)]) {
         const RIGHT: f32 = 1866.0;
-        // Every word and key begins on a whole pixel: the same word is then the same picture on every page, and sharp.
-        let left = (RIGHT - GuideLine::width(question, 30.0)).round();
-        self.guide_line("guide", GuideLine { text: question, left, base: 973.0, cap: 30.0, upright: false }, GUIDE_DARK, 1.8, true);
-        let line = left + GuideLine::upright_width(label, 12.0) + 3.0;
-        self.shapes.push(slab("guide_line", [line, 984.0, 1920.0 - line, 6.0], 0.0, [GUIDE_DARK[0], GUIDE_DARK[1], GUIDE_DARK[2], 120]));
-        self.shapes.push(slab("guide_line", [line, 986.0, 1920.0 - line, 2.0], 0.0, WHITE));
-        self.guide_line("guide_label", GuideLine { text: label, left, base: 991.0, cap: 12.0, upright: true }, GUIDE_DARK, 1.5, false);
+        if !question.is_empty() {
+            // Every word and key begins on a whole pixel: the same word is then the same picture on every page, and sharp.
+            let left = (RIGHT - GuideLine::width(question, 30.0)).round();
+            self.guide_line("guide", GuideLine { text: question, left, base: 973.0, cap: 30.0, upright: false }, GUIDE_DARK, 1.8, true);
+            let line = left + GuideLine::upright_width(label, 12.0) + 3.0;
+            self.shapes.push(slab("guide_line", [line, 984.0, 1920.0 - line, 6.0], 0.0, [GUIDE_DARK[0], GUIDE_DARK[1], GUIDE_DARK[2], 120]));
+            self.shapes.push(slab("guide_line", [line, 986.0, 1920.0 - line, 2.0], 0.0, WHITE));
+            self.guide_line("guide_label", GuideLine { text: label, left, base: 991.0, cap: 12.0, upright: true }, GUIDE_DARK, 1.5, false);
+        }
         let mut x = RIGHT;
         for (key, name) in keys.iter().rev() {
             x = (x - GuideLine::width(name, 24.0)).round();

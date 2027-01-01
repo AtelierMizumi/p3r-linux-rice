@@ -1,10 +1,11 @@
 //! When a frame may be drawn, and what a command or key does. Pure: no Wayland, no GPU.
 use crate::ime::{delete_before_bytes, ImeOutput};
-use crate::input::Intent;
+use crate::input::{Intent, KeyMods, KeyPress, KeyMap};
 use crate::ipc::{Command, DeepLinkTarget};
 use crate::search::{parse_id, SearchTarget};
 use crate::pointer::{CampHit, ConfigHit, SkillHit, SystemHit};
-use p3r_actions::settings::{MotionMode, SettingsSnapshot};
+use p3r_actions::desk::Desk;
+use p3r_actions::settings::MotionMode;
 use p3r_actions::system::PowerAction;
 use p3r_data::UiCue;
 use p3r_ui::{KeysEvent, KeysOutcome, KeysState};
@@ -285,6 +286,10 @@ pub struct Controller {
     help_from: Option<Screen>,
     /// Letters typed on Root while Skill is being opened; `open_skill` moves them into the search box.
     pending_search: String,
+    /// The page of the next Camp screen, for a link that leads to one of them.
+    open_tab: usize,
+    /// The line of Config whose slider the pointer holds.
+    dragging: Option<usize>,
 }
 
 impl Default for Controller {
@@ -307,6 +312,8 @@ impl Default for Controller {
             direct: false,
             help_from: None,
             pending_search: String::new(),
+            open_tab: 0,
+            dragging: None,
         }
     }
 }
@@ -343,31 +350,21 @@ impl Controller {
             DeepLinkTarget::Calendar => self.screen == Screen::Camp(CampScreenKind::Calendar),
             DeepLinkTarget::System => self.screen == Screen::System,
             DeepLinkTarget::Config => self.screen == Screen::Config,
-            DeepLinkTarget::Audio => {
-                self.screen == Screen::Config
-                    && self.config.as_ref().is_some_and(|c| c.selected_group() == ConfigGroup::Audio)
-            }
-            DeepLinkTarget::Display => {
-                self.screen == Screen::Config
-                    && self.config.as_ref().is_some_and(|c| c.selected_group() == ConfigGroup::Display)
-            }
-            DeepLinkTarget::Network => {
-                self.screen == Screen::Config
-                    && self.config.as_ref().is_some_and(|c| c.selected_group() == ConfigGroup::Network)
-            }
-            DeepLinkTarget::Power => {
-                self.screen == Screen::Config
-                    && self.config.as_ref().is_some_and(|c| c.selected_group() == ConfigGroup::Power)
-            }
-            DeepLinkTarget::Input => {
-                self.screen == Screen::Config
-                    && self.config.as_ref().is_some_and(|c| c.selected_group() == ConfigGroup::Input)
-            }
+            DeepLinkTarget::Audio => self.on_equip_tab(0),
+            DeepLinkTarget::Display => self.on_equip_tab(1),
+            DeepLinkTarget::Network => self.screen == Screen::Camp(CampScreenKind::Commu),
+            DeepLinkTarget::Power => self.screen == Screen::Camp(CampScreenKind::Status),
+            DeepLinkTarget::Input => self.screen == Screen::Config && self.config.as_ref().is_some_and(|c| matches!(c.selected_group(), ConfigGroup::Pointer | ConfigGroup::Keyboard)),
             DeepLinkTarget::Shortcuts => self.screen == Screen::Shortcuts,
         }
     }
 
+    fn on_equip_tab(&self, tab: usize) -> bool {
+        self.screen == Screen::Camp(CampScreenKind::Equip) && self.camp.as_ref().is_some_and(|c| c.tab() == tab)
+    }
+
     pub fn action_for_target(&mut self, target: DeepLinkTarget) -> Action {
+        self.open_tab = usize::from(target == DeepLinkTarget::Display);
         match target {
             DeepLinkTarget::Root => {
                 self.return_to_root();
@@ -383,11 +380,11 @@ impl Controller {
             DeepLinkTarget::Calendar => Action::OpenCamp(CampScreenKind::Calendar),
             DeepLinkTarget::System => Action::OpenSystem,
             DeepLinkTarget::Config => Action::OpenConfig(None),
-            DeepLinkTarget::Audio => Action::OpenConfig(Some(ConfigGroup::Audio)),
-            DeepLinkTarget::Display => Action::OpenConfig(Some(ConfigGroup::Display)),
-            DeepLinkTarget::Network => Action::OpenConfig(Some(ConfigGroup::Network)),
-            DeepLinkTarget::Power => Action::OpenConfig(Some(ConfigGroup::Power)),
-            DeepLinkTarget::Input => Action::OpenConfig(Some(ConfigGroup::Input)),
+            DeepLinkTarget::Audio => Action::OpenCamp(CampScreenKind::Equip),
+            DeepLinkTarget::Display => Action::OpenCamp(CampScreenKind::Equip),
+            DeepLinkTarget::Network => Action::OpenCamp(CampScreenKind::Commu),
+            DeepLinkTarget::Power => Action::OpenCamp(CampScreenKind::Status),
+            DeepLinkTarget::Input => Action::OpenConfig(Some(ConfigGroup::Pointer)),
             DeepLinkTarget::Shortcuts => Action::OpenShortcuts,
         }
     }
@@ -523,14 +520,12 @@ impl Controller {
         self.policy.mark_activity(now);
     }
 
-    pub fn open_config(&mut self, group: Option<ConfigGroup>, snapshot: SettingsSnapshot, now: Instant) {
-        let mut cfg = match group {
-            Some(g) => ConfigState::open_group(snapshot, g),
-            None => ConfigState::new(snapshot),
-        };
-        cfg.set_motion_mode(self.policy.motion_mode());
-        self.config = Some(cfg);
-        self.banner = None;
+    pub fn open_config(&mut self, group: Option<ConfigGroup>, desk: Desk, now: Instant) {
+        self.config = Some(match group {
+            Some(g) => ConfigState::at_group(desk, g),
+            None => ConfigState::new(desk),
+        });
+        (self.banner, self.dragging) = (None, None);
         self.screen = Screen::Config;
         self.policy.clear_animation();
         self.policy.mark_dirty();
@@ -551,7 +546,10 @@ impl Controller {
 
     pub fn open_camp(&mut self, mut state: CampState, now: Instant) {
         let kind = state.kind();
-        state.set_motion_mode(self.policy.motion_mode());
+        let tab = std::mem::take(&mut self.open_tab);
+        if tab > 0 {
+            let _ = state.apply(CampEvent::SelectTab(tab));
+        }
         self.camp = Some(state);
         self.skill = None;
         self.system = None;
@@ -923,8 +921,14 @@ impl Controller {
         let Some(config) = self.config.as_mut() else { return Action::None };
         let was_in_detail = config.in_detail();
         let event = match intent {
-            Intent::Up | Intent::PrevTab => ConfigEvent::Up,
-            Intent::Down | Intent::NextTab => ConfigEvent::Down,
+            Intent::Up => ConfigEvent::Up,
+            Intent::Down => ConfigEvent::Down,
+            Intent::PrevTab => ConfigEvent::PrevGroup,
+            Intent::NextTab => ConfigEvent::NextGroup,
+            Intent::Delete => ConfigEvent::Reset,
+            Intent::Mute => ConfigEvent::Mute,
+            Intent::First if was_in_detail => ConfigEvent::SelectRow(0),
+            Intent::Last if was_in_detail => ConfigEvent::SelectRow(config.entries().len() - 1),
             Intent::Left => ConfigEvent::Left,
             Intent::Right => ConfigEvent::Right,
             Intent::First if !was_in_detail => ConfigEvent::SelectGroup(0),
@@ -950,18 +954,14 @@ impl Controller {
                 self.return_from_subscreen()
             }
             ConfigOutcome::Run(cmd) => {
-                let cue = match cmd {
-                    ConfigCommand::Refresh | ConfigCommand::OpenNetworkSettings => UiCue::Confirm,
-                    ConfigCommand::SetVolume(_)
-                    | ConfigCommand::ToggleMute
-                    | ConfigCommand::SetBrightness(_)
-                    | ConfigCommand::SetMotionMode(_)
-                    | ConfigCommand::SetWifi(_)
-                    | ConfigCommand::SetPowerProfile(_)
-                    | ConfigCommand::SetPrefs(_) => UiCue::ConfigSwitch,
-                };
-                self.pending_cues.push(cue);
+                self.pending_cues.push(UiCue::ConfigSwitch);
+                self.policy.mark_dirty();
                 Action::RunConfig(cmd)
+            }
+            ConfigOutcome::Refused => {
+                self.pending_cues.push(UiCue::Error);
+                self.policy.mark_dirty();
+                Action::None
             }
             ConfigOutcome::None => {
                 if !was_in_detail {
@@ -978,7 +978,9 @@ impl Controller {
                     }
                 } else if intent == Intent::Cancel {
                     self.pending_cues.push(UiCue::Cancel);
-                } else if matches!(intent, Intent::Up | Intent::Down) {
+                } else if matches!(intent, Intent::NextTab | Intent::PrevTab) {
+                    self.pending_cues.push(UiCue::Page);
+                } else if matches!(intent, Intent::Up | Intent::Down | Intent::First | Intent::Last) {
                     self.pending_cues.push(UiCue::Cursor);
                 }
                 self.policy.mark_dirty();
@@ -1093,6 +1095,7 @@ impl Controller {
         let old_sel = camp.selected();
         let old_day = (camp.cal_view_year(), camp.cal_view_month(), camp.cal_selected_day());
         let old_line = camp.cal_line();
+        let old_question = camp.asks_to_remove();
         let old_wish = (camp.wished(), camp.chosen_screen().map(|s| s.name.clone()));
         match camp.apply(ev) {
             CampOutcome::Back => {
@@ -1105,11 +1108,9 @@ impl Controller {
                     | CampCommand::ToggleMute
                     | CampCommand::SetSinkVolume { .. }
                     | CampCommand::ToggleSinkMute(_)
-                    | CampCommand::SetMenuSound(_)
                     | CampCommand::SetBrightness(_)
                     | CampCommand::SetScreenBrightness { .. }
                     | CampCommand::SetNight(_)
-                    | CampCommand::SetMotionMode(_)
                     | CampCommand::SetBluetooth { .. }
                     | CampCommand::PairBluetooth(_)
                     | CampCommand::SetPowerProfile(_)
@@ -1135,6 +1136,9 @@ impl Controller {
                         UiCue::Cursor
                     };
                     self.pending_cues.push(cue);
+                    self.policy.mark_dirty();
+                } else if camp.asks_to_remove() != old_question {
+                    self.pending_cues.push(if ev == CampEvent::Back { UiCue::Cancel } else { UiCue::Cursor });
                     self.policy.mark_dirty();
                 } else if camp.kind() == CampScreenKind::Commu && matches!(ev, CampEvent::Confirm | CampEvent::Delete | CampEvent::Back | CampEvent::Refresh) {
                     // A field opened, a question, or a word that something else is still running.
@@ -1302,55 +1306,76 @@ impl Controller {
             return;
         }
         let Some(cfg) = self.config.as_mut() else { return };
-        if cfg.in_detail() {
-            if let Some(ConfigHit::Row(i) | ConfigHit::Level(i, _)) = hit {
-                if i != cfg.setting_row() && i < cfg.editable_rows() {
-                    let _ = cfg.apply(ConfigEvent::SelectRow(i));
-                    self.pending_cues.push(UiCue::Cursor);
-                    self.policy.mark_dirty();
-                    self.policy.mark_activity(now);
+        // A page is opened by a click: the pointer passes over their names on its way.
+        let event = match hit {
+            Some(ConfigHit::Choice(_, v)) => {
+                if cfg.popup().iter().any(|p| p.0 == v && p.2) {
+                    return;
                 }
+                ConfigEvent::Mark(v)
             }
-        } else {
-            if let Some(ConfigHit::Group(i)) = hit {
-                if let Some(&target_group) = ConfigGroup::ALL.get(i) {
-                    if cfg.selected_group() != target_group {
-                        let _ = cfg.apply(ConfigEvent::SelectGroup(i));
-                        self.pending_cues.push(UiCue::Cursor);
-                        self.policy.mark_dirty();
-                        self.policy.mark_activity(now);
-                    }
-                }
-            }
-        }
+            Some(ConfigHit::Row(i) | ConfigHit::Level(i, _) | ConfigHit::Press(i) | ConfigHit::Pick(i, _)) if !cfg.in_detail() || i != cfg.setting_row() => ConfigEvent::SelectRow(i),
+            _ => return,
+        };
+        let _ = cfg.apply(event);
+        self.pending_cues.push(UiCue::Cursor);
+        self.policy.mark_dirty();
+        self.policy.mark_activity(now);
     }
 
     pub fn click_config(&mut self, hit: ConfigHit, now: Instant) -> Action {
         if self.screen != Screen::Config {
             return Action::None;
         }
-        let Some(cfg) = self.config.as_mut() else {
-            return Action::None;
-        };
+        let Some(cfg) = self.config.as_mut() else { return Action::None };
         self.policy.mark_activity(now);
-        let i = match hit {
-            ConfigHit::Group(i) => i,
-            ConfigHit::Row(i) => {
+        self.policy.mark_dirty();
+        let event = match hit {
+            ConfigHit::Group(i) => ConfigEvent::SelectGroup(i),
+            ConfigHit::Row(i) => ConfigEvent::SelectRow(i),
+            // Beside the open list: it closes, as with Esc.
+            ConfigHit::Beside => return self.key_config(Intent::Cancel),
+            ConfigHit::Press(i) => {
                 let _ = cfg.apply(ConfigEvent::SelectRow(i));
-                self.policy.mark_dirty();
                 return self.key_config(Intent::Confirm);
             }
+            ConfigHit::Pick(i, v) | ConfigHit::Choice(i, v) => return self.run_config(ConfigEvent::Pick(i, v), Intent::Confirm),
             ConfigHit::Level(i, at) => {
-                self.policy.mark_dirty();
+                self.dragging = Some(i);
                 return self.run_config(ConfigEvent::SetLevel(i, at), Intent::Confirm);
             }
         };
-        if i >= ConfigGroup::ALL.len() {
-            return Action::None;
+        let _ = cfg.apply(event);
+        self.pending_cues.push(UiCue::Cursor);
+        Action::None
+    }
+
+    /// A key as the keyboard sent it. On the page of the keyboard letters are written in the field to try them, also
+    /// those that move elsewhere.
+    pub fn press(&mut self, keymap: &KeyMap, k: &KeyPress, mods: KeyMods, now: Instant) -> Action {
+        let plain = !mods.ctrl && !mods.alt && !mods.logo;
+        if let Some(text) = k.text.as_deref().filter(|t| plain && self.screen == Screen::Config && !t.is_empty() && !t.chars().any(char::is_control)) {
+            if let Some(c) = self.config.as_mut().filter(|c| c.selected_group() == ConfigGroup::Keyboard && c.in_detail() && c.popup().is_empty()) {
+                c.live.type_in(text);
+                self.policy.mark_activity(now);
+                self.policy.mark_dirty();
+                return Action::None;
+            }
         }
-        let _ = cfg.apply(ConfigEvent::SelectGroup(i));
+        let intent = keymap.intent_for(self.key_screen(), k, mods);
+        self.key_at(intent, now)
+    }
+
+    /// The slider that is held goes to the pointer, however far above or below it that is; `None` when none is held.
+    pub fn drag_config(&mut self, x: f32, now: Instant) -> Option<Action> {
+        let row = self.dragging.filter(|_| self.screen == Screen::Config)?;
+        let [from, _, w, _] = p3r_ui::config::layout::track_rect(0.0);
         self.policy.mark_activity(now);
-        self.key_config(Intent::Confirm)
+        Some(self.run_config(ConfigEvent::SetLevel(row, ((x - from) / w).clamp(0.0, 1.0)), Intent::Right))
+    }
+
+    pub fn release_pointer(&mut self) {
+        self.dragging = None;
     }
 
     /// Whether a held key goes on counting. Not while a new screen mode waits for an answer: the Enter that tried it,

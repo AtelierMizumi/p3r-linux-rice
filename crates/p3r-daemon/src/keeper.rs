@@ -1,23 +1,31 @@
 //! Displays beside the drawing loop: brightness and night light are sent on a thread of their own, and a new mode that
 //! is being tried goes back by itself unless its owner says that the picture is good.
-use p3r_actions::displays::{show_night, Displays, Mode};
+use p3r_actions::displays::{minute_now, show_night, Displays, Mode, Night};
+use p3r_actions::prefs::{load_prefs, save_prefs, tell_niri, Prefs};
 use p3r_actions::runner::{CmdRunner, OsRunner};
 use p3r_actions::settings::set_brightness;
 use p3r_ui::CampCommand;
-use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long a new mode is shown without an answer. A monitor that changes its mode may stay dark for five of them.
 const TRIAL: Duration = Duration::from_secs(15);
-/// A held arrow key restarts the night light once, not at every step.
-const NIGHT_SETTLES: Duration = Duration::from_millis(250);
+/// A held arrow key restarts the night light once and has niri read its file once, not at every step.
+const SETTLES: Duration = Duration::from_millis(250);
+
+/// How often the hours of the night light are looked at.
+const MINUTE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Chore {
     /// Send the wanted brightness.
     Lights,
     Night,
+    /// Touchpad, mouse and keyboard were changed: niri is to read them.
+    Input,
     /// A screen was connected: give it the mode kept for it and ask for its brightness.
     Look,
 }
@@ -36,13 +44,57 @@ pub struct Keeper {
     rx: Receiver<Result<(), String>>,
     pending: usize,
     trial: Option<Trial>,
+    warm: Arc<AtomicBool>,
 }
 
-fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Result<(), String>>) {
-    while let Ok(first) = chores.recv() {
+/// Tells niri what was chosen. What it does not take goes back to what it took before, `good`.
+fn tell_input(settings: &Path, good: &mut Prefs, runner: &dyn CmdRunner) -> Result<(), String> {
+    let now = load_prefs(settings);
+    let told = tell_niri(settings, runner);
+    if told.is_ok() {
+        *good = now;
+    } else {
+        // How long to wait before locking is kept beside them and is no business of niri's.
+        save_prefs(settings, &Prefs { screens_off: now.screens_off, lock: now.lock, ..good.clone() })?;
+    }
+    told
+}
+
+/// Whether the light has to be warm now.
+fn is_warm(night: Night, runner: &dyn CmdRunner) -> bool {
+    night.on && (night.from == night.until || minute_now(runner).is_none_or(|m| night.warm_at(m)))
+}
+
+fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Result<(), String>>, warm: Arc<AtomicBool>) {
+    let settings = path.with_file_name("settings.json");
+    let mut good = load_prefs(&settings);
+    let mut night = Night::default();
+    loop {
+        // The hours are kept here: wlsunset cannot begin after midnight, and knows no light that ends before it began.
+        let first = if night.on && night.from != night.until {
+            match chores.recv_timeout(MINUTE) {
+                Ok(c) => c,
+                Err(RecvTimeoutError::Timeout) => {
+                    let to = is_warm(night, &OsRunner);
+                    if to != warm.load(Ordering::Relaxed) {
+                        match show_night(Night { on: to, ..night }) {
+                            Ok(()) => warm.store(to, Ordering::Relaxed),
+                            Err(e) => eprintln!("p3r-daemon: {e}"),
+                        }
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            match chores.recv() {
+                Ok(c) => c,
+                Err(_) => return,
+            }
+        };
         let mut all = vec![first];
-        if first == Chore::Night {
-            while let Ok(c) = chores.recv_timeout(NIGHT_SETTLES) {
+        if matches!(first, Chore::Night | Chore::Input) {
+            while let Ok(c) = chores.recv_timeout(SETTLES) {
                 all.push(c);
             }
         }
@@ -62,7 +114,14 @@ fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Result<(), String>>
             keep(d.send_lights());
         }
         if all.contains(&Chore::Night) {
-            keep(show_night(d.night()));
+            night = d.night();
+            let to = is_warm(night, &OsRunner);
+            let shown = show_night(Night { on: to, ..night });
+            warm.store(to && shown.is_ok(), Ordering::Relaxed);
+            keep(shown);
+        }
+        if all.contains(&Chore::Input) {
+            keep(tell_input(&settings, &mut good, &OsRunner));
         }
         // One answer for each question, so that the loop knows when none is left.
         for _ in 1..all.len() {
@@ -78,15 +137,21 @@ impl Keeper {
     pub fn start(path: PathBuf) -> Self {
         let (tx, chores) = channel();
         let (done, rx) = channel();
-        let p = path.clone();
-        std::thread::spawn(move || work(p, chores, done));
-        Self { path, tx, rx, pending: 0, trial: None }
+        let warm = Arc::new(AtomicBool::new(false));
+        let (p, w) = (path.clone(), Arc::clone(&warm));
+        std::thread::spawn(move || work(p, chores, done, w));
+        Self { path, tx, rx, pending: 0, trial: None, warm }
     }
 
     pub fn ask(&mut self, chore: Chore) {
         if self.tx.send(chore).is_ok() {
             self.pending += 1;
         }
+    }
+
+    /// The night light tints the screens right now.
+    pub fn is_warm(&self) -> bool {
+        self.warm.load(Ordering::Relaxed)
     }
 
     pub fn is_waiting(&self) -> bool {
@@ -174,6 +239,42 @@ mod tests {
             };
             Ok(CmdOutput { status: Some(0), stdout, stderr: String::new() })
         }
+    }
+
+    /// A niri that refuses what Config writes, and a clock at 23:30.
+    struct Late(bool);
+
+    impl CmdRunner for Late {
+        fn run(&self, program: &str, _: &[&str]) -> Result<CmdOutput, ActionError> {
+            match program {
+                "niri" if self.0 => Err(ActionError::Unavailable("bad".into())),
+                "date" => Ok(CmdOutput { status: Some(0), stdout: "23:30\n".into(), stderr: String::new() }),
+                _ => Ok(CmdOutput { status: Some(0), stdout: String::new(), stderr: String::new() }),
+            }
+        }
+    }
+
+    #[test]
+    fn what_niri_refuses_goes_back_but_the_time_until_the_lock_stays() {
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join("settings.json");
+        let mut good = load_prefs(&path);
+        save_prefs(&path, &Prefs { tap: false, ..good.clone() }).unwrap();
+        tell_input(&path, &mut good, &Late(false)).unwrap();
+        assert!(!good.tap, "taken");
+        save_prefs(&path, &Prefs { left_handed: true, lock: 10, ..good.clone() }).unwrap();
+        assert!(tell_input(&path, &mut good, &Late(true)).is_err());
+        let kept = load_prefs(&path);
+        assert_eq!((kept.tap, kept.left_handed, kept.lock), (false, false, 10));
+    }
+
+    #[test]
+    fn the_light_is_warm_only_in_its_hours_and_only_when_switched_on() {
+        let night = |on, from: u32, until: u32| Night { on, from: from * 60, until: until * 60, ..Default::default() };
+        assert!(is_warm(night(true, 22, 6), &Late(false)), "over midnight");
+        assert!(!is_warm(night(true, 0, 6), &Late(false)), "begins after midnight");
+        assert!(is_warm(night(true, 5, 5), &Late(false)), "all day");
+        assert!(!is_warm(night(false, 22, 6), &Late(false)));
     }
 
     fn try_fast(k: &mut Keeper, desk: &Desk, now: Instant) {

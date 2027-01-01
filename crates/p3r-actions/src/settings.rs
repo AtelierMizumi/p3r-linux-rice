@@ -41,15 +41,6 @@ pub struct InputState {
     pub keyboard_layout: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SettingsSnapshot {
-    pub audio: Result<AudioState, String>,
-    pub display: Result<DisplayState, String>,
-    pub network: Result<NetworkState, String>,
-    pub power: Result<PowerState, String>,
-    pub input: Result<InputState, String>,
-}
-
 pub fn read_audio(runner: &dyn CmdRunner) -> Result<AudioState, ActionError> {
     let vol_out = runner.run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])?;
     let (volume_pct, muted) = parse_wpctl_volume(&vol_out.stdout)?;
@@ -308,7 +299,26 @@ pub fn set_wifi(on: bool, runner: &dyn CmdRunner) -> Result<(), ActionError> {
     Ok(())
 }
 
-pub fn read_power(sysfs_root: &Path) -> Result<PowerState, ActionError> {
+/// The service of power-profiles-daemon, which tuned-ppd offers too. It may write the profile; the menu, which is not
+/// root, may not.
+const POWER_SERVICE: [&str; 3] = ["net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"];
+
+/// The profile in use and those there are, or `None` without the service.
+fn service_power(runner: &dyn CmdRunner) -> Option<(String, Vec<String>)> {
+    let [name, path, interface] = POWER_SERVICE;
+    let out = runner
+        .run_within(3, "busctl", &["--system", "--json=short", "call", name, path, "org.freedesktop.DBus.Properties", "GetAll", "s", interface])
+        .ok()?;
+    let v: serde_json::Value = serde_json::from_str(&out.stdout).ok()?;
+    let props = &v["data"][0];
+    let choices: Vec<String> = props["Profiles"]["data"].as_array()?.iter().filter_map(|p| Some(p["Profile"]["data"].as_str()?.to_string())).collect();
+    (!choices.is_empty()).then_some((props["ActiveProfile"]["data"].as_str()?.to_string(), choices))
+}
+
+pub fn read_power(sysfs_root: &Path, runner: &dyn CmdRunner) -> Result<PowerState, ActionError> {
+    if let Some((profile, choices)) = service_power(runner) {
+        return Ok(PowerState { profile: Some(profile), choices, battery_summary: read_battery_summary(sysfs_root)? });
+    }
     let acpi_dir = sysfs_root.join("firmware/acpi");
     let profile = read_optional_trimmed(&acpi_dir.join("platform_profile"))?;
     let choices = match read_optional_trimmed(&acpi_dir.join("platform_profile_choices"))? {
@@ -370,7 +380,14 @@ fn read_battery_summary(sysfs_root: &Path) -> Result<Option<String>, ActionError
     })
 }
 
-pub fn set_power_profile(sysfs_root: &Path, profile: &str) -> Result<(), ActionError> {
+pub fn set_power_profile(sysfs_root: &Path, runner: &dyn CmdRunner, profile: &str) -> Result<(), ActionError> {
+    if let Some((_, choices)) = service_power(runner) {
+        if !choices.iter().any(|c| c == profile) {
+            return Err(ActionError::Unavailable(format!("unsupported power profile {profile:?}; available: {}", choices.join(", "))));
+        }
+        let [name, path, interface] = POWER_SERVICE;
+        return runner.run_within(5, "busctl", &["--system", "set-property", name, path, interface, "ActiveProfile", "s", profile]).map(|_| ());
+    }
     let acpi_dir = sysfs_root.join("firmware/acpi");
     let choices_path = acpi_dir.join("platform_profile_choices");
     let choices_text = match std::fs::read_to_string(&choices_path) {
@@ -444,16 +461,6 @@ fn parse_niri_keyboard_layout(stdout: &str) -> Result<String, ActionError> {
             ))
         })?;
     Ok(active.to_string())
-}
-
-pub fn read_all_settings(runner: &dyn CmdRunner, sysfs_root: &Path) -> SettingsSnapshot {
-    SettingsSnapshot {
-        audio: read_audio(runner).map_err(|e| e.to_string()),
-        display: read_display(runner).map_err(|e| e.to_string()),
-        network: read_network(runner).map_err(|e| e.to_string()),
-        power: read_power(sysfs_root).map_err(|e| e.to_string()),
-        input: read_input(runner).map_err(|e| e.to_string()),
-    }
 }
 
 /// Compact top-left live desktop telemetry captured on Show / Config exit (zero idle polling).
@@ -632,7 +639,12 @@ pub fn load_menu_backdrop(path: &Path) -> MenuBackdrop {
     }
 }
 
-/// Writes one setting and keeps the others.
+/// Takes one setting out again.
+pub(crate) fn drop_key(path: &Path, key: &str) -> Result<(), String> {
+    save_key(path, key, Value::Null)
+}
+
+/// Writes one setting and keeps the others; `Null` takes it out.
 pub(crate) fn save_key(path: &Path, key: &str, value: Value) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -642,7 +654,11 @@ pub(crate) fn save_key(path: &Path, key: &str, value: Value) -> Result<(), Strin
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    obj.insert(key.to_string(), value);
+    if value.is_null() {
+        obj.remove(key);
+    } else {
+        obj.insert(key.to_string(), value);
+    }
     let body = serde_json::to_vec_pretty(&Value::Object(obj)).map_err(|e| e.to_string())?;
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
     std::fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;

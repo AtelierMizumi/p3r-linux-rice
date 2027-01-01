@@ -604,6 +604,28 @@ else
   bad "the brightness keys dim all screens through p3r-daemon and show its number"
 fi
 
+# The keys go as far as Config says; without a readable choice, 5 percent.
+mkdir -p "$W/step-cfg/p3r-desktop"
+steps() {
+  : > "$W/bright.log"; : > "$W/wpctl.log"
+  for op in up down; do
+    PATH="$W/helper-bin:$PATH" P3R_DAEMON_BIN="$W/bright-daemon" BRIGHT_LOG="$W/bright.log" WPCTL_LOG="$W/wpctl.log" \
+      XDG_CONFIG_HOME="$W/step-cfg" XDG_RUNTIME_DIR="$W/no-sock" "$SESSION_SCRIPT" --vol "$op" >/dev/null 2>&1 || true
+    PATH="$W/helper-bin:$PATH" P3R_DAEMON_BIN="$W/bright-daemon" BRIGHT_LOG="$W/bright.log" WPCTL_LOG="$W/wpctl.log" \
+      XDG_CONFIG_HOME="$W/step-cfg" XDG_RUNTIME_DIR="$W/no-sock" "$SESSION_SCRIPT" --bright "$op" >/dev/null 2>&1 || true
+  done
+  echo "$(grep -o 'set-volume.*' "$W/wpctl.log" | grep -oE '[0-9]+%[+-]$' | tr '\n' ' ')$(cut -d' ' -f2 "$W/bright.log" | tr '\n' ' ')"
+}
+unset_steps="$(steps)"
+echo '{"volume_step": 2, "bright_step": 10}' > "$W/step-cfg/p3r-desktop/settings.json"; chosen_steps="$(steps)"
+echo '{"volume_step": "9; reboot", "bright_step": 400}' > "$W/step-cfg/p3r-desktop/settings.json"; bad_steps="$(steps)"
+if [[ "$unset_steps" == "5%+ 5%- +5% -5% " && "$chosen_steps" == "2%+ 2%- +10% -10% " && "$bad_steps" == "$unset_steps" ]] \
+  && grep -q '"--vol" "up"' "$ROOT/session/p3r-niri.kdl" && grep -q '"--bright" "down"' "$ROOT/session/p3r-niri.kdl"; then
+  pass "the volume and brightness keys go as far as Config says"
+else
+  bad "the volume and brightness keys go as far as Config says ($unset_steps| $chosen_steps| $bad_steps)"
+fi
+
 # The microphone key and the media keys tell the shell, which shows a card for each.
 mkdir -p "$W/rt-media" "$W/mic-bin"
 cat > "$W/mic-bin/wpctl" <<'X'

@@ -37,11 +37,17 @@ Arrow keys move, `Enter` chooses, `Tab` goes to the next page, `Escape` goes bac
 | **Equip** | Volume, outputs, microphones, displays, Bluetooth | `Super+S` |
 | **Persona** | Open windows and workspaces | |
 | **Stats** | CPU, memory, battery, heat, power profile | |
-| **Quest** | Tasks, services, package updates | |
+| **Quest** | Tasks, services, package updates | `Enter` ticks a task, `Del` twice removes it |
 | **Social Link** | Wi-Fi, WARP, VPN and Bluetooth (`Super+W`): the bar at the top says what is connected, being connected or has failed | `Enter` connects; on the network in use, `Enter` twice disconnects. `Del` twice forgets a saved one, `R` searches. A new network asks for its password (`Tab` shows it) |
 | **Calendar** | Appointments, tasks, moon phases | |
 | **System** | Lock, sleep, log out, restart, shut down | |
-| **Config** | Brightness, network (its **More** opens hidden networks, school and work accounts, DNS), power, touchpad, mouse, keys, motion; screens off and lock while you are away (both off until you choose a time) | `Super+Alt+S` |
+| **Config** | What stays as you choose it: motion, sounds, night light, touchpad, mouse, keyboard, screens off and lock while you are away (both off until you choose a time) | `Super+Alt+S` |
+
+In **Config**, `←` `→` change a line at once, `Del` gives it its first value back, `Tab` goes to the next group. A `*` marks what
+you changed. The box at the right shows what a choice does: the bars move with what is playing, the classroom shows the night
+light, and the field in Input takes your pointer, your wheel and a held key. "Set in niri.kdl" means your own file decides.
+What you change often is elsewhere: volume and brightness on **Equip**, Wi-Fi on **Social Link** (its **More** opens hidden
+networks, school and work accounts, DNS), the power profile on **Stats**.
 
 On **Equip**, `←` `→` change the volume, `Space` mutes, `Enter` chooses the output or the microphone. The media keys pause and
 skip whatever plays. A USB drive or memory card says so when it is plugged in: click the message to open it, click the next one before
@@ -181,7 +187,7 @@ All files are in `~/.config/p3r-desktop/`, and none is required.
 | `calendar.json` | Notes in the calendar: `[{"date": "2026-12-31", "title": "Visit the shrine"}]` |
 | `gpu` | The graphics card, section 10 |
 
-If the menu is too much for the machine, set Motion to Balanced or Reduced in **Equip › Displays**.
+If the menu is too much for the machine, set Motion to Balanced or Reduced in **Config › Desktop**.
 
 ## 12. Update and remove
 

@@ -460,11 +460,33 @@ fn the_calendar_shows_google_and_the_task_list_of_the_other_rice() {
     assert!(raw.contains("2x2") && raw.contains("Old"));
     assert!(shared.toggle("todo:0:Other").is_err(), "the list changed meanwhile");
 
+    // Removed here, removed there.
+    assert!(shared.remove("todo:1:Other").is_err());
+    shared.remove("todo:1:Old").unwrap();
+    assert_eq!(shared.tasks().iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Water"]);
+    assert!(std::fs::read_to_string(dir.path().join("todo.json")).unwrap().contains("2x2"));
+    put("todo.json", r#"{"items":[{"title":"Water","done":true},{"title":"Old","done":true}]}"#);
+
     let example = QuestTask { id: "x".into(), title: "Example".into(), detail: String::new(), done: false };
     let mut q = QuestSnapshot { tasks: vec![example.clone()], ..Default::default() };
-    add_shared_tasks(&mut q, false, shared.tasks());
+    add_shared_tasks(&mut q, false, true, shared.tasks());
     assert_eq!(q.tasks.len(), 2);
     let mut q = QuestSnapshot { tasks: vec![example], ..Default::default() };
-    add_shared_tasks(&mut q, true, shared.tasks());
+    add_shared_tasks(&mut q, true, true, shared.tasks());
     assert_eq!((q.tasks.len(), q.tasks[2].title.as_str()), (3, "Example"));
+}
+
+#[test]
+fn a_list_emptied_by_its_owner_stays_empty() {
+    use p3r_actions::camp::{load_quest_tasks, remove_quest_task, SharedDays};
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("quests.json");
+    std::fs::write(&own, r#"[{"id":"a","title":"One","done":true}]"#).unwrap();
+    remove_quest_task(&own, "a").unwrap();
+    assert!(load_quest_tasks(&own).is_empty(), "the examples do not come back");
+    let shared = SharedDays { dir: dir.path().into() };
+    assert!(!shared.has_task_list());
+    std::fs::write(dir.path().join("todo.json"), r#"{"items":[{"title":"Last","done":true}]}"#).unwrap();
+    shared.remove("todo:0:Last").unwrap();
+    assert!(shared.tasks().is_empty() && shared.has_task_list());
 }

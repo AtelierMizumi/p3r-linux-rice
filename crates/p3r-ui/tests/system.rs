@@ -269,7 +269,12 @@ fn makoto_stands_before_the_disc_and_the_title_and_behind_the_words() {
     use p3r_ui::Piece;
     let sc = system_scene(&SystemState::new(), &system_data(true), &params()).unwrap();
     let plg: Vec<&str> = sc.under.iter().filter_map(|p| if let Piece::Plg { name, .. } = p { Some(*name) } else { None }).collect();
-    assert_eq!(plg, ["blue", "white", "SYSTEM"]);
+    assert_eq!(plg, ["blue"]);
+    // The title lies on the white alone, so that the disc cuts its letters along the circle, as in footage 7110 to 7450.
+    let place = |n: &str| sc.under.iter().position(|p| matches!(p, Piece::Plate(s) | Piece::OnPlate(s) if s.name == n)).expect(n);
+    assert!(matches!(&sc.under[place("white")], Piece::Plate(_)));
+    assert!(matches!(&sc.under[place("SYSTEM")], Piece::OnPlate(_)));
+    assert!(place("SYSTEM") > place("white") && place("SYSTEM") > place("white_floor"));
     // Left of the disc and below it the white goes on to the edge of the screen.
     let plates: Vec<_> = sc.under.iter().filter_map(|p| if let Piece::Plate(s) = p { Some(bounds(s)) } else { None }).collect();
     assert!(plates.iter().any(|b| b[0] <= 0.0 && b[1] <= 0.0 && b[3] >= 1080.0));

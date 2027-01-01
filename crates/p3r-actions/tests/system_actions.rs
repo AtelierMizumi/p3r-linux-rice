@@ -1,6 +1,6 @@
 use p3r_actions::runner::{ActionError, CmdOutput, CmdRunner, OsRunner};
 use p3r_actions::settings::{
-    read_all_settings, read_audio, read_display, read_input, read_network, read_power,
+    read_audio, read_display, read_input, read_network, read_power,
     set_brightness, set_power_profile, set_volume, set_wifi, toggle_mute,
 };
 use p3r_actions::system::{run_power_action, PowerAction};
@@ -278,6 +278,37 @@ fn nmcli_parses_wifi_and_escaped_colons_and_utf8_ssids() {
     );
 }
 
+/// A machine without the power profile service.
+struct NoService;
+
+impl CmdRunner for NoService {
+    fn run(&self, program: &str, _: &[&str]) -> Result<CmdOutput, ActionError> {
+        Err(ActionError::Spawn { program: program.into(), message: "not found".into() })
+    }
+}
+
+#[test]
+fn power_profiles_go_through_the_service_which_may_write_what_we_may_not() {
+    const ANSWER: &str = r#"{"type":"a{sv}","data":[{"ActiveProfile":{"type":"s","data":"balanced"},"Profiles":{"type":"aa{sv}","data":[{"Profile":{"type":"s","data":"power-saver"}},{"Profile":{"type":"s","data":"balanced"}},{"Profile":{"type":"s","data":"performance"}}]}}]}"#;
+    let sysfs = tempfile::tempdir().unwrap();
+    let acpi = sysfs.path().join("firmware/acpi");
+    std::fs::create_dir_all(&acpi).unwrap();
+    std::fs::write(acpi.join("platform_profile"), "quiet\n").unwrap();
+    std::fs::write(acpi.join("platform_profile_choices"), "low-power quiet\n").unwrap();
+
+    let r = FakeRunner::new(vec![FakeRunner::ok(ANSWER), FakeRunner::ok(ANSWER), FakeRunner::ok("")]);
+    let p = read_power(sysfs.path(), &r).unwrap();
+    assert_eq!((p.profile.as_deref(), p.choices), (Some("balanced"), vec!["power-saver".to_string(), "balanced".into(), "performance".into()]));
+    set_power_profile(sysfs.path(), &r, "performance").unwrap();
+    let last = r.calls().pop().unwrap();
+    assert_eq!((last.0.as_str(), last.1[1].as_str(), last.1.last().unwrap().as_str()), ("busctl", "set-property", "performance"));
+    assert_eq!(std::fs::read_to_string(acpi.join("platform_profile")).unwrap(), "quiet\n", "the file is left to the service");
+
+    let r = FakeRunner::new(vec![FakeRunner::ok(ANSWER)]);
+    assert!(set_power_profile(sysfs.path(), &r, "turbo").is_err());
+    assert_eq!(r.calls().len(), 1, "an unknown one is not even sent");
+}
+
 #[test]
 fn power_profile_rejects_unknown_choice_and_surfaces_permission_error() {
     let sysfs = tempfile::tempdir().unwrap();
@@ -293,23 +324,23 @@ fn power_profile_rejects_unknown_choice_and_surfaces_permission_error() {
     std::fs::write(bat.join("capacity"), "84\n").unwrap();
     std::fs::write(bat.join("status"), "Discharging\n").unwrap();
 
-    let state = read_power(sysfs.path()).unwrap();
+    let state = read_power(sysfs.path(), &NoService).unwrap();
     assert_eq!(state.profile.as_deref(), Some("balanced"));
     assert_eq!(state.choices, vec!["low-power", "balanced", "performance"]);
     assert_eq!(state.battery_summary.as_deref(), Some("84% (Discharging)"));
 
-    let unknown_err = set_power_profile(sysfs.path(), "turbo-ultra").unwrap_err();
+    let unknown_err = set_power_profile(sysfs.path(), &NoService, "turbo-ultra").unwrap_err();
     assert!(
         matches!(unknown_err, ActionError::Unavailable(_) | ActionError::Parse(_)),
         "{unknown_err:?}"
     );
 
-    set_power_profile(sysfs.path(), "performance").unwrap();
+    set_power_profile(sysfs.path(), &NoService, "performance").unwrap();
     assert_eq!(std::fs::read_to_string(&profile_path).unwrap().trim(), "performance");
 
     if !rustix::process::getuid().is_root() {
         std::fs::set_permissions(&profile_path, std::fs::Permissions::from_mode(0o444)).unwrap();
-        let perm_err = set_power_profile(sysfs.path(), "low-power").unwrap_err();
+        let perm_err = set_power_profile(sysfs.path(), &NoService, "low-power").unwrap_err();
         assert!(matches!(perm_err, ActionError::Io(_)), "{perm_err:?}");
         let msg = perm_err.to_string();
         assert!(
@@ -396,6 +427,8 @@ fn input_and_snapshot_aggregate_backend_results() {
         // network
         FakeRunner::ok("disabled\n"),
         FakeRunner::ok(""),
+        // power: no such service
+        Err(ActionError::Unavailable("busctl".into())),
         // input (fcitx5 missing -> best-effort "not running", niri keyboard-layouts)
         Err(ActionError::Spawn {
             program: "fcitx5-remote".into(),
@@ -404,15 +437,19 @@ fn input_and_snapshot_aggregate_backend_results() {
         FakeRunner::ok(r#"{"names":["English (US)","Vietnamese"],"current_idx":1}"#),
     ]);
 
-    let snap = read_all_settings(&runner, sysfs.path());
-    assert_eq!(snap.audio.as_ref().unwrap().volume_pct, 75);
-    assert_eq!(snap.audio.as_ref().unwrap().sink_name, "Headphones");
-    assert_eq!(snap.display.as_ref().unwrap().brightness_pct, None);
-    assert_eq!(snap.display.as_ref().unwrap().outputs, vec!["DP-1 (2560x1440)"]);
-    assert_eq!(snap.network.as_ref().unwrap().wifi_enabled, Some(false));
-    assert_eq!(snap.power.as_ref().unwrap().profile, None);
-    assert_eq!(snap.input.as_ref().unwrap().ime_status, "not running");
-    assert_eq!(snap.input.as_ref().unwrap().keyboard_layout, "Vietnamese");
+    let audio = read_audio(&runner).unwrap();
+    let display = read_display(&runner).unwrap();
+    let network = read_network(&runner).unwrap();
+    let power = read_power(sysfs.path(), &runner).unwrap();
+    let input = read_input(&runner).unwrap();
+    assert_eq!(audio.volume_pct, 75);
+    assert_eq!(audio.sink_name, "Headphones");
+    assert_eq!(display.brightness_pct, None);
+    assert_eq!(display.outputs, vec!["DP-1 (2560x1440)"]);
+    assert_eq!(network.wifi_enabled, Some(false));
+    assert_eq!(power.profile, None);
+    assert_eq!(input.ime_status, "not running");
+    assert_eq!(input.keyboard_layout, "Vietnamese");
 
     // Verify direct read_input for 0/1/2 codes as well
     let r2 = FakeRunner::new(vec![

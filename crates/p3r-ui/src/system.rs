@@ -377,18 +377,16 @@ fn arrived(i: usize, elapsed: f32) -> f32 {
 pub fn system_scene(state: &SystemState, data: &SystemData, params: &SystemParams) -> Result<Art, SceneError> {
     let mut a = Art::default();
     a.under.extend(sinking_words(params.elapsed).into_iter().map(Piece::Shape));
-    let first = a.under.len();
-    for (name, pos, tint) in [
-        ("blue", [960.0, 515.0], [0, 10, 77, 245]),
-        ("white", [960.0, 515.0], WHITE),
-        ("SYSTEM", [1550.0, -210.0], BLACK),
-    ] {
-        data.plg.polygon(name).ok_or_else(|| SceneError::MissingPolygon(name.to_string()))?;
-        a.under.push(Piece::Plg { name, pos, scale: 1.0, angle: 0.0, tint });
-    }
+    let game = |name: &str, pos, tint| Ok::<_, SceneError>(SceneItem { name: name.into(), ..plg_shape(&data.plg, name, pos, 1.0, 0.0, tint)? });
+    // Places measured on the footage: lettering and disc lie on those of frames 7110 to 7450.
+    data.plg.polygon("blue").ok_or_else(|| SceneError::MissingPolygon("blue".into()))?;
+    a.under.push(Piece::Plg { name: "blue", pos: [960.0, 540.0], scale: 1.0, angle: 0.0, tint: [0, 10, 77, 245] });
+    a.under.push(Piece::Plate(game("white", [960.0, 540.0], WHITE)?));
     // The white plane of the game ends inside a 16:9 screen when it does not swing in; on other shapes it has to go on.
-    a.under.insert(first + 2, Piece::Plate(slab("white_left", [-3000.0, -2400.0, 3340.0, 5880.0], 0.0, WHITE)));
-    a.under.insert(first + 3, Piece::Plate(slab("white_floor", [-3000.0, 1079.0, 7920.0, 2400.0], 0.0, WHITE)));
+    a.under.push(Piece::Plate(slab("white_left", [-3000.0, -2400.0, 3340.0, 5880.0], 0.0, WHITE)));
+    a.under.push(Piece::Plate(slab("white_floor", [-3000.0, 1079.0, 7920.0, 2400.0], 0.0, WHITE)));
+    // The disc cuts the letters along its edge.
+    a.under.push(Piece::OnPlate(game("SYSTEM", [1550.0, -194.0], BLACK)?));
 
     a.shapes.extend(day_number(data, params)?);
 

@@ -119,7 +119,7 @@ fn clip(dir: &Path, name: &str) -> Result<Clip, AppError> {
     Clip::from_glb(&read(dir, name)?).map_err(|e| AppError::Pack(format!("{name}: {e}")))
 }
 
-fn picture(dir: &Path, name: &str) -> Result<Texture, AppError> {
+pub(crate) fn picture(dir: &Path, name: &str) -> Result<Texture, AppError> {
     let png = read(dir, name)?;
     let side = |at: usize| png.get(at..at + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
     let meta = format!(r#"{{"width":{},"height":{},"srgb":true}}"#, side(16), side(20));
@@ -324,7 +324,6 @@ mod tests {
     use super::*;
     use p3r_actions::camp::{NiriWindow, NiriWorkspace};
     use p3r_ui::camp::{CampEvent, CampScreenKind};
-    use p3r_ui::MotionMode;
 
     fn here() -> Option<Soul> {
         Soul::open(&PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/p3r-desktop/soul")).ok()
@@ -357,7 +356,7 @@ mod tests {
         let window = |id, ws, app: &str| NiriWindow { id, title: "t".into(), app_id: app.into(), workspace_id: Some(ws), is_focused: false, place: None, size: (1, 1) };
         let floor = |id, front| NiriWorkspace { id, idx: id as u8, name: None, output: None, is_active: false, is_focused: false, window_count: 0, front };
         let s = PersonaSnapshot { windows: vec![window(1, 1, "kitty"), window(2, 1, "firefox")], workspaces: vec![floor(1, Some(2)), floor(2, None)] };
-        CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(s), MotionMode::Balanced)
+        CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(s))
     }
 
     #[test]

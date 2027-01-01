@@ -1,6 +1,5 @@
 //! Social Link: what the page says while a network is joined, and typing a password.
 use p3r_actions::camp::{CommuSnapshot, SavedConnection, Warp, WarpState, WifiAp, WRONG_PASSWORD};
-use p3r_actions::settings::MotionMode;
 use p3r_data::Plg;
 use p3r_ui::{camp_scene, CampCommand, CampEvent, CampOutcome, CampScreenKind, CampSnapshot, CampState};
 
@@ -22,7 +21,7 @@ fn snap(in_use: Option<&str>) -> CommuSnapshot {
 fn page(in_use: Option<&str>, ssid: &str) -> CampState {
     let s = snap(in_use);
     let at = s.wifi_aps.iter().position(|a| a.ssid == ssid).unwrap();
-    let mut st = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(s), MotionMode::Balanced);
+    let mut st = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(s));
     st.apply(CampEvent::SelectTab(1));
     st.apply(CampEvent::SelectRow(at));
     st
@@ -203,7 +202,7 @@ fn the_first_page_tells_the_same() {
 fn of_two_profiles_with_one_name_only_the_chosen_one_is_meant() {
     let mut s = snap(None);
     s.connections[1].name = "Home".into();
-    let mut st = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(s), MotionMode::Balanced);
+    let mut st = CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(s));
     st.apply(CampEvent::SelectRow(2));
     let cmd = run(st.apply(CampEvent::Confirm));
     assert_eq!(cmd, CampCommand::SetConnectionActive { name: "Home".into(), uuid: "u-2".into(), up: true });
@@ -238,7 +237,7 @@ fn a_page_that_wants_a_sign_in_says_so() {
 
 fn with_warp(state: WarpState, reason: &str) -> CampState {
     let s = CommuSnapshot { warp: Some(Warp { state, reason: reason.into() }), ..snap(Some("Home")) };
-    CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(s), MotionMode::Balanced)
+    CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(s))
 }
 
 #[test]

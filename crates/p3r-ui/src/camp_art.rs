@@ -3,7 +3,7 @@
 use crate::art::*;
 use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 use crate::root::SceneError;
-use crate::links::{warp_line, WARP};
+use crate::links::{warp_line, MORE, WARP};
 use p3r_actions::camp::{days_in_month, AudioSink, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot, WarpState};
 use p3r_actions::displays::Mode;
 use p3r_data::Plg;
@@ -87,9 +87,8 @@ fn display_row(state: &CampState, s: &p3r_actions::camp::EquipSnapshot, which: D
         DisplayRow::Scale => choice("Scaling", screen.map(|s| scale_label(s.scale)), wish.map(|w| scale_label(w.1)), "The size of text and windows"),
         DisplayRow::Night => {
             let n = s.display.as_ref().map(|d| d.night).unwrap_or_default();
-            row("Night light", if n.on { format!("{} K", n.kelvin) } else { "Off".into() }, "", n.on, format!("Warm light for the evening. Enter switches it, Left and Right set the warmth: {} K, lower is warmer.", n.kelvin))
+            row("Night light", if n.on { "On" } else { "Off" }, "", n.on, format!("Warm light, {}, at {} K. Config, Screens has the hours and the warmth.", n.hours(), n.kelvin))
         }
-        DisplayRow::Motion => row("Motion", state.motion_mode().label().split(" (").next().unwrap_or_default(), "", true, "How much the menu moves. Enter switches it."),
     }
 }
 
@@ -123,8 +122,6 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
             let tag = |k: &AudioSink| if k.is_default { "E" } else { "" };
             v.extend(s.sinks.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Sound comes out here now. Left and Right change it, Space mutes it." } else { "Enter sends the sound here. Left and Right change its own volume." })));
             v.extend(s.mics.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Programs hear you through this one. Left and Right change it, Space mutes it." } else { "Enter makes this the microphone. A muted one stays muted." })));
-            let value = if state.menu_sound() == 0 { "Off".to_string() } else { format!("{}%", state.menu_sound()) };
-            v.push(row("Menu sounds", value, "", false, "How loud this menu and its messages are. Left and Right change it, Space turns it off."));
             (v, "No sound devices")
         }
         (CampSnapshot::Equip(s), 1) => (state.display_rows().into_iter().map(|r| display_row(state, s, r)).collect(), "No screens"),
@@ -174,7 +171,8 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
             v.extend(s.connections.iter().enumerate().map(|(i, c)| row(&c.name, line(first + i, &c.name, Some(&c.uuid), connection_type(&c.conn_type)), if c.active { "ON" } else { "" }, c.active, "")));
             let first = v.len();
             v.extend(s.bluetooth.iter().enumerate().map(|(i, b)| row(&b.name, line(first + i, &b.name, None, "Bluetooth".into()), if b.connected { "ON" } else { "" }, b.connected, "")));
-            (v, "No saved networks")
+            v.push(row(MORE, "All network settings", "", false, ""));
+            (v, "")
         }
         (CampSnapshot::Commu(s), _) => (
             s.wifi_aps
@@ -385,7 +383,7 @@ fn equip(state: &CampState, a: &mut Art) {
         1 if state.trial().is_some() => &[("Enter", "Keep"), ("Esc", "Go back")],
         1 => match state.display_rows().get(state.selected()) {
             Some(DisplayRow::Rate | DisplayRow::Size | DisplayRow::Scale) => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Enter", "Try"), ("Esc", "Back")],
-            Some(DisplayRow::Night | DisplayRow::Motion) => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Enter", "Switch"), ("Esc", "Back")],
+            Some(DisplayRow::Night) => &[("Tab", "Page"), ("Enter", "Switch"), ("Esc", "Back")],
             _ => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Esc", "Back")],
         },
         _ => {
@@ -604,11 +602,14 @@ fn quest(state: &CampState, a: &mut Art) {
         quest_summary(a, s);
     }
     let keys: &[(&str, &str)] = match state.tab() {
-        0 => &[("Tab", "Page"), ("Enter", "Done"), ("Esc", "Back")],
+        0 if state.asks_to_remove() => &[("Del", "Remove"), ("Esc", "Keep")],
+        0 if !l.rows.is_empty() => &[("Tab", "Page"), ("Enter", "Done"), ("Del", "Remove"), ("Esc", "Back")],
+        0 => &[("Tab", "Page"), ("Esc", "Back")],
         1 => &[("Tab", "Page"), ("Enter", "Restart"), ("Esc", "Back")],
         _ => &[("Tab", "Page"), ("R", "Refresh"), ("Esc", "Back")],
     };
-    a.guide(["What is there to do?", "Which service do you want to restart?", "What is installed?"][state.tab().min(2)], keys);
+    let question = ["What is there to do?", "Which service do you want to restart?", "What is installed?"][state.tab().min(2)];
+    a.guide(if state.asks_to_remove() { "Remove this task for good?" } else { question }, keys);
 }
 
 /// One dot for each task on a line, like the trail under "Last Sighted" in the game, and what the other pages hold.

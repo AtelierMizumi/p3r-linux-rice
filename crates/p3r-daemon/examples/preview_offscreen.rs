@@ -10,16 +10,16 @@ use p3r_actions::camp::{
 };
 use p3r_actions::desktop::App;
 use p3r_actions::settings::{
-    AudioState, DisplayState, InputState, MotionMode, NetworkState, PowerState, SettingsSnapshot,
+    AudioState, DisplayState, PowerState,
 };
 use p3r_data::{CampParamSkill, Pack, Spr, Texture};
-use p3r_daemon::app::{load_config, load_root, load_system};
+use p3r_daemon::app::{load_root, load_system};
 use p3r_daemon::policy::Screen;
 use p3r_daemon::screens::{
     backdrop_item, build_camp_items, build_config_items, build_shortcuts_items, build_root_hud, build_root_items,
     build_root_vfx_layers, build_skill_items, build_system_items, fit_viewport, hero_style, load_sheet,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, push_m7_backdrop,
-    push_m7_hero, snapshot_texture, water_surface, CampLight, CampStageAssets, RootVfxAssets,
+    push_m7_hero, snapshot_texture, stand_aside, water_surface, CampLight, CampStageAssets, RootVfxAssets,
 };
 use p3r_daemon::snapshot::SnapshotImage;
 use p3r_daemon::wipe::{Wipe, WipeKind};
@@ -35,6 +35,8 @@ use std::sync::Arc;
 
 const OUT_W: u32 = 1920;
 const OUT_H: u32 = 1080;
+/// Seconds on the Skill page after which its light streaks have stopped turning.
+const STREAKS_AT_REST: f32 = 2.0;
 const CAMP: &str = "Xrd777/UI/Camp";
 
 fn default_pack() -> PathBuf {
@@ -62,38 +64,6 @@ fn synthetic_backdrop() -> SnapshotImage {
         }
     }
     SnapshotImage { width: w, height: h, rgba }
-}
-
-fn synthetic_settings() -> SettingsSnapshot {
-    SettingsSnapshot {
-        audio: Ok(AudioState {
-            volume_pct: 50,
-            muted: false,
-            sink_name: "Stub Audio Sink".into(),
-        }),
-        display: Ok(DisplayState {
-            brightness_pct: Some(50),
-            outputs: vec!["eDP-1 (1920x1080)".into()],
-            ..Default::default()
-        }),
-        network: Ok(NetworkState {
-            wifi_enabled: Some(true),
-            active_connections: vec!["StubWiFi (802-11-wireless: wlan0)".into()],
-        }),
-        power: Ok(PowerState {
-            profile: Some("balanced".into()),
-            choices: vec![
-                "low-power".into(),
-                "balanced".into(),
-                "performance".into(),
-            ],
-            battery_summary: Some("100% (AC)".into()),
-        }),
-        input: Ok(InputState {
-            ime_status: "active".into(),
-            keyboard_layout: "English (US)".into(),
-        }),
-    }
 }
 
 fn save_rgba_png(path: &Path, img: &RenderedImage) -> Result<(), String> {
@@ -173,7 +143,6 @@ fn run() -> Result<(), String> {
     let pack = Pack::open(&pack_path).map_err(|e| format!("{}: {e}", pack_path.display()))?;
     let root_data = load_root(&pack).map_err(|e| e.to_string())?;
     let system_data = load_system(&pack, root_data.plg.clone()).map_err(|e| e.to_string())?;
-    let config_data = load_config(&pack, root_data.plg.clone()).map_err(|e| e.to_string())?;
     let read = |id: &str| pack.read(id).map_err(|e| format!("{id}: {e}"));
     let spr = Spr::from_json(&read(&format!("{CAMP}/Root/Texture/SPR_UI_Camp.json"))?)
         .map_err(|e| e.to_string())?;
@@ -342,6 +311,7 @@ fn run() -> Result<(), String> {
         let mut over = Vec::new();
         let specs = build(&hero_pass, clip, clip_t, &cam, &mut items, &mut over)?;
         items.extend(camp_light.shard_items(screen, ShardOn::Shapes, 2.0, false, vp));
+        let before = items.len();
         push_m7_hero(
             &backdrop_pass,
             &mut hero_pass,
@@ -358,6 +328,7 @@ fn run() -> Result<(), String> {
             &mut items,
         )
         .map_err(|e| e.to_string())?;
+        stand_aside(&mut items[before..], screen, vp);
         items.extend(over);
         if let Some(specs) = specs {
             let (text_item, _) = fonts.build(&specs).map_err(|e| e.to_string())?;
@@ -426,7 +397,7 @@ fn run() -> Result<(), String> {
             if let Some(anchor) = project_evoker_canvas(hp, &stage, clip, t, cam, (OUT_W, OUT_H), vp) {
                 m7_skill_data.crosshair.anchor = anchor;
             }
-            let l = build_skill_items(&sk_ime, &m7_skill_data, &root_data.plg, &sheet, &icons, 0.0, None, &white, vp)
+            let l = build_skill_items(&sk_ime, &m7_skill_data, &root_data.plg, &sheet, &icons, STREAKS_AT_REST, None, &white, vp)
                 .map_err(|e| e.to_string())?;
             under.extend(l.under);
             items.extend(l.over);
@@ -442,7 +413,7 @@ fn run() -> Result<(), String> {
             if let Some(anchor) = project_evoker_canvas(hp, &stage, clip, t, cam, (OUT_W, OUT_H), vp) {
                 m7_skill_data.crosshair.anchor = anchor;
             }
-            let l = build_skill_items(&sk_many, &m7_skill_data, &root_data.plg, &sheet, &icons, 0.0, None, &white, vp)
+            let l = build_skill_items(&sk_many, &m7_skill_data, &root_data.plg, &sheet, &icons, STREAKS_AT_REST, None, &white, vp)
                 .map_err(|e| e.to_string())?;
             under.extend(l.under);
             items.extend(l.over);
@@ -472,31 +443,55 @@ fn run() -> Result<(), String> {
         )?;
     }
 
-    // Config closed, and every group open.
-    for (g, file) in [
-        (None, "m11-config.png"),
-        (Some(p3r_ui::ConfigGroup::Audio), "m11-config-audio.png"),
-        (Some(p3r_ui::ConfigGroup::Display), "m11-config-display.png"),
-        (Some(p3r_ui::ConfigGroup::Network), "m11-config-network.png"),
-        (Some(p3r_ui::ConfigGroup::Power), "m11-config-power.png"),
-        (Some(p3r_ui::ConfigGroup::Input), "m11-config-input.png"),
-        (Some(p3r_ui::ConfigGroup::Away), "m11-config-away.png"),
-    ] {
+    let classroom = std::env::var_os("P3R_CLASSROOM").map(|p| {
+        let img = std::fs::read(&p).map_err(|e| format!("{p:?}: {e}"))?;
+        let side = |at: usize| u32::from_be_bytes([img[at], img[at + 1], img[at + 2], img[at + 3]]);
+        let meta = format!(r#"{{"width":{},"height":{},"srgb":false}}"#, side(16), side(20));
+        p3r_data::Texture::from_png_and_meta(&img, meta.as_bytes()).map(std::sync::Arc::new).map_err(|e| e.to_string())
+    });
+    let classroom = classroom.transpose()?;
+    // Config closed, and every line of every group chosen.
+    let mut pages = vec![(None, 0, "m11-config.png".to_string())];
+    for g in p3r_ui::ConfigGroup::ALL {
+        pages.extend((0..p3r_actions::desk::Desk::default().entries(g).len()).map(|i| (Some(g), i, format!("m11-config-{g:?}-{i:02}.png").to_lowercase())));
+    }
+    // P3R_CONFIG_AGE: seconds since the line was chosen, to see it move.
+    let age = std::env::var("P3R_CONFIG_AGE").ok().and_then(|v| v.parse().ok());
+    for (g, line, file) in pages {
         save_m7(
             Screen::Config,
             stage.config_start.duration + 0.1,
             1.8,
             &mut |_, _, _, _, under, items| {
-                let mut st = ConfigState::open_group(synthetic_settings(), g.unwrap_or(p3r_ui::ConfigGroup::Audio));
+                let mut desk = p3r_actions::desk::Desk::default();
+                // P3R_CONFIG_SET=Tap:0,Lock:10 shows other values.
+                for (name, v) in std::env::var("P3R_CONFIG_SET").unwrap_or_default().split(',').filter_map(|p| p.split_once(':')) {
+                    let id = p3r_ui::ConfigGroup::ALL.iter().flat_map(|g| desk.entries(*g)).map(|e| e.id).find(|i| format!("{i:?}") == name);
+                    desk.put(id.ok_or(format!("no line {name}"))?, v.parse().map_err(|_| format!("{name}: {v}"))?);
+                }
+                let mut st = ConfigState::at_group(desk, g.unwrap_or(p3r_ui::ConfigGroup::Desktop));
                 if g.is_some() {
                     st.apply(ConfigEvent::Confirm);
+                    st.apply(ConfigEvent::SelectRow(line));
                 }
-                let l = build_config_items(&st, &config_data, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
+                match g {
+                    Some(p3r_ui::ConfigGroup::Sound) => st.live.heard = std::array::from_fn(|i| 0.85 - 0.028 * i as f32 + 0.16 * (i as f32 * 1.7).sin()),
+                    Some(p3r_ui::ConfigGroup::Keyboard) if line > 1 => st.live.type_in("eeeeeeee"),
+                    _ => {}
+                }
+                // P3R_CONFIG_LIST=1: with the list of values open.
+                if std::env::var_os("P3R_CONFIG_LIST").is_some() && matches!(st.chosen().map(|e| p3r_ui::config::control(&e)), Some(p3r_ui::config::Control::List)) {
+                    st.apply(ConfigEvent::Confirm);
+                }
+                if let Some(age) = age {
+                    st.age = age;
+                }
+                let l = build_config_items(&st, &root_data.plg, classroom.as_ref(), &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
                 under.extend(l.under);
                 items.extend(l.over);
                 Ok(Some(l.specs))
             },
-            file,
+            &file,
         )?;
     }
     save_m7(
@@ -506,7 +501,7 @@ fn run() -> Result<(), String> {
         &mut |_, _, _, _, under, items| {
             let mut keys = p3r_ui::KeysState::default();
             keys.set_rows(p3r_daemon::screens::key_rows(std::path::Path::new("/nonexistent/settings.json")));
-            let l = build_shortcuts_items(&keys, &config_data, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
+            let l = build_shortcuts_items(&keys, &root_data.plg, &sheet, &icons, None, &white, vp).map_err(|e| e.to_string())?;
             under.extend(l.under);
             items.extend(l.over);
             Ok(Some(l.specs))
@@ -651,7 +646,7 @@ fn run() -> Result<(), String> {
     let samples = m10_samples.into_iter().chain(says.map(|f| (CampScreenKind::Commu, links.clone(), f)));
 
     for (i, (kind, snap, filename)) in samples.enumerate() {
-        let mut st = CampState::new(kind, snap, MotionMode::Balanced);
+        let mut st = CampState::new(kind, snap);
         if kind == CampScreenKind::Commu && filename != says[0] {
             let _ = st.apply(p3r_ui::CampEvent::NextTab);
         }

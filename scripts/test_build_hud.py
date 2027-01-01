@@ -25,7 +25,7 @@ class Build(unittest.TestCase):
             want |= {f"week-{i}.png" for i in range(7)} | {f"plate-{k}.png" for k in ("day", "sat", "sun")} | {"floor-F.png", "forms.png", "masks.png", "edges.png", "warp.png", "shade.png", "hud.json"}
             want |= {f"word-{w}.png" for w in ("WEEKDAY", "WEEKEND", "HOLIDAY", "DARKHOUR")} | {f"brush-{k}.png" for k in ("blue", "green")}
             want |= {f"time-{p}.png" for p in ("EarlyMorning", "Morning", "LunchTime", "Afternoon", "AfterSchool", "Evening", "LateNight", "Daytime", "DarkHour")}
-            want |= {f"mail-{p}.png" for p in ("word", "today", "new", "bang", "envelope", "chip", "stranger")} | {f"{k}-{i}.png" for k in ("thin", "bold") for i in range(10)} | {"max.png"}
+            want |= {f"mail-{p}.png" for p in ("word", "today", "new", "bang", "envelope", "chip", "stranger")} | {f"{k}-{i}.png" for k in ("thin", "bold") for i in range(10)} | {"max.png", "classroom.png"}
             self.assertEqual(want - names, set())
             self.assertFalse([n for n in names if n.endswith(".part")])
 

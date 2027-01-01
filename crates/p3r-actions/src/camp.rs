@@ -1044,7 +1044,7 @@ pub fn read_status(
     };
 
     let temp_c = read_max_thermal_c(sys_root);
-    let power = read_power(sys_root).map_err(|e| e.to_string());
+    let power = read_power(sys_root, runner).map_err(|e| e.to_string());
 
     StatusSnapshot {
         cpu_model,
@@ -1148,6 +1148,7 @@ pub fn load_quest_tasks(path: &Path) -> Vec<QuestTask> {
     let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&bytes) else {
         return default_quest_tasks();
     };
+    let was_empty = arr.is_empty();
     let parsed: Vec<QuestTask> = arr
         .into_iter()
         .enumerate()
@@ -1176,16 +1177,18 @@ pub fn load_quest_tasks(path: &Path) -> Vec<QuestTask> {
             })
         })
         .collect();
-    if parsed.is_empty() {
+    // An empty list is one that its owner emptied; one without a single readable task is broken.
+    if parsed.is_empty() && !was_empty {
         default_quest_tasks()
     } else {
         parsed
     }
 }
 
-/// Puts the shared task list first. The examples are only for a desktop that has neither list.
-pub fn add_shared_tasks(quests: &mut QuestSnapshot, own_list: bool, shared: Vec<QuestTask>) {
-    if !shared.is_empty() && !own_list {
+/// Puts the shared task list first. The examples are only for a desktop that has neither list; an emptied one
+/// is a list too.
+pub fn add_shared_tasks(quests: &mut QuestSnapshot, own_list: bool, has_shared: bool, shared: Vec<QuestTask>) {
+    if has_shared && !own_list {
         quests.tasks.clear();
     }
     quests.tasks.splice(0..0, shared);
@@ -1222,6 +1225,13 @@ pub fn toggle_quest_task(path: &Path, id: &str) -> Result<(), ActionError> {
     if let Some(task) = tasks.iter_mut().find(|t| t.id == id) {
         task.done = !task.done;
     }
+    save_quest_tasks(path, &tasks)
+}
+
+/// Takes a task off the list for good.
+pub fn remove_quest_task(path: &Path, id: &str) -> Result<(), ActionError> {
+    let mut tasks = load_quest_tasks(path);
+    tasks.retain(|t| t.id != id);
     save_quest_tasks(path, &tasks)
 }
 
@@ -1997,18 +2007,33 @@ impl SharedDays {
         id.starts_with("todo:") || id.starts_with("card:")
     }
 
+    /// Whether there is a shared task list, be it empty.
+    pub fn has_task_list(&self) -> bool {
+        self.json("todo.json").is_some_and(|v| v["items"].is_array())
+    }
+
     /// Ticks a task off, or back on. Everything else in the file stays.
     pub fn toggle(&self, id: &str) -> Result<(), ActionError> {
+        self.change(id, |tasks, i| tasks[i]["done"] = Value::Bool(tasks[i]["done"] != true))
+    }
+
+    /// Takes a task off the list for good. Everything else in the file stays.
+    pub fn remove(&self, id: &str) -> Result<(), ActionError> {
+        self.change(id, |tasks, i| {
+            tasks.remove(i);
+        })
+    }
+
+    fn change(&self, id: &str, edit: impl FnOnce(&mut Vec<Value>, usize)) -> Result<(), ActionError> {
         let gone = || ActionError::Parse("this task is no longer there".into());
         let (name, list) = if id.starts_with("todo:") { ("todo.json", "items") } else { ("calendarcard.json", "events") };
         let mut v = self.json(name).ok_or_else(gone)?;
         let items = v[list].as_array_mut().ok_or_else(gone)?;
-        let hit = items.iter_mut().enumerate().find(|(i, t)| match id.strip_prefix("card:") {
+        let hit = items.iter().enumerate().position(|(i, t)| match id.strip_prefix("card:") {
             Some(card) => t["id"] == card,
             None => id == format!("todo:{i}:{}", t["title"].as_str().unwrap_or("")),
         });
-        let (_, task) = hit.ok_or_else(gone)?;
-        task["done"] = Value::Bool(task["done"] != true);
+        edit(items, hit.ok_or_else(gone)?);
         let (path, tmp) = (self.dir.join(name), self.dir.join(format!("{name}.p3r.{}", std::process::id())));
         std::fs::write(&tmp, v.to_string() + "\n").and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);

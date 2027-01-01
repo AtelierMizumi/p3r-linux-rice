@@ -330,7 +330,7 @@ Variants {
                     readonly property var sound: ({ kind: "sound", label: hud.muted ? "MUTE" : "VOL", value: hud.muted ? 0 : hud.volumePct, target: "equip" })
                     readings: hud.batteryPct >= 0 ? [{ kind: "battery", label: "BAT", value: hud.batteryPct, charging: hud.batteryStatus === "Charging" || hud.batteryStatus === "Full", target: "status" }, sound] : [sound]
                     onChosen: target => hud.open(target)
-                    onTurned: up => Quickshell.execDetached([hud.sessionBin, "--vol", up ? "+5%" : "-5%"])
+                    onTurned: up => Quickshell.execDetached([hud.sessionBin, "--vol", up ? "up" : "down"])
                 }
                 // Last, beside the date: a message that slides in from the left does not reach it.
                 RecordPlate {

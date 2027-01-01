@@ -1,10 +1,11 @@
+use p3r_actions::desk::Desk;
 use p3r_daemon::input::{map_key, Intent};
 use p3r_daemon::ipc::{Command, DeepLinkTarget};
 use p3r_daemon::policy::{Action, Controller, FramePolicy, Screen};
 use p3r_daemon::pointer::{CampHit, ConfigHit, SkillHit, SystemHit};
 use p3r_ui::{
     AppRef, CampCommand, CampScreenKind, CampSnapshot, CampState, Category, ConfigGroup,
-    ConfirmChoice, MotionMode, RootEntry, SkillState,
+    ConfirmChoice, RootEntry, SkillState,
 };
 use std::time::{Duration, Instant};
 
@@ -193,19 +194,12 @@ fn policy_motion_budget_full_balanced_reduced_and_hidden_zero() {
     assert_eq!(p.motion_mode(), MotionMode::Full, "hide preserves configured MotionMode");
 }
 
+fn equip_snapshot() -> p3r_actions::camp::EquipSnapshot {
+    p3r_actions::camp::EquipSnapshot { audio: Err("off".into()), sinks: vec![], mics: vec![], display: Err("off".into()), bluetooth: vec![] }
+}
+
 #[test]
 fn deep_link_commands_show_switch_and_toggle_targets() {
-    use p3r_actions::settings::{
-        AudioState, DisplayState, InputState, NetworkState, PowerState, SettingsSnapshot,
-    };
-    let snap = SettingsSnapshot {
-        audio: Ok(AudioState { volume_pct: 50, muted: false, sink_name: "Stub".into() }),
-        display: Ok(DisplayState { brightness_pct: Some(50), outputs: vec![], ..Default::default() }),
-        network: Ok(NetworkState { wifi_enabled: Some(true), active_connections: vec![] }),
-        power: Ok(PowerState { profile: Some("balanced".into()), choices: vec![], battery_summary: None }),
-        input: Ok(InputState { ime_status: "inactive".into(), keyboard_layout: "US".into() }),
-    };
-
     let mut c = Controller::default();
     assert_eq!(
         c.command(Command::ShowTarget(DeepLinkTarget::Skill)),
@@ -213,18 +207,26 @@ fn deep_link_commands_show_switch_and_toggle_targets() {
     );
     c.shown();
     c.open_skill(p3r_ui::SkillState::new(vec![], 8), Instant::now());
-    // While already on Skill, ToggleTarget(Skill) hides; ToggleTarget(Audio) switches screens.
-    assert_eq!(
-        c.command(Command::ToggleTarget(DeepLinkTarget::Audio)),
-        Action::OpenConfig(Some(ConfigGroup::Audio))
-    );
-    c.open_config(Some(ConfigGroup::Audio), snap.clone(), Instant::now());
+    // Links from before Config was for lasting choices alone lead to where these things are now.
+    let equip = || CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(equip_snapshot()));
+    let open = Action::OpenCamp(CampScreenKind::Equip);
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Audio)), open);
+    c.open_camp(equip(), Instant::now());
+    assert_eq!(c.camp.as_ref().unwrap().tab(), 0);
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Audio)), Action::Hide);
-    // While on Config Audio, ToggleTarget(Display) jumps to Display instead of hiding.
-    assert_eq!(
-        c.command(Command::ToggleTarget(DeepLinkTarget::Display)),
-        Action::OpenConfig(Some(ConfigGroup::Display))
-    );
+    // On the sound page, a link to the displays goes to their page instead of hiding.
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Display)), open);
+    c.open_camp(equip(), Instant::now());
+    assert_eq!(c.camp.as_ref().unwrap().tab(), 1);
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Display)), Action::Hide);
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Audio)), open, "and back");
+    c.open_camp(equip(), Instant::now());
+    assert_eq!(c.camp.as_ref().unwrap().tab(), 0);
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Network)), Action::OpenCamp(CampScreenKind::Commu));
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Power)), Action::OpenCamp(CampScreenKind::Status));
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Input)), Action::OpenConfig(Some(ConfigGroup::Pointer)));
+    c.open_config(Some(ConfigGroup::Pointer), Desk::default(), Instant::now());
+    assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Input)), Action::Hide);
     // ShowTarget(Root) returns to Root cleanly.
     assert_eq!(c.command(Command::ShowTarget(DeepLinkTarget::Root)), Action::None);
     assert_eq!(c.screen, Screen::Root);
@@ -363,7 +365,7 @@ fn all_nine_root_entries_and_seven_m10_camp_screens_route_and_settle_idle() {
         ],
         recent_files: vec![], folders: Default::default(),
     };
-    c.open_camp(CampState::new(CampScreenKind::Item, CampSnapshot::Item(snap.clone()), MotionMode::Reduced), t0);
+    c.open_camp(CampState::new(CampScreenKind::Item, CampSnapshot::Item(snap.clone())), t0);
     c.policy.after_present(t0);
     assert!(!c.policy.wants_frame(t0));
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Item)), Action::Hide);
@@ -411,10 +413,6 @@ fn a_direct_open_goes_back_to_work_not_to_root() {
 #[test]
 fn every_direct_screen_goes_back_to_work() {
     let t = Instant::now();
-    let settings = || p3r_actions::settings::SettingsSnapshot {
-        audio: Err("off".into()), display: Err("off".into()), network: Err("off".into()),
-        power: Err("off".into()), input: Err("off".into()),
-    };
     let items = p3r_actions::camp::ItemSnapshot { clipboard: vec![], recent_files: vec![], folders: Default::default() };
     let direct = || {
         let mut c = Controller::default();
@@ -423,13 +421,13 @@ fn every_direct_screen_goes_back_to_work() {
         c
     };
     let mut c = direct();
-    c.open_camp(CampState::new(CampScreenKind::Item, CampSnapshot::Item(items), MotionMode::Reduced), t);
+    c.open_camp(CampState::new(CampScreenKind::Item, CampSnapshot::Item(items)), t);
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide, "camp");
     let mut c = direct();
     c.open_shortcuts();
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide, "shortcuts");
     let mut c = direct();
-    c.open_config(None, settings(), t);
+    c.open_config(None, Desk::default(), t);
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide, "config");
 
     // Inside SYSTEM, a page still goes back to SYSTEM first.
@@ -440,7 +438,7 @@ fn every_direct_screen_goes_back_to_work() {
     assert_eq!(c.screen, Screen::System);
     // But switching from SYSTEM to CONFIG with its own key does not leave SYSTEM in the way.
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Config)), Action::OpenConfig(None));
-    c.open_config(None, settings(), t);
+    c.open_config(None, Desk::default(), t);
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::Hide);
 }
 
@@ -508,15 +506,16 @@ fn frames_follow_the_refresh_rate_of_the_screen() {
 #[test]
 fn while_a_screen_mode_waits_for_an_answer_a_held_key_and_the_mouse_do_nothing() {
     use p3r_actions::camp::EquipSnapshot;
+    use p3r_actions::displays::Screen;
     use p3r_actions::settings::DisplayState;
     let snap = EquipSnapshot {
         audio: Err("none".into()),
         sinks: vec![],
         mics: vec![],
-        display: Ok(DisplayState { brightness_pct: Some(50), ..Default::default() }),
+        display: Ok(DisplayState { brightness_pct: Some(50), screens: ["A", "B"].map(|n| Screen { name: n.into(), label: n.into(), id: n.into(), modes: vec![], mode: None, scale: 100, pos: (0, 0), width: 1920, level: Some(50_000), vrr: None }).to_vec(), ..Default::default() }),
         bluetooth: vec![],
     };
-    let mut camp = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(snap), MotionMode::Full);
+    let mut camp = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(snap));
     camp.apply(p3r_ui::CampEvent::SelectTab(1));
     let mut c = Controller::default();
     let now = Instant::now();
@@ -543,7 +542,7 @@ fn on_wifi_page(t: Instant) -> Controller {
         connections: vec![SavedConnection { name: "Home".into(), conn_type: "802-11-wireless".into(), active: true, uuid: "u-1".into(), ..Default::default() }], ..Default::default() };
     let mut c = Controller::default();
     c.shown();
-    c.open_camp(CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(snap), MotionMode::Reduced), t);
+    c.open_camp(CampState::new(CampScreenKind::Commu, CampSnapshot::Commu(snap)), t);
     c.click_camp(CampHit::Tab(1), t);
     c
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cuts the game's date display and floor numbers into the pictures GameDate.qml and HudBar.qml read.
+"""Cuts the game's date display and floor numbers into the pictures GameDate.qml, HudBar.qml and the Config page read.
 
 usage: build-hud.py [--store EXTRACT_DIR] [--out DIR]
 
@@ -15,6 +15,7 @@ SOURCES = {"day": (f"{UI}/Field/Day/T_UI_Field_Day_00_texture.png", (2048, 1024)
            "floor": (f"{UI}/MiniMap/T_UI_MiniMap_00_texture.png", (1024, 512)),
            "mail": (f"{UI}/Mail/Texture/T_UI_Mail_Main_00_texture.png", (2048, 1024)),
            "party": ("P3R/Content/Xrd777/UI/PartyPanel/T_UI_Battle_PartyPanel_00_texture.png", (1024, 512)),
+           "classroom": ("P3R/Content/Xrd777/UI/Configuration/Textures/T_UI_Camp_Config_Brightness.png", (1024, 512)),
            "all": (f"{WAVE}MaskAll_00.png", (1024, 256)),
            **{f"form{i}": (f"{WAVE}Form_0{i}.png", (1024, 256)) for i in range(4)},
            **{f"mask{i}": (f"{WAVE}Form_Mask_0{i}.png", (1024, 256)) for i in range(4)},
@@ -75,6 +76,7 @@ def pictures(src):
         yield f"bold-{i}", tint(party.crop((x, 4, x + 53, 56)), (0, 0, 0))
         yield f"thin-{i}", party.crop((x, 62, x + 53, 106))
     yield "max", party.crop((840, 344, 1001, 388))
+    yield "classroom", src["classroom"].convert("RGBA").crop((140, 70, 884, 442))  # inside its empty rim; what Config shows the night light on
     grey = {k: v.convert("L") for k, v in src.items() if k[:4] in ("form", "mask", "warp") or k == "all"}
     yield "forms", Image.merge("RGB", [grey[f"form{i}"] for i in range(3)])
     yield "masks", Image.merge("RGB", [grey[f"mask{i}"] for i in range(3)])

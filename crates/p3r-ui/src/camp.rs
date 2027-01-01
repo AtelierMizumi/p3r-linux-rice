@@ -9,8 +9,8 @@ use p3r_actions::camp::{
     CalendarSnapshot, ClipboardEntry, CommuSnapshot, EquipSnapshot, ItemSnapshot, PersonaSnapshot,
     QuestSnapshot, RecentFile, StatusSnapshot,
 };
-use p3r_actions::displays::{percent, scale_levels, Mode, Night, Screen, KELVIN};
-use p3r_actions::settings::{DisplayState, MotionMode};
+use p3r_actions::displays::{percent, scale_levels, Mode, Night, Screen};
+use p3r_actions::settings::DisplayState;
 use p3r_data::Plg;
 
 /// Where things that can be clicked are. Drawing, paging and hit testing all read these.
@@ -236,7 +236,6 @@ pub enum CampCommand {
     SetSinkVolume { id: u32, pct: u8 },
     ToggleSinkMute(u32),
     /// How loud this menu itself is, in percent.
-    SetMenuSound(u8),
     /// Of all screens together, each by the same share.
     SetBrightness(u8),
     SetScreenBrightness { id: String, pct: u8 },
@@ -245,7 +244,8 @@ pub enum CampCommand {
     KeepScreen,
     TakeBackScreen,
     SetNight(Night),
-    SetMotionMode(MotionMode),
+    /// The network settings of the system.
+    OpenNetworkSettings,
     SetBluetooth { mac: String, connect: bool },
     SearchBluetooth,
     PairBluetooth(String),
@@ -254,6 +254,8 @@ pub enum CampCommand {
     ToggleOverview,
     SetPowerProfile(String),
     ToggleQuestTask(String),
+    /// Takes a task off its list for good.
+    RemoveQuestTask(String),
     /// Ask Google Calendar again. `asked` is false when the menu does it by itself: then a failure is not worth a word.
     SyncCalendar { asked: bool },
     RestartUserService(String),
@@ -297,7 +299,6 @@ pub enum DisplayRow {
     Size,
     Scale,
     Night,
-    Motion,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,7 +314,6 @@ pub struct CampState {
     tab: usize,
     selected: usize,
     scroll: usize,
-    motion_mode: MotionMode,
     cal_view_year: i32,
     cal_view_month: u8,
     cal_selected_day: u8,
@@ -324,7 +324,6 @@ pub struct CampState {
     loading: bool,
     /// The slow command that is running; its row says so and no second one starts.
     busy: Option<CampCommand>,
-    menu_sound: u8,
     /// A search was made since the screen opened: devices that are only near are listed too.
     searched: bool,
     /// The connector of the screen that Displays is about; the first one when it is gone.
@@ -333,11 +332,13 @@ pub struct CampState {
     wish: Option<(Option<Mode>, u32)>,
     /// A new mode is being shown: the seconds left to keep it.
     trial: Option<u8>,
+    /// Del was pressed on this task; a second time removes it.
+    removing: Option<String>,
     pub(crate) links: Links,
 }
 
 impl CampState {
-    pub fn new(kind: CampScreenKind, snapshot: CampSnapshot, motion_mode: MotionMode) -> Self {
+    pub fn new(kind: CampScreenKind, snapshot: CampSnapshot) -> Self {
         let (y, m, d) = match &snapshot {
             CampSnapshot::Calendar(cal) => (cal.today.year, cal.today.month, cal.today.day),
             _ => (2026, 12, 1),
@@ -347,7 +348,6 @@ impl CampState {
             tab: 0,
             selected: 0,
             scroll: 0,
-            motion_mode,
             cal_view_year: y,
             cal_view_month: m,
             cal_selected_day: d,
@@ -355,11 +355,11 @@ impl CampState {
             snapshot,
             loading: false,
             busy: None,
-            menu_sound: p3r_actions::settings::MENU_SOUND_DEFAULT,
             searched: false,
             screen: None,
             wish: None,
             trial: None,
+            removing: None,
             links: Links::default(),
         }
     }
@@ -368,12 +368,9 @@ impl CampState {
         self.kind
     }
 
-    pub fn menu_sound(&self) -> u8 {
-        self.menu_sound
-    }
-
-    pub fn set_menu_sound(&mut self, percent: u8) {
-        self.menu_sound = percent;
+    /// Del was pressed once: the next one removes the task under the cursor.
+    pub fn asks_to_remove(&self) -> bool {
+        self.removing.is_some()
     }
 
     pub fn loading(&self) -> bool {
@@ -436,7 +433,6 @@ impl CampState {
             }
             v.extend([Scale, Night]);
         }
-        v.push(Motion);
         v
     }
 
@@ -469,11 +465,6 @@ impl CampState {
         }
         let by = |p: u8| (p as isize + 5 * step).clamp(1, 100) as u8;
         match row {
-            DisplayRow::Motion => match ev {
-                CampEvent::Left => CampOutcome::Run(CampCommand::SetMotionMode(self.motion_mode.next().next())),
-                CampEvent::Right | CampEvent::Confirm => CampOutcome::Run(CampCommand::SetMotionMode(self.motion_mode.next())),
-                _ => CampOutcome::None,
-            },
             // Numbers change here at once: the next key press may come before the command has run.
             DisplayRow::Overall if step != 0 => {
                 let CampSnapshot::Equip(p3r_actions::camp::EquipSnapshot { display: Ok(d), .. }) = &mut self.snapshot else { return CampOutcome::None };
@@ -525,13 +516,10 @@ impl CampState {
                 let (Some(s), Some((mode, scale))) = (self.chosen_screen(), self.wished()) else { return CampOutcome::None };
                 CampOutcome::Run(CampCommand::TryScreen { name: s.name.clone(), id: s.id.clone(), mode, scale })
             }
-            DisplayRow::Night => {
+            // How warm and when is Config's to say.
+            DisplayRow::Night if step != 0 || ev == CampEvent::Confirm => {
                 let CampSnapshot::Equip(p3r_actions::camp::EquipSnapshot { display: Ok(d), .. }) = &mut self.snapshot else { return CampOutcome::None };
-                if ev == CampEvent::Confirm {
-                    d.night.on = !d.night.on;
-                } else {
-                    d.night.kelvin = (d.night.kelvin as isize + 250 * step).clamp(*KELVIN.start() as isize, *KELVIN.end() as isize) as u32;
-                }
+                d.night.on = !d.night.on;
                 CampOutcome::Run(CampCommand::SetNight(d.night))
             }
             _ => CampOutcome::None,
@@ -556,14 +544,6 @@ impl CampState {
 
     pub fn scroll(&self) -> usize {
         self.scroll
-    }
-
-    pub fn motion_mode(&self) -> MotionMode {
-        self.motion_mode
-    }
-
-    pub fn set_motion_mode(&mut self, mode: MotionMode) {
-        self.motion_mode = mode;
     }
 
     pub fn cal_line(&self) -> Option<usize> {
@@ -610,7 +590,7 @@ impl CampState {
         match (&self.kind, &self.snapshot, self.tab) {
             (CampScreenKind::Item, CampSnapshot::Item(s), 0) => s.clipboard.len(),
             (CampScreenKind::Item, CampSnapshot::Item(s), t) => files_of(s, t).len(),
-            (CampScreenKind::Equip, CampSnapshot::Equip(s), 0) => 2 + s.sinks.len() + s.mics.len(),
+            (CampScreenKind::Equip, CampSnapshot::Equip(s), 0) => 1 + s.sinks.len() + s.mics.len(),
             (CampScreenKind::Equip, CampSnapshot::Equip(_), 1) => self.display_rows().len(),
             (CampScreenKind::Equip, CampSnapshot::Equip(_), _) => self.bluetooth_rows().len() + 1,
             (CampScreenKind::Persona, CampSnapshot::Persona(s), 0) => s.windows.len(),
@@ -619,7 +599,7 @@ impl CampState {
             (CampScreenKind::Quest, CampSnapshot::Quest(s), 0) => s.tasks.len(),
             (CampScreenKind::Quest, CampSnapshot::Quest(s), 1) => s.services.len(),
             (CampScreenKind::Quest, CampSnapshot::Quest(_), _) => 2,
-            (CampScreenKind::Commu, CampSnapshot::Commu(s), 0) => crate::links::switches(s) + s.connections.len() + s.bluetooth.len(),
+            (CampScreenKind::Commu, CampSnapshot::Commu(s), 0) => crate::links::row_total(s, 0),
             (CampScreenKind::Commu, CampSnapshot::Commu(s), _) => s.wifi_aps.len(),
             (CampScreenKind::Calendar, CampSnapshot::Calendar(_), _) => 0,
             _ => 0,
@@ -697,8 +677,10 @@ impl CampState {
                 _ => CampOutcome::None,
             };
         }
+        // Any other key takes the question back.
+        let asked = self.removing.take();
         if ev == CampEvent::Back {
-            let inner = self.cal_line.take().is_some() || self.links.entry.take().is_some();
+            let inner = asked.is_some() || self.cal_line.take().is_some() || self.links.entry.take().is_some();
             return if inner { CampOutcome::None } else { CampOutcome::Back };
         }
         if ev == CampEvent::Refresh && self.kind == CampScreenKind::Calendar {
@@ -780,7 +762,19 @@ impl CampState {
                 CampOutcome::None
             }
             CampEvent::Confirm | CampEvent::Delete if self.kind == CampScreenKind::Commu => self.apply_link(ev),
-            CampEvent::Delete => CampOutcome::None,
+            CampEvent::Delete => {
+                let id = match &self.snapshot {
+                    CampSnapshot::Quest(s) if self.tab == 0 => s.tasks.get(self.selected).map(|t| t.id.clone()),
+                    _ => None,
+                };
+                match id {
+                    Some(id) if asked.as_ref() == Some(&id) => CampOutcome::Run(CampCommand::RemoveQuestTask(id)),
+                    id => {
+                        self.removing = id;
+                        CampOutcome::None
+                    }
+                }
+            }
             CampEvent::Left | CampEvent::Right | CampEvent::Confirm | CampEvent::Mute => self.apply_action(ev),
             CampEvent::SelectCalendarDay(_) | CampEvent::Refresh | CampEvent::Back => CampOutcome::None,
         }
@@ -896,18 +890,6 @@ impl CampState {
                             (_, CampEvent::Mute) => CampOutcome::Run(CampCommand::ToggleMute),
                             _ => CampOutcome::None,
                         }
-                    } else if self.selected == s.sinks.len() + s.mics.len() + 1 {
-                        let now = self.menu_sound;
-                        let to = match ev {
-                            CampEvent::Left => now.saturating_sub(5),
-                            CampEvent::Right => (now + 5).min(100),
-                            CampEvent::Mute if now == 0 => p3r_actions::settings::MENU_SOUND_DEFAULT,
-                            CampEvent::Mute => 0,
-                            _ => return CampOutcome::None,
-                        };
-                        // Taken over at once: the next key press may come before the command has run.
-                        self.menu_sound = to;
-                        CampOutcome::Run(CampCommand::SetMenuSound(to))
                     } else {
                         let Some(sink) = s.sinks.iter().chain(&s.mics).nth(self.selected - 1) else { return CampOutcome::None };
                         let id = sink.id;

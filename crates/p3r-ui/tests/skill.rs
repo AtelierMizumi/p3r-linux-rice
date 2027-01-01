@@ -180,10 +180,12 @@ fn the_three_light_streaks_of_the_game_and_no_marks_of_our_own() {
     let turns = |s: &SkillState, t: f32| {
         let sc = skill_scene(s, &data("EaseInOut"), t).unwrap();
         assert!(!sc.shapes.iter().any(|i| i.name.starts_with("crosshair") || i.name == "hair"));
-        let long = sc.under.iter().find_map(|p| if let Piece::Sprite(a) = p { Some(*a) } else { None }).unwrap();
-        assert_eq!((long.id, sc.front.iter().map(|a| a.id).collect::<Vec<_>>()), (173, vec![171, 172]), "the long one behind him");
-        assert!(sc.front.iter().all(|a| a.pos == long.pos), "one centre");
-        sc.front[0].angle
+        // His dark sleeve is painted with the water behind him: a streak behind him ends at the sleeve, which the game's
+        // does not (footage frames 300 to 490, below the grip).
+        assert!(!sc.under.iter().any(|p| matches!(p, Piece::Sprite(_))), "none is behind him");
+        assert_eq!(sc.front.iter().map(|a| a.id).collect::<Vec<_>>(), [173, 171, 172]);
+        assert!(sc.front.iter().all(|a| a.pos == sc.front[0].pos), "one centre");
+        sc.front[1].angle
     };
     // They sweep in from 150 degrees back and rest at 52.
     assert_eq!((turns(&s, 0.0), turns(&s, 1.0)), (52.0 - 150.0, 52.0));

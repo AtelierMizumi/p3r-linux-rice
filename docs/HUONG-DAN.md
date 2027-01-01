@@ -37,15 +37,18 @@ Trong menu: phím mũi tên để đi, `Enter` để chọn, `Tab` để sang tr
 | **Equip** | Âm lượng, loa/tai nghe, micro, màn hình, Bluetooth | `Super+S` |
 | **Persona** | Các cửa sổ và workspace đang mở | |
 | **Stats** | CPU, RAM, pin, nhiệt độ, chế độ nguồn | |
-| **Quest** | Việc cần làm, dịch vụ, gói cập nhật | |
+| **Quest** | Việc cần làm, dịch vụ, gói cập nhật | `Enter` đánh dấu xong, `Del` hai lần để xoá |
 | **Social Link** | Wi-Fi, WARP, VPN và Bluetooth (`Super+W`): thanh trên cùng cho biết đang nối, đã nối hay nối lỗi | `Enter` để nối; trên mạng đang dùng, `Enter` hai lần để ngắt. `Del` hai lần để quên mạng đã lưu, `R` để quét. Mạng mới sẽ hỏi mật khẩu (`Tab` để hiện) |
 | **Calendar** | Lịch, việc trong ngày, pha trăng | |
 | **System** | Khóa, ngủ, đăng xuất, khởi động lại, tắt máy | |
-| **Config** | Độ sáng, mạng, nguồn, bộ gõ, mức chuyển động | `Super+Alt+S` |
+| **Config** | Những thứ đặt một lần rồi giữ: chuyển động, tiếng, ánh sáng ấm, touchpad, chuột, bàn phím, lúc rời máy | `Super+Alt+S` |
 
-**Config › Input** chỉnh touchpad, chuột và tốc độ lặp phím; `Enter` trên một thanh tốc độ đưa nó về bình thường.
-**Config › Network › More** mở cửa sổ cho mạng ẩn, mạng trường/công ty cần tài khoản, DNS và VPN.
-**Config › Away** đặt sau bao lâu không đụng máy thì tắt màn hình, khóa máy. Cả hai mặc định là không.
+Trong **Config**, `←` `→` đổi giá trị và có tác dụng ngay, `Del` đưa về mặc định, `Tab` sang nhóm kế. `Enter` bật tắt, hoặc mở danh sách giá trị. `Esc` về danh mục bên trái.
+Khung bên phải cho xem trước: các cột nhảy theo tiếng đang phát, ảnh lớp học cho thấy ánh sáng ấm, còn ô trong **Input** để thử chuột,
+con lăn và giữ phím. "Set in niri.kdl" nghĩa là file riêng của bạn đang quyết định mục đó.
+Thứ hay chỉnh thì ở trang khác: âm lượng và độ sáng ở **Equip**, Wi-Fi ở **Social Link**, chế độ nguồn ở **Stats**.
+**Social Link › Wi-Fi › More** mở cửa sổ cho mạng ẩn, mạng trường/công ty cần tài khoản, DNS và VPN.
+**Config › Power** đặt sau bao lâu không đụng máy thì tắt màn hình, khóa máy. Cả hai mặc định là không.
 
 Ở **Equip**: `←` `→` chỉnh âm lượng, `Space` tắt tiếng, `Enter` chọn loa hoặc micro. Phím nhạc dừng, chuyển bài của thứ đang
 phát. Cắm USB hay thẻ nhớ thì có tin nhắn: bấm vào để mở, bấm tin tiếp theo trước khi rút ra (`Super+N` để tìm lại). Pin còn 20, 10 và 5 % thì có tin nhắc cắm sạc.
@@ -183,7 +186,7 @@ Mọi file nằm trong `~/.config/p3r-desktop/`, không file nào bắt buộc.
 | `calendar.json` | Ghi chú trong lịch: `[{"date": "2026-12-31", "title": "Đi chùa"}]` |
 | `gpu` | Card đồ họa, mục 10 |
 
-Menu chạy tốn máy hoặc nóng: vào **Equip › Displays**, đổi Motion sang Balanced hoặc Reduced.
+Menu chạy tốn máy hoặc nóng: vào **Config › Menu**, đổi Animation sang Balanced hoặc Reduced.
 
 ## 12. Cập nhật và gỡ
 

@@ -28,8 +28,6 @@ struct StubFixture {
     stub_path: String,
     loginctl_log: PathBuf,
     systemctl_log: PathBuf,
-    wpctl_log: PathBuf,
-    fail_wpctl: PathBuf,
 }
 
 fn fixture() -> StubFixture {
@@ -42,9 +40,7 @@ fn fixture() -> StubFixture {
 
     let loginctl_log = tmp.path().join("loginctl.log");
     let systemctl_log = tmp.path().join("systemctl.log");
-    let wpctl_log = tmp.path().join("wpctl.log");
     let wpctl_vol = tmp.path().join("wpctl_vol");
-    let fail_wpctl = tmp.path().join("fail_wpctl");
     std::fs::write(&wpctl_vol, "0.50\n").unwrap();
 
     write_stub(
@@ -61,9 +57,7 @@ fn fixture() -> StubFixture {
         &bin,
         "wpctl",
         &format!(
-            "printf '%s\\n' \"$*\" >> '{}'\nif [ -f '{}' ]; then\n  echo 'stub wpctl permission denied' >&2\n  exit 1\nfi\ncase \"$1\" in\n  get-volume)\n    printf 'Volume: %s\\n' \"$(cat '{}')\"\n    ;;\n  inspect)\n    echo '  node.description = \"Stub Audio Sink\"'\n    ;;\n  set-volume)\n    pct=\"${{3%\\%}}\"\n    awk -v p=\"$pct\" 'BEGIN {{ printf \"%.2f\\n\", p / 100.0 }}' > '{}'\n    ;;\nesac",
-            wpctl_log.display(),
-            fail_wpctl.display(),
+            "case \"$1\" in\n  get-volume)\n    printf 'Volume: %s\\n' \"$(cat '{}')\"\n    ;;\n  inspect)\n    echo '  node.description = \"Stub Audio Sink\"'\n    ;;\n  set-volume)\n    pct=\"${{3%\\%}}\"\n    awk -v p=\"$pct\" 'BEGIN {{ printf \"%.2f\\n\", p / 100.0 }}' > '{}'\n    ;;\nesac",
             wpctl_vol.display(),
             wpctl_vol.display()
         ),
@@ -95,13 +89,14 @@ fn fixture() -> StubFixture {
         stub_path,
         loginctl_log,
         systemctl_log,
-        wpctl_log,
-        fail_wpctl,
     }
 }
 
 fn open_system(f: &StubFixture, kb: &mut VirtualKeyboard) -> Daemon {
-    let d = Daemon::start_with_env(&f.apps, &f.recents, &[("PATH", &f.stub_path), ("NIRI_SOCKET", "")]);
+    // Never the owner's own settings.
+    let config = f._tmp.path().join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    let d = Daemon::start_with_env(&f.apps, &f.recents, &[("PATH", &f.stub_path), ("NIRI_SOCKET", ""), ("XDG_CONFIG_HOME", config.to_str().unwrap())]);
     d.ctl("show");
     d.wait_stat("visible", json!(true));
     d.wait_stat("focus", json!(true));
@@ -150,11 +145,13 @@ fn root_to_system_and_confirm_lock_invokes_stub_only_after_explicit_confirm() {
 }
 
 #[test]
-fn system_to_config_changes_audio_and_reports_failing_setting_in_banner() {
+fn system_to_config_keeps_a_choice_and_reports_one_that_cannot_be_kept() {
     if !enabled() {
         return;
     }
     let f = fixture();
+    let config = f._tmp.path().join("config");
+    let settings = config.join("p3r-desktop/settings.json");
     let mut kb = VirtualKeyboard::connect();
     let d = open_system(&f, &mut kb);
 
@@ -162,24 +159,22 @@ fn system_to_config_changes_audio_and_reports_failing_setting_in_banner() {
     d.wait_stat("system_selected", json!("CONFIG"));
     kb.tap(key::ENTER);
     d.wait_stat("screen", json!("config"));
-    d.wait_stat("config_group", json!("Audio"));
+    d.wait_stat("config_group", json!("Desktop"));
     d.wait_stat("config_detail", json!(false));
 
     kb.tap(key::ENTER);
     d.wait_stat("config_detail", json!(true));
+    kb.tap(key::DOWN); // Behind the menu
     kb.tap(key::RIGHT);
-    d.wait_for("stub wpctl set-volume 55%", Duration::from_secs(3), |_| {
-        std::fs::read_to_string(&f.wpctl_log).is_ok_and(|s| s.contains("set-volume @DEFAULT_AUDIO_SINK@ 55%"))
+    d.wait_for("the choice in settings.json", Duration::from_secs(3), |_| {
+        std::fs::read_to_string(&settings).is_ok_and(|s| s.contains("menu_backdrop"))
     });
 
-    // Enable failure mode on stub wpctl and adjust volume again -> banner appears, menu stays open.
-    std::fs::write(&f.fail_wpctl, b"1").unwrap();
+    // A folder where the file belongs: nothing can be kept. A banner says so and the menu stays open.
+    std::fs::remove_file(&settings).unwrap();
+    std::fs::create_dir_all(settings.join("in-the-way")).unwrap();
     kb.tap(key::RIGHT);
-    d.wait_for("config failure banner", Duration::from_secs(3), |d| {
-        d.stat("banner")
-            .and_then(|b| b.as_str().map(|s| s.contains("wpctl") || s.contains("denied")))
-            .unwrap_or(false)
-    });
+    d.wait_for("config failure banner", Duration::from_secs(3), |d| d.stat("banner").is_some_and(|b| b.is_string()));
     assert_eq!(d.stat("visible"), Some(json!(true)));
     assert_eq!(d.stat("screen"), Some(json!("config")));
 }

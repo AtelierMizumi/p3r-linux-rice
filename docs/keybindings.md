@@ -99,6 +99,7 @@ p3r-daemon toggle [root|skill|item|equip|persona|status|quest|commu|calendar|sys
 - When hidden: opens directly onto the requested target.
 - When already visible on a different screen: switches smoothly to the target without closing.
 - `toggle <target>` while already viewing `<target>` hides the overlay cleanly.
+- `audio` and `display` open those pages of Equip, `network` Social Link, `power` Stats, `input` its group in Config.
 - A screen opened directly from the desktop goes back to work with `Escape`; Root is only shown when asked for.
 - `p3r-niri-session --toggle [screen]` takes the names above and exits 64 for any other name.
 
@@ -131,4 +132,6 @@ New screens stand to the right of the laptop, tops level: only `eDP-1` has a fix
 
 - **Calendar:** Enter goes into the chosen day, Up and Down choose an entry, Enter ticks a task off, Escape goes back to the month. F5 asks Google Calendar again; the menu does so by itself when its copy is older than 15 minutes.
 - **Google Calendar** is read-only, through the private `.ics` links in `~/.config/mizu/gcal.json` (`{"calendars": [{"name": "Main", "url": "https://calendar.google.com/calendar/ical/…/basic.ics"}]}`, `chmod 600`). Events and the task list are shared with the Mizu rice in `~/.cache/mizu/state/`. Google Tasks are not part of these links.
-- **Menu sounds:** the last row of Equip > Audio, 0 to 100 percent. It also sets the sound of messages.
+- **Config:** Left and Right change a line, Enter goes to its next value, `Del` gives it its first value back, Tab and Shift+Tab change the group, Space mutes a sound line.
+- **Menu sounds, message sound:** Config > Sound, 0 to 100 percent. Messages follow the menu until they are given a loudness of their own.
+- **Volume and brightness keys:** `p3r-niri-session --vol up|down` and `--bright up|down` go as far as Config says; `+5%` and `-5%` stay what they are.

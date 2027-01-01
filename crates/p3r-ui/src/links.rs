@@ -87,6 +87,9 @@ fn in_old_order<T>(old: &[T], new: &mut [T], key: impl Fn(&T) -> &str) {
 /// The name of the row that switches Cloudflare WARP.
 pub(crate) const WARP: &str = "WARP";
 
+/// The last row of the saved ones: what this page cannot do is in the system's own window.
+pub(crate) const MORE: &str = "More";
+
 /// Rows above the saved networks: the radio, and WARP where there is one.
 pub(crate) fn switches(s: &CommuSnapshot) -> usize {
     1 + s.warp.is_some() as usize
@@ -240,7 +243,7 @@ impl CampState {
             } else if let Some(b) = s.bluetooth.get(i - switches(s) - s.connections.len()) {
                 CampOutcome::Run(CampCommand::SetBluetooth { mac: b.mac.clone(), connect: !b.connected })
             } else {
-                CampOutcome::None
+                CampOutcome::Run(CampCommand::OpenNetworkSettings)
             };
         }
         let Some(ap) = ap else { return CampOutcome::None };
@@ -381,7 +384,7 @@ impl CampState {
             let ap = s.wifi_aps.get(i);
             (if ap.is_some_and(|a| a.in_use) { "Disconnect" } else { "Connect" }, ap.is_some_and(|a| a.saved.is_some()))
         } else {
-            ("Switch", (switches(s)..switches(s) + s.connections.len()).contains(&i))
+            (if i + 1 == row_total(s, 0) { "Open" } else { "Switch" }, (switches(s)..switches(s) + s.connections.len()).contains(&i))
         };
         let mut keys = vec![("Tab", "Page"), ("Enter", does)];
         if saved {
@@ -403,8 +406,8 @@ fn is_on(s: &CommuSnapshot, ended: &Ended) -> bool {
     s.wifi_aps.iter().any(|a| a.in_use && a.ssid == name) || s.connections.iter().any(|c| c.active && c.name == name) || s.bluetooth.iter().any(|b| b.connected && b.name == name)
 }
 
-fn row_total(s: &CommuSnapshot, tab: usize) -> usize {
-    if tab == 1 { s.wifi_aps.len() } else { switches(s) + s.connections.len() + s.bluetooth.len() }
+pub(crate) fn row_total(s: &CommuSnapshot, tab: usize) -> usize {
+    if tab == 1 { s.wifi_aps.len() } else { switches(s) + s.connections.len() + s.bluetooth.len() + 1 }
 }
 
 fn row_key(s: &CommuSnapshot, tab: usize, i: usize) -> Option<String> {
@@ -412,5 +415,9 @@ fn row_key(s: &CommuSnapshot, tab: usize, i: usize) -> Option<String> {
         return s.wifi_aps.get(i).map(|a| a.ssid.clone());
     }
     let Some(i) = i.checked_sub(switches(s)) else { return Some(["", WARP][i].into()) };
-    s.connections.get(i).map(|c| c.uuid.clone()).or_else(|| s.bluetooth.get(i.checked_sub(s.connections.len())?).map(|b| b.mac.clone()))
+    let i = match s.connections.get(i) {
+        Some(c) => return Some(c.uuid.clone()),
+        None => i - s.connections.len(),
+    };
+    s.bluetooth.get(i).map(|b| b.mac.clone()).or_else(|| (i == s.bluetooth.len()).then(|| MORE.into()))
 }

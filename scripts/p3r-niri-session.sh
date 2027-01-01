@@ -582,9 +582,19 @@ lock_session() {
   return 1
 }
 
+# How many percent one press of a volume or brightness key goes, from the Config page.
+key_step() {
+  local n
+  n="$(jq -r --arg k "$1" '.[$k]' "${XDG_CONFIG_HOME:-$HOME/.config}/p3r-desktop/settings.json" 2>/dev/null)" || n=
+  [[ "$n" =~ ^(1|2|5|10)$ ]] || n=5
+  echo "$n"
+}
+
 adjust_volume() {
   local op="${1:-}"
   case "$op" in
+    up) wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ "$(key_step volume_step)%+" ;;
+    down) wpctl set-volume @DEFAULT_AUDIO_SINK@ "$(key_step volume_step)%-" ;;
     +5%) wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+ ;;
     -5%) wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- ;;
     mute) wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
@@ -597,7 +607,7 @@ adjust_volume() {
       return 0
       ;;
     *)
-      echo "usage: p3r-niri-session --vol [+5% | -5% | mute | mic-mute]" >&2
+      echo "usage: p3r-niri-session --vol [up | down | +5% | -5% | mute | mic-mute]" >&2
       return 2
       ;;
   esac
@@ -756,9 +766,11 @@ run_recording() {
 adjust_brightness() {
   local op="${1:-}"
   case "$op" in
+    up) op="+$(key_step bright_step)%" ;;
+    down) op="-$(key_step bright_step)%" ;;
     +5% | -5%) ;;
     *)
-      echo "usage: p3r-niri-session --bright [+5% | -5%]" >&2
+      echo "usage: p3r-niri-session --bright [up | down | +5% | -5%]" >&2
       return 2
       ;;
   esac
@@ -773,7 +785,7 @@ adjust_brightness() {
     fi
   } && return 0
   # No daemon, or one that does not know how: the laptop's own screen.
-  if [[ "$op" == +5% ]]; then brightnessctl set 5%+ >/dev/null; else brightnessctl set 5%- >/dev/null; fi
+  brightnessctl set "${op:1}${op:0:1}" >/dev/null
   send_shell_ipc "osd-bright" || true
 }
 

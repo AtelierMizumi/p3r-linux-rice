@@ -640,6 +640,7 @@ impl PointerHandler for State {
                         self.pointer_events.push(PointerInput::RightClick { x, y });
                     }
                 }
+                PointerEventKind::Release { button, .. } if button == BTN_LEFT => self.pointer_events.push(PointerInput::Release),
                 PointerEventKind::Axis { vertical, .. } => {
                     let delta = if vertical.value120 != 0 {
                         vertical.value120 as f64 / 120.0

@@ -17,7 +17,7 @@ pub use crate::screens::{
     build_root_items, build_root_scrim, build_root_vfx_layers, build_shortcuts_items, CampLight,
     build_skill_items, build_system_items, fit_viewport, icon_px, ICONS_ID_BASE, hero_style, load_sheet, identified_bindings,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, project_raised_hand, push_m7_backdrop,
-    push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, snapshot_texture, text_specs, water_surface,
+    push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, stand_aside, snapshot_texture, text_specs, water_surface,
     to_output, CampStageAssets, RootVfxAssets, SystemClock, CANVAS,
 };
 use crate::search::extras;
@@ -34,16 +34,16 @@ use p3r_actions::camp::{
     open_recent_file, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
     read_persona, read_quests,
     read_status, pair_bluetooth, restart_user_service, search_bluetooth, set_bluetooth_connected, set_connection_active,
-    open_network_settings, set_default_mic, set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
+    open_network_settings, set_default_mic, set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, remove_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
 };
 use p3r_actions::displays::{default_displays_path, Displays};
 use p3r_actions::desktop::{scan, xdg_app_dirs, App};
 use p3r_actions::recents::Recents;
-use p3r_actions::runner::{ActionError, CmdRunner, OsRunner};
-use p3r_actions::prefs::{load_prefs, save_prefs};
+use p3r_actions::runner::{CmdRunner, OsRunner};
+use p3r_actions::desk::{Desk, Group, Id};
 use p3r_actions::settings::{
-    default_settings_path, load_menu_backdrop, load_menu_sound, MenuBackdrop, load_motion_mode, save_menu_sound, read_all_settings, read_status_badge, save_motion_mode,
-    read_display, set_brightness, set_power_profile, set_volume, set_wifi, toggle_mute, MotionMode,
+    default_settings_path, load_menu_backdrop, load_menu_sound, MenuBackdrop, load_motion_mode, read_status_badge,
+    read_display, set_power_profile, set_volume, set_wifi, toggle_mute, MotionMode,
 };
 use p3r_actions::system::run_power_action;
 use p3r_data::{
@@ -58,7 +58,7 @@ use p3r_ui::key_row_at;
 use crate::screens::key_rows;
 use p3r_ui::{
     categories_from, CampCommand, CampScreenKind, CampSnapshot, CampState, ConfigCommand,
-    ConfigData, ConfirmChoice, RootAnimClock, RootData, RootStatusText, SkillData, SkillState,
+    ConfirmChoice, RootAnimClock, RootData, RootStatusText, SkillData, SkillState,
     SystemData, SystemParams,
 };
 use std::os::fd::AsRawFd;
@@ -125,44 +125,26 @@ pub fn load_system(pack: &Pack, plg: Plg) -> Result<SystemData, AppError> {
     })
 }
 
-pub fn load_config(pack: &Pack, plg: Plg) -> Result<ConfigData, AppError> {
-    let read = |id: String| pack.read(&id).map_err(|e| AppError::Pack(format!("{id}: {e}")));
-    Ok(ConfigData {
-        plg,
-        layout: UiLayout::from_json(&read(format!("{CAMP}/Layout/DT_UILayout_CampConfig.json"))?)
-            .map_err(|e| AppError::Pack(e.to_string()))?,
-    })
+/// Everything the Config page can change, as it is now.
+fn read_desk(settings: &Path) -> Desk {
+    Desk::load(settings, &Displays::from_env(&OsRunner).screens().unwrap_or_default(), &OsRunner)
 }
 
-fn run_config_command(
-    cmd: &ConfigCommand,
-    runner: &dyn CmdRunner,
-    sysfs_root: &Path,
-) -> Result<(), ActionError> {
-    match cmd {
-        ConfigCommand::SetVolume(pct) => set_volume(*pct, runner),
-        ConfigCommand::ToggleMute => toggle_mute(runner),
-        ConfigCommand::SetBrightness(pct) => set_brightness(*pct, runner),
-        ConfigCommand::SetMotionMode(_) | ConfigCommand::SetPrefs(_) => Ok(()),
-        ConfigCommand::SetWifi(on) => set_wifi(*on, runner),
-        ConfigCommand::OpenNetworkSettings => open_network_settings(),
-        ConfigCommand::SetPowerProfile(profile) => set_power_profile(sysfs_root, profile),
-        ConfigCommand::Refresh => Ok(()),
-    }
-}
+/// How often the bars of Config, Sound move.
+const HEAR: Duration = Duration::from_millis(33);
 
 fn read_item_lists() -> ItemSnapshot {
     read_items(&OsRunner, default_xbel_path().as_deref(), &default_recent_fallback_dirs(), &default_item_folders())
 }
 
 /// A page with its lists. Item alone reads from places that can be slow: it opens without them if it must.
-fn open_camp_page(kind: CampScreenKind, item_page: &mut ItemPage, motion: MotionMode) -> CampState {
+fn open_camp_page(kind: CampScreenKind, item_page: &mut ItemPage) -> CampState {
     if kind != CampScreenKind::Item {
-        return CampState::new(kind, read_camp_snapshot(kind, false), motion);
+        return CampState::new(kind, read_camp_snapshot(kind, false));
     }
     let lists = item_page.open(PATIENCE);
     let loading = lists.is_none();
-    let mut camp = CampState::new(kind, CampSnapshot::Item(lists.unwrap_or_default()), motion);
+    let mut camp = CampState::new(kind, CampSnapshot::Item(lists.unwrap_or_default()));
     camp.set_loading(loading);
     camp
 }
@@ -186,7 +168,8 @@ fn read_camp_snapshot(kind: CampScreenKind, rescan_wifi: bool) -> CampSnapshot {
         CampScreenKind::Quest => {
             let own = default_quests_path();
             let mut quests = read_quests(&own, Path::new("/var/log/pacman.log"), &OsRunner);
-            add_shared_tasks(&mut quests, own.exists(), SharedDays::from_env().tasks());
+            let shared = SharedDays::from_env();
+            add_shared_tasks(&mut quests, own.exists(), shared.has_task_list(), shared.tasks());
             CampSnapshot::Quest(quests)
         }
         CampScreenKind::Commu => CampSnapshot::Commu(read_commu(&OsRunner, rescan_wifi)),
@@ -273,10 +256,7 @@ fn run_slow(cmd: &CampCommand) -> Result<(), String> {
 /// Executes a M10 Camp command. Returns `(result, hide_on_ok, rescan_wifi)`.
 fn execute_camp_command(
     cmd: &CampCommand,
-    settings_path: &Path,
     sysfs_root: &Path,
-    ctl: &mut Controller,
-    audio: &dyn CuePlayer,
 ) -> (Result<(), String>, bool, bool) {
     match cmd {
         CampCommand::CopyClipboard(entry) => {
@@ -303,21 +283,7 @@ fn execute_camp_command(
         CampCommand::ToggleMute => {
             (toggle_mute(&OsRunner).map_err(|e| e.to_string()), false, false)
         }
-        CampCommand::SetMenuSound(pct) => {
-            // Set before the cue of this very key press plays, so that it tells how loud the menu now is.
-            audio.set_percent(*pct);
-            if let Some(camp) = ctl.camp.as_mut() {
-                camp.set_menu_sound(*pct);
-            }
-            (save_menu_sound(settings_path, *pct), false, false)
-        }
-        CampCommand::SetMotionMode(mode) => {
-            ctl.policy.set_motion_mode(*mode);
-            if let Some(camp_state) = ctl.camp.as_mut() {
-                camp_state.set_motion_mode(*mode);
-            }
-            (save_motion_mode(settings_path, *mode), false, false)
-        }
+        CampCommand::OpenNetworkSettings => (open_network_settings().map_err(|e| e.to_string()), true, false),
         CampCommand::FocusWindow(id) => {
             (focus_niri_window(*id, &OsRunner).map_err(|e| e.to_string()), true, false)
         }
@@ -333,7 +299,7 @@ fn execute_camp_command(
             false,
         ),
         CampCommand::SetPowerProfile(profile) => (
-            set_power_profile(sysfs_root, profile).map_err(|e| e.to_string()),
+            set_power_profile(sysfs_root, &OsRunner, profile).map_err(|e| e.to_string()),
             false,
             false,
         ),
@@ -343,6 +309,10 @@ fn execute_camp_command(
             false,
             false,
         ),
+        CampCommand::RemoveQuestTask(id) => {
+            let gone = if SharedDays::owns(id) { SharedDays::from_env().remove(id) } else { remove_quest_task(&default_quests_path(), id) };
+            (gone.map_err(|e| e.to_string()), false, false)
+        }
         CampCommand::Refresh { .. } => (Ok(()), false, false),
         // `Keeper::run` has taken these.
         CampCommand::SetBrightness(_) | CampCommand::SetScreenBrightness { .. } | CampCommand::SetNight(_) | CampCommand::TryScreen { .. } | CampCommand::KeepScreen | CampCommand::TakeBackScreen => (Ok(()), false, false),
@@ -466,7 +436,6 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let audio = build_audio_player(&pack, runtime_dir)?;
     let data = load_root(&pack)?;
     let system_data = load_system(&pack, data.plg.clone())?;
-    let config_data = load_config(&pack, data.plg.clone())?;
     let read = |id: &str| pack.read(id).map_err(|e| AppError::Pack(format!("{id}: {e}")));
     let spr = Spr::from_json(&read(&format!("{CAMP}/Root/Texture/SPR_UI_Camp.json"))?)
         .map_err(|e| AppError::Pack(e.to_string()))?;
@@ -515,6 +484,17 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut job: Option<CampCommand> = None;
     let mut keeper = Keeper::start(default_displays_path());
     let mut item_page = ItemPage::start(read_item_lists);
+    // What `ConfigState::age` is counted from.
+    let mut config_moved = (0u32, Instant::now());
+    let mut listener_of_sound: Option<(Option<crate::listen::Listener>, Instant)> = None;
+    let may_listen = std::env::var_os("P3R_NO_AUDIO").is_none_or(|v| v != "1");
+    let classroom = match crate::soul::picture(&cfg.pack.with_file_name("hud"), "classroom.png") {
+        Ok(t) => Some(Arc::new(Texture { srgb: false, ..t })),
+        Err(e) => {
+            eprintln!("p3r-daemon: Config, Screens shows plain white, run scripts/build-hud.py: {e}");
+            None
+        }
+    };
     let mut link_watch = LinkWatch::new(|scan| read_links(&OsRunner, scan));
     if Displays::from_env(&OsRunner).night().on {
         keeper.ask(Chore::Night);
@@ -635,7 +615,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 if ime_committed && matches!(intent, Some(crate::input::Intent::Text(_))) {
                     continue;
                 }
-                actions.push(ctl.key_at(intent, now));
+                actions.push(ctl.press(&keymap, &k, mods, now));
             }
             if ctl.is_visible() {
                 for (k, mods) in wl.poll_repeats(now) {
@@ -646,7 +626,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     if ime_committed && matches!(intent, Some(crate::input::Intent::Text(_))) {
                         continue;
                     }
-                    actions.push(ctl.key_at(intent, now));
+                    actions.push(ctl.press(&keymap, &k, mods, now));
                 }
                 let ptr_events = wl.take_pointer_events();
                 if !ptr_events.is_empty() {
@@ -673,6 +653,10 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                             ctl.hover_system(hit, now);
                                         }
                                         Screen::Config => {
+                                            if let Some(act) = ctl.drag_config(canvas[0], now) {
+                                                actions.push(act);
+                                                continue;
+                                            }
                                             let hit = ctl.config.as_ref().and_then(|c| hit_test_config(canvas, c));
                                             ctl.hover_config(hit, now);
                                         }
@@ -713,10 +697,14 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     };
                                     if !matches!(act, Action::None) {
                                         actions.push(act);
-                                        break;
+                                        // What follows on Config still counts: the button may be let go already.
+                                        if ctl.screen != Screen::Config {
+                                            break;
+                                        }
                                     }
                                 }
                             }
+                            PointerInput::Release => ctl.release_pointer(),
                             PointerInput::RightClick { .. } => {
                                 let act = ctl.key_at(Some(crate::input::Intent::Cancel), now);
                                 if !matches!(act, Action::None) {
@@ -752,6 +740,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
 
         // Any command or key may have changed menu state: publish it now, not at the next (possibly slow) present.
         let had_actions = !actions.is_empty();
+        // The sound of this very key press tells how loud the menu now is.
+        for a in &actions {
+            if let Action::RunConfig(ConfigCommand::Set(Id::MenuSound, v)) = a {
+                audio.set_percent((*v).clamp(0, 100) as u8);
+            }
+        }
         // A key's sound starts before its action runs: loading apps or reading settings takes a third of a second.
         drain_cues(&mut ctl, audio.as_ref());
         for action in actions {
@@ -800,17 +794,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     }
                                     Action::OpenSystem => ctl.open_system(now_show),
                                     Action::OpenConfig(group) => {
-                                        let cfg_snap = read_all_settings(&OsRunner, Path::new("/sys"));
-                                        ctl.open_config(group, cfg_snap, now_show);
-                                        if let Some(cfg_state) = ctl.config.as_mut() {
-                                            cfg_state.set_prefs(load_prefs(&settings_path));
-                                        }
+                                        ctl.open_config(group, read_desk(&settings_path), now_show);
                                     }
                                     Action::OpenShortcuts => ctl.open_shortcuts(),
                                     Action::OpenCamp(kind) => {
-                                        let mut camp = open_camp_page(kind, &mut item_page, ctl.policy.motion_mode());
+                                        let mut camp = open_camp_page(kind, &mut item_page);
                                         camp.set_busy(job.clone());
-                    camp.set_menu_sound(load_menu_sound(&settings_path));
                                         ctl.open_camp(camp, now_show);
                                         sync_if_old(&mut ctl, &mut job, &job_tx);
                                     }
@@ -860,11 +849,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     ctl.open_system(Instant::now());
                 }
                 Action::OpenConfig(group) => {
-                    let snap = read_all_settings(&OsRunner, Path::new("/sys"));
-                    ctl.open_config(group, snap, Instant::now());
-                    if let Some(cfg_state) = ctl.config.as_mut() {
-                        cfg_state.set_prefs(load_prefs(&settings_path));
-                    }
+                    ctl.open_config(group, read_desk(&settings_path), Instant::now());
                 }
                 Action::OpenShortcuts => {
                     ctl.open_shortcuts();
@@ -878,9 +863,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     ctl.told_key(said, Instant::now());
                 }
                 Action::OpenCamp(kind) => {
-                    let mut camp = open_camp_page(kind, &mut item_page, ctl.policy.motion_mode());
+                    let mut camp = open_camp_page(kind, &mut item_page);
                     camp.set_busy(job.clone());
-                    camp.set_menu_sound(load_menu_sound(&settings_path));
                     ctl.open_camp(camp, Instant::now());
                     sync_if_old(&mut ctl, &mut job, &job_tx);
                 }
@@ -897,7 +881,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 Action::RunCamp(cmd) => {
                     let kind = ctl.camp.as_ref().map(|c| c.kind());
                     let (res, hide_on_ok, rescan_wifi) =
-                        execute_camp_command(&cmd, &settings_path, Path::new("/sys"), &mut ctl, audio.as_ref());
+                        execute_camp_command(&cmd, Path::new("/sys"));
                     if !hide_on_ok {
                         if let (Some(k), Some(camp_state)) = (kind, ctl.camp.as_mut()) {
                             camp_state.update_snapshot(read_camp_snapshot(k, rescan_wifi));
@@ -922,36 +906,22 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         close_menu!(false);
                     }
                 }
-                Action::RunConfig(ConfigCommand::OpenNetworkSettings) => {
-                    let res = open_network_settings().map_err(|e| e.to_string());
-                    if ctl.finish_action(res, true, Instant::now()) == Action::Hide {
-                        close_menu!(true);
+                Action::RunConfig(ConfigCommand::Set(id, _)) => {
+                    let Some(desk) = ctl.config.as_ref().map(|c| c.desk().clone()) else { continue };
+                    let res = desk.keep(id, &settings_path, &OsRunner);
+                    match (&res, id) {
+                        // What was not kept is not shown either.
+                        (Err(_), _) => {
+                            audio.set_percent(load_menu_sound(&settings_path));
+                            if let Some(c) = ctl.config.as_mut() {
+                                c.set_desk(read_desk(&settings_path));
+                            }
+                        }
+                        (_, Id::Motion) => ctl.policy.set_motion_mode(desk.motion()),
+                        (_, Id::NightOn | Id::Warmth | Id::WarmFrom | Id::WarmUntil) => keeper.ask(Chore::Night),
+                        _ if Group::Pointer.has(id) || Group::Keyboard.has(id) => keeper.ask(Chore::Input),
+                        _ => {}
                     }
-                }
-                Action::RunConfig(cmd) => {
-                    let res = if let ConfigCommand::SetMotionMode(mode) = cmd {
-                        ctl.policy.set_motion_mode(mode);
-                        if let Some(cfg_state) = ctl.config.as_mut() {
-                            cfg_state.set_motion_mode(mode);
-                        }
-                        save_motion_mode(&settings_path, mode)
-                    } else if let ConfigCommand::SetPrefs(prefs) = cmd {
-                        let saved = save_prefs(&settings_path, prefs);
-                        if let (Ok(()), Some(cfg_state)) = (&saved, ctl.config.as_mut()) {
-                            cfg_state.set_prefs(prefs);
-                        }
-                        saved
-                    } else {
-                        let out_res = match cmd {
-                            ConfigCommand::SetBrightness(pct) => keeper.run(&CampCommand::SetBrightness(pct), &OsRunner, Instant::now()).unwrap_or(Ok(())),
-                            _ => run_config_command(&cmd, &OsRunner, Path::new("/sys")).map_err(|e| e.to_string()),
-                        };
-                        let snap = read_all_settings(&OsRunner, Path::new("/sys"));
-                        if let Some(cfg_state) = ctl.config.as_mut() {
-                            cfg_state.update_snapshot(snap);
-                        }
-                        out_res
-                    };
                     let _ = ctl.finish_action(res, false, Instant::now());
                 }
                 Action::None => {}
@@ -1030,12 +1000,37 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             if let Err(e) = &result {
                 eprintln!("p3r-daemon: screens: {e}");
             }
-            if ctl.is_visible() && ctl.camp.is_some() {
+            if let (true, true, Err(e)) = (ctl.is_visible(), ctl.config.is_some(), &result) {
+                if let Some(c) = ctl.config.as_mut() {
+                    c.set_desk(read_desk(&settings_path));
+                }
+                let _ = ctl.finish_action(Err(e.clone()), false, now);
+                drain_cues(&mut ctl, audio.as_ref());
+            } else if ctl.is_visible() && ctl.camp.is_some() {
                 refresh_displays(&mut ctl);
                 if result.is_err() {
                     let _ = ctl.finish_action(result, false, now);
                     drain_cues(&mut ctl, audio.as_ref());
                 }
+            }
+        }
+        // The previews of Config: what is playing, and whether the screens are warm already.
+        let hears = ctl.is_visible() && ctl.config.as_ref().is_some_and(|c| c.selected_group() == Group::Sound);
+        if !hears {
+            listener_of_sound = None;
+        } else if listener_of_sound.is_none() {
+            listener_of_sound = Some((may_listen.then(|| crate::listen::Listener::start().map_err(|e| eprintln!("p3r-daemon: {e}")).ok()).flatten(), now));
+        }
+        if let Some(c) = ctl.config.as_mut() {
+            let mut live = c.live.clone();
+            live.warm_now = keeper.is_warm();
+            if let Some((Some(l), looked)) = listener_of_sound.as_mut().filter(|l| now >= l.1 + HEAR) {
+                live.heard = l.heard();
+                *looked = now;
+            }
+            if live != c.live {
+                c.live = live;
+                ctl.policy.mark_dirty();
             }
         }
         let trial = keeper.seconds_left(now);
@@ -1157,6 +1152,13 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         live,
                         &mut items,
                     )?;
+                    let still = ctl.policy.motion_mode() == MotionMode::Reduced;
+                    if let Some(c) = ctl.config.as_mut() {
+                        if config_moved.0 != c.turns() {
+                            config_moved = (c.turns(), now);
+                        }
+                        c.age = if still { p3r_ui::config::AT_REST } else { now.duration_since(config_moved.1).as_secs_f32() };
+                    }
                     let banner = ctl.banner(now);
                     let still = ctl.policy.motion_mode() == MotionMode::Reduced;
                     let glass = |on| camp_light.as_ref().map(|l| l.shard_items(ctl.screen, on, hero_elapsed, still, vp)).unwrap_or_default();
@@ -1273,6 +1275,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     &mut his,
                                 )?;
                             }
+                            stand_aside(&mut his, ctl.screen, vp);
                             let l = match ctl.screen {
                                 Screen::System => {
                                     let Some(sys) = ctl.system.as_ref() else { break Err(missing("system")) };
@@ -1282,9 +1285,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 }
                                 Screen::Config => {
                                     let Some(cfg_state) = ctl.config.as_ref() else { break Err(missing("config")) };
-                                    build_config_items(cfg_state, &config_data, &sheet, &icons.sheet, banner, &white, vp)?
+                                    build_config_items(cfg_state, &data.plg, classroom.as_ref(), &sheet, &icons.sheet, banner, &white, vp)?
                                 }
-                                Screen::Shortcuts => build_shortcuts_items(&ctl.keys, &config_data, &sheet, &icons.sheet, banner, &white, vp)?,
+                                Screen::Shortcuts => build_shortcuts_items(&ctl.keys, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?,
                                 _ => {
                                     let Some(camp_state) = ctl.camp.as_ref() else { break Err(missing("camp")) };
                                     build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?
@@ -1414,8 +1417,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         };
         // Nothing else wakes the loop when the pictures are ready.
         let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting()).then_some(Duration::from_millis(30));
+        let hear_wake = listener_of_sound.as_ref().filter(|l| l.0.is_some()).map(|l| (l.1 + HEAR).saturating_duration_since(now));
         let job_wake = (job.is_some() || keeper.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
-        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), link_watch.wake(now)));
+        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(link_watch.wake(now), hear_wake)));
         wl.wait(Some(listener.as_raw_fd()), timeout)?;
     }
 }

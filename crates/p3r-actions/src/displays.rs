@@ -63,6 +63,8 @@ pub struct Screen {
     pub width: u32,
     /// Brightness in thousandths of a percent; `None` when the screen cannot be dimmed or was not asked yet.
     pub level: Option<u32>,
+    /// Whether the rate follows the picture; `None` when the screen cannot do so.
+    pub vrr: Option<bool>,
 }
 
 impl Screen {
@@ -120,11 +122,39 @@ impl Screen {
 pub struct Night {
     pub on: bool,
     pub kelvin: u32,
+    /// Minutes after midnight between which the light is warm; the same twice is all day.
+    pub from: u32,
+    pub until: u32,
+}
+
+pub const DAY: u32 = 24 * 60;
+
+impl Night {
+    pub fn warm_at(&self, minute: u32) -> bool {
+        let since = |m: u32| (minute + DAY - m) % DAY;
+        self.on && (self.from == self.until || since(self.from) < (self.until + DAY - self.from) % DAY)
+    }
+
+    /// "19:00 to 06:00"
+    pub fn hours(&self) -> String {
+        if self.from == self.until { "all day".into() } else { format!("{} to {}", clock(self.from), clock(self.until)) }
+    }
+}
+
+pub fn clock(minute: u32) -> String {
+    format!("{:02}:{:02}", minute / 60 % 24, minute % 60)
+}
+
+/// Minutes after midnight, on the clock of this place.
+pub fn minute_now(runner: &dyn CmdRunner) -> Option<u32> {
+    let out = runner.run("date", &["+%H:%M"]).ok()?.stdout;
+    let (h, m) = out.trim().split_once(':')?;
+    Some(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?).filter(|m| *m < DAY)
 }
 
 impl Default for Night {
     fn default() -> Self {
-        Self { on: false, kelvin: KELVIN_DEFAULT }
+        Self { on: false, kelvin: KELVIN_DEFAULT, from: 0, until: 0 }
     }
 }
 
@@ -188,6 +218,7 @@ pub fn parse_screens(stdout: &str) -> Result<Vec<Screen>, ActionError> {
             pos: (int(l, "x"), int(l, "y")),
             width: num(l, "width"),
             level: None,
+            vrr: o.get("vrr_supported").and_then(Value::as_bool).unwrap_or(false).then(|| o.get("vrr_enabled").and_then(Value::as_bool).unwrap_or(false)),
         });
     }
     // Two monitors of one kind without serial numbers are told apart by their connector.
@@ -205,6 +236,7 @@ pub fn parse_screens(stdout: &str) -> Result<Vec<Screen>, ActionError> {
 struct Kept {
     mode: Option<String>,
     scale: Option<u32>,
+    vrr: Option<bool>,
     /// The brightness wanted, and the percent last sent to the screen.
     level: Option<u32>,
     sent: Option<u8>,
@@ -228,6 +260,7 @@ impl Store {
                     let kept = Kept {
                         mode: s.get("mode").and_then(Value::as_str).filter(|m| Mode::parse(m).is_some()).map(str::to_string),
                         scale: num(s, "scale").filter(|s| (50..=400).contains(s)),
+                        vrr: s.get("vrr").and_then(Value::as_bool),
                         level: num(s, "level").map(|l| l.min(FULL)),
                         sent: num(s, "sent").map(|p| p.min(100) as u8),
                         bus: num(s, "bus"),
@@ -242,6 +275,8 @@ impl Store {
             night: Night {
                 on: night.get("on").and_then(Value::as_bool).unwrap_or(false),
                 kelvin: num(night, "kelvin").unwrap_or(KELVIN_DEFAULT).clamp(*KELVIN.start(), *KELVIN.end()),
+                from: num(night, "from").filter(|m| *m < DAY).unwrap_or(0),
+                until: num(night, "until").filter(|m| *m < DAY).unwrap_or(0),
             },
         }
     }
@@ -259,13 +294,14 @@ impl Store {
                 };
                 put("mode", k.mode.clone().map(Value::from));
                 put("scale", k.scale.map(Value::from));
+                put("vrr", k.vrr.map(Value::from));
                 put("level", k.level.map(Value::from));
                 put("sent", k.sent.map(Value::from));
                 put("bus", k.bus.map(Value::from));
                 (id.clone(), Value::Object(m))
             })
             .collect();
-        let v = json!({ "screens": screens, "night": { "on": self.night.on, "kelvin": self.night.kelvin } });
+        let v = json!({ "screens": screens, "night": { "on": self.night.on, "kelvin": self.night.kelvin, "from": self.night.from, "until": self.night.until } });
         let tmp = path.with_extension("json.new");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
@@ -473,10 +509,22 @@ impl<'a> Displays<'a> {
         })
     }
 
+    fn show_vrr(&self, name: &str, on: bool) -> Result<(), String> {
+        self.runner.run("niri", &["msg", "output", name, "vrr", if on { "on" } else { "off" }]).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Lets the rate of a screen follow the picture, now and after the next login.
+    pub fn set_vrr(&self, id: &str, on: bool) -> Result<(), String> {
+        let screens = self.screens().map_err(|e| e.to_string())?;
+        let s = screens.iter().find(|s| s.id == id).ok_or("This screen is no longer connected")?;
+        self.show_vrr(&s.name, on)?;
+        self.change(|store| store.screens.entry(id.to_string()).or_default().vrr = Some(on))
+    }
+
     /// Brings connected screens to the mode and scale that were kept for them.
     pub fn restore(&self) -> Result<(), String> {
         let store = Store::load(&self.path);
-        if store.screens.values().all(|k| k.mode.is_none() && k.scale.is_none()) {
+        if store.screens.values().all(|k| k.mode.is_none() && k.scale.is_none() && k.vrr.is_none()) {
             return Ok(());
         }
         let screens = self.screens().map_err(|e| e.to_string())?;
@@ -487,6 +535,9 @@ impl<'a> Displays<'a> {
             let scale = k.scale.unwrap_or(s.scale);
             if mode != s.mode || scale != s.scale {
                 self.show_as(&s.name, mode, scale)?;
+            }
+            if let Some(on) = k.vrr.filter(|on| s.vrr.is_some_and(|now| now != *on)) {
+                self.show_vrr(&s.name, on)?;
             }
         }
         Ok(())
@@ -587,7 +638,8 @@ fn stop_night(pid_file: &Path) {
     let _ = std::fs::remove_file(pid_file);
 }
 
-/// One warmth day and night. Only one program may tint a screen, so the one before is ended first.
+/// One warmth for as long as it runs; [`Night::warm_at`] says when that is. wlsunset has hours of its own but takes a
+/// night that begins after midnight for a day. Only one program may tint a screen, so the one before is ended first.
 pub fn show_night(night: Night) -> Result<(), String> {
     let pid_file = night_pid_file().ok_or("XDG_RUNTIME_DIR is not set")?;
     stop_night(&pid_file);
@@ -629,13 +681,14 @@ mod tests {
         x: RefCell<i64>,
         log: RefCell<Vec<String>>,
         no_ddc: bool,
+        vrr: RefCell<bool>,
     }
 
     const RATES: [u32; 4] = [119_982, 60_000, 59_940, 119_879];
 
     impl Desk {
         fn new(laptop: u8, monitor: u8) -> Self {
-            Self { laptop: laptop.into(), monitor: monitor.into(), mode: 1.into(), scale: 1.0.into(), x: 1920.into(), log: Default::default(), no_ddc: false }
+            Self { laptop: laptop.into(), monitor: monitor.into(), mode: 1.into(), scale: 1.0.into(), x: 1920.into(), log: Default::default(), no_ddc: false, vrr: false.into() }
         }
         fn said(&self, start: &str) -> Vec<String> {
             self.log.borrow().iter().filter(|l| l.starts_with(start)).cloned().collect()
@@ -651,7 +704,7 @@ mod tests {
                     let w = (1920.0 / *self.scale.borrow()).round() as u32;
                     json!({
                         "eDP-1": {"make":"N","model":"0x004D","serial":null,"current_mode":0,"modes":[{"width":1920,"height":1080,"refresh_rate":144000}],"logical":{"x":0,"y":0,"width":1920,"height":1080,"scale":1.0}},
-                        "HDMI-A-1": {"make":"ASUS","model":"VY249HGR","serial":"S9","current_mode":*self.mode.borrow(),"modes":modes,"logical":{"x":*self.x.borrow(),"y":0,"width":w,"height":1080,"scale":*self.scale.borrow()}},
+                        "HDMI-A-1": {"vrr_supported":true,"vrr_enabled":*self.vrr.borrow(),"make":"ASUS","model":"VY249HGR","serial":"S9","current_mode":*self.mode.borrow(),"modes":modes,"logical":{"x":*self.x.borrow(),"y":0,"width":w,"height":1080,"scale":*self.scale.borrow()}},
                         "DP-3": {"make":"Off","model":"Off","serial":null,"current_mode":null,"modes":[],"logical":null},
                     })
                     .to_string()
@@ -667,6 +720,10 @@ mod tests {
                 }
                 ("niri", ["msg", "output", "HDMI-A-1", "position", "set", x, "0"]) => {
                     *self.x.borrow_mut() = x.parse().unwrap();
+                    String::new()
+                }
+                ("niri", ["msg", "output", "HDMI-A-1", "vrr", v]) => {
+                    *self.vrr.borrow_mut() = *v == "on";
                     String::new()
                 }
                 ("brightnessctl", ["get"]) => self.laptop.borrow().to_string(),
@@ -836,12 +893,38 @@ mod tests {
         let (_t, path) = file();
         let desk = Desk::new(80, 40);
         let d = Displays::new(path.clone(), &desk);
-        assert_eq!(d.night(), Night { on: false, kelvin: 4500 });
+        assert_eq!(d.night(), Night::default());
         d.probe().unwrap();
-        d.keep_night(Night { on: true, kelvin: 3500 }).unwrap();
-        assert_eq!(d.night(), Night { on: true, kelvin: 3500 });
+        d.keep_night(Night { on: true, kelvin: 3500, from: 1140, until: 360 }).unwrap();
+        assert_eq!(d.night(), Night { on: true, kelvin: 3500, from: 1140, until: 360 });
         assert!(d.screens().unwrap()[1].level.is_some());
         std::fs::write(&path, "{ broken").unwrap();
         assert_eq!(d.night(), Night::default());
+    }
+
+    #[test]
+    fn a_rate_that_follows_the_picture_comes_back_after_a_login() {
+        let ((_t, path), desk) = (file(), Desk::new(50, 50));
+        let d = Displays::new(path, &desk);
+        let screens = d.screens().unwrap();
+        assert_eq!(screens.iter().map(|s| s.vrr).collect::<Vec<_>>(), [None, Some(false)]);
+        d.set_vrr(&screens[1].id, true).unwrap();
+        assert!(*desk.vrr.borrow());
+        // The next login: niri starts without it, and nothing else was kept.
+        *desk.vrr.borrow_mut() = false;
+        d.restore().unwrap();
+        assert!(*desk.vrr.borrow());
+        assert!(d.set_vrr("gone", true).is_err());
+    }
+
+    #[test]
+    fn the_light_is_warm_between_its_hours_over_midnight_too() {
+        let n = |from, until| Night { on: true, from, until, ..Night::default() };
+        let warm = |n: Night| [0, 5 * 60 + 59, 6 * 60, 12 * 60, 18 * 60 + 59, 19 * 60, 23 * 60 + 59].map(|m| n.warm_at(m));
+        assert_eq!(warm(n(19 * 60, 6 * 60)), [true, true, false, false, false, true, true]);
+        assert_eq!(warm(n(30, 6 * 60)), [false, true, false, false, false, false, false]);
+        assert_eq!(warm(n(0, 0)), [true; 7], "the same hour twice is all day");
+        assert_eq!(warm(Night { on: false, ..n(0, 0) }), [false; 7]);
+        assert_eq!((n(1140, 360).hours(), n(5, 5).hours()), ("19:00 to 06:00".into(), "all day".into()));
     }
 }

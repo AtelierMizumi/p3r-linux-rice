@@ -121,7 +121,12 @@ pub struct TextSpec {
     pub marquee_t: Option<f32>,
     /// Used when the label is narrower than `max_width`.
     pub align: Align,
+    /// In the second game font, pressed together as the game does on its Config page.
+    pub narrow: bool,
 }
+
+/// How wide the letters of a `narrow` label are drawn: measured on footage frame 7950.
+const NARROW: f32 = 0.91;
 
 /// What building the text did that the caller may want to report.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -199,9 +204,9 @@ pub struct FontSet {
     last_id: Option<u64>,
     cached_atlas: Option<(u64, Arc<Texture>)>,
     /// Shaped lines by (text, px bits): shaping dominates the cost of a frame, and labels rarely change.
-    shaped: HashMap<(String, u32), std::rc::Rc<Shaped>>,
+    shaped: HashMap<(String, u32, bool), std::rc::Rc<Shaped>>,
     /// What to draw for (text, px bits, max width bits): the text itself or its cut form with an ellipsis.
-    fitted: HashMap<(String, u32, u32), Fitted>,
+    fitted: HashMap<(String, u32, u32, bool), Fitted>,
 }
 
 struct Placed {
@@ -271,15 +276,16 @@ impl FontSet {
     /// Shapes `text`, giving each grapheme to the first game font that has all its characters (cosmic-text only
     /// matches a font whose weight, stretch and style equal the request). A grapheme no game font covers keeps the
     /// primary family and is left to system fallback.
-    fn shape(&mut self, text: &str, px: f32) -> Buffer {
+    fn shape(&mut self, text: &str, px: f32, narrow: bool) -> Buffer {
+        let first = usize::from(narrow && self.faces.len() > 1);
         let mut owner: Vec<Option<usize>> = Vec::new();
         for g in text.graphemes(true) {
-            let k = (0..self.faces.len()).find(|k| self.covers(*k, g));
+            let k = std::iter::once(first).chain(0..self.faces.len()).find(|k| self.covers(*k, g));
             owner.push(k);
         }
         let faces = self.faces.clone();
         let attrs = |k: Option<usize>| {
-            let f = &faces[k.unwrap_or(0)];
+            let f = &faces[k.unwrap_or(first)];
             Attrs::new().family(Family::Name(&f.family)).weight(f.weight).stretch(f.stretch).style(f.style)
         };
         let mut spans: Vec<(&str, Attrs)> = Vec::new();
@@ -305,11 +311,11 @@ impl FontSet {
 
     /// Width of `text` at `px` pixels.
     pub fn measure(&mut self, text: &str, px: f32) -> f32 {
-        self.shaped(text, px).width
+        self.shaped(text, px, false).width
     }
 
-    fn shaped(&mut self, text: &str, px: f32) -> std::rc::Rc<Shaped> {
-        let key = (text.to_string(), px.to_bits());
+    fn shaped(&mut self, text: &str, px: f32, narrow: bool) -> std::rc::Rc<Shaped> {
+        let key = (text.to_string(), px.to_bits(), narrow);
         if let Some(s) = self.shaped.get(&key) {
             return s.clone();
         }
@@ -317,7 +323,7 @@ impl FontSet {
             self.shaped.clear();
             self.fitted.clear();
         }
-        let buf = self.shape(text, px);
+        let buf = self.shape(text, px, narrow);
         let mut glyphs = Vec::new();
         let mut fallback = Vec::new();
         let mut width = 0.0f32;
@@ -342,16 +348,16 @@ impl FontSet {
 
     /// The text to draw for a box `max_width` wide: itself when it fits (or scrolls), else cut on a grapheme boundary
     /// with an ellipsis.
-    fn fit_text(&mut self, text: &str, px: f32, max_width: f32, scroll: bool) -> Fitted {
-        let key = (text.to_string(), px.to_bits(), max_width.to_bits());
-        let full_width = self.measure(text, px);
+    fn fit_text(&mut self, text: &str, px: f32, max_width: f32, scroll: bool, narrow: bool) -> Fitted {
+        let key = (text.to_string(), px.to_bits(), max_width.to_bits(), narrow);
+        let full_width = self.shaped(text, px, narrow).width;
         if full_width <= max_width || scroll {
             return Fitted { text: text.to_string(), cut: false, full_width };
         }
         if let Some(f) = self.fitted.get(&key) {
             return f.clone();
         }
-        let ew = self.measure("…", px);
+        let ew = self.shaped("…", px, narrow).width;
         let gs = graphemes(text);
         let mut ends = Vec::with_capacity(gs.len() + 1);
         ends.push(0);
@@ -361,7 +367,7 @@ impl FontSet {
             ends.push(end);
         }
         let k = fit_search(gs.len(), full_width, max_width, ew, |i| {
-            self.measure(&text[..ends[i]], px)
+            self.shaped(&text[..ends[i]], px, narrow).width
         });
         let kept = ends[k];
         let f = Fitted { text: format!("{}…", &text[..kept]), cut: true, full_width };
@@ -402,7 +408,9 @@ impl FontSet {
             if spec.text.is_empty() || spec.max_width <= 0.0 {
                 continue;
             }
-            let fitted = self.fit_text(&spec.text, spec.px, spec.max_width, spec.marquee_t.is_some());
+            let k = if spec.narrow { NARROW } else { 1.0 };
+            let mut fitted = self.fit_text(&spec.text, spec.px, spec.max_width / k, spec.marquee_t.is_some(), spec.narrow);
+            fitted.full_width *= k;
             let shift = if fitted.full_width > spec.max_width && spec.marquee_t.is_some() {
                 report.scrolling += 1;
                 -marquee_offset(fitted.full_width - spec.max_width, spec.marquee_t.unwrap_or(0.0))
@@ -412,8 +420,8 @@ impl FontSet {
                 }
                 0.0
             };
-            let sh = self.shaped(&fitted.text, spec.px);
-            let slack = (spec.max_width - sh.width).max(0.0);
+            let sh = self.shaped(&fitted.text, spec.px, spec.narrow);
+            let slack = (spec.max_width - sh.width * k).max(0.0);
             let shift = shift
                 + match spec.align {
                     Align::Left => 0.0,
@@ -427,16 +435,16 @@ impl FontSet {
             }
             for g in &sh.glyphs {
                 let Some((rect, off)) = self.glyph(g.key)? else { continue };
-                let gx = spec.x + shift + (g.x + off[0]) as f32;
+                let gx = spec.x + shift + (g.x + off[0]) as f32 * k;
                 let gy = spec.y + g.line_y + (g.y - off[1]) as f32;
-                let (w, h) = (rect[2] as f32, rect[3] as f32);
+                let (w, h) = (rect[2] as f32 * k, rect[3] as f32);
                 // Clip to [spec.x, spec.x + max_width].
                 let (left, right) = (spec.x, spec.x + spec.max_width);
                 let (x0, x1) = (gx.max(left), (gx + w).min(right));
                 if x1 <= x0 {
                     continue;
                 }
-                let (u0, u1) = ((rect[0] as f32 + (x0 - gx)) * inv, (rect[0] as f32 + (x1 - gx)) * inv);
+                let (u0, u1) = ((rect[0] as f32 + (x0 - gx) / k) * inv, (rect[0] as f32 + (x1 - gx) / k) * inv);
                 let (v0, v1) = (rect[1] as f32 * inv, (rect[1] + rect[3]) as f32 * inv);
                 let base = vertices.len() as u32;
                 let v = |x, y, u, t| UiVertex { pos: [x, y], uv: [u, t], rgba: spec.color };

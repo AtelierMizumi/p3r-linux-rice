@@ -2,7 +2,7 @@
 use p3r_actions::camp::days_in_month;
 use p3r_data::{root_label_sprite, Spr};
 use p3r_ui::camp::layout as camp_layout;
-use p3r_ui::config::layout as config_layout;
+use p3r_ui::config::{layout as config_layout, control, Control};
 use p3r_ui::system::{confirm_rects, words};
 use p3r_ui::skill::layout as skill_layout;
 use p3r_ui::{
@@ -19,6 +19,8 @@ const ROOT_MENU_ORIGIN: [f32; 2] = [898.0, 396.0];
 pub enum PointerInput {
     Move { x: f32, y: f32 },
     LeftClick { x: f32, y: f32 },
+    /// The left button is let go.
+    Release,
     RightClick { x: f32, y: f32 },
     Scroll { steps: i32 },
 }
@@ -65,6 +67,14 @@ pub enum ConfigHit {
     Row(usize),
     /// The track of a row, and how far along it (0 to 1).
     Level(usize, f32),
+    /// The switch or the list of a row.
+    Press(usize),
+    /// One of the values that stand side by side on a row.
+    Pick(usize, i32),
+    /// One of the values of the open list, which belongs to this row.
+    Choice(usize, i32),
+    /// Anywhere else while a list is open.
+    Beside,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,21 +183,32 @@ pub fn hit_test_system(
     near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| SystemHit::Entry(i))
 }
 
-/// Tests the groups of `Screen::Config`, or the rows and tracks of the open one.
+/// Tests the open list of values of `Screen::Config`, the names of the pages, or the lines and what stands on them.
 pub fn hit_test_config(canvas: [f32; 2], state: &ConfigState) -> Option<ConfigHit> {
-    let open = state.in_detail();
-    let rows = if open { state.editable_rows() } else { ConfigGroup::ALL.len() };
-    let i = (0..rows).find(|i| {
-        let [x, y, w, h] = config_layout::row_rect(*i, open);
-        in_rect(canvas, x, y, w, h)
-    })?;
-    if !open {
-        return Some(ConfigHit::Group(i));
+    let on = |[x, y, w, h]: [f32; 4]| in_rect(canvas, x, y, w, h);
+    let popup = state.popup();
+    if !popup.is_empty() {
+        return Some(popup.iter().find(|p| on(p.1)).map_or(ConfigHit::Beside, |p| ConfigHit::Choice(state.setting_row(), p.0)));
     }
-    // The whole height of the row takes the click: the track itself is thin.
-    let at = config_layout::track_rect(state, i).map(|[x, _, w, _]| (canvas[0] - x) / w);
-    Some(match at {
-        Some(at) if (-0.03..=1.03).contains(&at) => ConfigHit::Level(i, at.clamp(0.0, 1.0)),
+    if let Some(slot) = (0..ConfigGroup::ALL.len()).find(|slot| on(config_layout::group_rect(*slot))) {
+        return Some(ConfigHit::Group(slot));
+    }
+    // The field to try a key: from there on letters are written in it.
+    if state.field().is_some_and(on) {
+        return Some(ConfigHit::Row(state.setting_row()));
+    }
+    let line = state.lines().into_iter().find(|l| on(config_layout::row_rect(l.y)))?;
+    // The whole height of the row takes the click, and a little more than the width: the controls are small.
+    let within = |[x, _, w, _]: [f32; 4]| (x - 14.0..=x + w + 14.0).contains(&canvas[0]);
+    let (i, y) = (line.row, line.y);
+    Some(match control(&state.entries()[i]) {
+        Control::Track => {
+            let [x, _, w, _] = config_layout::track_rect(y);
+            if within(config_layout::track_rect(y)) { ConfigHit::Level(i, ((canvas[0] - x) / w).clamp(0.0, 1.0)) } else { ConfigHit::Row(i) }
+        }
+        Control::Switch if within(config_layout::switch_rect(y)) => ConfigHit::Press(i),
+        Control::List if within(config_layout::drop_rect(y)) => ConfigHit::Press(i),
+        Control::Parts(list) => (0..list.len()).find(|k| on(config_layout::part_rect(y, *k, list.len()))).map_or(ConfigHit::Row(i), |k| ConfigHit::Pick(i, list[k])),
         _ => ConfigHit::Row(i),
     })
 }
@@ -229,21 +250,9 @@ mod tests {
         p.enter(10.0, 10.0);
         assert!(!p.moved(10.4, 10.0), "every opening starts at rest");
     }
-    use p3r_actions::settings::{
-        AudioState, DisplayState, InputState, NetworkState, PowerState, SettingsSnapshot,
-    };
+    use p3r_actions::desk::Desk;
     use p3r_data::{AnimType, CampParamSystem, Plg, Spr, SystemSlot, TriangularCursor, UiLayout};
     use p3r_ui::{AppRef, Category, SkillEvent, SystemEvent};
-
-    fn stub_snapshot() -> SettingsSnapshot {
-        SettingsSnapshot {
-            audio: Ok(AudioState { volume_pct: 50, muted: false, sink_name: "Stub".into() }),
-            display: Ok(DisplayState { brightness_pct: Some(50), outputs: vec![], ..Default::default() }),
-            network: Ok(NetworkState { wifi_enabled: Some(true), active_connections: vec![] }),
-            power: Ok(PowerState { profile: Some("balanced".into()), choices: vec![], battery_summary: None }),
-            input: Ok(InputState { ime_status: "inactive".into(), keyboard_layout: "US".into() }),
-        }
-    }
 
     fn root_fixture() -> (RootData, Spr) {
         let mut layout_rows = String::new();
@@ -387,25 +396,41 @@ mod tests {
         assert_eq!(hit_test_system([700.0, 610.0], &sys, &sys_data, &sys_params), Some(SystemHit::ConfirmCancel));
         assert_eq!(hit_test_system([1100.0, 610.0], &sys, &sys_data, &sys_params), Some(SystemHit::ConfirmOk));
 
-        let cfg = ConfigState::new(stub_snapshot());
-        assert_eq!(hit_test_config([200.0, 230.0], &cfg), Some(ConfigHit::Group(0)));
-        assert_eq!(hit_test_config([200.0, 230.0 + config_layout::ROW_STEP * 4.0], &cfg), Some(ConfigHit::Group(4)));
-        assert_eq!(hit_test_config([900.0, 230.0], &cfg), None);
-
-        let mut cfg = cfg;
-        cfg.apply(p3r_ui::ConfigEvent::Confirm); // Audio
-        let [x, y, w, _] = config_layout::track_rect(&cfg, 0).unwrap();
+        let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+        let mut cfg = ConfigState::at_group(Desk::default(), ConfigGroup::Pointer);
+        for i in 0..ConfigGroup::ALL.len() {
+            assert_eq!(hit_test_config(mid(config_layout::group_rect(i)), &cfg), Some(ConfigHit::Group(i)));
+        }
+        assert_eq!(hit_test_config([1700.0, 300.0], &cfg), None, "Makoto");
+        let ys: Vec<f32> = cfg.lines().iter().map(|l| l.y).collect();
+        let [x, y, w, _] = config_layout::track_rect(ys[0]);
         assert_eq!(hit_test_config([x + w / 2.0, y], &cfg), Some(ConfigHit::Level(0, 0.5)));
         assert_eq!(hit_test_config([x + w + 5.0, y], &cfg), Some(ConfigHit::Level(0, 1.0)), "the end is easy to reach");
-        assert_eq!(hit_test_config([200.0, 230.0], &cfg), Some(ConfigHit::Row(0)));
-        assert_eq!(hit_test_config([x + w / 2.0, y + config_layout::ROW_STEP], &cfg), Some(ConfigHit::Row(1)));
-        assert_eq!(hit_test_config([200.0, 230.0 + config_layout::ROW_STEP * 2.0], &cfg), None, "the output is only read");
+        assert_eq!(hit_test_config([500.0, ys[0] - 10.0], &cfg), None, "the heading is no line");
+        assert_eq!(hit_test_config(mid(config_layout::part_rect(ys[2], 1, 2)), &cfg), Some(ConfigHit::Pick(2, 1)));
+        assert_eq!(hit_test_config(mid(config_layout::switch_rect(ys[4])), &cfg), Some(ConfigHit::Press(4)));
+        // What is clicked is what is seen, also when the last line is chosen.
+        cfg.apply(p3r_ui::ConfigEvent::SelectRow(cfg.entries().len() - 1));
+        for l in cfg.lines() {
+            assert_eq!(hit_test_config([500.0, l.y + 30.0], &cfg), Some(ConfigHit::Row(l.row)));
+        }
+        let board = ConfigState::at_group(Desk::default(), ConfigGroup::Keyboard);
+        assert_eq!(hit_test_config(mid(board.field().unwrap()), &board), Some(ConfigHit::Row(0)), "to write in the field");
+        // An open list lies over the lines and takes every click.
+        let mut away = ConfigState::at_group(Desk::default(), ConfigGroup::Away);
+        assert_eq!(hit_test_config(mid(config_layout::drop_rect(away.lines()[0].y)), &away), Some(ConfigHit::Press(0)));
+        away.apply(p3r_ui::ConfigEvent::Confirm);
+        away.apply(p3r_ui::ConfigEvent::Confirm);
+        for (v, r, _) in away.popup() {
+            assert_eq!(hit_test_config(mid(r), &away), Some(ConfigHit::Choice(0, v)));
+        }
+        assert_eq!(hit_test_config(mid(config_layout::group_rect(0)), &away), Some(ConfigHit::Beside));
     }
 
     #[test]
     fn hit_test_camp_detects_tabs_rows_and_calendar_days() {
         use p3r_actions::camp::{CalendarDate, CalendarSnapshot, ClipboardEntry, ItemSnapshot};
-        use p3r_ui::{CampSnapshot, MotionMode};
+        use p3r_ui::CampSnapshot;
 
         let items: Vec<ClipboardEntry> = (0..12)
             .map(|i| ClipboardEntry { id: format!("{i}"), preview: format!("clip {i}") })
@@ -413,13 +438,12 @@ mod tests {
         let st = CampState::new(
             CampScreenKind::Item,
             CampSnapshot::Item(ItemSnapshot { clipboard: items, recent_files: vec![], folders: Default::default() }),
-            MotionMode::Balanced,
         );
         let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
         for kind in CampScreenKind::ALL {
             for i in 0..kind.tabs().len().min(3) {
                 if kind.tabs().len() > 1 {
-                    let probe = CampState::new(kind, st.snapshot().clone(), MotionMode::Balanced);
+                    let probe = CampState::new(kind, st.snapshot().clone());
                     assert_eq!(hit_test_camp(mid(camp_layout::tab_rect(kind, i)), &probe), Some(CampHit::Tab(i)), "{kind:?} tab {i}");
                 }
             }
@@ -435,7 +459,6 @@ mod tests {
                 today: CalendarDate { year: 2026, month: 12, day: 8 },
                 notes: vec![],
             }),
-            MotionMode::Balanced,
         );
         for day in 1..=31 {
             assert_eq!(hit_test_camp(mid(camp_layout::day_rect(2026, 12, day)), &cal), Some(CampHit::Day(day)));

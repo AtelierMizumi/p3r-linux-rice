@@ -1,84 +1,122 @@
-//! The Config screen (`Audio`, `Display`, `Network`, `Power`, `Input`, `Away`).
+//! The Config screen: every lasting choice, page by page, from the table in `p3r_actions::desk`.
 //!
-//! The board, the title and `INFO_POS` are the game's; the list is measured on footage frame 7950: rows 78 apart from y = 201,
-//! names ending at x = 570, the white bar from the left edge to x = 687. An open group takes the place of the list and gives the
-//! screen its own title, as Sound Settings does in the game.
+//! It is built like the settings of a desktop: the pages always at the left, one kind of line, every control ending at
+//! the same edge. The letters (`FOT-SkipPro-E`), the white bar with its red edge and the colours are the game's.
 
 use crate::art::*;
-use crate::root::SceneError;
-use p3r_actions::prefs::{Prefs, MINUTES};
-use p3r_actions::settings::{MotionMode, SettingsSnapshot};
-use p3r_data::{Plg, UiLayout};
+use crate::config_preview::{preview, Live};
+use p3r_actions::desk::{Desk, Entry, Group, Id, Kind};
 
-/// A little calmer than `CYAN`: values and rows that are only read.
-const VALUE: Rgba = [117, 205, 247, 255];
-const ERROR: Rgba = [255, 150, 165, 255];
-const BOARD: Rgba = [17, 26, 66, 238];
-const NOT_AVAILABLE: &str = "Not available";
+pub use p3r_actions::desk::Group as ConfigGroup;
+
+const LOCKED: &str = "Set in niri.kdl";
 
 pub mod layout {
-    use super::{ConfigGroup, ConfigState};
-    pub const ROW_Y: f32 = 201.0;
-    pub const ROW_STEP: f32 = 78.0;
-    pub const ROW_H: f32 = 72.0;
-    /// Rows between the top of the list and the white floor.
-    pub const ROWS: usize = 8;
+    /// The list of pages stands left of this, the page right of it.
+    pub const PANEL: [f32; 2] = [380.0, 1392.0];
+    pub const NAV_Y: f32 = 170.0;
+    pub const NAV_STEP: f32 = 66.0;
+    pub const NAV_H: f32 = 58.0;
+    pub const NAV_X: f32 = 48.0;
+    pub const BOX_X: f32 = 416.0;
+    pub const BOX_W: f32 = 940.0;
+    pub const TEXT_X: f32 = BOX_X + 28.0;
+    /// Every control ends here.
+    pub const RIGHT: f32 = BOX_X + BOX_W - 28.0;
+    pub const TOP: f32 = 128.0;
+    pub const ROW_H: f32 = 78.0;
+    pub const HEAD_H: f32 = 48.0;
+    /// Between two boxes.
+    pub const GAP: f32 = 20.0;
+    /// The names of the keys begin at 1010.
+    pub const END_Y: f32 = 996.0;
+    pub const POPUP_ROWS: usize = 9;
+    const POPUP_W: f32 = 320.0;
+    const POPUP_H: f32 = 48.0;
 
-    pub fn row_rect(i: usize, open: bool) -> [f32; 4] {
-        [0.0, ROW_Y + ROW_STEP * i as f32, if open { 1190.0 } else { 687.0 }, ROW_H]
+    pub fn group_rect(slot: usize) -> [f32; 4] {
+        [0.0, NAV_Y + NAV_STEP * slot as f32, PANEL[0], NAV_H]
     }
 
-    /// Where a click sets the value. `None` for rows without a track.
-    pub fn track_rect(state: &ConfigState, i: usize) -> Option<[f32; 4]> {
-        let has = match state.selected_group() {
-            ConfigGroup::Audio | ConfigGroup::Display => i == 0,
-            ConfigGroup::Input => i <= 1,
-            _ => false,
-        };
-        has.then_some([640.0, ROW_Y + ROW_STEP * i as f32 + 28.0, 360.0, 16.0])
+    /// The line that begins at `y`.
+    pub fn row_rect(y: f32) -> [f32; 4] {
+        [BOX_X, y, BOX_W, ROW_H]
+    }
+
+    /// Left of its number.
+    pub fn track_rect(y: f32) -> [f32; 4] {
+        [RIGHT - 400.0, y + ROW_H / 2.0 - 5.0, 264.0, 10.0]
+    }
+
+    pub fn switch_rect(y: f32) -> [f32; 4] {
+        [RIGHT - 68.0, y + ROW_H / 2.0 - 17.0, 68.0, 34.0]
+    }
+
+    /// Part `k` of `n` that stand side by side.
+    pub fn part_rect(y: f32, k: usize, n: usize) -> [f32; 4] {
+        let w = if n > 2 { 142.0 } else { 200.0 };
+        [RIGHT - w * (n - k) as f32, y + 12.0, w, ROW_H - 24.0]
+    }
+
+    /// What opens the list of values.
+    pub fn drop_rect(y: f32) -> [f32; 4] {
+        [RIGHT - 260.0, y + 12.0, 260.0, ROW_H - 24.0]
+    }
+
+    /// Row `k` of the `shown` ones of the list that hangs from the line at `y`.
+    pub fn popup_rect(y: f32, k: usize, shown: usize) -> [f32; 4] {
+        let top = (y + ROW_H - 8.0).min(END_Y - POPUP_H * shown as f32);
+        [RIGHT - POPUP_W, top + POPUP_H * k as f32, POPUP_W, POPUP_H]
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ConfigGroup {
-    Audio,
-    Display,
-    Network,
-    Power,
-    Input,
-    Away,
+pub(crate) const PANEL: Rgba = [14, 21, 62, 255];
+pub(crate) const CARD: Rgba = [27, 38, 92, 255];
+pub(crate) const FAINT: Rgba = [66, 82, 146, 255];
+/// Descriptions and headings: 7 to 1 on the panel, 5.6 to 1 on a box.
+pub(crate) const LABEL: Rgba = [164, 180, 220, 255];
+const SIDE: Rgba = [8, 13, 44, 255];
+const DARK_BLUE: Rgba = [0, 84, 190, 255];
+/// Where nothing can be changed; still to be read.
+const DIM: Rgba = [128, 144, 190, 255];
+const GREY: Rgba = [82, 90, 116, 255];
+
+/// A line of the page that can be seen now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Line {
+    /// Counted from the first of the page.
+    pub row: usize,
+    pub y: f32,
+    /// What the lines from here on are about.
+    pub head: Option<&'static str>,
 }
 
-impl ConfigGroup {
-    pub const ALL: [ConfigGroup; 6] = [
-        ConfigGroup::Audio,
-        ConfigGroup::Display,
-        ConfigGroup::Network,
-        ConfigGroup::Power,
-        ConfigGroup::Input,
-        ConfigGroup::Away,
-    ];
+fn section(id: Id) -> Option<&'static str> {
+    Some(match id {
+        Id::BrightStep | Id::Vrr(_) => "Screen",
+        Id::PadSpeed | Id::ScrollSpeed | Id::EdgeScroll | Id::Tap | Id::NaturalScroll | Id::RestWhileTyping => "Touchpad",
+        Id::MouseSpeed | Id::LeftHanded => "Mouse",
+        _ => return None,
+    })
+}
 
-    pub fn label(self) -> &'static str {
-        match self {
-            ConfigGroup::Audio => "Audio",
-            ConfigGroup::Display => "Display",
-            ConfigGroup::Network => "Network",
-            ConfigGroup::Power => "Power",
-            ConfigGroup::Input => "Input",
-            ConfigGroup::Away => "Away",
-        }
-    }
+/// How a line is changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    Track,
+    Switch,
+    /// Two or three values side by side.
+    Parts(&'static [i32]),
+    /// A list that opens.
+    List,
+}
 
-    pub fn description(self) -> &'static str {
-        match self {
-            ConfigGroup::Audio => "How loud this computer is",
-            ConfigGroup::Display => "Brightness, motion of the menu, connected screens",
-            ConfigGroup::Network => "Wi-Fi and what you are connected to",
-            ConfigGroup::Power => "Speed against battery life",
-            ConfigGroup::Input => "Touchpad, mouse and keyboard",
-            ConfigGroup::Away => "What the computer does while nobody is there",
-        }
+pub fn control(e: &Entry) -> Control {
+    match e.kind {
+        Kind::Range { .. } => Control::Track,
+        Kind::Switch => Control::Switch,
+        Kind::Choice(l) if l.len() <= 3 => Control::Parts(l),
+        Kind::Choice(_) | Kind::Time { .. } => Control::List,
     }
 }
 
@@ -88,33 +126,36 @@ pub enum ConfigEvent {
     Down,
     Left,
     Right,
+    NextGroup,
+    PrevGroup,
     SelectGroup(usize),
-    /// A row of the open group.
+    /// A row of the open group, counted from its first.
     SelectRow(usize),
     /// A row of the open group and how far along its track (0 to 1).
     SetLevel(usize, f32),
+    /// A row of the page and the value that was clicked.
+    Pick(usize, i32),
+    /// The pointer is on this value of the open list.
+    Mark(i32),
     Confirm,
+    /// Back to what it is without anybody's choice.
+    Reset,
+    /// A sound off, and on again as it is at first. On other lines the same as `Confirm`.
+    Mute,
     Back,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigCommand {
-    SetVolume(u8),
-    ToggleMute,
-    SetBrightness(u8),
-    SetMotionMode(MotionMode),
-    SetWifi(bool),
-    OpenNetworkSettings,
-    SetPowerProfile(String),
-    /// All of them, one changed.
-    SetPrefs(Prefs),
-    Refresh,
+    Set(Id, i32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigOutcome {
     None,
     Back,
+    /// The owner's own file has the last word on this line.
+    Refused,
     Run(ConfigCommand),
 }
 
@@ -123,557 +164,417 @@ pub struct ConfigState {
     selected: usize,
     in_detail: bool,
     row: usize,
-    motion_mode: MotionMode,
-    prefs: Prefs,
-    snapshot: SettingsSnapshot,
+    scroll: usize,
+    desk: Desk,
+    pub live: Live,
+    /// Seconds since a line was chosen or changed, as the daemon counts them; at rest everything stands where it belongs.
+    pub age: f32,
+    /// Counts what `age` is measured from.
+    turns: u32,
+    /// Where the white bar comes from.
+    bar_from: Option<f32>,
+    /// The open list of values, at this place.
+    popup: Option<usize>,
 }
 
+/// An `age` at which nothing moves any more.
+pub const AT_REST: f32 = 60.0;
+
 impl ConfigState {
-    pub fn new(snapshot: SettingsSnapshot) -> Self {
-        Self {
-            selected: 0,
-            in_detail: false,
-            row: 0,
-            motion_mode: MotionMode::Balanced,
-            prefs: Prefs::default(),
-            snapshot,
-        }
+    pub fn new(desk: Desk) -> Self {
+        Self { selected: 0, in_detail: false, row: 0, scroll: 0, desk, live: Live::default(), age: AT_REST, turns: 0, bar_from: None, popup: None }
     }
 
-    pub fn open_group(snapshot: SettingsSnapshot, group: ConfigGroup) -> Self {
-        let selected = ConfigGroup::ALL
-            .iter()
-            .position(|g| *g == group)
-            .unwrap_or(0);
-        Self {
-            selected,
-            in_detail: false,
-            row: 0,
-            motion_mode: MotionMode::Balanced,
-            prefs: Prefs::default(),
-            snapshot,
-        }
+    /// With the page chosen and the keys still in the list of pages.
+    pub fn at_group(desk: Desk, group: Group) -> Self {
+        Self { selected: Group::ALL.iter().position(|g| *g == group).unwrap_or(0), ..Self::new(desk) }
     }
 
-    pub fn motion_mode(&self) -> MotionMode {
-        self.motion_mode
+    pub fn desk(&self) -> &Desk {
+        &self.desk
     }
 
-    pub fn set_motion_mode(&mut self, mode: MotionMode) {
-        self.motion_mode = mode;
+    /// What is kept has changed elsewhere, or could not be kept.
+    pub fn set_desk(&mut self, desk: Desk) {
+        self.desk = desk;
+        self.choose(self.row.min(self.entries().len().saturating_sub(1)));
     }
 
-    pub fn prefs(&self) -> Prefs {
-        self.prefs
+    pub fn selected_group(&self) -> Group {
+        Group::ALL[self.selected]
     }
 
-    pub fn set_prefs(&mut self, prefs: Prefs) {
-        self.prefs = prefs;
-    }
-
-    pub fn update_snapshot(&mut self, snapshot: SettingsSnapshot) {
-        self.snapshot = snapshot;
-    }
-
-    pub fn selected_group(&self) -> ConfigGroup {
-        ConfigGroup::ALL[self.selected]
-    }
-
+    /// The keys are for the lines of the page, not for the list of pages.
     pub fn in_detail(&self) -> bool {
         self.in_detail
     }
 
-    pub fn snapshot(&self) -> &SettingsSnapshot {
-        &self.snapshot
-    }
-
-    pub fn apply(&mut self, e: ConfigEvent) -> ConfigOutcome {
-        if !self.in_detail {
-            let n = ConfigGroup::ALL.len();
-            return match e {
-                ConfigEvent::Up => {
-                    self.selected = (self.selected + n - 1) % n;
-                    ConfigOutcome::None
-                }
-                ConfigEvent::Down => {
-                    self.selected = (self.selected + 1) % n;
-                    ConfigOutcome::None
-                }
-                ConfigEvent::SelectGroup(idx) => {
-                    if idx < n {
-                        self.selected = idx;
-                    }
-                    ConfigOutcome::None
-                }
-                ConfigEvent::Confirm | ConfigEvent::Right => {
-                    self.in_detail = true;
-                    ConfigOutcome::None
-                }
-                ConfigEvent::Back => ConfigOutcome::Back,
-                ConfigEvent::Left | ConfigEvent::SelectRow(_) | ConfigEvent::SetLevel(..) => ConfigOutcome::None,
-            };
-        }
-
-        if let ConfigEvent::SelectGroup(idx) = e {
-            if idx < ConfigGroup::ALL.len() {
-                self.selected = idx;
-                self.in_detail = false;
-                self.row = 0;
-            }
-            return ConfigOutcome::None;
-        }
-
-        if e == ConfigEvent::Back {
-            self.in_detail = false;
-            self.row = 0;
-            return ConfigOutcome::None;
-        }
-
-        let n = self.editable_rows();
-        match e {
-            ConfigEvent::Down if n > 1 => {
-                self.row = (self.row + 1) % n;
-                return ConfigOutcome::None;
-            }
-            ConfigEvent::Up if n > 1 => {
-                self.row = (self.row + n - 1) % n;
-                return ConfigOutcome::None;
-            }
-            ConfigEvent::SelectRow(i) => {
-                if i < n {
-                    self.row = i;
-                }
-                return ConfigOutcome::None;
-            }
-            ConfigEvent::SetLevel(i, at) => {
-                if layout::track_rect(self, i).is_none() {
-                    return ConfigOutcome::None;
-                }
-                self.row = i;
-                let at = at.clamp(0.0, 1.0);
-                let to = |max: f32| ((at * max / 5.0).round() * 5.0) as u8;
-                return match (self.selected_group(), &self.snapshot) {
-                    (ConfigGroup::Audio, SettingsSnapshot { audio: Ok(_), .. }) => ConfigOutcome::Run(ConfigCommand::SetVolume(to(VOLUME_MAX))),
-                    (ConfigGroup::Display, SettingsSnapshot { display: Ok(d), .. }) if d.brightness_pct.is_some() => {
-                        ConfigOutcome::Run(ConfigCommand::SetBrightness(to(100.0).max(1)))
-                    }
-                    (ConfigGroup::Input, _) => {
-                        let speed = (at * 20.0).round() as i32 * 10 - 100;
-                        ConfigOutcome::Run(ConfigCommand::SetPrefs(if i == 0 { Prefs { pad_speed: speed, ..self.prefs } } else { Prefs { mouse_speed: speed, ..self.prefs } }))
-                    }
-                    _ => ConfigOutcome::None,
-                };
-            }
-            _ => {}
-        }
-
-        match self.selected_group() {
-            ConfigGroup::Audio => self.apply_audio(e),
-            ConfigGroup::Display => self.apply_display(e),
-            ConfigGroup::Network => self.apply_network(e),
-            ConfigGroup::Power => self.apply_power(e),
-            ConfigGroup::Input | ConfigGroup::Away => self.apply_prefs(e),
-        }
-    }
-
-    /// Rows of the open group that can be chosen; the others are only read.
-    pub fn editable_rows(&self) -> usize {
-        match self.selected_group() {
-            ConfigGroup::Audio | ConfigGroup::Display | ConfigGroup::Network => 2,
-            ConfigGroup::Power => 1,
-            ConfigGroup::Input => 7,
-            ConfigGroup::Away => 2,
-        }
+    pub fn entries(&self) -> Vec<Entry> {
+        self.desk.entries(self.selected_group())
     }
 
     pub fn setting_row(&self) -> usize {
         self.row
     }
 
-    fn apply_audio(&self, e: ConfigEvent) -> ConfigOutcome {
-        if self.row == 1 && self.snapshot.audio.is_ok() && matches!(e, ConfigEvent::Left | ConfigEvent::Right) {
-            return ConfigOutcome::Run(ConfigCommand::ToggleMute);
-        }
-        match (&self.snapshot.audio, e) {
-            (Ok(audio), ConfigEvent::Left) => {
-                let next = audio.volume_pct.saturating_sub(5).min(150);
-                ConfigOutcome::Run(ConfigCommand::SetVolume(next))
+    /// The first row that can be seen.
+    pub fn scroll(&self) -> usize {
+        self.scroll
+    }
+
+    pub fn chosen(&self) -> Option<Entry> {
+        self.entries().into_iter().nth(self.row).filter(|_| self.in_detail)
+    }
+
+    /// The lines that can be seen now, with the headings.
+    pub fn lines(&self) -> Vec<Line> {
+        let entries = self.entries();
+        let (mut out, mut y): (Vec<Line>, f32) = (Vec::new(), layout::TOP);
+        for (row, e) in entries.iter().enumerate().skip(self.scroll) {
+            // The heading stays above the first line that is seen, also when its own first line is not.
+            let head = section(e.id).filter(|d| out.is_empty() || section(entries[row - 1].id) != Some(*d));
+            if head.is_some() {
+                y += layout::HEAD_H + if out.is_empty() { 0.0 } else { layout::GAP };
             }
-            (Ok(audio), ConfigEvent::Right) => {
-                let next = audio.volume_pct.saturating_add(5).min(150);
-                ConfigOutcome::Run(ConfigCommand::SetVolume(next))
+            if y + layout::ROW_H > layout::END_Y {
+                break;
             }
-            (Ok(_), ConfigEvent::Confirm) => ConfigOutcome::Run(ConfigCommand::ToggleMute),
-            (Err(_), ConfigEvent::Confirm) => ConfigOutcome::Run(ConfigCommand::Refresh),
-            _ => ConfigOutcome::None,
+            out.push(Line { row, y, head });
+            y += layout::ROW_H;
+        }
+        out
+    }
+
+    /// The field to try a held key, where the page has one.
+    pub fn field(&self) -> Option<[f32; 4]> {
+        let y = self.lines().last()?.y + layout::ROW_H + layout::GAP + layout::HEAD_H;
+        (self.selected_group() == Group::Keyboard).then_some([layout::BOX_X, y, layout::BOX_W, 64.0])
+    }
+
+    /// The rows of the open list that can be seen: value, place, and whether it is the marked one.
+    pub fn popup(&self) -> Vec<(i32, [f32; 4], bool)> {
+        let (Some(at), Some(y), Some(e)) = (self.popup, self.bar_y(), self.chosen()) else { return Vec::new() };
+        let values = e.values();
+        let shown = values.len().min(layout::POPUP_ROWS);
+        let first = at.saturating_sub(shown / 2).min(values.len() - shown);
+        (0..shown).map(|k| (values[first + k], layout::popup_rect(y, k, shown), first + k == at)).collect()
+    }
+
+    /// Changes whenever something begins to move.
+    pub fn turns(&self) -> u32 {
+        self.turns
+    }
+
+    fn bar_y(&self) -> Option<f32> {
+        self.lines().iter().find(|l| l.row == self.row).map(|l| l.y)
+    }
+
+    fn choose(&mut self, row: usize) {
+        if row != self.row {
+            self.bar_from = self.bar_y();
+            self.turns += 1;
+        }
+        self.popup = None;
+        self.row = row;
+        self.scroll = self.scroll.min(row);
+        while self.bar_y().is_none() && self.scroll < row {
+            self.scroll += 1;
         }
     }
 
-    fn apply_display(&self, e: ConfigEvent) -> ConfigOutcome {
-        if self.row == 1 {
-            return match e {
-                ConfigEvent::Left => {
-                    let prev = self.motion_mode.next().next();
-                    ConfigOutcome::Run(ConfigCommand::SetMotionMode(prev))
+    fn turn_to(&mut self, group: usize) {
+        self.selected = group;
+        (self.row, self.scroll) = (0, 0);
+        self.turns += 1;
+        (self.bar_from, self.popup) = (None, None);
+        self.live.clear();
+    }
+
+    pub fn apply(&mut self, e: ConfigEvent) -> ConfigOutcome {
+        let groups = Group::ALL.len();
+        match e {
+            ConfigEvent::SelectGroup(i) => {
+                if i < groups {
+                    self.turn_to(i);
+                    self.in_detail = false;
                 }
-                ConfigEvent::Right | ConfigEvent::Confirm => {
-                    ConfigOutcome::Run(ConfigCommand::SetMotionMode(self.motion_mode.next()))
-                }
-                _ => ConfigOutcome::None,
-            };
+                return ConfigOutcome::None;
+            }
+            // The pointer may go straight to a line.
+            ConfigEvent::SelectRow(_) | ConfigEvent::SetLevel(..) | ConfigEvent::Pick(..) => self.in_detail = true,
+            ConfigEvent::NextGroup => {
+                self.turn_to((self.selected + 1) % groups);
+                return ConfigOutcome::None;
+            }
+            ConfigEvent::PrevGroup => {
+                self.turn_to((self.selected + groups - 1) % groups);
+                return ConfigOutcome::None;
+            }
+            _ => {}
         }
-        match (&self.snapshot.display, e) {
-            (Ok(display), ConfigEvent::Left) => match display.brightness_pct {
-                Some(b) => ConfigOutcome::Run(ConfigCommand::SetBrightness(
-                    b.saturating_sub(5).clamp(1, 100),
-                )),
-                None => ConfigOutcome::None,
-            },
-            (Ok(display), ConfigEvent::Right) => match display.brightness_pct {
-                Some(b) => ConfigOutcome::Run(ConfigCommand::SetBrightness(
-                    b.saturating_add(5).clamp(1, 100),
-                )),
-                None => ConfigOutcome::None,
-            },
-            (_, ConfigEvent::Confirm) => ConfigOutcome::Run(ConfigCommand::Refresh),
-            _ => ConfigOutcome::None,
+        if !self.in_detail {
+            match e {
+                ConfigEvent::Up => self.turn_to((self.selected + groups - 1) % groups),
+                ConfigEvent::Down => self.turn_to((self.selected + 1) % groups),
+                ConfigEvent::Confirm | ConfigEvent::Right => self.in_detail = true,
+                ConfigEvent::Back => return ConfigOutcome::Back,
+                _ => {}
+            }
+            return ConfigOutcome::None;
         }
-    }
-
-    fn apply_prefs(&self, e: ConfigEvent) -> ConfigOutcome {
-        let step = match e {
-            ConfigEvent::Left => -1,
-            ConfigEvent::Right => 1,
-            ConfigEvent::Confirm => 0,
-            _ => return ConfigOutcome::None,
-        };
-        let (mut p, normal) = (self.prefs, Prefs::default());
-        // Enter takes a speed back to normal, turns a switch over, and goes on to the next number of minutes.
-        let range = |v: &mut i32, by: i32, low: i32, high: i32, normal: i32| *v = if step == 0 { normal } else { (*v + step * by).clamp(low, high) };
-        let minutes = |v: &mut i32| {
-            let n = MINUTES.len();
-            let at = MINUTES.iter().rposition(|m| m <= v).unwrap_or(0);
-            *v = MINUTES[(at + if step < 0 { n - 1 } else { 1 }) % n];
-        };
-        match (self.selected_group(), self.row) {
-            (ConfigGroup::Input, 0) => range(&mut p.pad_speed, 10, -100, 100, normal.pad_speed),
-            (ConfigGroup::Input, 2) => p.tap = !p.tap,
-            (ConfigGroup::Input, 3) => p.natural_scroll = !p.natural_scroll,
-            (ConfigGroup::Input, 4) => p.rest_while_typing = !p.rest_while_typing,
-            (ConfigGroup::Input, 1) => range(&mut p.mouse_speed, 10, -100, 100, normal.mouse_speed),
-            (ConfigGroup::Input, 5) => range(&mut p.repeat_rate, 5, 5, 80, normal.repeat_rate),
-            (ConfigGroup::Input, _) => range(&mut p.repeat_delay, 50, 100, 1000, normal.repeat_delay),
-            (_, 0) => minutes(&mut p.screens_off),
-            _ => minutes(&mut p.lock),
-        }
-        ConfigOutcome::Run(ConfigCommand::SetPrefs(p))
-    }
-
-    fn apply_network(&self, e: ConfigEvent) -> ConfigOutcome {
-        if self.row == 1 {
-            return if e == ConfigEvent::Confirm { ConfigOutcome::Run(ConfigCommand::OpenNetworkSettings) } else { ConfigOutcome::None };
+        let entries = self.entries();
+        let n = entries.len();
+        if let Some(at) = self.popup {
+            let values = entries[self.row].values();
+            match e {
+                ConfigEvent::Down => self.popup = Some((at + 1).min(values.len() - 1)),
+                ConfigEvent::Up => self.popup = Some(at.saturating_sub(1)),
+                ConfigEvent::Mark(v) => self.popup = values.iter().position(|x| *x == v).or(self.popup),
+                ConfigEvent::Confirm | ConfigEvent::Mute => return self.apply(ConfigEvent::Pick(self.row, values[at])),
+                ConfigEvent::Back => self.popup = None,
+                _ => {}
+            }
+            // Only a click or another page goes past the list: with it open, nothing else may change the value.
+            if !matches!(e, ConfigEvent::Pick(..) | ConfigEvent::NextGroup | ConfigEvent::PrevGroup | ConfigEvent::SelectRow(_)) {
+                return ConfigOutcome::None;
+            }
         }
         match e {
-            ConfigEvent::Confirm | ConfigEvent::Left | ConfigEvent::Right => {
-                match &self.snapshot.network {
-                    Ok(net) => match net.wifi_enabled {
-                        Some(current) => ConfigOutcome::Run(ConfigCommand::SetWifi(!current)),
-                        None => ConfigOutcome::Run(ConfigCommand::Refresh),
-                    },
-                    Err(_) => ConfigOutcome::Run(ConfigCommand::Refresh),
-                }
+            ConfigEvent::Back => {
+                self.in_detail = false;
+                return ConfigOutcome::None;
             }
-            _ => ConfigOutcome::None,
+            ConfigEvent::Down => self.choose((self.row + 1) % n),
+            ConfigEvent::Up => self.choose((self.row + n - 1) % n),
+            ConfigEvent::SelectRow(i) if i < n => self.choose(i),
+            _ => {}
         }
-    }
-
-    fn apply_power(&self, e: ConfigEvent) -> ConfigOutcome {
-        match (&self.snapshot.power, e) {
-            (Ok(power), ConfigEvent::Left | ConfigEvent::Right) => {
-                let len = power.choices.len();
-                if len == 0 {
-                    return ConfigOutcome::None;
-                }
-                let cur_idx = power
-                    .profile
-                    .as_deref()
-                    .and_then(|cur| power.choices.iter().position(|c| c == cur));
-                let next_idx = match (cur_idx, e) {
-                    (Some(i), ConfigEvent::Right) => (i + 1) % len,
-                    (Some(i), ConfigEvent::Left) => (i + len - 1) % len,
-                    (None, ConfigEvent::Right) => 0,
-                    (None, ConfigEvent::Left) => len - 1,
-                    _ => unreachable!(),
-                };
-                ConfigOutcome::Run(ConfigCommand::SetPowerProfile(
-                    power.choices[next_idx].clone(),
-                ))
-            }
-            (_, ConfigEvent::Confirm) => ConfigOutcome::Run(ConfigCommand::Refresh),
-            _ => ConfigOutcome::None,
+        let at = match e {
+            ConfigEvent::SetLevel(i, _) | ConfigEvent::Pick(i, _) if i < n => i,
+            ConfigEvent::Left | ConfigEvent::Right | ConfigEvent::Confirm | ConfigEvent::Reset | ConfigEvent::Mute => self.row,
+            _ => return ConfigOutcome::None,
+        };
+        let entry = &entries[at];
+        if matches!(e, ConfigEvent::SetLevel(..)) && !matches!(entry.kind, Kind::Range { .. }) {
+            return ConfigOutcome::None;
         }
-    }
-}
-
-pub struct ConfigData {
-    pub plg: Plg,
-    pub layout: UiLayout,
-}
-
-const VOLUME_MAX: f32 = 150.0;
-
-/// One line of an open group.
-struct Setting {
-    label: String,
-    value: String,
-    /// How full the track is.
-    level: Option<f32>,
-    /// What the line under the title says while the row is chosen.
-    info: &'static str,
-}
-
-fn setting(label: impl Into<String>, value: impl Into<String>, level: Option<f32>, info: &'static str) -> Setting {
-    Setting { label: label.into(), value: value.into(), level, info }
-}
-
-/// "Balanced (Adaptive ...)" without what is in brackets.
-fn short(mode: MotionMode) -> &'static str {
-    mode.label().split(" (").next().unwrap_or_default()
-}
-
-fn percent(v: Option<u8>) -> String {
-    v.map_or(NOT_AVAILABLE.into(), |v| format!("{v} %"))
-}
-
-fn on_off(v: Option<bool>) -> &'static str {
-    match v {
-        Some(true) => "On",
-        Some(false) => "Off",
-        None => NOT_AVAILABLE,
-    }
-}
-
-/// "low-power" as "Low power".
-fn spoken(s: &str) -> String {
-    let s = s.replace('-', " ");
-    let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
-}
-
-fn minutes(m: i32) -> String {
-    match m {
-        0 => "Never".into(),
-        1 => "1 minute".into(),
-        60 => "1 hour".into(),
-        m => format!("{m} minutes"),
-    }
-}
-
-/// The rows of a group, those that can be changed first, and why it could not be read.
-fn settings(state: &ConfigState) -> (Vec<Setting>, Option<&str>) {
-    let s = state.snapshot();
-    let motion = || setting("Motion", short(state.motion_mode()), None, "How much the menu moves while nothing happens");
-    let more = || setting("More", "Open", None, "Hidden networks, school and work accounts, DNS, VPN: in a window of its own");
-    match state.selected_group() {
-        ConfigGroup::Audio => match &s.audio {
-            Ok(a) => (
-                vec![
-                    setting("Volume", percent(Some(a.volume_pct)), Some(a.volume_pct as f32 / VOLUME_MAX), "Louder than 100 % can distort"),
-                    setting("Sound", on_off(Some(!a.muted)), None, "Off keeps the volume for later"),
-                    setting("Output", &a.sink_name, None, ""),
-                ],
-                None,
-            ),
-            Err(e) => (vec![], Some(e)),
-        },
-        ConfigGroup::Display => match &s.display {
-            Ok(d) => {
-                let mut v = vec![setting("Brightness", percent(d.brightness_pct), d.brightness_pct.map(|b| b as f32 / 100.0), if d.screens.len() > 1 { "Of all screens, by the same share" } else { "Of the built-in screen" }), motion()];
-                v.extend(d.outputs.iter().take(layout::ROWS - 2).enumerate().map(|(i, o)| setting(if i == 0 { "Connected" } else { "" }, o, None, "")));
-                (v, None)
-            }
-            Err(e) => (vec![setting("Brightness", NOT_AVAILABLE, None, ""), motion()], Some(e)),
-        },
-        ConfigGroup::Network => match &s.network {
-            Ok(n) => {
-                let mut v = vec![setting("Wi-Fi", on_off(n.wifi_enabled), None, "Off cuts every wireless connection"), more()];
-                if n.active_connections.is_empty() {
-                    v.push(setting("Connected", "Nothing", None, ""));
-                }
-                v.extend(n.active_connections.iter().take(layout::ROWS - 2).enumerate().map(|(i, c)| setting(if i == 0 { "Connected" } else { "" }, c, None, "")));
-                (v, None)
-            }
-            Err(e) => (vec![setting("Wi-Fi", NOT_AVAILABLE, None, ""), more()], Some(e)),
-        },
-        ConfigGroup::Power => match &s.power {
-            Ok(p) => (
-                vec![
-                    setting("Profile", p.profile.as_deref().map_or(NOT_AVAILABLE.into(), spoken), None, "Performance is faster, warmer and shorter on battery"),
-                    setting("Battery", p.battery_summary.as_deref().unwrap_or("None"), None, ""),
-                ],
-                None,
-            ),
-            Err(e) => (vec![], Some(e)),
-        },
-        ConfigGroup::Input => {
-            let p = state.prefs();
-            let speed = |v: i32| if v == 0 { "Normal".to_string() } else { format!("{v:+} %") };
-            let track = |v: i32| Some((v + 100) as f32 / 200.0);
-            let mut v = vec![
-                setting("Touchpad speed", speed(p.pad_speed), track(p.pad_speed), "How far the pointer goes for the same stroke"),
-                setting("Mouse speed", speed(p.mouse_speed), track(p.mouse_speed), "How far the pointer goes for the same movement"),
-                setting("Tap to click", on_off(Some(p.tap)), None, "Off: the touchpad has to be pressed down"),
-                setting("Natural scrolling", on_off(Some(p.natural_scroll)), None, "The page follows the fingers, as on a phone"),
-                setting("Rest while typing", on_off(Some(p.rest_while_typing)), None, "The touchpad ignores the palm while keys are pressed"),
-                setting("Key repeat", format!("{} a second", p.repeat_rate), None, "How fast a held key repeats"),
-                setting("Before it repeats", format!("{} ms", p.repeat_delay), None, "How long a key is held until it repeats"),
-            ];
-            match &s.input {
-                Ok(i) => {
-                    v.push(setting("Keyboard", format!("{}, input method {}", i.keyboard_layout, i.ime_status), None, ""));
-                    (v, None)
-                }
-                Err(e) => (v, Some(e)),
-            }
+        self.choose(at);
+        if self.desk.locked(entry.id) || !self.desk.enabled(entry.id) {
+            return ConfigOutcome::Refused;
         }
-        ConfigGroup::Away => {
-            let p = state.prefs();
-            (
-                vec![
-                    setting("Screens off after", minutes(p.screens_off), None, "Any key or the mouse brings them back; a film keeps them on"),
-                    setting("Lock after", minutes(p.lock), None, "Asks for your password when you come back; a film holds it off"),
-                ],
-                None,
-            )
+        let now = self.desk.get(entry.id);
+        let to = match e {
+            ConfigEvent::SetLevel(_, along) => entry.along(along).unwrap_or(now),
+            ConfigEvent::Pick(_, v) if entry.values().contains(&v) => v,
+            ConfigEvent::Pick(..) => now,
+            ConfigEvent::Left => entry.step(now, -1),
+            ConfigEvent::Right => entry.step(now, 1),
+            ConfigEvent::Reset => entry.default,
+            ConfigEvent::Mute if is_sound(entry.id) => if now == 0 { entry.default } else { 0 },
+            _ if control(entry) == Control::Track => return ConfigOutcome::None,
+            _ if control(entry) == Control::List => {
+                let values = entry.values();
+                // A value of the owner's own is on no list: it opens at its start.
+                self.popup = Some(values.iter().position(|v| *v == now).unwrap_or(0));
+                return ConfigOutcome::None;
+            }
+            _ => entry.step(now, 1),
+        };
+        if to == now {
+            return ConfigOutcome::None;
         }
+        // Taken over at once: the next key press may come before the command has run.
+        self.desk.put(entry.id, to);
+        (self.bar_from, self.turns) = (None, self.turns + 1);
+        ConfigOutcome::Run(ConfigCommand::Set(entry.id, to))
     }
 }
 
-/// What a closed group is set to.
-fn summary(s: &SettingsSnapshot, p: Prefs, g: ConfigGroup) -> Option<String> {
-    match g {
-        ConfigGroup::Audio => s.audio.as_ref().ok().map(|a| if a.muted { "Off".into() } else { percent(Some(a.volume_pct)) }),
-        ConfigGroup::Display => s.display.as_ref().ok().and_then(|d| d.brightness_pct).map(|b| percent(Some(b))),
-        ConfigGroup::Network => s.network.as_ref().ok().map(|n| match n.active_connections.first() {
-            // "Home (802-11-wireless: wlan0)"
-            Some(c) => c.split(" (").next().unwrap_or(c).to_string(),
-            None => "Not connected".into(),
-        }),
-        ConfigGroup::Power => s.power.as_ref().ok().and_then(|p| p.profile.as_deref()).map(spoken),
-        ConfigGroup::Input => s.input.as_ref().ok().map(|i| i.keyboard_layout.clone()),
-        ConfigGroup::Away => Some(match (p.screens_off, p.lock) {
-            (0, 0) => "Stays on".into(),
-            (_, 0) => "Screens off".into(),
-            _ => "Locks".into(),
-        }),
-    }
+fn is_sound(id: Id) -> bool {
+    matches!(id, Id::MenuSound | Id::MessageSound)
 }
 
-/// The white bar with round ends of the Config list.
+/// The white bar with the red edge of the Config list.
 fn bar(a: &mut Art, [x, y, w, h]: [f32; 4]) {
-    a.shapes.push(pill("focus_edge", [x - 20.0, y - 7.0, w + 24.0, h * 0.8], 10.0, EDGE_RED));
-    a.shapes.push(pill("focus", [x - 20.0, y, w + 20.0, h], 10.0, WHITE));
+    a.shapes.push(slab("focus_edge", [x + 4.0, y - 5.0, w, h * 0.8], 0.0, EDGE_RED));
+    a.shapes.push(slab("focus", [x, y, w, h], 0.0, WHITE));
 }
 
-fn track(a: &mut Art, [x, y, w, h]: [f32; 4], level: f32, chosen: bool, mark: Option<f32>) {
-    let lean = -h * 0.5;
-    a.shapes.push(slab("track", [x, y, w, h], lean, if chosen { [178, 186, 205, 255] } else { [50, 66, 128, 255] }));
-    a.shapes.push(slab("track_fill", [x, y, w * level.clamp(0.0, 1.0), h], lean, if chosen { [0, 120, 230, 255] } else { CYAN }));
-    if let Some(m) = mark {
-        a.shapes.push(slab("track_mark", [x + w * m - 1.5, y - 7.0, 3.0, h + 14.0], lean - 7.0, if chosen { BLACK } else { WHITE }));
-    }
-}
-
-/// The five groups with what each is set to; or, once one is open, its settings.
-pub fn config_scene(state: &ConfigState, data: &ConfigData) -> Result<Art, SceneError> {
-    let mut a = Art::default();
-    for name in ["BlueBoard", "CONFIG"] {
-        data.plg.polygon(name).ok_or_else(|| SceneError::MissingPolygon(name.to_string()))?;
-    }
-    let info = data.layout.row("INFO_POS").ok_or_else(|| SceneError::MissingRow("INFO_POS".into()))?;
-    let group = state.selected_group();
-    let open = state.in_detail();
-    a.under.push(Piece::Plg { name: "BlueBoard", pos: [610.0, 540.0], scale: 1.15, angle: 18.0, tint: BOARD });
-    a.under.push(Piece::Plate(slab("floor", [0.0, 846.0, 1920.0, 234.0], 0.0, WHITE)));
-    if open {
-        let w = Word { text: group.label(), centre: [30.0 + Word::width(group.label()) * 105.0, 957.0], cap: [210.0, 210.0], angle: 0.0 };
-        a.under.push(Piece::Shape(w.shape(format!("title:{}", group.label()), TITLE_GREY)));
+/// Where the words themselves end, not the room they have, counted from the left of that room.
+fn words_end(t: &crate::skill::TextRun) -> f32 {
+    let w = text_width(&t.text, t.px).min(t.max_width);
+    if t.role.ends_with("_right") {
+        t.max_width
+    } else if t.role.ends_with("_centre") {
+        (t.max_width + w) / 2.0
     } else {
-        a.under.push(Piece::Plg { name: "CONFIG", pos: [0.0, 850.0], scale: 1.0, angle: 0.0, tint: TITLE_GREY });
+        w
     }
+}
 
-    a.shapes.push(glow("player_glow", [1500.0, 800.0], [250.0, 180.0], [30, 235, 255, 165]));
+/// From 0 to 1 in `over` seconds, fast at first.
+fn settle(age: f32, over: f32) -> f32 {
+    1.0 - (1.0 - (age / over).clamp(0.0, 1.0)).powi(3)
+}
 
-    let (rows, error) = settings(state);
-    let chosen = rows.get(state.setting_row()).filter(|_| open && state.setting_row() < state.editable_rows());
-    let line = chosen.map(|r| r.info).filter(|i| !i.is_empty()).unwrap_or(group.description());
-    let (x, y) = (294.0 + info.x, 48.0 + info.y);
-    a.sprite_at(sprite::INFO, [x - 90.0, y + 5.0], 0.95, CYAN);
-    a.text("config_info", line, [x, y, 900.0, 40.0], 29.0, CYAN);
+/// The colours of a control: on a white line, on a box, and where nothing can be changed.
+struct Look {
+    text: Rgba,
+    accent: Rgba,
+    rest: Rgba,
+    other: Rgba,
+    /// On the accent.
+    over: Rgba,
+}
 
-    if !open {
-        for (i, g) in ConfigGroup::ALL.iter().enumerate() {
-            let r = layout::row_rect(i, false);
-            let on = *g == group;
-            if on {
-                bar(&mut a, r);
-            }
-            a.text("config_row_right", g.label(), [60.0, r[1], 510.0, r[3]], 35.0, if on { BLACK } else { CYAN });
-            a.texts.last_mut().expect("just added").selected = on;
-            a.text("config_value", summary(state.snapshot(), state.prefs(), *g).unwrap_or(NOT_AVAILABLE.into()), [730.0, r[1], 330.0, r[3]], 29.0, if on { WHITE } else { VALUE });
-        }
-        a.guide("Which do you want to change?", &[("Enter", "Open"), ("Esc", "Back")]);
-        return Ok(a);
-    }
-
-    for (i, s) in rows.iter().enumerate() {
-        let r = layout::row_rect(i, true);
-        let editable = i < state.editable_rows();
-        let on = editable && i == state.setting_row();
-        if on {
-            bar(&mut a, r);
-        }
-        let c = if on { BLACK } else if editable { CYAN } else { VALUE };
-        a.text("setting", &s.label, [176.0, r[1], 440.0, r[3]], 34.0, c);
-        a.texts.last_mut().expect("just added").selected = on;
-        match (s.level, layout::track_rect(state, i)) {
-            (Some(level), Some(t)) => {
-                track(&mut a, t, level, on, match group {
-                    ConfigGroup::Audio => Some(100.0 / VOLUME_MAX),
-                    ConfigGroup::Input => Some(0.5),
-                    _ => None,
-                });
-                a.text("setting_value_right", &s.value, [1020.0, r[1], 130.0, r[3]], 32.0, c);
-            }
-            _ if editable => {
-                a.text("setting_value_centre", &s.value, [700.0, r[1], 390.0, r[3]], 32.0, c);
-                if on && s.value != NOT_AVAILABLE && !(group == ConfigGroup::Network && i == 1) {
-                    a.chevrons([670.0, r[1] + 36.0], [1120.0, r[1] + 36.0], 0.42);
-                }
-            }
-            _ => a.text("setting_value", &s.value, [640.0, r[1], 540.0, r[3]], 29.0, c),
-        }
-    }
-    if let Some(e) = error {
-        let y = layout::ROW_Y + layout::ROW_STEP * rows.len() as f32 + 16.0;
-        for (i, l) in wrap(&format!("{} could not be read: {e}", group.label()), 31.0, 860.0, (((846.0 - y) / 44.0) as usize).clamp(1, 3)).into_iter().enumerate() {
-            a.text(if i == 0 { "detail_error" } else { "detail_error_more" }, l, [176.0, y + 44.0 * i as f32, 920.0, 44.0], 31.0, ERROR);
-        }
-    }
-    let arrows = "\u{2190} \u{2192}";
-    let (question, keys): (_, &[(&str, &str)]) = match (group, state.setting_row()) {
-        _ if error.is_some() && group != ConfigGroup::Input && !(matches!(group, ConfigGroup::Display | ConfigGroup::Network) && state.setting_row() == 1) => ("Try again?", &[("Enter", "Try again"), ("Esc", "Back")]),
-        (ConfigGroup::Audio, 0) => ("How loud should it be?", &[(arrows, "Volume"), ("Enter", "Mute"), ("Esc", "Back")]),
-        (ConfigGroup::Audio, _) => ("Do you want sound?", &[("Enter", "Switch"), ("Esc", "Back")]),
-        (ConfigGroup::Display, 0) => ("How bright should it be?", &[(arrows, "Brightness"), ("Esc", "Back")]),
-        (ConfigGroup::Display, _) => ("How much should move?", &[(arrows, "Motion"), ("Esc", "Back")]),
-        (ConfigGroup::Network, 1) => ("Is something missing?", &[("Enter", "Open"), ("Esc", "Back")]),
-        (ConfigGroup::Network, _) => ("Do you want Wi-Fi?", &[("Enter", "Switch"), ("Esc", "Back")]),
-        (ConfigGroup::Power, _) => ("Fast or quiet?", &[(arrows, "Profile"), ("Esc", "Back")]),
-        (ConfigGroup::Input, 2..=4) => ("How should it feel?", &[("Enter", "Switch"), ("Esc", "Back")]),
-        (ConfigGroup::Input, _) => ("How should it feel?", &[(arrows, "Adjust"), ("Enter", "Normal"), ("Esc", "Back")]),
-        (ConfigGroup::Away, _) => ("How long should it wait?", &[(arrows, "Time"), ("Esc", "Back")]),
+fn draw_control(a: &mut Art, desk: &Desk, e: &Entry, y: f32, on: bool, idle: bool) {
+    let c = match (idle, on) {
+        (true, true) => Look { text: GREY, accent: [150, 158, 180, 255], rest: [214, 218, 228, 255], other: GREY, over: WHITE },
+        (true, false) => Look { text: DIM, accent: FAINT, rest: [42, 54, 112, 255], other: FAINT, over: CARD },
+        (false, true) => Look { text: BLACK, accent: DARK_BLUE, rest: [205, 212, 228, 255], other: GREY, over: WHITE },
+        (false, false) => Look { text: WHITE, accent: CYAN, rest: FAINT, other: LABEL, over: SIDE },
     };
-    a.guide(question, keys);
-    Ok(a)
+    let now = desk.get(e.id);
+    match control(e) {
+        Control::Track => {
+            let [x, ty, w, h] = layout::track_rect(y);
+            let end = x + w * e.level(now).unwrap_or_default().clamp(0.0, 1.0);
+            a.shapes.push(slab("track", [x, ty, w, h], 0.0, c.rest));
+            a.shapes.push(slab("track_fill", [x, ty, end - x, h], 0.0, c.accent));
+            a.shapes.push(slab("track_end", [end - 3.0, ty - 12.0, 14.0, h + 24.0], -8.0, c.text));
+            a.text("setting_value_right", desk.shown(e.id), [x + w + 16.0, y, layout::RIGHT - x - w - 16.0, layout::ROW_H], 28.0, c.text);
+        }
+        Control::Switch => {
+            let [x, sy, w, h] = layout::switch_rect(y);
+            a.shapes.push(pill("switch", [x, sy, w, h], h / 2.0, if now != 0 { c.accent } else if on { c.other } else { c.rest }));
+            let knob = h - 8.0;
+            a.shapes.push(pill("switch_knob", [if now != 0 { x + w - knob - 4.0 } else { x + 4.0 }, sy + 4.0, knob, knob], knob / 2.0, if now != 0 { c.over } else { WHITE }));
+        }
+        Control::Parts(list) => {
+            let [x, py, _, ph] = layout::part_rect(y, 0, list.len());
+            a.shapes.push(slab("parts", [x, py, layout::RIGHT - x, ph], 0.0, c.rest));
+            for (k, v) in list.iter().enumerate() {
+                let r = layout::part_rect(y, k, list.len());
+                if *v == now {
+                    a.shapes.push(slab("part", [r[0] + 3.0, r[1] + 3.0, r[2] - 6.0, r[3] - 6.0], 0.0, c.accent));
+                }
+                let (role, tone) = if *v == now { ("setting_value_centre", c.over) } else { ("setting_other_centre", if on { c.other } else if idle { c.other } else { WHITE }) };
+                a.text(role, desk.shown_as(e.id, *v), r, 26.0, tone);
+            }
+        }
+        Control::List => {
+            let r = layout::drop_rect(y);
+            a.shapes.push(slab("drop", r, 0.0, c.rest));
+            a.text("setting_value", desk.shown(e.id), [r[0] + 18.0, r[1], r[2] - 62.0, r[3]], 27.0, c.text);
+            let (x, my) = (r[0] + r[2] - 28.0, r[1] + r[3] / 2.0);
+            a.shapes.push(poly("drop_arrow", &[[x - 9.0, my - 5.0], [x + 9.0, my - 5.0], [x, my + 6.0]], c.text));
+        }
+    }
+}
+
+/// The pages at the left, and the one that is chosen beside them: always both, as in the settings of a desktop.
+pub fn config_scene(state: &ConfigState) -> Art {
+    let mut a = Art::default();
+    let (group, desk) = (state.selected_group(), state.desk());
+    let [from, to] = layout::PANEL;
+    // Over the glass that floats through the water.
+    a.shapes.push(slab("side", [0.0, 0.0, from, 1080.0], 0.0, SIDE));
+    let w = Word { text: "CONFIG", centre: [layout::NAV_X + Word::width("CONFIG") * 27.0, 80.0], cap: [54.0, 54.0], angle: 0.0 };
+    a.shapes.push(w.shape("title", WHITE));
+    a.shapes.push(slab("panel", [from, 0.0, to - from, 1080.0], 0.0, PANEL));
+    for (i, g) in Group::ALL.iter().enumerate() {
+        let r = layout::group_rect(i);
+        let (here, keys) = (*g == group, !state.in_detail());
+        if here && keys {
+            bar(&mut a, r);
+        } else if here {
+            a.shapes.push(slab("page_here", r, 0.0, CARD));
+            a.shapes.push(slab("page_here", [0.0, r[1], 6.0, r[3]], 0.0, CYAN));
+        }
+        a.text("config_row", g.label(), [layout::NAV_X, r[1], r[2] - layout::NAV_X - 12.0, r[3]], 32.0, if here && keys { BLACK } else { WHITE });
+        a.texts.last_mut().expect("just added").selected = here;
+    }
+
+    a.text("config_title", group.label(), [layout::BOX_X + 4.0, 44.0, layout::BOX_W, 64.0], 46.0, WHITE);
+    let (entries, lines) = (state.entries(), state.lines());
+    for (k, l) in lines.iter().enumerate() {
+        if let Some(head) = l.head {
+            a.text("config_head", head, [layout::BOX_X + 4.0, l.y - layout::HEAD_H, 400.0, layout::HEAD_H - 6.0], 25.0, LABEL);
+        }
+        a.shapes.push(slab("card", layout::row_rect(l.y), 0.0, CARD));
+        if k > 0 && l.head.is_none() {
+            a.shapes.push(slab("card_line", [layout::TEXT_X, l.y - 1.0, layout::RIGHT - layout::TEXT_X, 2.0], 0.0, [46, 58, 118, 255]));
+        }
+    }
+    if lines.len() < entries.len() {
+        a.scrollbar([to - 22.0, layout::TOP, 8.0, layout::END_Y - layout::TOP], 0.0, state.scroll(), lines.len(), entries.len());
+    }
+    let chosen = state.chosen();
+    if let (Some(_), Some(l)) = (&chosen, lines.iter().find(|l| l.row == state.setting_row())) {
+        let start = state.bar_from.unwrap_or(l.y);
+        bar(&mut a, layout::row_rect(start + (l.y - start) * settle(state.age, 0.12)));
+    }
+    for l in &lines {
+        let (e, y) = (&entries[l.row], l.y);
+        let on = chosen.is_some() && l.row == state.setting_row();
+        let locked = desk.locked(e.id);
+        let idle = locked || !desk.enabled(e.id);
+        let info = if locked { LOCKED } else { e.info.as_str() };
+        let (name, small) = match (on, idle) {
+            (true, false) => (BLACK, GREY),
+            (true, true) => (GREY, GREY),
+            (false, false) => (WHITE, LABEL),
+            (false, true) => (DIM, DIM),
+        };
+        let (top, tall) = if info.is_empty() { (y, layout::ROW_H) } else { (y + 8.0, 34.0) };
+        a.text("setting", &e.label, [layout::TEXT_X, top, 460.0, tall], 30.0, name);
+        a.texts.last_mut().expect("just added").selected = on;
+        if !info.is_empty() {
+            a.text("setting_info", info, [layout::TEXT_X, y + 44.0, 480.0, 26.0], 21.0, small);
+        }
+        draw_control(&mut a, desk, e, y, on, idle);
+    }
+    if let Some(last) = lines.last().filter(|l| l.row + 1 == entries.len()) {
+        preview(&mut a, state, group, last.y + layout::ROW_H + layout::GAP);
+    }
+
+    let popup = state.popup();
+    if let (Some((_, top, _)), Some((_, foot, _)), Some(e)) = (popup.first(), popup.last(), &chosen) {
+        let [x, y, w, h] = [top[0], top[1], top[2], foot[1] + foot[3] - top[1]];
+        // Words are drawn over all shapes: those under the list go.
+        a.texts.retain(|t| t.x + words_end(t) <= x || t.y + t.h * 0.5 < y - 12.0 || t.y + t.h * 0.5 > y + h + 12.0);
+        a.picture = a.picture.take().filter(|p| p.rect[0] + p.rect[2] <= x || p.rect[1] >= y + h);
+        a.shapes.push(slab("popup_edge", [x - 3.0, y - 3.0, w + 6.0, h + 6.0], 0.0, CYAN));
+        a.shapes.push(slab("popup", [x, y, w, h], 0.0, SIDE));
+        for (v, r, marked) in &popup {
+            if *marked {
+                a.shapes.push(slab("popup_marked", *r, 0.0, WHITE));
+            }
+            let c = if *marked { BLACK } else { WHITE };
+            a.text("setting_choice", desk.shown_as(e.id, *v), [r[0] + 48.0, r[1], r[2] - 60.0, r[3]], 27.0, c);
+            if *v == desk.get(e.id) {
+                a.shapes.push(slab("popup_now", [r[0] + 20.0, r[1] + 15.0, 10.0, 18.0], -6.0, if *marked { EDGE_RED } else { CYAN }));
+            }
+        }
+        a.keys(&[("Enter", "Choose"), ("Esc", "Cancel")]);
+        return a;
+    }
+    let mut keys = Vec::new();
+    match &chosen {
+        None => keys.push(("Enter", "Open")),
+        Some(e) if desk.locked(e.id) || !desk.enabled(e.id) => {}
+        Some(e) => {
+            match control(e) {
+                Control::List => keys.push(("Enter", "Open")),
+                Control::Switch => keys.push(("Enter", "Switch")),
+                Control::Track | Control::Parts(_) => keys.push(("\u{2190} \u{2192}", "Adjust")),
+            }
+            if desk.get(e.id) != e.default {
+                keys.push(("Del", "Default"));
+            }
+        }
+    }
+    keys.push(("Esc", "Back"));
+    a.keys(&keys);
+    a
 }

@@ -569,8 +569,8 @@ pub fn skill_scene(state: &SkillState, data: &SkillData, t: f32) -> Result<Skill
     let c = [data.crosshair.anchor[0] + 76.0, data.crosshair.anchor[1] + 21.0];
     let turn = streak_angle(state.crosshair(), t);
     let streak = |id, pivot, angle: f32| SpriteAt { id, pos: c, pivot: Some(pivot), scale: [1.0; 2], angle: turn + angle, tint: WHITE };
-    a.under.push(Piece::Sprite(streak(sprite::STREAK_LONG, [-13.0, 29.0], 90.0)));
-    let front = vec![streak(sprite::STREAK_ACROSS, [880.0, 29.0], 0.0), streak(sprite::STREAK_UP, [1717.0, 29.0], 90.0)];
+    // All three before him: his sleeve is painted with the water behind him and would cut the long one off.
+    let front = vec![streak(sprite::STREAK_LONG, [-13.0, 29.0], 90.0), streak(sprite::STREAK_ACROSS, [880.0, 29.0], 0.0), streak(sprite::STREAK_UP, [1717.0, 29.0], 90.0)];
     let Art { under, shapes, sprites, icons, texts, .. } = a;
     Ok(SkillScene { under, front, shapes, sprites, icons, texts })
 }

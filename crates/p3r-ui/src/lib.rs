@@ -9,7 +9,7 @@ pub use root::{
 pub mod art;
 pub mod keys;
 mod letters;
-pub use art::{plg_shape, Art, IconAt, Piece, SpriteAt, Word, ICON_SIDE};
+pub use art::{plg_shape, Art, IconAt, PictureAt, Piece, SpriteAt, Word, ICON_SIDE};
 mod camp_art;
 pub mod skill;
 pub use skill::{
@@ -21,8 +21,10 @@ pub mod system;
 pub use system::{system_scene, ConfirmChoice, PendingConfirm, SystemData, SystemEntry, SystemEntryKind, SystemEvent, SystemOutcome, SystemParams, SystemState, SYSTEM_ENTRIES};
 
 pub mod config;
+pub mod config_preview;
 pub use keys::{key_row_at, shortcuts_scene, KeyRow, KeysEvent, KeysOutcome, KeysState};
-pub use config::{config_scene, ConfigCommand, ConfigData, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState};
+pub use config_preview::{warm_white, Live, BARS};
+pub use config::{config_scene, ConfigCommand, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState};
 pub mod camp;
 mod links;
 mod shared;

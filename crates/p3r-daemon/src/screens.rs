@@ -18,7 +18,7 @@ use p3r_render::{
 use p3r_ui::art::SHADOW_GREY;
 use p3r_ui::{
     camp_scene, plg_shape, Art, Piece, SpriteAt, config_scene, root_scene, root_vfx_scene, shortcuts_scene, skill_scene,
-    system_scene, CampScreenKind, CampState, ColourOrder, ConfigData, ConfigState,
+    system_scene, CampScreenKind, CampState, ColourOrder, ConfigState,
     CrosshairParams, RootAnimClock, RootBindings, RootCursorAnim, RootData, RootEntry, RootParams,
     RootStatusText, SceneItem, SkillData, SkillState, SystemData, SystemParams, SystemState,
     TextRun, };
@@ -195,6 +195,7 @@ pub const ROOT_TEX05_ID: u64 = 103;
 /// The four masks of the glass follow each other from here.
 pub const SHARD_MASK_ID: u64 = 107;
 pub const SHEET_ID: u64 = 106;
+pub const CLASSROOM_ID: u64 = 108;
 /// Plus the generation of the sheet of application pictures.
 pub const ICONS_ID_BASE: u64 = 1 << 58;
 
@@ -660,6 +661,11 @@ fn align_of(role: &str) -> Align {
     }
 }
 
+/// The Config page of the game has heavier, narrower letters than its other lists (footage frame 7950).
+fn is_narrow(role: &str) -> bool {
+    ["config_", "setting", "preview_"].iter().any(|p| role.starts_with(p))
+}
+
 pub fn text_specs(
     runs: &[TextRun],
     viewport: [f32; 4],
@@ -680,6 +686,7 @@ pub fn text_specs(
                 color: t.color,
                 marquee_t: marquee_clock.filter(|_| t.role == "row" && t.selected),
                 align: align_of(t.role),
+                narrow: is_narrow(t.role),
             }
         })
         .collect();
@@ -694,6 +701,7 @@ pub fn text_specs(
             color: [255, 214, 122, 255],
             marquee_t: None,
             align: Align::Left,
+            narrow: false,
         });
     }
     v
@@ -742,6 +750,7 @@ fn camp_layers(
             }
             // Later planes cover the earlier ones, so they also take the shadow away.
             Piece::Shape(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(SHAPE_STENCIL)),
+            Piece::OnPlate(s) => shape_to_item_stencil(s, white, viewport, StencilMode::TestEqual(PLATE_STENCIL)),
             Piece::Sprite(s) => sprite(s)?,
             Piece::Plg { name, pos, scale, angle, tint } => {
                 let s = plg_shape(plg, name, *pos, *scale, *angle, *tint).map_err(|e| AppError::Render(e.to_string()))?;
@@ -797,7 +806,7 @@ pub fn build_skill_items(
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
     let s = skill_scene(state, data, clock).map_err(|e| AppError::Render(e.to_string()))?;
-    let art = Art { under: s.under, front: s.front, shapes: s.shapes, sprites: s.sprites, icons: s.icons, texts: s.texts };
+    let art = Art { under: s.under, front: s.front, shapes: s.shapes, sprites: s.sprites, icons: s.icons, texts: s.texts, picture: None };
     camp_layers(art, plg, sheet, icons, Some(clock), banner, white, viewport)
 }
 
@@ -816,17 +825,43 @@ pub fn build_system_items(
     camp_layers(art, &data.plg, sheet, icons, None, banner, white, viewport)
 }
 
+/// `classroom`: the picture of the game's brightness setting; without it the light is shown on plain white.
 pub fn build_config_items(
     state: &ConfigState,
-    data: &ConfigData,
+    plg: &p3r_data::Plg,
+    classroom: Option<&Arc<Texture>>,
     sheet: &Sheet,
     icons: &IconSheet,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
-    let art = config_scene(state, data).map_err(|e| AppError::Render(e.to_string()))?;
-    camp_layers(art, &data.plg, sheet, icons, None, banner, white, viewport)
+    let art = config_scene(state);
+    let picture = art.picture;
+    let mut layers = camp_layers(art, plg, sheet, icons, None, banner, white, viewport)?;
+    if let Some(p) = picture {
+        layers.over.extend(day_and_evening(&p, classroom.unwrap_or(white), viewport));
+    }
+    Ok(layers)
+}
+
+/// The picture by day at the left of a slanted line and in the light of the evening at its right.
+fn day_and_evening(p: &p3r_ui::PictureAt, texture: &Arc<Texture>, viewport: [f32; 4]) -> [UiItem; 2] {
+    let [x, y, w, h] = p.rect;
+    let (top, foot) = (0.5 + 0.06, 0.5 - 0.06);
+    let part = |ends: [[f32; 2]; 2], light: [f32; 3]| {
+        let [r, g, b] = light.map(|c| (c * 255.0).round() as u8);
+        let v = |u: f32, v: f32| UiVertex { pos: to_output([x + p.lean * (1.0 - v) + (w - p.lean) * u, y + h * v], viewport), uv: [u, v], rgba: [r, g, b, 255] };
+        UiItem {
+            vertices: vec![v(ends[0][0], 0.0), v(ends[0][1], 0.0), v(ends[1][0], 1.0), v(ends[1][1], 1.0)],
+            indices: vec![0, 1, 2, 2, 1, 3],
+            texture: Arc::clone(texture),
+            texture_id: Some(CLASSROOM_ID),
+            blend: Blend::Alpha,
+            stencil: StencilMode::None,
+        }
+    };
+    [part([[0.0, top], [0.0, foot]], [1.0; 3]), part([[top, 1.0], [foot, 1.0]], p.light)]
 }
 
 /// The changeable keys as they are now, for the Shortcuts page.
@@ -837,14 +872,14 @@ pub fn key_rows(settings: &std::path::Path) -> Vec<p3r_ui::KeyRow> {
 
 pub fn build_shortcuts_items(
     keys: &p3r_ui::KeysState,
-    data: &ConfigData,
+    plg: &p3r_data::Plg,
     sheet: &Sheet,
     icons: &IconSheet,
     banner: Option<&str>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
-    camp_layers(shortcuts_scene(keys), &data.plg, sheet, icons, None, banner, white, viewport)
+    camp_layers(shortcuts_scene(keys), plg, sheet, icons, None, banner, white, viewport)
 }
 
 pub fn build_camp_items(
@@ -863,6 +898,14 @@ pub fn build_camp_items(
 /// The sprite sheet of the sub-screens.
 pub fn load_sheet(pack: &Pack, spr: &Spr) -> Result<Sheet, AppError> {
     Sheet::build(spr, |name| load_tex(pack, &format!("Xrd777/UI/Camp/Root/Texture/{name}")))
+}
+
+/// On Config he stands further right than in the game: the pages and their controls need the room.
+pub fn stand_aside(his: &mut [UiItem], screen: Screen, viewport: [f32; 4]) {
+    if screen == Screen::Config {
+        let by = 380.0 * viewport[2] / CANVAS[0];
+        his.iter_mut().flat_map(|i| i.vertices.iter_mut()).for_each(|v| v.pos[0] += by);
+    }
 }
 
 /// How Makoto stands on a screen.
