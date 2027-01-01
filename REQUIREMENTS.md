@@ -1,4 +1,4 @@
-# Project Requirements (`p3r-desktop-fresh`)
+# Project Requirements (`p3r-linux-rice`)
 
 > Pure user requirements, hard constraints, and aesthetic goals — with zero inherited implementation architecture so design can start completely fresh.
 

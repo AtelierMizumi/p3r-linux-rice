@@ -1,16 +1,16 @@
 {
   "permissions": {
     "deny": [
-      "Read(/home/thuanc177/Projects/Apps/p3r-linux-rice/**)",
-      "Read(~/Projects/Apps/p3r-linux-rice/**)",
-      "Glob(/home/thuanc177/Projects/Apps/p3r-linux-rice/**)",
-      "Glob(~/Projects/Apps/p3r-linux-rice/**)",
-      "Grep(/home/thuanc177/Projects/Apps/p3r-linux-rice/**)",
-      "Grep(~/Projects/Apps/p3r-linux-rice/**)",
-      "Edit(/home/thuanc177/Projects/Apps/p3r-linux-rice/**)",
-      "Edit(~/Projects/Apps/p3r-linux-rice/**)",
-      "Write(/home/thuanc177/Projects/Apps/p3r-linux-rice/**)",
-      "Write(~/Projects/Apps/p3r-linux-rice/**)",
+      "Read(/home/thuanc177/Projects/Apps/p3r-linux-rice-legacy/**)",
+      "Read(~/Projects/Apps/p3r-linux-rice-legacy/**)",
+      "Glob(/home/thuanc177/Projects/Apps/p3r-linux-rice-legacy/**)",
+      "Glob(~/Projects/Apps/p3r-linux-rice-legacy/**)",
+      "Grep(/home/thuanc177/Projects/Apps/p3r-linux-rice-legacy/**)",
+      "Grep(~/Projects/Apps/p3r-linux-rice-legacy/**)",
+      "Edit(/home/thuanc177/Projects/Apps/p3r-linux-rice-legacy/**)",
+      "Edit(~/Projects/Apps/p3r-linux-rice-legacy/**)",
+      "Write(/home/thuanc177/Projects/Apps/p3r-linux-rice-legacy/**)",
+      "Write(~/Projects/Apps/p3r-linux-rice-legacy/**)",
 
       "Read(/home/thuanc177/.cache/p3r-rice/**)",
       "Read(~/.cache/p3r-rice/**)",

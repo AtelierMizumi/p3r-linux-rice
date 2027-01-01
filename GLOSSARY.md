@@ -1,6 +1,6 @@
 # Domain Glossary
 
-Canonical domain terminology for `p3r-desktop-fresh`.
+Canonical domain terminology for `p3r-linux-rice`.
 
 ## Camp Overlay
 The full-screen Wayland layer-shell menu surface hosted by `p3r-daemon` above active windows. It remains hidden and consumes zero render frames until toggled by the user.

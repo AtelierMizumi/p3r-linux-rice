@@ -17,7 +17,7 @@
 
 ## Global Constraints
 
-- **Clean-room (`ACCESS-POLICY.md`):** Never read, search, or cite `~/Projects/Apps/p3r-linux-rice/`, `/mnt/Baracuda/Archives/p3r-legacy-quarantine/`, `~/Projects/_workspace/`, `legacy-gemini`, or `P3R_AES_KEY`.
+- **Clean-room (`ACCESS-POLICY.md`):** Never read, search, or cite `~/Projects/Apps/p3r-linux-rice-legacy/`, `/mnt/Baracuda/Archives/p3r-legacy-quarantine/`, `~/Projects/_workspace/`, `legacy-gemini`, or `P3R_AES_KEY`.
 - **Nothing built by eye:** Key bindings come from `P3R/Config/DefaultInput.ini` plus the explicit documented PC alias layer; UI audio cues come directly from `$P3R_EXTRACT_DIR/audio/cues/` listed in `$P3R_EXTRACT_DIR/audio/manifest.json`. Any chosen desktop constant (key repeat fallback defaults, alias defaults, crash-loop threshold/backoff, preedit bracket styling) is recorded in `data/unknown.json`.
 - **Zero `sudo` & host-session preservation:** Agents NEVER run `sudo`. Existing `/usr/share/wayland-sessions/plasma.desktop`, `niri.desktop`, and user `~/.config/niri` MUST remain completely untouched. SDDM installation scripts are owner-run only (`--dry-run` and temp `--prefix` tested in CI/local shell tests).
 - **Intel iGPU only & clean child env:** Spawned processes (`pw-play`, launched apps, fallback terminal) strip `P3R_PACK`, `P3R_APPS_DIR`, `P3R_RECENTS`, `VK_DRIVER_FILES` (when daemon-restricted), and `P3R_DRIVER_RESTRICTED`. Zero `nvidia_device_fds`.

@@ -26,7 +26,7 @@ Milestone 10 (M10) delivers dedicated, native Persona 3 Reload sub-screens for a
   - Routed all 9 Root entries via `Screen::Camp(CampScreenKind)` and `Action::OpenCamp` / `Action::RunCamp`.
   - Added `hit_test_camp`, `hover_camp`, `click_camp`, and calendar month scrolling while suppressing redundant hover redraws and disabling `zwp_text_input_v3` IME outside `Skill`.
 - `screens.rs`: Added `CampStageAssets` loading `A_PC0051_UIA0005_BASE_CampItemStart.glb` & `CampItemLoop.glb` and mapped each M10 screen to its matching `DT_CampCameraTable` camera and look-adjust entry (`Item`, `Equip`, `Persona`, `Status`, `Quest`, `Commu`, `Calender`).
-- Updated [docs/keybindings.md](file:///home/thuanc177/Projects/Apps/p3r-desktop-fresh/docs/keybindings.md) for all 9 Root entries, `r`/`F5` refresh, and M10 deep-links.
+- Updated [docs/keybindings.md](file:///home/thuanc177/Projects/Apps/p3r-linux-rice/docs/keybindings.md) for all 9 Root entries, `r`/`F5` refresh, and M10 deep-links.
 
 ## 3. Offscreen Visual Inspection & Polish
 Rendered 1920x1080 offscreen PNGs via `preview_offscreen` and inspected every file with `read_file`:
