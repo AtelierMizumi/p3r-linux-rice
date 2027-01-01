@@ -178,6 +178,17 @@ else
   bad "p3r-niri-session exports the IME env to niri (rc=$rc)"
 fi
 
+# The typing programs are optional. An input method that is not there must not be named to every Qt and X11 program.
+mkdir -p "$W/bin-without-fcitx" "$W/plain-home"
+ln -s /usr/bin/* "$W/bin-without-fcitx/"; rm -f "$W/bin-without-fcitx/"fcitx5*
+env -u QT_IM_MODULE -u XMODIFIERS -u SDL_IM_MODULE HOME="$W/plain-home" PATH="$W/bin-without-fcitx" \
+  NIRI_ENV_LOG="$W/niri-plain.env" P3R_NIRI_BIN="$W/session-stub-bin/niri" "$SESSION_SCRIPT" >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 0 && -s "$W/niri-plain.env" ]] && ! grep -qE '^(QT_IM_MODULE|XMODIFIERS|SDL_IM_MODULE)=' "$W/niri-plain.env"; then
+  pass "p3r-niri-session names no input method where fcitx5 is not installed"
+else
+  bad "p3r-niri-session names no input method where fcitx5 is not installed (rc=$rc)"
+fi
+
 NIRI_ENV_LOG="$W/niri-safe.env" P3R_NIRI_BIN="$W/session-stub-bin/niri" "$SESSION_SCRIPT" --safe >/dev/null 2>&1; rc=$?
 if [[ $rc -eq 2 && ! -e "$W/niri-safe.env" ]]; then
   pass "p3r-niri-session has no safe mode"
@@ -251,6 +262,17 @@ X
     bad "install-session installs session + shell + sddm theme and no wallpaper cleanly"
   fi
 
+  # On another machine the interface has only the fonts that come with it.
+  has_fonts() {
+    local f names; names="$(fc-scan --format '%{family}\n' "$W"/fonts/p3r-desktop/*/*.ttf)"
+    for f in "Be Vietnam Pro" "Barlow Condensed" "JetBrains Mono"; do grep -q "^$f" <<< "$names" || return 1; done
+  }
+  if diff -r "$ROOT/fonts" "$W/fonts/p3r-desktop" && has_fonts; then
+    pass "install-session installs the fonts of the interface"
+  else
+    bad "install-session installs the fonts of the interface"
+  fi
+
   # Everything the shell loads at run time is installed: a missing script or shader is a blank desktop.
   if diff -r "$ROOT/shell/p3r-shell" "$W/inst-share/p3r-shell" -x '*.frag' -x '*.sh' >"$W/shell.diff" 2>&1; then
     pass "install-session installs every file of the shell"
@@ -295,7 +317,7 @@ X
   fi
 
   if "$UNINSTALL_SCRIPT" --bin-dir "$W/inst-bin" --wayland-sessions-dir "$W/inst-ws" --share-dir "$W/inst-share" --sddm-conf-dir "$W/inst-sddm-conf" --sddm-themes-dir "$W/inst-sddm-themes" >/dev/null 2>&1 \
-    && [[ ! -e "$W/inst-bin/p3r-daemon" && ! -e "$W/inst-bin/p3r-niri-session" && ! -e "$W/inst-share/p3r-niri.kdl" && ! -e "$W/inst-share/p3r-mako.conf" && ! -e "$W/inst-share/p3r-kitty.conf" && ! -e "$W/inst-share/kitty" && ! -e "$W/inst-share/wallpaper.png" && ! -e "$W/inst-share/p3r-shell" && ! -e "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && ! -e "$W/inst-sddm-conf/20-p3r-sddm.conf" && ! -e "$W/inst-sddm-conf/40-p3r-login.conf" && ! -e "$W/inst-sddm-themes/p3r-reload" ]]; then
+    && [[ ! -e "$W/inst-bin/p3r-daemon" && ! -e "$W/inst-bin/p3r-niri-session" && ! -e "$W/inst-share/p3r-niri.kdl" && ! -e "$W/inst-share/p3r-mako.conf" && ! -e "$W/inst-share/p3r-kitty.conf" && ! -e "$W/inst-share/kitty" && ! -e "$W/inst-share/wallpaper.png" && ! -e "$W/inst-share/p3r-shell" && ! -e "$W/fonts/p3r-desktop" && ! -e "$W/inst-ws/p3r-niri.desktop" && ! -e "$W/inst-ws/p3r-niri-safe.desktop" && ! -e "$W/inst-sddm-conf/20-p3r-sddm.conf" && ! -e "$W/inst-sddm-conf/40-p3r-login.conf" && ! -e "$W/inst-sddm-themes/p3r-reload" ]]; then
     pass "uninstall-session removes p3r-niri bundle, shell, and sddm theme cleanly"
   else
     bad "uninstall-session removes p3r-niri bundle, shell, and sddm theme cleanly"

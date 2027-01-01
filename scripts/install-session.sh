@@ -119,6 +119,7 @@ target_desktop="$ws_dir/p3r-niri.desktop"
 target_safe_desktop="$ws_dir/p3r-niri-safe.desktop"
 target_sddm_conf="$sddm_conf_dir/20-p3r-sddm.conf"
 target_theme_dir="$sddm_themes_dir/p3r-reload"
+target_fonts="$(dirname "$share_dir")/fonts/p3r-desktop"
 
 guard_managed_file "$target_desktop"
 if [[ "$install_sddm_theme" -eq 1 ]]; then
@@ -150,6 +151,11 @@ for f in "$ROOT/shell/p3r-shell/"*.{qml,js,wav} "$ROOT/shell/p3r-shell/shaders/"
   [[ -f "$f" ]] || continue
   run_or_print install -m 0644 "$f" "$share_dir/p3r-shell/${f#"$ROOT/shell/p3r-shell/"}"
 done
+# For every user: the login screen runs as one of its own.
+for f in "$ROOT/fonts/"*/*; do
+  run_or_print install -D -m 0644 "$f" "$target_fonts/${f#"$ROOT/fonts/"}"
+done
+if [[ "$dry_run" -eq 0 ]] && command -v fc-cache >/dev/null 2>&1; then fc-cache "$target_fonts" || true; fi
 if [[ -n "$desktop_wallpaper" ]]; then
   run_or_print install -m 0644 "$desktop_wallpaper" "$share_dir/wallpaper.png"
 elif [[ -f "$share_dir/wallpaper.png" ]]; then

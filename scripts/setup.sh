@@ -8,6 +8,9 @@ DATA="${XDG_DATA_HOME:-$HOME/.local/share}/p3r-desktop"
 # Everything under $DATA that is built from the game. pack-dev is the one the menu cannot start without.
 PARTS=(pack-dev title hud midnight day-change login space soul boot sounds)
 
+# The desktop starts without these, but something in it does nothing then.
+OPTIONAL=(sddm kitty wl-copy cliphist brightnessctl jq nmcli nmtui bluetoothctl wpctl pw-play xdg-open dbus-monitor notify-send xwayland-satellite)
+
 usage() {
   cat <<'EOF'
 usage: scripts/setup.sh [--assets FILE] [options]     install on this machine
@@ -21,6 +24,7 @@ usage: scripts/setup.sh [--assets FILE] [options]     install on this machine
   --login-theme     with --update: choose the P3R login screen again if another theme was chosen since
   --boot-menu       also put the P3R picture and colours on the Limine boot menu; the boot entries stay as they are
   --no-packages     install no packages; the programs must be there already
+  --typing          also install Vietnamese and Japanese typing: fcitx5 and a font for it, about 330 MB
   --yes             do not ask before starting
   --dry-run         print the commands instead of running them
 EOF
@@ -30,7 +34,7 @@ say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-action=install assets="" without_assets=0 login_theme=auto boot_menu=0 packages=1 yes=0 dry=0 export_to=""
+action=install assets="" without_assets=0 login_theme=auto boot_menu=0 packages=1 typing=0 yes=0 dry=0 export_to=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --update) action=update; yes=1; shift ;;
@@ -42,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --no-login-theme) login_theme=no; shift ;;
     --boot-menu) boot_menu=1; shift ;;
     --no-packages) packages=0; shift ;;
+    --typing) typing=1; shift ;;
     --yes|-y) yes=1; shift ;;
     --dry-run) dry=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -69,25 +74,39 @@ distro_family() {
   done
 }
 
-# Needed to build and to start.
+# Needed to build, to start, and for what the menu and the bar do.
 needed_packages() {
   case "$1" in
-    arch) echo "base-devel git rust python python-pillow python-numpy niri quickshell xwayland-satellite qt6-declarative qt6-quick3d qt6-5compat libxkbcommon wayland vulkan-icd-loader kitty mako wl-clipboard cliphist brightnessctl networkmanager bluez-utils wireplumber pipewire libnotify xdg-desktop-portal-gnome xdg-desktop-portal-gtk sddm" ;;
-    fedora) echo "gcc git cargo python3 python3-pillow python3-numpy niri quickshell xwayland-satellite qt6-qtdeclarative qt6-qtquick3d qt6-qt5compat libxkbcommon-devel wayland-devel vulkan-loader mesa-vulkan-drivers kitty mako wl-clipboard cliphist brightnessctl NetworkManager bluez wireplumber pipewire-utils libnotify xdg-desktop-portal-gnome xdg-desktop-portal-gtk sddm" ;;
-    suse) echo "gcc git cargo python3 niri quickshell xwayland-satellite qt6-declarative-imports qt6-quick3d-imports qt6-qt5compat-imports libxkbcommon-devel wayland-devel libvulkan1 kitty mako wl-clipboard cliphist brightnessctl NetworkManager bluez wireplumber pipewire-tools libnotify-tools xdg-desktop-portal-gnome xdg-desktop-portal-gtk sddm-qt6" ;;
-    debian) echo "build-essential git cargo pkg-config python3 python3-pil python3-numpy niri quickshell xwayland-satellite qml6-module-qtquick3d qml6-module-qtquick-controls qml6-module-qt5compat-graphicaleffects libxkbcommon-dev libwayland-dev libvulkan1 mesa-vulkan-drivers kitty mako-notifier wl-clipboard cliphist brightnessctl network-manager bluez wireplumber pipewire-bin libnotify-bin xdg-desktop-portal-gnome xdg-desktop-portal-gtk sddm" ;;
+    arch) echo "gcc pkgconf git rust python jq niri quickshell xwayland-satellite qt6-declarative qt6-quick3d libxkbcommon wayland vulkan-icd-loader kitty mako wl-clipboard cliphist brightnessctl networkmanager bluez-utils wireplumber pipewire pipewire-audio libnotify xdg-utils xdg-desktop-portal-gnome xdg-desktop-portal-gtk sddm" ;;
+    fedora) echo "gcc pkgconf-pkg-config git cargo python3 jq niri quickshell xwayland-satellite qt6-qtdeclarative qt6-qtquick3d libxkbcommon-devel wayland-devel vulkan-loader mesa-vulkan-drivers kitty mako wl-clipboard cliphist brightnessctl NetworkManager NetworkManager-tui bluez wireplumber pipewire-utils libnotify dbus-tools xdg-utils xdg-desktop-portal-gnome xdg-desktop-portal-gtk sddm" ;;
+    suse) echo "gcc pkgconf-pkg-config git cargo python3 jq niri quickshell xwayland-satellite qt6-declarative-imports qt6-quick3d-imports libxkbcommon-devel wayland-devel libvulkan1 kitty mako wl-clipboard cliphist brightnessctl NetworkManager NetworkManager-tui bluez wireplumber pipewire-tools libnotify-tools dbus-1-tools xdg-utils xdg-desktop-portal-gnome xdg-desktop-portal-gtk sddm-qt6" ;;
+    debian) echo "gcc pkgconf git cargo python3 jq niri quickshell xwayland-satellite qml6-module-qtquick3d qml6-module-qtquick-controls libxkbcommon-dev libwayland-dev libvulkan1 mesa-vulkan-drivers kitty mako-notifier wl-clipboard cliphist brightnessctl network-manager network-manager-tui bluez wireplumber pipewire-bin libnotify-bin dbus-bin xdg-utils xdg-desktop-portal-gnome xdg-desktop-portal-gtk sddm" ;;
   esac
 }
 
-# The desktop works without these: typing Vietnamese and Japanese, the file manager in the terminal, more glyphs,
-# the brightness of monitors, the night light, recording the screen.
+# The desktop works without these: the file manager in the terminal, the interface font, battery and power mode,
+# the window that asks for the administrator's password, the brightness of monitors, the night light, recording.
 extra_packages() {
   case "$1" in
-    arch) echo "fcitx5 fcitx5-unikey fcitx5-mozc fcitx5-gtk fcitx5-qt yazi noto-fonts-cjk adwaita-fonts upower power-profiles-daemon polkit-kde-agent ddcutil wlsunset wf-recorder" ;;
-    fedora) echo "fcitx5 fcitx5-unikey fcitx5-mozc google-noto-sans-cjk-fonts adwaita-sans-fonts upower polkit-kde ddcutil wlsunset wf-recorder" ;;
-    suse) echo "fcitx5 fcitx5-unikey fcitx5-mozc yazi google-noto-sans-cjk-fonts adwaita-fonts upower power-profiles-daemon polkit-kde-agent-6 ddcutil wlsunset wf-recorder" ;;
-    debian) echo "fcitx5 fcitx5-unikey fcitx5-mozc fonts-noto-cjk fonts-adwaita upower power-profiles-daemon polkit-kde-agent-1 ddcutil wlsunset wf-recorder" ;;
+    arch) echo "yazi adwaita-fonts upower power-profiles-daemon mate-polkit ddcutil wlsunset wf-recorder" ;;
+    fedora) echo "adwaita-sans-fonts upower mate-polkit ddcutil wlsunset wf-recorder" ;;
+    suse) echo "yazi adwaita-fonts upower power-profiles-daemon mate-polkit ddcutil wlsunset wf-recorder" ;;
+    debian) echo "fonts-adwaita upower power-profiles-daemon mate-polkit ddcutil wlsunset wf-recorder" ;;
   esac
+}
+
+# Only with --typing: most of the download is the Japanese font.
+typing_packages() {
+  case "$1" in
+    arch) echo "fcitx5 fcitx5-unikey fcitx5-mozc fcitx5-gtk fcitx5-qt noto-fonts-cjk" ;;
+    fedora|suse) echo "fcitx5 fcitx5-unikey fcitx5-mozc google-noto-sans-cjk-fonts" ;;
+    debian) echo "fcitx5 fcitx5-unikey fcitx5-mozc fonts-noto-cjk" ;;
+  esac
+}
+
+# Arch starts without a sound server for the programs that speak PulseAudio, such as Firefox.
+sound_packages() {
+  [[ "$1" != arch ]] || pacman -Q pulseaudio >/dev/null 2>&1 || echo pipewire-pulse
 }
 
 # The Vulkan driver of the cards in this machine; the other families ship them all in one package.
@@ -116,7 +135,10 @@ is_available() { # FAMILY PACKAGE
 install_packages() {
   local family="$1" p
   local -a wanted=() found=() absent=()
-  read -r -a wanted <<< "$(needed_packages "$family") $(driver_packages "$family" | tr '\n' ' ') $(extra_packages "$family")"
+  read -r -a wanted <<< "$(needed_packages "$family") $(driver_packages "$family" | tr '\n' ' ') $(sound_packages "$family") $(extra_packages "$family")"
+  if [[ "$typing" -eq 1 ]]; then
+    local -a more; read -r -a more <<< "$(typing_packages "$family")"; wanted+=("${more[@]}")
+  fi
   case "$family" in
     # A fresh Arch has old package lists; refreshing them alone would leave a half-upgraded system.
     arch) run sudo pacman -Syu --needed "${ask[@]}" ;;
@@ -193,7 +215,7 @@ check() {
   echo "distribution: ${family:-not known, install the programs yourself and use --no-packages}"
   absent="$(missing_programs cargo git python3 niri quickshell)"
   if [[ -n "$absent" ]]; then echo "missing, needed: $absent"; gap=1; else echo "programs: all needed ones are there"; fi
-  absent="$(missing_programs sddm kitty wl-copy cliphist brightnessctl nmcli bluetoothctl wpctl fcitx5 notify-send yazi ddcutil wlsunset wf-recorder xwayland-satellite)"
+  absent="$(missing_programs "${OPTIONAL[@]}" fcitx5 yazi ddcutil wlsunset wf-recorder)"
   [[ -z "$absent" ]] || echo "missing, optional: $absent"
   if [[ -d "$DATA/pack-dev" ]]; then echo "assets: $DATA"; else echo "assets: none, see docs/install-assets.md"; gap=1; fi
   if have p3r-daemon; then p3r-daemon gpu || gap=1; else echo "desktop: not installed yet"; gap=1; fi
@@ -277,4 +299,6 @@ fi
 
 say "Done"
 if [[ "$dry" -eq 0 ]]; then p3r-daemon gpu || warn "no usable graphics card found; see 'p3r-daemon gpu'"; fi
+absent=""; [[ "$action" != update || "$dry" -eq 1 ]] || absent="$(missing_programs "${OPTIONAL[@]}")"
+[[ -z "$absent" ]] || warn "used by this version, new since you installed or never there: ${absent% }. scripts/setup.sh without --update installs them"
 echo "Log out and choose 'P3R Desktop (Niri)'. If it is already running, log out and in again to get the new version."

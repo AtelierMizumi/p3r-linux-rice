@@ -56,6 +56,43 @@ t_fedora() { os fedora; setup --yes --dry-run && [[ "$out" == *"dnf install -y"*
 check "Fedora uses dnf" t_fedora
 t_debian() { os ubuntu debian; setup --yes --dry-run && [[ "$out" == *"left out: niri"* && "$out" == *"apt-get install -y"* ]]; }
 check "Debian relatives use apt with the niri that is there already" t_debian
+# Every program the desktop calls has to come with it, on each distribution under its own name.
+declare -A brings=(
+  [arch]="jq xdg-utils pipewire-audio networkmanager mate-polkit gcc pkgconf"
+  [fedora]="jq xdg-utils pipewire-utils NetworkManager-tui dbus-tools mate-polkit gcc pkgconf-pkg-config"
+  [suse]="jq xdg-utils pipewire-tools NetworkManager-tui dbus-1-tools mate-polkit gcc pkgconf-pkg-config"
+  [debian]="jq xdg-utils pipewire-bin network-manager-tui dbus-bin mate-polkit gcc pkgconf"
+)
+t_brings() {
+  local f p
+  for f in arch fedora suse debian; do
+    os "$f"; setup --yes --dry-run || return 1
+    for p in ${brings[$f]}; do [[ " $out " == *" $p "* ]] || { echo "  $f lacks $p"; return 1; }; done
+  done
+}
+check "the programs the desktop calls are installed on every distribution" t_brings
+t_slim() {
+  local f
+  for f in arch fedora suse debian; do
+    os "$f"; setup --yes --dry-run || return 1
+    [[ "$out" != *kde* && "$out" != *plasma* && "$out" != *numpy* && "$out" != *pil* && "$out" != *5compat* && "$out" != *base-devel* && "$out" != *build-essential* ]] || { echo "  $f"; return 1; }
+  done
+}
+check "nothing of Plasma, no tools for building the assets, nothing unused" t_slim
+t_typing() {
+  local f
+  for f in arch fedora suse debian; do
+    os "$f"; setup --yes --dry-run && [[ "$out" != *fcitx5* && "$out" != *mozc* && "$out" != *cjk* ]] || return 1
+    setup --yes --dry-run --typing && [[ "$out" == *fcitx5-unikey* && "$out" == *fcitx5-mozc* && "$out" == *cjk* ]] || return 1
+  done
+}
+check "Vietnamese and Japanese typing comes with --typing only" t_typing
+t_pulse() {
+  os arch; setup --yes --dry-run && [[ "$out" != *pipewire-pulse* ]] || return 1
+  cp "$W/bin/pacman" "$W/pacman"; printf '#!/usr/bin/env bash\n[[ "$*" != "-Q pulseaudio" ]]\n' > "$W/bin/pacman"
+  setup --yes --dry-run; local rc=$?; mv "$W/pacman" "$W/bin/pacman"; [[ $rc -eq 0 && "$out" == *pipewire-pulse* ]]
+}
+check "programs get their sound through PipeWire, unless PulseAudio is there already" t_pulse
 # Every program of this machine but niri.
 mkdir "$W/no-niri"; find /usr/bin -maxdepth 1 ! -name niri ! -type d -exec ln -s -t "$W/no-niri" {} +
 t_no_niri() {
@@ -91,6 +128,16 @@ t_theme_update() {
   [[ $rc -eq 0 && "$out" == *"keeps the theme 'other'"* && "$(cat "$W/calls")" != *tee* ]]
 }
 check "an update does not change the login theme chosen since" t_theme_update
+# Every program of this machine but nmtui, which an install from before it was used does not have.
+mkdir "$W/no-nmtui"; find /usr/bin -maxdepth 1 ! -name nmtui ! -type d -exec ln -s -t "$W/no-nmtui" {} +
+t_update_names() {
+  printf '#!/usr/bin/env bash\n' > "$W/bin/git"; chmod +x "$W/bin/git"
+  : > "$W/calls"
+  out="$(env PATH="$W/bin:$W/no-nmtui" HOME="$W/home" XDG_DATA_HOME="$W/home/data" P3R_OS_RELEASE="$W/os-release" P3R_DRM_DIR="$W/drm" \
+    P3R_SDDM_CONF_DIR="$W/conf" P3R_OSTREE_MARK="$W/ostree" "$SETUP" --update </dev/null 2>&1)"; local rc=$?; rm "$W/bin/git"
+  [[ $rc -eq 0 && "$out" == *"new since you installed"*nmtui* ]]
+}
+check "an update names the programs that are new and not there" t_update_names
 t_boot() {
   setup --yes --no-packages && [[ "$(cat "$W/calls")" != *limine* ]] || return 1
   setup --yes --no-packages --boot-menu && [[ "$(cat "$W/calls")" != *limine* && "$out" == *"no picture for the boot menu"* ]] || return 1
