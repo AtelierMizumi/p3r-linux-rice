@@ -44,8 +44,8 @@ Trong menu: phím mũi tên để đi, `Enter` để chọn, `Tab` để sang tr
 | **Config** | Những thứ đặt một lần rồi giữ: chuyển động, tiếng, ánh sáng ấm, touchpad, chuột, bàn phím, lúc rời máy | `Super+Alt+S` |
 
 Trong **Config**, `←` `→` đổi giá trị và có tác dụng ngay, `Del` đưa về mặc định, `Tab` sang nhóm kế. `Enter` bật tắt, hoặc mở danh sách giá trị. `Esc` về danh mục bên trái.
-Khung bên phải cho xem trước: các cột nhảy theo tiếng đang phát, ảnh lớp học cho thấy ánh sáng ấm, còn ô trong **Input** để thử chuột,
-con lăn và giữ phím. "Set in niri.kdl" nghĩa là file riêng của bạn đang quyết định mục đó.
+Trang Sound cho thấy tiếng đang phát, ảnh lớp học cho thấy ánh sáng ấm, còn Keyboard có ô để thử giữ phím và hình bố cục bàn phím.
+"Set in niri.kdl" nghĩa là file riêng của bạn đang quyết định mục đó.
 Thứ hay chỉnh thì ở trang khác: âm lượng và độ sáng ở **Equip**, Wi-Fi ở **Social Link**, chế độ nguồn ở **Stats**.
 **Social Link › Wi-Fi › More** mở cửa sổ cho mạng ẩn, mạng trường/công ty cần tài khoản, DNS và VPN.
 **Config › Power** đặt sau bao lâu không đụng máy thì tắt màn hình, khóa máy. Cả hai mặc định là không.
@@ -106,7 +106,7 @@ Tin mới trượt ra như một dòng trong màn MAIL của game. Người gử
 
 ## 7. Gõ tiếng Việt và tiếng Nhật
 
-Cần Fcitx5 với Unikey (hoặc Lotus) và Mozc (hoặc Anthy).
+Cần Fcitx5 với Unikey (hoặc Lotus) và Mozc (hoặc Anthy). Cài bằng `scripts/setup.sh --typing`; không có tuỳ chọn này thì setup bỏ qua chúng.
 
 | Phím | Việc |
 |---|---|

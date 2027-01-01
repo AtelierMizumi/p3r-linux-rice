@@ -43,9 +43,10 @@ Arrow keys move, `Enter` chooses, `Tab` goes to the next page, `Escape` goes bac
 | **System** | Lock, sleep, log out, restart, shut down | |
 | **Config** | What stays as you choose it: motion, sounds, night light, touchpad, mouse, keyboard, screens off and lock while you are away (both off until you choose a time) | `Super+Alt+S` |
 
-In **Config**, `←` `→` change a line at once, `Del` gives it its first value back, `Tab` goes to the next group. A `*` marks what
-you changed. The box at the right shows what a choice does: the bars move with what is playing, the classroom shows the night
-light, and the field in Input takes your pointer, your wheel and a held key. "Set in niri.kdl" means your own file decides.
+In **Config** the groups are on the left and their settings on the right. `←` `→` change a setting at once, `Enter` switches it
+or opens its list, `Del` gives it its first value back, `Tab` goes to the next group and `Esc` back to the groups. Sound shows
+what is playing, the classroom shows the warmth of the night light, and Keyboard has a field to try a held key and a drawing of
+the layout. "Set in niri.kdl" means your own file decides.
 What you change often is elsewhere: volume and brightness on **Equip**, Wi-Fi on **Social Link** (its **More** opens hidden
 networks, school and work accounts, DNS), the power profile on **Stats**.
 
@@ -107,7 +108,8 @@ A new message slides in as a row of the game's mail screen. People are cyan, pro
 
 ## 7. Typing Vietnamese and Japanese
 
-This needs Fcitx5 with Unikey (or Lotus) and Mozc (or Anthy).
+This needs Fcitx5 with Unikey (or Lotus) and Mozc (or Anthy). `scripts/setup.sh --typing` installs them; without that option
+the setup leaves them out.
 
 | Key | What it does |
 |---|---|
@@ -187,7 +189,7 @@ All files are in `~/.config/p3r-desktop/`, and none is required.
 | `calendar.json` | Notes in the calendar: `[{"date": "2026-12-31", "title": "Visit the shrine"}]` |
 | `gpu` | The graphics card, section 10 |
 
-If the menu is too much for the machine, set Motion to Balanced or Reduced in **Config › Desktop**.
+If the menu is too much for the machine, set Animation to Balanced or Reduced in **Config › Menu**.
 
 ## 12. Update and remove
 
