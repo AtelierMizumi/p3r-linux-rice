@@ -69,6 +69,18 @@ test("the word behind the date stands whole inside the strip", () => {
   assert.equal(H.wordPlace(1)[2], 1);
 });
 
+test("inside the strip the water ends as far left of every word", () => {
+  // Widths of the word pictures; where the clock begins is far enough to the right not to matter.
+  const wide = { "HOLIDAY": 539, "WEEKDAY": 565, "WEEKEND": 557, "DARK HOUR": 583 };
+  const left = (w, clock) => H.waterLeft(w, wide[w], clock);
+  const bare = w => 600 - wide[w] + H.WORD_START[w] - left(w, 300);
+  assert.equal(left("WEEKDAY", 300), 17, "the weekday stays as it is");
+  for (const w of Object.keys(wide))
+    assert.ok(Math.abs(bare(w) - 45) <= 17, `${w}: ${bare(w)}`);
+  assert.ok(left("HOLIDAY", 300) > 70, "a shorter word has less water");
+  assert.ok(left("HOLIDAY", 60) <= 44, "the clock never stands outside it");
+});
+
 test("periods of the day", () => {
   const p = h => H.period(at(2026, 12, 22, h)).key;
   assert.deepEqual([0, 1, 5, 6, 16, 17, 21, 22, 23].map(p),

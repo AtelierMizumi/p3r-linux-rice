@@ -9,6 +9,7 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     float level;
     float wordWidth;
+    float shore; // where the water begins
     vec4 drift;
     vec2 stir;
     vec3 place; // upper edge, height and width of the word
@@ -30,7 +31,7 @@ float letters(vec2 p) {
 
 void main() {
     vec2 p = qt_TexCoord0 * vec2(600.0, 170.0);
-    vec2 u = vec2((p.x - 17.0) / 583.0, (p.y + 2.0) / 256.0);
+    vec2 u = vec2((p.x - shore) / (600.0 - shore), (p.y + 2.0) / 256.0);
     vec2 a = u + vec2(drift.x, 0.20 * level), b = u + vec2(drift.y, 0.18 * level);
     vec2 c = u + vec2(drift.z, 0.16 * level), d = u + vec2(drift.w, 0.0);
     vec3 e = texture(edges, d).rgb;

@@ -210,6 +210,16 @@ function wordPlace(tuck) {
     return [-2 + 45 * tuck, 1 - 0.2 * tuck, 1];
 }
 
+// Where the first letter begins in the picture of each word; the pictures end at the edge of the screen.
+var WORD_START = { "HOLIDAY": 64, "WEEKDAY": 27, "WEEKEND": 35, "DARK HOUR": 28 };
+
+/** Where the water behind the date begins: as far left of a short word as of a long one, and always left of the clock,
+    which begins at `clock`. */
+function waterLeft(word, width, clock) {
+    const own = 17;
+    return Math.max(own, Math.min(600 - width + WORD_START[word] - 45, clock - 16));
+}
+
 /** Which player the media keys steer: one that plays, else the one steered last, else any. */
 function pickPlayer(players, last) {
     const can = players.filter(p => p && p.canControl);

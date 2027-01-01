@@ -53,7 +53,7 @@ Item {
         Pic { id: masks; name: "masks"; visible: false }
         Pic { id: edges; name: "edges"; visible: false }
         Pic { id: warp; name: "warp"; visible: false }
-        Pic { id: word; name: "word-" + Hud.dayWord(date.now, date.darkHour).replace(" ", ""); visible: false }
+        Pic { id: word; readonly property string says: Hud.dayWord(date.now, date.darkHour); name: "word-" + says.replace(" ", ""); visible: false }
         component Tiled: ShaderEffectSource { live: false; wrapMode: ShaderEffectSource.Repeat; visible: false }
         Tiled { id: formsTile; sourceItem: forms }
         Tiled { id: masksTile; sourceItem: masks }
@@ -68,6 +68,7 @@ Item {
             property var warp: warpTile
             property var word: word
             property real wordWidth: word.implicitWidth
+            property real shore: Hud.waterLeft(word.says, wordWidth, clock.x)
             property real level: Hud.waterLevel(Hud.moonFraction(date.now))
             readonly property var run: Hud.waveDrift(date.seconds)
             property vector4d drift: Qt.vector4d(run[0], run[1], run[2], run[3])
