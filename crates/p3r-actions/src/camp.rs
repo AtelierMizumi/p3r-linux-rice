@@ -342,8 +342,17 @@ pub fn file_uri(path: &str) -> String {
     out
 }
 
+/// The list may be older than the folder; programs say nothing useful about a file that has gone.
+fn still_there(path: &str) -> Result<(), ActionError> {
+    if Path::new(path).exists() {
+        return Ok(());
+    }
+    Err(ActionError::Io("The file is not there any more.".into()))
+}
+
 /// Puts the file itself on the clipboard, to be pasted in a file manager or a chat.
 pub fn copy_file(path: &str) -> Result<(), ActionError> {
+    still_there(path)?;
     copy_bytes(format!("{}\r\n", file_uri(path)).as_bytes(), Some("text/uri-list"))
 }
 
@@ -354,6 +363,7 @@ pub fn copy_path(path: &str) -> Result<(), ActionError> {
 /// Opens the folder with the file chosen in it, or only the folder where the file manager cannot do that.
 pub fn show_in_folder(path: &str) -> Result<(), ActionError> {
     const ASK: &str = r#"gdbus call --session --timeout 5 --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.FileManager1.ShowItems "['$1']" "" || exec xdg-open "$2""#;
+    still_there(path)?;
     let folder = Path::new(path).parent().unwrap_or(Path::new("/")).to_string_lossy();
     // Nothing in the address can end the quotes: `file_uri` leaves only letters, digits and `/-_.~%`.
     start_with("sh", &["-c", ASK, "sh", &file_uri(path), &folder])
@@ -398,6 +408,7 @@ fn save_new(bytes: &[u8], folder: &Path, ext: &str) -> Result<PathBuf, ActionErr
 }
 
 pub fn open_recent_file(path: &str, _runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    still_there(path)?;
     start("xdg-open", path)
 }
 
@@ -2295,6 +2306,16 @@ pub fn sync_calendar(script: &Path, runner: &dyn CmdRunner) -> Result<(), Action
 #[cfg(test)]
 mod item_tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_has_gone_is_named_before_any_program_is_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        let path = file.to_string_lossy().into_owned();
+        assert!(still_there(&path).unwrap_err().to_string().contains("not there any more"));
+        std::fs::write(&file, "x").unwrap();
+        assert!(still_there(&path).is_ok());
+    }
 
     #[test]
     fn an_address_is_opened_only_when_it_is_all_there_is() {
