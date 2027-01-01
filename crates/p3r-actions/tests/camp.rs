@@ -524,9 +524,30 @@ fn what_is_done_to_a_window_names_it_and_goes_to_it_where_that_is_to_be_seen() {
         (WindowAct::Float, vec!["toggle-window-floating --id 7", focus]),
         (WindowAct::Centre, vec!["center-window --id 7", focus]),
         (WindowAct::Picture, vec!["screenshot-window --id 7"]),
-        (WindowAct::Close, vec!["close-window --id 7"]),
     ] {
         assert_eq!(asked(7, act), (true, does.iter().map(|s| s.to_string()).collect()), "{act:?}");
     }
-    assert_eq!(asked(8, WindowAct::Close), (false, vec![]), "it is gone already");
+    assert_eq!(asked(8, WindowAct::Centre), (false, vec![]), "it is gone already");
+}
+
+#[test]
+fn a_window_that_does_not_close_is_told_of() {
+    use p3r_actions::camp::close_window;
+    use std::time::Duration;
+    /// The window goes after so many looks at the list.
+    struct Goes(std::cell::Cell<u32>);
+    impl CmdRunner for Goes {
+        fn run(&self, _: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
+            let listed = self.0.get() > 0;
+            if args.contains(&"windows") {
+                self.0.set(self.0.get().saturating_sub(1));
+            }
+            let stdout = if listed { r#"[{"id":7,"title":"t","app_id":"kitty","workspace_id":1,"is_focused":false}]"# } else { "[]" };
+            Ok(CmdOutput { stdout: stdout.into(), stderr: String::new(), status: Some(0) })
+        }
+    }
+    assert!(close_window(7, Duration::from_secs(5), &Goes(3.into())).is_ok());
+    let stays = close_window(7, Duration::ZERO, &Goes(99.into())).unwrap_err().to_string();
+    assert!(stays.contains("still open") && stays.contains("Go there"), "{stays}");
+    assert!(close_window(7, Duration::ZERO, &Goes(0.into())).is_err(), "it was gone before");
 }

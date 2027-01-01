@@ -661,7 +661,15 @@ impl Art {
             }
         }
         self.front[front..].iter_mut().chain(&mut self.sprites[sprites..]).for_each(sprite);
-        self.shapes[shapes..].iter_mut().for_each(shape);
+        // The guide row is made of pictures that are drawn once and kept. They cannot fade either.
+        let guide = |s: &SceneItem| ["guide", "help", "key"].iter().any(|n| s.name.starts_with(n));
+        let page = self.shapes.split_off(shapes);
+        self.shapes.extend(page.into_iter().filter(|s| alpha >= 0.5 || !guide(s)).map(|mut s| {
+            if !guide(&s) {
+                shape(&mut s);
+            }
+            s
+        }));
         let text = |t: &mut TextRun| (t.x, t.y, t.color) = (t.x + dx, t.y + dy, thin(t.color));
         for i in &mut self.icons[icons..] {
             i.centre = [i.centre[0] + dx, i.centre[1] + dy];
@@ -925,5 +933,24 @@ mod water_tests {
             let (w, p) = (span(&a, i), span(&plain, i));
             assert!((w.0 - p.0).abs() < 5.0 && (w.1 - p.1).abs() < 5.0, "{w:?} {p:?}");
         }
+    }
+
+    #[test]
+    fn a_page_that_fades_leaves_the_pictures_of_its_keys_alone() {
+        // Each word of the guide row is drawn once and kept: a fading one would be a new picture in every frame.
+        let faded = |alpha: f32| {
+            let mut a = Art::default();
+            let mark = a.mark();
+            a.guide("Which one?", &[("Enter", "Go there")]);
+            a.shapes.push(slab("row", [0.0, 0.0, 9.0, 9.0], 0.0, [255; 4]));
+            a.carry(mark, [0.0, 0.0], alpha);
+            a.shapes
+        };
+        let (whole, most, little) = (faded(1.0), faded(0.7), faded(0.3));
+        assert!(whole.len() > 2 && most.len() == whole.len());
+        for (a, b) in whole.iter().zip(&most).take(whole.len() - 1) {
+            assert_eq!(a.vertices.address(), b.vertices.address(), "{}", a.name);
+        }
+        assert_eq!((most.last().unwrap().vertices[0].rgba[3], little.len(), little[0].name.as_str()), (179, 1, "row"));
     }
 }

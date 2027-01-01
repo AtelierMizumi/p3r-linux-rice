@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 // ============================================================================
 // 1. ITEM — Clipboard History & Recent Files
@@ -834,9 +834,26 @@ pub fn act_on_window(id: u64, act: WindowAct, runner: &dyn CmdRunner) -> Result<
         WindowAct::Float => run(&["toggle-window-floating", "--id", &id])?,
         WindowAct::Centre => run(&["center-window", "--id", &id])?,
         WindowAct::Picture => run(&["screenshot-window", "--id", &id])?,
-        WindowAct::Close => run(&["close-window", "--id", &id])?,
+        WindowAct::Close => return close_window(id.parse().unwrap_or_default(), Duration::from_millis(1500), runner),
     }
     if act.leaves_menu() { run(&["focus-window", "--id", &id]) } else { Ok(()) }
+}
+
+/// Asks a window to close and waits for it. Many programs ask something first, and the menu would hide that.
+pub fn close_window(id: u64, patience: Duration, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    let listed = || read_niri_windows(runner).map(|l| l.iter().any(|w| w.id == id));
+    if !listed()? {
+        return Err(ActionError::Unavailable("That window is already closed".into()));
+    }
+    runner.run("niri", &["msg", "action", "close-window", "--id", &id.to_string()])?;
+    let until = Instant::now() + patience;
+    while listed()? {
+        if Instant::now() >= until {
+            return Err(ActionError::Unavailable("It is still open and may be asking something. Go there to answer".into()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
 }
 
 pub fn focus_niri_workspace(idx: u8, runner: &dyn CmdRunner) -> Result<(), ActionError> {

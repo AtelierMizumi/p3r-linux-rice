@@ -246,6 +246,7 @@ fn run_slow(cmd: &CampCommand) -> Result<(), String> {
         CampCommand::SetConnectionActive { uuid, up, .. } => set_connection_active(uuid, *up, &OsRunner),
         CampCommand::ConnectWifi(join) => join_wifi(join, &OsRunner),
         CampCommand::Forget { uuid, .. } => forget_connection(uuid, &OsRunner),
+        CampCommand::Window { id, act } => act_on_window(*id, *act, &OsRunner),
         CampCommand::SyncCalendar { asked } => match sync_calendar(&calendar_script(), &OsRunner) {
             Err(e) if *asked => {
                 eprintln!("p3r-daemon: calendar: {e}");

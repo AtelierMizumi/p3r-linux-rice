@@ -226,8 +226,8 @@ pub(crate) fn window(state: &CampState, s: &PersonaSnapshot, a: &mut Art) {
         a.shapes.push(sheet.lay(GuideLine { text: &note, left: 62.0, base: 498.0, cap: 17.0, upright: false }.plain("meter_note", [170, 200, 255, 255])));
     }
     a.carry(mark, [kick, 470.0 * low], 1.0);
-    // The keys of the list have their place until it is gone.
-    if d.is_open() && layers(CampScreenKind::Persona, d).list == 0.0 {
+    // The keys of the list have their place until it is half gone.
+    if d.is_open() && layers(CampScreenKind::Persona, d).list < 0.5 {
         a.keys(&[("\u{2190} \u{2192}", "Turn over"), ("Enter", if d.asks() { "Close it" } else { "Do it" }), ("Esc", "List")]);
     }
 }
@@ -370,6 +370,8 @@ pub(crate) fn link(state: &CampState, a: &mut Art, plg: &Plg) -> Result<(), Scen
 
     profile(a, &l, shown.max(if before.is_some() { 1.0 } else { 0.0 }));
     // No question here: as in the game, the box of the one shown has its place.
+    // White clothes and the edge of the box lie under the keys.
+    a.shapes.push(poly("keys_back", &[[1228.0, 1002.0], [1920.0, 1002.0], [1920.0, 1080.0], [1211.0, 1080.0]], NAVY));
     a.keys(&state.link_keys());
     Ok(())
 }

@@ -284,6 +284,8 @@ impl CampCommand {
                 | Self::Forget { .. }
                 | Self::SyncCalendar { .. }
                 | Self::Refresh { rescan_wifi: true }
+                // The program may ask something first.
+                | Self::Window { act: p3r_actions::camp::WindowAct::Close, .. }
         )
     }
 }
