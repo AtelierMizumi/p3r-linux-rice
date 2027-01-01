@@ -3,6 +3,7 @@
 //! Never invokes a shell (`sh -c`) and never touches NVIDIA device nodes or PCI runtime-resuming sysfs files.
 
 use crate::runner::{strip_daemon_env, ActionError, CmdRunner};
+use crate::vitals::{Machine, Meter};
 use crate::settings::{
     find_battery_dir, read_audio, read_display, read_optional_trimmed, read_power,
     split_nmcli_terse_line, AudioState, DisplayState, PowerState,
@@ -831,13 +832,64 @@ pub struct StatusSnapshot {
     pub kernel: String,
     pub os_name: String,
     pub power: Result<PowerState, String>,
-    pub gpu_note: String,
     pub swap_used_mib: u64,
     pub swap_total_mib: u64,
     /// Bytes received and sent by real network devices since the machine started.
     pub net_bytes: Option<(u64, u64)>,
     /// Clock of the Intel GPU now and at most, in MHz.
     pub gpu_mhz: Option<(u32, u32)>,
+    /// What changes from second to second.
+    pub machine: Machine,
+}
+
+impl StatusSnapshot {
+    /// Reads again what changes from second to second. Starts no program.
+    pub fn read_again(&mut self, meter: &mut Meter) {
+        self.machine = meter.read();
+        let fresh = Vitals::read(meter.proc_root(), meter.sys_root());
+        let pct = self.machine.cpu_pct.unwrap_or(fresh.load.1);
+        (self.load_avg, self.cpu_pct) = (fresh.load.0, pct);
+        (self.mem_used_mib, self.mem_total_mib, self.mem_pct) = fresh.memory;
+        (self.swap_used_mib, self.swap_total_mib) = fresh.swap;
+        (self.battery_pct, self.battery_status) = fresh.battery;
+        (self.temp_c, self.uptime, self.net_bytes, self.gpu_mhz) = (fresh.temp_c, fresh.uptime, fresh.net_bytes, fresh.gpu_mhz);
+    }
+}
+
+/// The quick part of the snapshot.
+struct Vitals {
+    memory: (u64, u64, u8),
+    swap: (u64, u64),
+    cpu_model: String,
+    load: ([f32; 3], u8),
+    uptime: String,
+    battery: (Option<u8>, String),
+    temp_c: Option<f32>,
+    net_bytes: Option<(u64, u64)>,
+    gpu_mhz: Option<(u32, u32)>,
+}
+
+impl Vitals {
+    fn read(proc_root: &Path, sys_root: &Path) -> Self {
+        let proc = |f: &str| std::fs::read_to_string(proc_root.join(f)).unwrap_or_default();
+        let mem = proc("meminfo");
+        let (cpu_model, cores) = parse_cpuinfo(&proc("cpuinfo"));
+        let battery = find_battery_dir(sys_root).map_or((None, "AC Power".into()), |bat| {
+            let read = |f: &str| read_optional_trimmed(&bat.join(f)).ok().flatten();
+            (read("capacity").and_then(|v| v.parse().ok()), read("status").unwrap_or_else(|| "Unknown".into()))
+        });
+        Self {
+            memory: parse_meminfo(&mem),
+            swap: parse_swap(&mem),
+            cpu_model,
+            load: parse_loadavg(&proc("loadavg"), cores),
+            uptime: parse_uptime(&proc("uptime")),
+            battery,
+            temp_c: read_max_thermal_c(sys_root),
+            net_bytes: read_net_bytes(sys_root),
+            gpu_mhz: read_gpu_mhz(sys_root),
+        }
+    }
 }
 
 /// Used and total swap in MiB.
@@ -1005,72 +1057,43 @@ pub fn read_status(
     os_release_path: &Path,
     runner: &dyn CmdRunner,
 ) -> StatusSnapshot {
-    let mem_txt = std::fs::read_to_string(proc_root.join("meminfo")).unwrap_or_default();
-    let (mem_used_mib, mem_total_mib, mem_pct) = parse_meminfo(&mem_txt);
-
-    let (swap_used_mib, swap_total_mib) = parse_swap(&mem_txt);
-
-    let cpu_txt = std::fs::read_to_string(proc_root.join("cpuinfo")).unwrap_or_default();
-    let (cpu_model, cpu_cores) = parse_cpuinfo(&cpu_txt);
-
-    let load_txt = std::fs::read_to_string(proc_root.join("loadavg")).unwrap_or_default();
-    let (load_avg, cpu_pct) = parse_loadavg(&load_txt, cpu_cores);
-
-    let uptime_txt = std::fs::read_to_string(proc_root.join("uptime")).unwrap_or_default();
-    let uptime = parse_uptime(&uptime_txt);
-
+    // The programs below take longer than the meter needs between its two samples.
+    let mut meter = Meter::new(proc_root, sys_root);
     let kernel = std::fs::read_to_string(proc_root.join("osrelease"))
         .or_else(|_| std::fs::read_to_string(proc_root.join("sys/kernel/osrelease")))
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "unknown".into());
-
     let os_name = std::fs::read_to_string(os_release_path)
         .map(|s| parse_os_release(&s))
         .unwrap_or_else(|_| "Arch Linux".into());
-
     let disks = runner
         .run("df", &["-B1", "--output=target,used,size", "/", "/home"])
         .map(|o| parse_df_bytes(&o.stdout))
         .unwrap_or_default();
-
-    let (battery_pct, battery_status) = match find_battery_dir(sys_root) {
-        Some(bat) => {
-            let pct = read_optional_trimmed(&bat.join("capacity"))
-                .ok()
-                .flatten()
-                .and_then(|v| v.parse::<u8>().ok());
-            let st = read_optional_trimmed(&bat.join("status"))
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "Unknown".into());
-            (pct, st)
-        }
-        None => (None, "AC Power".into()),
-    };
-
-    let temp_c = read_max_thermal_c(sys_root);
     let power = read_power(sys_root, runner).map_err(|e| e.to_string());
+    let machine = meter.read();
+    let v = Vitals::read(proc_root, sys_root);
 
     StatusSnapshot {
-        cpu_model,
-        load_avg,
-        cpu_pct,
-        mem_used_mib,
-        mem_total_mib,
-        mem_pct,
+        cpu_model: v.cpu_model,
+        load_avg: v.load.0,
+        cpu_pct: machine.cpu_pct.unwrap_or(v.load.1),
+        mem_used_mib: v.memory.0,
+        mem_total_mib: v.memory.1,
+        mem_pct: v.memory.2,
         disks,
-        battery_pct,
-        battery_status,
-        temp_c,
-        uptime,
+        battery_pct: v.battery.0,
+        battery_status: v.battery.1,
+        temp_c: v.temp_c,
+        uptime: v.uptime,
         kernel,
         os_name,
         power,
-        gpu_note: "Intel Iris Xe (iGPU active · dGPU isolated)".into(),
-        swap_used_mib,
-        swap_total_mib,
-        net_bytes: read_net_bytes(sys_root),
-        gpu_mhz: read_gpu_mhz(sys_root),
+        swap_used_mib: v.swap.0,
+        swap_total_mib: v.swap.1,
+        net_bytes: v.net_bytes,
+        gpu_mhz: v.gpu_mhz,
+        machine,
     }
 }
 

@@ -12,3 +12,4 @@ pub mod recents;
 pub mod runner;
 pub mod settings;
 pub mod system;
+pub mod vitals;

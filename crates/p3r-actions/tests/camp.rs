@@ -304,9 +304,16 @@ fn parses_status_vitals_and_reads_safe_sysfs_without_nvidia() {
     assert_eq!(snap.temp_c, Some(49.5));
     assert_eq!(snap.uptime, "1h 01m");
     assert_eq!(snap.os_name, "Arch Linux");
-    assert!(snap.gpu_note.contains("Intel"));
     assert_eq!((snap.net_bytes, snap.gpu_mhz), (Some((3000, 1000)), Some((650, 1300))));
     assert_eq!((snap.swap_used_mib, snap.swap_total_mib), (0, 0), "no swap");
+
+    // A second later only the quick readings are taken again; df and the power service are not asked.
+    let mut again = snap.clone();
+    std::fs::write(proc.join("loadavg"), "1.00 1.50 1.00 1/200 99\n").unwrap();
+    std::fs::write(bat.join("capacity"), "76\n").unwrap();
+    again.read_again(&mut p3r_actions::vitals::Meter::new(&proc, &sys));
+    assert_eq!((again.cpu_pct, again.battery_pct), (50, Some(76)));
+    assert_eq!((&again.disks, &again.power), (&snap.disks, &snap.power));
     assert_eq!(parse_swap("SwapTotal: 4096000 kB\nSwapFree: 1024000 kB\n"), (3000, 4000));
 }
 

@@ -141,8 +141,7 @@ fn sample_status() -> StatusSnapshot {
             choices: vec!["low-power".into(), "balanced".into(), "performance".into()],
             battery_summary: Some("88% (Charging)".into()),
         }),
-        gpu_note: "Intel Iris Xe (iGPU active · dGPU isolated)".into(),
-                swap_used_mib: 812, swap_total_mib: 8192, net_bytes: Some((9_400_000_000, 1_100_000_000)), gpu_mhz: Some((650, 1300)),
+                swap_used_mib: 812, swap_total_mib: 8192, net_bytes: Some((9_400_000_000, 1_100_000_000)), gpu_mhz: Some((650, 1300)), machine: Default::default(),
     }
 }
 
