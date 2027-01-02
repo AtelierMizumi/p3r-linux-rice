@@ -35,17 +35,18 @@ Arrow keys move, `Enter` chooses, `Tab` goes to the next page, `Escape` goes bac
 | **Skill** | Starting apps, finding windows | `Super+D` |
 | **Item** | Clipboard history, recent files | `Super+Shift+V` |
 | **Equip** | Volume, outputs, microphones, displays, Bluetooth | `Super+S` |
-| **Persona** | Open windows and workspaces | |
-| **Stats** | CPU, memory, battery, heat, power profile | |
-| **Quest** | Tasks, services, package updates | `Enter` ticks a task, `Del` twice removes it |
-| **Social Link** | Wi-Fi, WARP, VPN and Bluetooth (`Super+W`): the bar at the top says what is connected, being connected or has failed | `Enter` connects; on the network in use, `Enter` twice disconnects. `Del` twice forgets a saved one, `R` searches. A new network asks for its password (`Tab` shows it) |
+| **Persona** | Open windows and workspaces | `Enter` goes there, `Space` looks closer at one window |
+| **Stats** | Processor, memory, heat, graphics, storage, network, battery, swap; the power profile on the last row | `Enter` opens the card of a row, arrows turn to the next one, `Esc` goes back to the list |
+| **Quest** | Tasks, services, package updates | `Enter` ticks a task, `Del` twice removes it, `I` looks closer at one |
+| **Social Link** | Wi-Fi, WARP, VPN and Bluetooth (`Super+W`): the bar at the top says what is connected, being connected or has failed | `Enter` connects; on the network in use, `Enter` twice disconnects. `Del` twice forgets a saved one, `R` searches. `Space` looks closer at one. A new network asks for its password (`Tab` shows it) |
 | **Calendar** | Appointments, tasks, moon phases | |
 | **System** | Lock, sleep, log out, restart, shut down | |
 | **Config** | What stays as you choose it: motion, sounds, night light, touchpad, mouse, keyboard, screens off and lock while you are away (both off until you choose a time) | `Super+Alt+S` |
 
-In **Config** the groups are on the left and their settings on the right. `←` `→` change a setting at once, `Enter` switches it
+**Config** opens with its six groups and what each is set to. `Enter` opens one; then the groups are on the left and their
+settings on the right. `←` `→` change a setting at once, `Enter` switches it
 or opens its list, `Del` gives it its first value back, `Tab` goes to the next group and `Esc` back to the groups. Sound shows
-what is playing, the classroom shows the warmth of the night light, and Keyboard has a field to try a held key and a drawing of
+what is playing, the classroom shows the night light, off on its left half and on on its right, also while the light itself is off, and Keyboard has a field to try a held key and a drawing of
 the layout. "Set in niri.kdl" means your own file decides.
 What you change often is elsewhere: volume and brightness on **Equip**, Wi-Fi on **Social Link** (its **More** opens hidden
 networks, school and work accounts, DNS), the power profile on **Stats**.
@@ -56,6 +57,22 @@ you pull it out (`Super+N` finds it again). At 20, 10 and 5 % of battery a messa
 
 On **Persona**, a Persona stands for the program of the chosen window, or the one in front on the chosen workspace. A program
 always gets the same one; there are twelve, so two programs may share.
+
+`Space` on **Persona** opens the page of one window: the memory, processor time, swap, open files and age of its program, and
+eight things to do with it. `↑` `↓` choose one and `Enter` does it: go there, bring it here, full screen, float or tile, centre,
+take a picture, give it a workspace of its own, close (it asks first). `Space` on **Social Link** opens the page of one
+connection: its card, its signal or battery as a rank from 1 to 10, and what is known about it. On both, `←` `→` turn to the
+next one and `Esc` goes back to the list.
+
+`i` on **Equip** opens the page of one device: what it is, how it is connected, its volume, format and state; a screen shows its
+resolution and brightness, a Bluetooth device its battery. `↑` `↓` go to the next one; `←` `→`, `Space` and `Enter` do what they do
+in the list. `Space` on **Item** shows what is in a clip or a file: pictures (PNG and JPEG), the first lines of a text, a colour.
+`Enter` then copies it again, opens the link, saves the picture to your Pictures folder, opens the file, shows it in its folder, or
+copies the file or its path; `←` `→` go to the next one.
+
+`I` on **Quest** opens the page of one task or service. A task can be ticked, opened again or removed. A service shows how long it
+runs, what it uses, and why it ended if it failed; `↑` `↓` and `Enter` start, stop or restart it, and stopping asks first. The ones your session
+stands on, such as niri, cannot be stopped there. The **Packages** tab lists what the last full upgrade brought (Arch).
 
 ## 4. Windows and workspaces
 

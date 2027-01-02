@@ -40,7 +40,12 @@ void main() {
     float line = clamp(uv.y, 0.0, 0.9999) * 12.0;
     vec3 water = mix(DEPTH[int(line)], DEPTH[int(line) + 1], fract(line)) / 255.0;
     vec3 below = mix(vec3(0.050, 0.290, 0.780), vec3(0.010, 0.095, 0.600), uv.y);
-    below = mix(below, below * vec3(0.20, 0.22, 0.50), max(-p.surface, 0.0));
+    // The night behind Config, every eighth of the height: the same footage, frame 7992, right of his shoulder.
+    const vec3 NIGHT[9] = vec3[9](
+        vec3(18, 48, 148), vec3(14, 37, 130), vec3(10, 20, 93), vec3(8, 14, 68), vec3(1, 5, 50), vec3(0, 3, 38), vec3(0, 3, 34),
+        vec3(0, 3, 34), vec3(0, 3, 34));
+    float deep = clamp(uv.y, 0.0, 0.9999) * 8.0;
+    below = mix(below, mix(NIGHT[int(deep)], NIGHT[int(deep) + 1], fract(deep)) / 255.0, max(-p.surface, 0.0));
     water = mix(below, water, max(p.surface, 0.0));
     float tone = texture(u_Picture, refractedUv).r;
     vec3 col;

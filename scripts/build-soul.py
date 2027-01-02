@@ -13,6 +13,7 @@ PERSONA = "P3R/Content/Xrd777/Characters/Persona"
 PLACES = "json/P3R/Content/Xrd777/UI/Tables/PersonaListLayoutDataAsset.uasset.json"
 WORDS = "textures/P3R/Content/Xrd777/UI/Camp/Persona/Textures"
 CARD = "Xrd777/Props/Pp2001"
+FRONT = (320, 456)
 # Number, model, name, arcana. The faces of the game: the hero's own, those of his friends, and the best known of the others.
 # The order must stay: the daemon gives every program the Persona at a fixed place in this list. No table names the models
 # of the higher numbers; they were told apart by looking at them.
@@ -37,9 +38,29 @@ def light(default, own):
             "high": values["HiLightColor"], "rim": values["RimLightColor"], "high_bias": values["RimHiLightBias"]}
 
 
+def card_fronts(art):
+    """The fronts of the arcana 0 to 20 in one sheet, seven beside each other. Of its texture the card shows the part from
+    15 to 85 hundredths. The alpha of these pictures is where they glow, not where they are seen."""
+    wide, high = FRONT
+    sheet = Image.new("RGB", (wide * 7, high * 3))
+    for n in range(21):
+        with Image.open(art / f"T_Pp2001_030_{n:04d}.png") as im:
+            part = im.convert("RGB").resize((wide, high), Image.Resampling.LANCZOS, box=(0.15 * 1024, 0, 0.85 * 1024, 1024))
+        sheet.paste(part, (n % 7 * wide, n // 7 * high))
+    return sheet
+
+
+def card_folder(store, card_store):
+    """Where the card's files of one kind are: in the store when the set `card` was grabbed, else in a store of its own."""
+    inside = pathlib.Path("P3R/Content") / CARD
+    if (store / "meshes" / inside / "Models/SK_Pp2001_000.glb").exists(): return lambda kind: store / kind / inside
+    return lambda kind: card_store / kind / CARD
+
+
 def build(store, card_store, out):
     """The new folder replaces the old one only when everything in it is made."""
     places = json.loads((store / PLACES).read_text())
+    card = card_folder(store, card_store)
     table = (places[0] if isinstance(places, list) else places)["Properties"]
     places = table["Data"]
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -49,10 +70,14 @@ def build(store, card_store, out):
         def picture(source, name, mode):
             with Image.open(source) as im: im.convert(mode).save(new / name, compress_level=4)
 
-        shutil.copyfile(card_store / "meshes" / CARD / "Models/SK_Pp2001_000.glb", new / "card.glb")
+        shutil.copyfile(card("meshes") / "Models/SK_Pp2001_000.glb", new / "card.glb")
         for clip, name in (("UIA0023_BASE_CommuStart", "card-start"), ("UIA0024_BASE_CommuLoop", "card-loop")):
-            shutil.copyfile(card_store / "anims" / CARD / f"AnmUI/A_Pp2001_{clip}.glb", new / f"{name}.glb")
-        picture(card_store / "textures" / CARD / "Models/T_Pp2001_Backside_00.png", "card.png", "RGBA")
+            shutil.copyfile(card("anims") / f"AnmUI/A_Pp2001_{clip}.glb", new / f"{name}.glb")
+        for clip, name in (("UIA0025_BASE_CommuListStart", "list-start"), ("UIA0026_BASE_CommuListLoop", "list-loop"),
+                           ("UIA0027_BASE_CommuListCancel", "list-cancel")):
+            shutil.copyfile(card("anims") / f"AnmUI/A_Pp2001_{clip}.glb", new / f"card-{name}.glb")
+        picture(card("textures") / "Models/T_Pp2001_Backside_00.png", "card.png", "RGBA")
+        card_fronts(card("textures") / "Models").save(new / "card-fronts.png", compress_level=4)
 
         index = []
         for number, model, name, arcana in PERSONAS:

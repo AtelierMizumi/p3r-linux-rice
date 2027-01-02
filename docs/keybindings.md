@@ -71,6 +71,9 @@ Inside the Root Camp Menu, all 9 entries map directly (`1–9` instant jump on R
 | Non-text menus | `1`–`9` | Instant select (`Root`: open entry `1..9`; M10 lists / `System` / `Config`: slot jump) |
 | Non-text menus (letters not on `Root`) | `r` / `F5` | Refresh live snapshot in-place (`Item`..`Calendar`, including Wi-Fi scan on `Commu`) |
 | `EQUIP`, Audio page | Left / Right, `Space` or `M`, `Enter` | Volume of the selected output or microphone, mute, choose it (an output is unmuted too, a microphone stays as it is). Arrows never leave the page: that is `Tab` |
+| `STATS` | `Enter`, arrows, `Escape` | Open the card of a row; on a card any arrow or `Tab` turns to another one, `Escape` goes back to the list. Left / Right change the power profile on the last row |
+| `ITEM`, `PERSONA`, `SOCIAL LINK` | `Space` or `i`; `Left` / `Right`; `Up` / `Down`, `Enter`; `Escape` | Look closer at the chosen row; the next one; choose something to do with it; back to the list |
+| `EQUIP`, `QUEST` | `i` | The same for a device, a task or a service. On Equip `Up` / `Down` go to the next device and `Left` / `Right`, `Space`, `Enter` do what they do in the list |
 | `SOCIAL LINK` | `Enter`, `Delete` | Connect; on the Wi-Fi page the network in use asks once more before it disconnects. `Delete` twice forgets a saved profile |
 | `SOCIAL LINK`, password field | Printable keys, `Backspace`, `Ctrl+U`, `Tab`, `Enter`, `Escape` | Type, erase, erase all, show or hide, connect, close the field |
 | Non-text menus | `/` | Jump straight to `SKILL` application search |
@@ -99,7 +102,7 @@ p3r-daemon toggle [root|skill|item|equip|persona|status|quest|commu|calendar|sys
 - When hidden: opens directly onto the requested target.
 - When already visible on a different screen: switches smoothly to the target without closing.
 - `toggle <target>` while already viewing `<target>` hides the overlay cleanly.
-- `audio` and `display` open those pages of Equip, `network` Social Link, `power` Stats, `input` its group in Config.
+- `audio` and `display` open those pages of Equip, `network` Social Link, `power` the last row of Stats, `input` its group in Config.
 - A screen opened directly from the desktop goes back to work with `Escape`; Root is only shown when asked for.
 - `p3r-niri-session --toggle [screen]` takes the names above and exits 64 for any other name.
 

@@ -5,8 +5,10 @@ use p3r_ui::camp::layout as camp_layout;
 use p3r_ui::config::{layout as config_layout, control, Control};
 use p3r_ui::system::{confirm_rects, words};
 use p3r_ui::skill::layout as skill_layout;
+use p3r_ui::detail::ACTS;
+use p3r_ui::{act_rect, beside_at, item_act_rect, quest_act_rect, quest_turn_at, turn_at};
 use p3r_ui::{
-    CampScreenKind, CampState, ConfigGroup, ConfigState, RootData, RootEntry, SkillState,
+    neighbour_at, CampScreenKind, CampSnapshot, CampState, ConfigGroup, ConfigState, RootData, RootEntry, SkillState,
     SystemData, SystemParams, SystemState,
 };
 
@@ -82,6 +84,12 @@ pub enum CampHit {
     Tab(usize),
     Row(usize),
     Day(u8),
+    /// The next card of Stats, or the one before.
+    Turn(bool),
+    /// One of the things to do with the window shown large.
+    Act(usize),
+    /// One of the names at the left of the page of Equip.
+    Beside(usize),
 }
 
 /// Converts surface-local logical coordinates `(x, y)` to `1920x1080` canvas coordinates.
@@ -190,8 +198,12 @@ pub fn hit_test_config(canvas: [f32; 2], state: &ConfigState) -> Option<ConfigHi
     if !popup.is_empty() {
         return Some(popup.iter().find(|p| on(p.1)).map_or(ConfigHit::Beside, |p| ConfigHit::Choice(state.setting_row(), p.0)));
     }
-    if let Some(slot) = (0..ConfigGroup::ALL.len()).find(|slot| on(config_layout::group_rect(*slot))) {
+    let names = if state.in_detail() { config_layout::group_rect } else { config_layout::front_rect };
+    if let Some(slot) = (0..ConfigGroup::ALL.len()).find(|slot| on(names(*slot))) {
         return Some(ConfigHit::Group(slot));
+    }
+    if !state.in_detail() {
+        return None;
     }
     // The field to try a key: from there on letters are written in it.
     if state.field().is_some_and(on) {
@@ -217,6 +229,18 @@ pub fn hit_test_config(canvas: [f32; 2], state: &ConfigState) -> Option<ConfigHi
 pub fn hit_test_camp(canvas: [f32; 2], state: &CampState) -> Option<CampHit> {
     let hit = |r: [f32; 4]| in_rect(canvas, r[0], r[1], r[2], r[3]);
     let kind = state.kind();
+    if state.detail().is_open() {
+        if let Some(on) = turn_at(state, canvas).filter(|_| matches!(kind, CampScreenKind::Persona | CampScreenKind::Commu)) {
+            return Some(CampHit::Turn(on));
+        }
+        return match kind {
+            CampScreenKind::Persona => (0..ACTS.len()).find(|i| hit(act_rect(*i))).map(CampHit::Act),
+            CampScreenKind::Item => (0..state.item_acts().len()).find(|i| hit(item_act_rect(*i))).map(CampHit::Act),
+            CampScreenKind::Quest => (0..state.quest_acts().len()).find(|i| hit(quest_act_rect(*i))).map(CampHit::Act).or_else(|| quest_turn_at(canvas).map(CampHit::Turn)),
+            CampScreenKind::Equip => beside_at(state, canvas).map(CampHit::Beside),
+            _ => None,
+        };
+    }
     let tabs = state.tabs().len();
     if tabs > 1 {
         if let Some(i) = (0..tabs).find(|i| hit(camp_layout::tab_rect(kind, *i))) {
@@ -228,7 +252,10 @@ pub fn hit_test_camp(canvas: [f32; 2], state: &CampState) -> Option<CampHit> {
             let (y, m) = (state.cal_view_year(), state.cal_view_month());
             (1..=days_in_month(y, m)).find(|d| hit(camp_layout::day_rect(y, m, *d))).map(CampHit::Day)
         }
-        CampScreenKind::Status => hit(camp_layout::power_rect()).then_some(CampHit::Row(0)),
+        CampScreenKind::Status if state.stats().on_card() => match state.snapshot() {
+            CampSnapshot::Status(s) => neighbour_at(s, state.selected(), canvas).map(CampHit::Turn),
+            _ => None,
+        },
         _ => {
             let count = state.row_count().saturating_sub(state.scroll()).min(camp_layout::visible_rows(kind));
             (0..count).find(|slot| hit(camp_layout::row_rect(kind, *slot))).map(|slot| CampHit::Row(state.scroll() + slot))
@@ -399,6 +426,11 @@ mod tests {
         let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
         let mut cfg = ConfigState::at_group(Desk::default(), ConfigGroup::Pointer);
         for i in 0..ConfigGroup::ALL.len() {
+            assert_eq!(hit_test_config(mid(config_layout::front_rect(i)), &cfg), Some(ConfigHit::Group(i)));
+        }
+        assert_eq!(hit_test_config([1200.0, 240.0], &cfg), None, "no line of the page that is not there yet");
+        cfg.apply(p3r_ui::ConfigEvent::Confirm);
+        for i in 0..ConfigGroup::ALL.len() {
             assert_eq!(hit_test_config(mid(config_layout::group_rect(i)), &cfg), Some(ConfigHit::Group(i)));
         }
         assert_eq!(hit_test_config([1700.0, 300.0], &cfg), None, "Makoto");
@@ -414,17 +446,63 @@ mod tests {
         for l in cfg.lines() {
             assert_eq!(hit_test_config([500.0, l.y + 30.0], &cfg), Some(ConfigHit::Row(l.row)));
         }
-        let board = ConfigState::at_group(Desk::default(), ConfigGroup::Keyboard);
+        let mut board = ConfigState::at_group(Desk::default(), ConfigGroup::Keyboard);
+        assert_eq!(hit_test_config(mid(board.field().unwrap()), &board), None);
+        board.apply(p3r_ui::ConfigEvent::Confirm);
         assert_eq!(hit_test_config(mid(board.field().unwrap()), &board), Some(ConfigHit::Row(0)), "to write in the field");
         // An open list lies over the lines and takes every click.
         let mut away = ConfigState::at_group(Desk::default(), ConfigGroup::Away);
-        assert_eq!(hit_test_config(mid(config_layout::drop_rect(away.lines()[0].y)), &away), Some(ConfigHit::Press(0)));
         away.apply(p3r_ui::ConfigEvent::Confirm);
+        assert_eq!(hit_test_config(mid(config_layout::drop_rect(away.lines()[0].y)), &away), Some(ConfigHit::Press(0)));
         away.apply(p3r_ui::ConfigEvent::Confirm);
         for (v, r, _) in away.popup() {
             assert_eq!(hit_test_config(mid(r), &away), Some(ConfigHit::Choice(0, v)));
         }
         assert_eq!(hit_test_config(mid(config_layout::group_rect(0)), &away), Some(ConfigHit::Beside));
+    }
+
+    #[test]
+    fn the_mouse_finds_the_devices_and_the_acts_on_an_open_page() {
+        use p3r_actions::camp::{BluetoothDevice, ClipboardEntry, EquipSnapshot, ItemSnapshot};
+        use p3r_actions::settings::{AudioState, DisplayState};
+        use p3r_ui::{CampEvent::*, CampSnapshot};
+        let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+        let bluetooth = (0..14)
+            .map(|i| BluetoothDevice { mac: format!("{i}"), name: format!("Thing {i}"), connected: false, paired: true, battery: None, sort: "phone".into() })
+            .collect();
+        let gear = EquipSnapshot {
+            audio: Ok(AudioState { volume_pct: 50, muted: false, sink_name: "A".into() }),
+            sinks: vec![], mics: vec![], display: Ok(DisplayState::default()), bluetooth,
+        };
+        let mut st = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(gear));
+        for e in [SelectTab(2), SelectRow(2), Info] {
+            let _ = st.apply(e);
+        }
+        assert!(st.detail().is_open());
+        let (all, at) = st.beside();
+        let n = all.len();
+        assert_eq!(n, 14);
+        for _ in at..n {
+            let (_, at) = st.beside();
+            let seen: Vec<usize> = (0..10).filter_map(|i| match hit_test_camp(mid(p3r_ui::beside_rect(i)), &st) { Some(CampHit::Beside(d)) => Some(d), _ => None }).collect();
+            assert!(seen.len() == 10 && seen.contains(&at), "{at} is not among {seen:?}");
+            let _ = st.apply(Down);
+        }
+        // What is clicked is what is shown.
+        let Some(CampHit::Beside(d)) = hit_test_camp(mid(p3r_ui::beside_rect(3)), &st) else { panic!("a name") };
+        let _ = st.apply(Choose(d));
+        assert_eq!(st.beside().1, d);
+        assert_eq!(hit_test_camp([1500.0, 300.0], &st), None);
+
+        let clipboard = vec![ClipboardEntry { id: "1".into(), preview: "https://persona.atlus.com".into() }];
+        let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(ItemSnapshot { clipboard, ..Default::default() }));
+        let _ = st.apply(Info);
+        let acts = st.item_acts().len();
+        assert_eq!(acts, 2);
+        for i in 0..acts {
+            assert_eq!(hit_test_camp(mid(p3r_ui::item_act_rect(i)), &st), Some(CampHit::Act(i)));
+        }
+        assert_eq!(hit_test_camp(mid(p3r_ui::item_act_rect(acts)), &st), None);
     }
 
     #[test]

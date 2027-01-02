@@ -123,6 +123,8 @@ pub struct TextSpec {
     pub align: Align,
     /// In the second game font, pressed together as the game does on its Config page.
     pub narrow: bool,
+    /// Turned about its upper left corner, in degrees.
+    pub angle: f32,
 }
 
 /// How wide the letters of a `narrow` label are drawn: measured on footage frame 7950.
@@ -409,6 +411,7 @@ impl FontSet {
                 continue;
             }
             let k = if spec.narrow { NARROW } else { 1.0 };
+            let first = vertices.len();
             let mut fitted = self.fit_text(&spec.text, spec.px, spec.max_width / k, spec.marquee_t.is_some(), spec.narrow);
             fitted.full_width *= k;
             let shift = if fitted.full_width > spec.max_width && spec.marquee_t.is_some() {
@@ -450,6 +453,13 @@ impl FontSet {
                 let v = |x, y, u, t| UiVertex { pos: [x, y], uv: [u, t], rgba: spec.color };
                 vertices.extend([v(x0, gy, u0, v0), v(x1, gy, u1, v0), v(x0, gy + h, u0, v1), v(x1, gy + h, u1, v1)]);
                 indices.extend([base, base + 1, base + 2, base + 2, base + 1, base + 3]);
+            }
+            if spec.angle != 0.0 {
+                let (sin, cos) = spec.angle.to_radians().sin_cos();
+                for v in &mut vertices[first..] {
+                    let (x, y) = (v.pos[0] - spec.x, v.pos[1] - spec.y);
+                    v.pos = [spec.x + x * cos - y * sin, spec.y + x * sin + y * cos];
+                }
             }
         }
         if indices.is_empty() {

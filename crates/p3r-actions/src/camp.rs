@@ -3,6 +3,7 @@
 //! Never invokes a shell (`sh -c`) and never touches NVIDIA device nodes or PCI runtime-resuming sysfs files.
 
 use crate::runner::{strip_daemon_env, ActionError, CmdRunner};
+use crate::vitals::{Machine, Meter};
 use crate::settings::{
     find_battery_dir, read_audio, read_display, read_optional_trimmed, read_power,
     split_nmcli_terse_line, AudioState, DisplayState, PowerState,
@@ -12,7 +13,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 // ============================================================================
 // 1. ITEM — Clipboard History & Recent Files
@@ -29,6 +30,8 @@ pub struct RecentFile {
     pub name: String,
     pub path: String,
     pub folder: String,
+    /// In bytes, where it was looked at.
+    pub size: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -137,6 +140,7 @@ pub fn parse_recently_used_xbel(xml: &str) -> Vec<RecentFile> {
                 name,
                 path: decoded,
                 folder,
+                size: None,
             },
         ));
     }
@@ -197,7 +201,7 @@ fn newest_files(dirs: &[PathBuf]) -> Vec<RecentFile> {
             let Some(meta) = entry.metadata().ok().filter(|m| m.is_file() && !name.starts_with('.')) else {
                 continue;
             };
-            collected.push((meta.modified().unwrap_or(UNIX_EPOCH), RecentFile { name, path: entry.path().to_string_lossy().into_owned(), folder: folder.clone() }));
+            collected.push((meta.modified().unwrap_or(UNIX_EPOCH), RecentFile { name, path: entry.path().to_string_lossy().into_owned(), folder: folder.clone(), size: Some(meta.len()) }));
         }
     }
     collected.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
@@ -206,7 +210,7 @@ fn newest_files(dirs: &[PathBuf]) -> Vec<RecentFile> {
 
 /// True when only the autofs trap covers `path`, by `/proc/self/mountinfo`: a look at the path would then make systemd
 /// mount the drive, and wait for the device timeout when the drive is unplugged.
-fn waits_for_a_mount(path: &Path, mountinfo: &str) -> bool {
+pub(crate) fn waits_for_a_mount(path: &Path, mountinfo: &str) -> bool {
     mountinfo
         .lines()
         .filter_map(|l| {
@@ -251,6 +255,9 @@ pub fn read_items(
         if let Ok(xml) = std::fs::read_to_string(xp) {
             let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
             recent_files = reachable_files(parse_recently_used_xbel(&xml), &mountinfo, Path::exists);
+            for f in &mut recent_files {
+                f.size = std::fs::metadata(&f.path).ok().filter(|m| m.is_file()).map(|m| m.len());
+            }
         }
     }
     if recent_files.is_empty() {
@@ -264,28 +271,38 @@ pub fn read_items(
     }
 }
 
-pub fn copy_clipboard_entry(entry: &ClipboardEntry) -> Result<(), ActionError> {
-    let bytes = if entry.id.is_empty() {
-        entry.preview.as_bytes().to_vec()
-    } else {
-        let mut dec = Command::new("cliphist");
-        dec.args(["decode", &entry.id]).stdin(Stdio::null());
-        strip_daemon_env(&mut dec);
-        let out = dec.output().map_err(|e| ActionError::Spawn {
+/// What an entry holds, whole.
+pub fn clip_bytes(entry: &ClipboardEntry) -> Result<Vec<u8>, ActionError> {
+    if entry.id.is_empty() {
+        return Ok(entry.preview.as_bytes().to_vec());
+    }
+    let mut dec = Command::new("cliphist");
+    dec.args(["decode", &entry.id]).stdin(Stdio::null());
+    strip_daemon_env(&mut dec);
+    let out = dec.output().map_err(|e| ActionError::Spawn {
+        program: "cliphist".into(),
+        message: e.to_string(),
+    })?;
+    if !out.status.success() {
+        return Err(ActionError::Failed {
             program: "cliphist".into(),
-            message: e.to_string(),
-        })?;
-        if !out.status.success() {
-            return Err(ActionError::Failed {
-                program: "cliphist".into(),
-                code: out.status.code(),
-                stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
-            });
-        }
-        out.stdout
-    };
+            code: out.status.code(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        });
+    }
+    Ok(out.stdout)
+}
 
+pub fn copy_clipboard_entry(entry: &ClipboardEntry) -> Result<(), ActionError> {
+    copy_bytes(&clip_bytes(entry)?, None)
+}
+
+/// `kind` is the MIME type; without one `wl-copy` looks for itself.
+fn copy_bytes(bytes: &[u8], kind: Option<&str>) -> Result<(), ActionError> {
     let mut copy = Command::new("wl-copy");
+    if let Some(k) = kind {
+        copy.args(["--type", k]);
+    }
     copy.stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -296,7 +313,7 @@ pub fn copy_clipboard_entry(entry: &ClipboardEntry) -> Result<(), ActionError> {
     })?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
-            .write_all(&bytes)
+            .write_all(bytes)
             .map_err(|e| ActionError::Io(format!("wl-copy stdin: {e}")))?;
     }
     let status = child
@@ -312,7 +329,86 @@ pub fn copy_clipboard_entry(entry: &ClipboardEntry) -> Result<(), ActionError> {
     Ok(())
 }
 
+/// The address of a file as file managers and the clipboard want it.
+pub fn file_uri(path: &str) -> String {
+    let mut out = String::from("file://");
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The list may be older than the folder; programs say nothing useful about a file that has gone.
+fn still_there(path: &str) -> Result<(), ActionError> {
+    if Path::new(path).exists() {
+        return Ok(());
+    }
+    Err(ActionError::Io("The file is not there any more.".into()))
+}
+
+/// Puts the file itself on the clipboard, to be pasted in a file manager or a chat.
+pub fn copy_file(path: &str) -> Result<(), ActionError> {
+    still_there(path)?;
+    copy_bytes(format!("{}\r\n", file_uri(path)).as_bytes(), Some("text/uri-list"))
+}
+
+pub fn copy_path(path: &str) -> Result<(), ActionError> {
+    copy_bytes(path.as_bytes(), Some("text/plain;charset=utf-8"))
+}
+
+/// Opens the folder with the file chosen in it, or only the folder where the file manager cannot do that.
+pub fn show_in_folder(path: &str) -> Result<(), ActionError> {
+    const ASK: &str = r#"gdbus call --session --timeout 5 --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.FileManager1.ShowItems "['$1']" "" || exec xdg-open "$2""#;
+    still_there(path)?;
+    let folder = Path::new(path).parent().unwrap_or(Path::new("/")).to_string_lossy();
+    // Nothing in the address can end the quotes: `file_uri` leaves only letters, digits and `/-_.~%`.
+    start_with("sh", &["-c", ASK, "sh", &file_uri(path), &folder])
+}
+
+/// The one web address a text consists of.
+pub fn link_in(text: &str) -> Option<&str> {
+    let t = text.trim();
+    let rest = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://"))?;
+    (!rest.is_empty() && !t.chars().any(|c| c.is_whitespace() || c.is_control())).then_some(t)
+}
+
+/// The list knows only the beginning of a long address, so the entry is read again.
+pub fn open_clip_link(entry: &ClipboardEntry) -> Result<(), ActionError> {
+    let bytes = clip_bytes(entry)?;
+    let link = std::str::from_utf8(&bytes).ok().and_then(link_in).ok_or_else(|| ActionError::Parse("This is not a link any more.".into()))?;
+    start("xdg-open", link)
+}
+
+/// Writes a copied picture into `folder` under a name that is free.
+pub fn save_clip_picture(entry: &ClipboardEntry, folder: &Path) -> Result<PathBuf, ActionError> {
+    let bytes = clip_bytes(entry)?;
+    let ext = crate::peek::picture_kind(&bytes).ok_or_else(|| ActionError::Parse("This is not a picture.".into()))?;
+    save_new(&bytes, folder, ext)
+}
+
+fn save_new(bytes: &[u8], folder: &Path, ext: &str) -> Result<PathBuf, ActionError> {
+    let io = |e: std::io::Error| ActionError::Io(format!("{}: {e}", folder.display()));
+    std::fs::create_dir_all(folder).map_err(io)?;
+    for n in 1..10_000 {
+        let path = folder.join(format!("clipboard-{n}.{ext}"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                f.write_all(bytes).map_err(io)?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(io(e)),
+        }
+    }
+    Err(ActionError::Io("No free name for the picture.".into()))
+}
+
 pub fn open_recent_file(path: &str, _runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    still_there(path)?;
     start("xdg-open", path)
 }
 
@@ -351,6 +447,68 @@ pub struct AudioSink {
     pub volume_pct: Option<u8>,
     pub muted: bool,
     pub is_default: bool,
+    pub more: SoundMore,
+}
+
+/// What PulseAudio tells of a sound device besides. Empty where only `wpctl` answers.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SoundMore {
+    /// How it is connected, in words.
+    pub via: &'static str,
+    pub channels: u8,
+    pub hertz: u32,
+    /// "Playing" and the like.
+    pub state: &'static str,
+    /// Worn on the head.
+    pub worn: bool,
+}
+
+impl SoundMore {
+    pub fn channel_words(&self) -> String {
+        match self.channels {
+            0 => String::new(),
+            1 => "Mono".into(),
+            2 => "Stereo".into(),
+            6 => "5.1".into(),
+            8 => "7.1".into(),
+            n => format!("{n} channels"),
+        }
+    }
+
+    pub fn rate_words(&self) -> String {
+        if self.hertz == 0 {
+            return String::new();
+        }
+        format!("{} kHz", self.hertz as f32 / 1000.0)
+    }
+}
+
+fn sound_more(s: &Value) -> SoundMore {
+    let prop = |k: &str| s["properties"][k].as_str().unwrap_or("");
+    let port = s["active_port"].as_str().unwrap_or("").to_lowercase();
+    let source = s["properties"]["media.class"].as_str() == Some("Audio/Source");
+    let spec: Vec<&str> = s["sample_specification"].as_str().unwrap_or("").split(' ').collect();
+    let number = |unit: &str| spec.iter().find_map(|p| p.strip_suffix(unit)?.parse::<u32>().ok()).unwrap_or(0);
+    SoundMore {
+        via: match prop("device.bus") {
+            _ if port.contains("hdmi") || prop("device.profile.name").contains("hdmi") => "HDMI",
+            "pci" => "Built in",
+            "usb" => "USB",
+            "bluetooth" => "Bluetooth",
+            "" => "Software",
+            _ => "Other",
+        },
+        channels: number("ch").min(255) as u8,
+        hertz: number("Hz"),
+        state: match s["state"].as_str() {
+            Some("RUNNING") if source => "Listening",
+            Some("RUNNING") => "Playing",
+            Some("IDLE") => "Quiet",
+            Some("SUSPENDED") => "Asleep",
+            _ => "",
+        },
+        worn: ["headset", "headphone", "hands-free"].contains(&prop("device.form_factor")) || port.contains("headphone") || port.contains("headset"),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,6 +519,8 @@ pub struct BluetoothDevice {
     /// Only paired devices are the owner's; the others are just near.
     pub paired: bool,
     pub battery: Option<u8>,
+    /// What BlueZ takes it for, `audio-headset`; empty when it does not say.
+    pub sort: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -435,6 +595,7 @@ pub fn parse_wpctl_sinks(stdout: &str) -> Vec<AudioSink> {
                 volume_pct,
                 muted,
                 is_default,
+                more: SoundMore::default(),
             });
         }
     }
@@ -457,6 +618,7 @@ pub fn parse_pactl_sinks(json: &str, default: &str) -> Vec<AudioSink> {
                 volume_pct: loudest.filter_map(|c| c["value_percent"].as_str()?.trim_end_matches('%').parse::<u32>().ok()).max().map(|v| v.min(200) as u8),
                 muted: s["mute"].as_bool().unwrap_or(false),
                 is_default: s["name"].as_str() == Some(default),
+                more: sound_more(s),
             })
         })
         .collect()
@@ -521,6 +683,7 @@ pub fn parse_bluetooth_devices(all_out: &str, paired_out: &str, connected_out: &
             connected: connected.contains(&mac),
             paired: paired.contains(&mac),
             battery: None,
+            sort: String::new(),
             mac,
             name,
         })
@@ -541,8 +704,10 @@ pub fn read_bluetooth(runner: &dyn CmdRunner) -> Vec<BluetoothDevice> {
     let paired = ask(&["devices", "Paired"]).unwrap_or_default();
     let connected = ask(&["devices", "Connected"]).unwrap_or_default();
     let mut out = parse_bluetooth_devices(&all, &paired, &connected);
-    for d in out.iter_mut().filter(|d| d.connected) {
-        d.battery = ask(&["info", &d.mac]).ok().and_then(|i| parse_battery(&i));
+    for d in out.iter_mut().filter(|d| d.connected || d.paired) {
+        let Ok(info) = ask(&["info", &d.mac]) else { continue };
+        d.battery = parse_battery(&info).filter(|_| d.connected);
+        d.sort = info.lines().find_map(|l| l.trim().strip_prefix("Icon:")).map(|i| i.trim().to_string()).unwrap_or_default();
     }
     out
 }
@@ -653,6 +818,8 @@ pub struct NiriWindow {
     pub place: Option<(u16, u16)>,
     /// Width and height in logical pixels.
     pub size: (u32, u32),
+    /// Of the program, or of the bridge that brings windows of X11.
+    pub pid: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -722,6 +889,7 @@ pub fn parse_niri_windows(json: &str) -> Result<Vec<NiriWindow>, ActionError> {
             is_focused,
             place,
             size,
+            pid: item.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()),
         });
     }
     windows.sort_by(|a, b| b.is_focused.cmp(&a.is_focused).then_with(|| a.id.cmp(&b.id)));
@@ -797,6 +965,61 @@ pub fn focus_niri_window(id: u64, runner: &dyn CmdRunner) -> Result<(), ActionEr
     Ok(())
 }
 
+/// Something done to one window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowAct {
+    /// To this workspace, and the keyboard with it.
+    Bring(u8),
+    /// To this workspace, while the keyboard stays.
+    SendTo(u8),
+    FullScreen,
+    Float,
+    Centre,
+    Picture,
+    Close,
+}
+
+impl WindowAct {
+    /// What it does is to be seen on the desktop, so the menu makes room.
+    pub fn leaves_menu(self) -> bool {
+        matches!(self, Self::Bring(_) | Self::FullScreen | Self::Float | Self::Centre)
+    }
+}
+
+pub fn act_on_window(id: u64, act: WindowAct, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    if !read_niri_windows(runner)?.iter().any(|w| w.id == id) {
+        return Err(ActionError::Unavailable("That window is already closed".into()));
+    }
+    let id = id.to_string();
+    let run = |args: &[&str]| runner.run("niri", &[&["msg", "action"], args].concat()).map(|_| ());
+    match act {
+        WindowAct::Bring(to) | WindowAct::SendTo(to) => run(&["move-window-to-workspace", "--window-id", &id, "--focus", "false", &to.to_string()])?,
+        WindowAct::FullScreen => run(&["fullscreen-window", "--id", &id])?,
+        WindowAct::Float => run(&["toggle-window-floating", "--id", &id])?,
+        WindowAct::Centre => run(&["center-window", "--id", &id])?,
+        WindowAct::Picture => run(&["screenshot-window", "--id", &id])?,
+        WindowAct::Close => return close_window(id.parse().unwrap_or_default(), Duration::from_millis(1500), runner),
+    }
+    if act.leaves_menu() { run(&["focus-window", "--id", &id]) } else { Ok(()) }
+}
+
+/// Asks a window to close and waits for it. Many programs ask something first, and the menu would hide that.
+pub fn close_window(id: u64, patience: Duration, runner: &dyn CmdRunner) -> Result<(), ActionError> {
+    let listed = || read_niri_windows(runner).map(|l| l.iter().any(|w| w.id == id));
+    if !listed()? {
+        return Err(ActionError::Unavailable("That window is already closed".into()));
+    }
+    runner.run("niri", &["msg", "action", "close-window", "--id", &id.to_string()])?;
+    let until = Instant::now() + patience;
+    while listed()? {
+        if Instant::now() >= until {
+            return Err(ActionError::Unavailable("It is still open and may be asking something. Go there to answer".into()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
 pub fn focus_niri_workspace(idx: u8, runner: &dyn CmdRunner) -> Result<(), ActionError> {
     let idx_s = idx.to_string();
     runner.run("niri", &["msg", "action", "focus-workspace", &idx_s])?;
@@ -831,13 +1054,64 @@ pub struct StatusSnapshot {
     pub kernel: String,
     pub os_name: String,
     pub power: Result<PowerState, String>,
-    pub gpu_note: String,
     pub swap_used_mib: u64,
     pub swap_total_mib: u64,
     /// Bytes received and sent by real network devices since the machine started.
     pub net_bytes: Option<(u64, u64)>,
     /// Clock of the Intel GPU now and at most, in MHz.
     pub gpu_mhz: Option<(u32, u32)>,
+    /// What changes from second to second.
+    pub machine: Machine,
+}
+
+impl StatusSnapshot {
+    /// Reads again what changes from second to second. Starts no program.
+    pub fn read_again(&mut self, meter: &mut Meter) {
+        self.machine = meter.read();
+        let fresh = Vitals::read(meter.proc_root(), meter.sys_root());
+        let pct = self.machine.cpu_pct.unwrap_or(fresh.load.1);
+        (self.load_avg, self.cpu_pct) = (fresh.load.0, pct);
+        (self.mem_used_mib, self.mem_total_mib, self.mem_pct) = fresh.memory;
+        (self.swap_used_mib, self.swap_total_mib) = fresh.swap;
+        (self.battery_pct, self.battery_status) = fresh.battery;
+        (self.temp_c, self.uptime, self.net_bytes, self.gpu_mhz) = (fresh.temp_c, fresh.uptime, fresh.net_bytes, fresh.gpu_mhz);
+    }
+}
+
+/// The quick part of the snapshot.
+struct Vitals {
+    memory: (u64, u64, u8),
+    swap: (u64, u64),
+    cpu_model: String,
+    load: ([f32; 3], u8),
+    uptime: String,
+    battery: (Option<u8>, String),
+    temp_c: Option<f32>,
+    net_bytes: Option<(u64, u64)>,
+    gpu_mhz: Option<(u32, u32)>,
+}
+
+impl Vitals {
+    fn read(proc_root: &Path, sys_root: &Path) -> Self {
+        let proc = |f: &str| std::fs::read_to_string(proc_root.join(f)).unwrap_or_default();
+        let mem = proc("meminfo");
+        let (cpu_model, cores) = parse_cpuinfo(&proc("cpuinfo"));
+        let battery = find_battery_dir(sys_root).map_or((None, "AC Power".into()), |bat| {
+            let read = |f: &str| read_optional_trimmed(&bat.join(f)).ok().flatten();
+            (read("capacity").and_then(|v| v.parse().ok()), read("status").unwrap_or_else(|| "Unknown".into()))
+        });
+        Self {
+            memory: parse_meminfo(&mem),
+            swap: parse_swap(&mem),
+            cpu_model,
+            load: parse_loadavg(&proc("loadavg"), cores),
+            uptime: parse_uptime(&proc("uptime")),
+            battery,
+            temp_c: read_max_thermal_c(sys_root),
+            net_bytes: read_net_bytes(sys_root),
+            gpu_mhz: read_gpu_mhz(sys_root),
+        }
+    }
 }
 
 /// Used and total swap in MiB.
@@ -1005,72 +1279,43 @@ pub fn read_status(
     os_release_path: &Path,
     runner: &dyn CmdRunner,
 ) -> StatusSnapshot {
-    let mem_txt = std::fs::read_to_string(proc_root.join("meminfo")).unwrap_or_default();
-    let (mem_used_mib, mem_total_mib, mem_pct) = parse_meminfo(&mem_txt);
-
-    let (swap_used_mib, swap_total_mib) = parse_swap(&mem_txt);
-
-    let cpu_txt = std::fs::read_to_string(proc_root.join("cpuinfo")).unwrap_or_default();
-    let (cpu_model, cpu_cores) = parse_cpuinfo(&cpu_txt);
-
-    let load_txt = std::fs::read_to_string(proc_root.join("loadavg")).unwrap_or_default();
-    let (load_avg, cpu_pct) = parse_loadavg(&load_txt, cpu_cores);
-
-    let uptime_txt = std::fs::read_to_string(proc_root.join("uptime")).unwrap_or_default();
-    let uptime = parse_uptime(&uptime_txt);
-
+    // The programs below take longer than the meter needs between its two samples.
+    let mut meter = Meter::new(proc_root, sys_root);
     let kernel = std::fs::read_to_string(proc_root.join("osrelease"))
         .or_else(|_| std::fs::read_to_string(proc_root.join("sys/kernel/osrelease")))
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "unknown".into());
-
     let os_name = std::fs::read_to_string(os_release_path)
         .map(|s| parse_os_release(&s))
         .unwrap_or_else(|_| "Arch Linux".into());
-
     let disks = runner
         .run("df", &["-B1", "--output=target,used,size", "/", "/home"])
         .map(|o| parse_df_bytes(&o.stdout))
         .unwrap_or_default();
-
-    let (battery_pct, battery_status) = match find_battery_dir(sys_root) {
-        Some(bat) => {
-            let pct = read_optional_trimmed(&bat.join("capacity"))
-                .ok()
-                .flatten()
-                .and_then(|v| v.parse::<u8>().ok());
-            let st = read_optional_trimmed(&bat.join("status"))
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "Unknown".into());
-            (pct, st)
-        }
-        None => (None, "AC Power".into()),
-    };
-
-    let temp_c = read_max_thermal_c(sys_root);
     let power = read_power(sys_root, runner).map_err(|e| e.to_string());
+    let machine = meter.read();
+    let v = Vitals::read(proc_root, sys_root);
 
     StatusSnapshot {
-        cpu_model,
-        load_avg,
-        cpu_pct,
-        mem_used_mib,
-        mem_total_mib,
-        mem_pct,
+        cpu_model: v.cpu_model,
+        load_avg: v.load.0,
+        cpu_pct: machine.cpu_pct.unwrap_or(v.load.1),
+        mem_used_mib: v.memory.0,
+        mem_total_mib: v.memory.1,
+        mem_pct: v.memory.2,
         disks,
-        battery_pct,
-        battery_status,
-        temp_c,
-        uptime,
+        battery_pct: v.battery.0,
+        battery_status: v.battery.1,
+        temp_c: v.temp_c,
+        uptime: v.uptime,
         kernel,
         os_name,
         power,
-        gpu_note: "Intel Iris Xe (iGPU active · dGPU isolated)".into(),
-        swap_used_mib,
-        swap_total_mib,
-        net_bytes: read_net_bytes(sys_root),
-        gpu_mhz: read_gpu_mhz(sys_root),
+        swap_used_mib: v.swap.0,
+        swap_total_mib: v.swap.1,
+        net_bytes: v.net_bytes,
+        gpu_mhz: v.gpu_mhz,
+        machine,
     }
 }
 
@@ -1094,12 +1339,22 @@ pub struct UserService {
     pub description: String,
 }
 
+/// A package with its version before and after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upgrade {
+    pub name: String,
+    pub from: String,
+    pub to: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct QuestSnapshot {
     pub tasks: Vec<QuestTask>,
     pub services: Vec<UserService>,
     pub package_count: Option<usize>,
     pub last_upgrade: Option<String>,
+    /// What that upgrade brought.
+    pub upgraded: Vec<Upgrade>,
 }
 
 fn default_quest_tasks() -> Vec<QuestTask> {
@@ -1281,6 +1536,20 @@ pub fn parse_pacman_last_upgrade(log: &str) -> Option<String> {
     None
 }
 
+/// The packages that the last full upgrade made newer. What was installed after it is no part of it.
+pub fn parse_pacman_upgraded(log: &str) -> Vec<Upgrade> {
+    let Some(at) = log.rfind("starting full system upgrade") else { return Vec::new() };
+    log[at..]
+        .lines()
+        .take_while(|l| !l.contains("[ALPM] transaction completed"))
+        .filter_map(|l| {
+            let (name, versions) = l.split_once("[ALPM] upgraded ")?.1.split_once(" (")?;
+            let (from, to) = versions.strip_suffix(')')?.split_once(" -> ")?;
+            Some(Upgrade { name: name.into(), from: from.into(), to: to.into() })
+        })
+        .collect()
+}
+
 pub fn read_quests(
     tasks_path: &Path,
     pacman_log: &Path,
@@ -1305,21 +1574,17 @@ pub fn read_quests(
         .run("pacman", &["-Qq"])
         .ok()
         .map(|o| o.stdout.lines().filter(|l| !l.trim().is_empty()).count());
-    let last_upgrade = std::fs::read_to_string(pacman_log)
-        .ok()
-        .and_then(|s| parse_pacman_last_upgrade(&s));
+    let log = std::fs::read(pacman_log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let (last_upgrade, upgraded) = (parse_pacman_last_upgrade(&log), parse_pacman_upgraded(&log));
     QuestSnapshot {
         tasks,
         services,
         package_count,
         last_upgrade,
+        upgraded,
     }
 }
 
-pub fn restart_user_service(unit: &str, runner: &dyn CmdRunner) -> Result<(), ActionError> {
-    runner.run("systemctl", &["--user", "restart", unit])?;
-    Ok(())
-}
 
 // ============================================================================
 // 6. COMMU (Social Link) — Network, Saved Connections & Wi-Fi Scan
@@ -2056,4 +2321,54 @@ impl SharedDays {
 /// Fetches Google Calendar; slow. Without links in `~/.config/mizu/gcal.json` it does nothing.
 pub fn sync_calendar(script: &Path, runner: &dyn CmdRunner) -> Result<(), ActionError> {
     runner.run_within(60, "python3", &["-I", &script.to_string_lossy()]).map(|_| ())
+}
+
+#[cfg(test)]
+mod item_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_has_gone_is_named_before_any_program_is_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        let path = file.to_string_lossy().into_owned();
+        assert!(still_there(&path).unwrap_err().to_string().contains("not there any more"));
+        std::fs::write(&file, "x").unwrap();
+        assert!(still_there(&path).is_ok());
+    }
+
+    #[test]
+    fn an_address_is_opened_only_when_it_is_all_there_is() {
+        assert_eq!(link_in(" https://a.b/c?d=e \n"), Some("https://a.b/c?d=e"));
+        for no in ["https://", "see https://a.b", "https://a.b and more", "file:///etc/passwd", "javascript:x", "-h"] {
+            assert_eq!(link_in(no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn no_file_name_can_end_the_quotes_around_its_address() {
+        assert_eq!(file_uri("/a b/it's \"$(x)\" é.txt"), "file:///a%20b/it%27s%20%22%24%28x%29%22%20%C3%A9.txt");
+    }
+
+    #[test]
+    fn a_saved_picture_never_replaces_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let names: Vec<_> = (0..3).map(|i| save_new(&[i], dir.path(), "png").unwrap().file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["clipboard-1.png", "clipboard-2.png", "clipboard-3.png"]);
+        assert_eq!(std::fs::read(dir.path().join("clipboard-1.png")).unwrap(), [0]);
+        let text = ClipboardEntry { id: String::new(), preview: "no picture".into() };
+        assert!(save_clip_picture(&text, dir.path()).is_err());
+    }
+
+    #[test]
+    fn pactl_tells_how_a_device_is_connected_and_what_it_does() {
+        let json = r#"[
+ {"name":"a","description":"DAC","state":"RUNNING","sample_specification":"s32le 2ch 44100Hz","active_port":"analog-output","properties":{"object.id":"1","device.bus":"usb"}},
+ {"name":"b","description":"TV","state":"SUSPENDED","sample_specification":"s32le 6ch 48000Hz","active_port":"hdmi-output-0","properties":{"object.id":"2","device.bus":"pci"}},
+ {"name":"c","description":"Buds","state":"IDLE","sample_specification":"s16le 1ch 16000Hz","active_port":"headset-output","properties":{"object.id":"3","device.bus":"bluetooth","device.form_factor":"headset"}},
+ {"name":"d","description":"EQ","properties":{"object.id":"4"}}]"#;
+        let got: Vec<_> = parse_pactl_sinks(json, "a").into_iter().map(|k| (k.more.via, k.more.channel_words(), k.more.rate_words(), k.more.state, k.more.worn)).collect();
+        let w = |a: &'static str, b: &str, c: &str, d: &'static str, e| (a, b.to_string(), c.to_string(), d, e);
+        assert_eq!(got, [w("USB", "Stereo", "44.1 kHz", "Playing", false), w("HDMI", "5.1", "48 kHz", "Asleep", false), w("Bluetooth", "Mono", "16 kHz", "Quiet", true), w("Software", "", "", "", false)]);
+    }
 }

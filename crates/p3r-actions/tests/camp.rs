@@ -75,7 +75,7 @@ fn recent_files_on_a_drive_that_is_not_mounted_are_never_touched() {
 92 91 8:1 / /mnt/Here rw shared:4 - fuseblk /dev/sda1 rw
 93 24 0:52 / /mnt/My\\040Disk rw - autofs systemd-1 rw,direct
 ";
-    let file = |path: &str| RecentFile { name: String::new(), path: path.into(), folder: String::new() };
+    let file = |path: &str| RecentFile { name: String::new(), path: path.into(), folder: String::new(), size: None };
     let paths = ["/home/u/a", "/mnt/Gone/b", "/mnt/Here/c", "/mnt/My Disk/d", "/mnt/Gone2/e", "/home/u/deleted"];
     let mut touched = vec![];
     let kept = reachable_files(paths.map(file).to_vec(), mountinfo, |p| {
@@ -129,9 +129,10 @@ fn the_battery_of_a_connected_device_is_read() {
         ("bluetoothctl devices", Ok("Device AA:00:00:00:00:03 Keyboard\n")),
         ("bluetoothctl devices Paired", Ok("Device AA:00:00:00:00:03 Keyboard\n")),
         ("bluetoothctl devices Connected", Ok("Device AA:00:00:00:00:03 Keyboard\n")),
-        ("bluetoothctl info AA:00:00:00:00:03", Ok("\tConnected: yes\n\tBattery Percentage: 0x64 (100)\n")),
+        ("bluetoothctl info AA:00:00:00:00:03", Ok("\tIcon: input-keyboard\n\tConnected: yes\n\tBattery Percentage: 0x64 (100)\n")),
     ]);
-    assert_eq!(p3r_actions::camp::read_bluetooth(&r)[0].battery, Some(100));
+    let d = p3r_actions::camp::read_bluetooth(&r).remove(0);
+    assert_eq!((d.battery, d.sort.as_str()), (Some(100), "input-keyboard"));
 }
 
 #[test]
@@ -304,9 +305,16 @@ fn parses_status_vitals_and_reads_safe_sysfs_without_nvidia() {
     assert_eq!(snap.temp_c, Some(49.5));
     assert_eq!(snap.uptime, "1h 01m");
     assert_eq!(snap.os_name, "Arch Linux");
-    assert!(snap.gpu_note.contains("Intel"));
     assert_eq!((snap.net_bytes, snap.gpu_mhz), (Some((3000, 1000)), Some((650, 1300))));
     assert_eq!((snap.swap_used_mib, snap.swap_total_mib), (0, 0), "no swap");
+
+    // A second later only the quick readings are taken again; df and the power service are not asked.
+    let mut again = snap.clone();
+    std::fs::write(proc.join("loadavg"), "1.00 1.50 1.00 1/200 99\n").unwrap();
+    std::fs::write(bat.join("capacity"), "76\n").unwrap();
+    again.read_again(&mut p3r_actions::vitals::Meter::new(&proc, &sys));
+    assert_eq!((again.cpu_pct, again.battery_pct), (50, Some(76)));
+    assert_eq!((&again.disks, &again.power), (&snap.disks, &snap.power));
     assert_eq!(parse_swap("SwapTotal: 4096000 kB\nSwapFree: 1024000 kB\n"), (3000, 4000));
 }
 
@@ -489,4 +497,58 @@ fn a_list_emptied_by_its_owner_stays_empty() {
     std::fs::write(dir.path().join("todo.json"), r#"{"items":[{"title":"Last","done":true}]}"#).unwrap();
     shared.remove("todo:0:Last").unwrap();
     assert!(shared.tasks().is_empty() && shared.has_task_list());
+}
+
+/// Writes down what it was asked, and answers with one window.
+struct Listener(std::cell::RefCell<Vec<String>>);
+
+impl CmdRunner for Listener {
+    fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
+        self.0.borrow_mut().push(format!("{program} {}", args.join(" ")));
+        Ok(CmdOutput { stdout: r#"[{"id":7,"title":"t","app_id":"kitty","workspace_id":1,"is_focused":false}]"#.into(), stderr: String::new(), status: Some(0) })
+    }
+}
+
+#[test]
+fn what_is_done_to_a_window_names_it_and_goes_to_it_where_that_is_to_be_seen() {
+    use p3r_actions::camp::{act_on_window, WindowAct};
+    let asked = |id, act| {
+        let l = Listener(Default::default());
+        let r = act_on_window(id, act, &l);
+        (r.is_ok(), l.0.into_inner().into_iter().filter(|c| c.contains(" action ")).map(|c| c.replace("niri msg action ", "")).collect::<Vec<_>>())
+    };
+    let focus = "focus-window --id 7";
+    for (act, does) in [
+        (WindowAct::Bring(2), vec!["move-window-to-workspace --window-id 7 --focus false 2", focus]),
+        (WindowAct::SendTo(5), vec!["move-window-to-workspace --window-id 7 --focus false 5"]),
+        (WindowAct::FullScreen, vec!["fullscreen-window --id 7", focus]),
+        (WindowAct::Float, vec!["toggle-window-floating --id 7", focus]),
+        (WindowAct::Centre, vec!["center-window --id 7", focus]),
+        (WindowAct::Picture, vec!["screenshot-window --id 7"]),
+    ] {
+        assert_eq!(asked(7, act), (true, does.iter().map(|s| s.to_string()).collect()), "{act:?}");
+    }
+    assert_eq!(asked(8, WindowAct::Centre), (false, vec![]), "it is gone already");
+}
+
+#[test]
+fn a_window_that_does_not_close_is_told_of() {
+    use p3r_actions::camp::close_window;
+    use std::time::Duration;
+    /// The window goes after so many looks at the list.
+    struct Goes(std::cell::Cell<u32>);
+    impl CmdRunner for Goes {
+        fn run(&self, _: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
+            let listed = self.0.get() > 0;
+            if args.contains(&"windows") {
+                self.0.set(self.0.get().saturating_sub(1));
+            }
+            let stdout = if listed { r#"[{"id":7,"title":"t","app_id":"kitty","workspace_id":1,"is_focused":false}]"# } else { "[]" };
+            Ok(CmdOutput { stdout: stdout.into(), stderr: String::new(), status: Some(0) })
+        }
+    }
+    assert!(close_window(7, Duration::from_secs(5), &Goes(3.into())).is_ok());
+    let stays = close_window(7, Duration::ZERO, &Goes(99.into())).unwrap_err().to_string();
+    assert!(stays.contains("still open") && stays.contains("Go there"), "{stays}");
+    assert!(close_window(7, Duration::ZERO, &Goes(0.into())).is_err(), "it was gone before");
 }

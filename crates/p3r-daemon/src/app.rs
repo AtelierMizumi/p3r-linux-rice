@@ -17,7 +17,7 @@ pub use crate::screens::{
     build_root_items, build_root_scrim, build_root_vfx_layers, build_shortcuts_items, CampLight,
     build_skill_items, build_system_items, fit_viewport, icon_px, ICONS_ID_BASE, hero_style, load_sheet, identified_bindings,
     placeholder_crosshair, placeholder_params, project_evoker_canvas, project_raised_hand, push_m7_backdrop,
-    push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, stand_aside, snapshot_texture, text_specs, water_surface,
+    push_m7_backdrop_and_hero, push_m7_hero, root_entry_hint, glass_face, stand_aside, snapshot_texture, text_specs, water_surface,
     to_output, CampStageAssets, RootVfxAssets, SystemClock, CANVAS,
 };
 use crate::search::extras;
@@ -25,15 +25,23 @@ use crate::snapshot::SnapshotImage;
 use crate::soul::{program_of, Guests, Soul, Turn};
 use crate::icon_sheet::Icons;
 use crate::wallpaper::Wallpapers;
+use crate::screens::{link_fronts, put_under_people};
+use crate::party::{wanted, wanted_links, Party};
+use crate::preview::Preview;
+use crate::program_watch::ProgramWatch;
+use crate::service_watch::ServiceWatch;
+use p3r_actions::service::act_on_service;
+use crate::stats_watch::StatsWatch;
 use crate::surface::{Surface, SurfaceError, Wl};
 use crate::wipe::{Wipe, WipeArt, WipeKind};
+use p3r_actions::camp::act_on_window;
 use p3r_actions::camp::{
     set_warp,
     forget_connection, join_wifi, copy_clipboard_entry, ItemSnapshot, default_calendar_notes_path, default_quests_path,
     default_item_folders, default_recent_fallback_dirs, default_xbel_path, focus_niri_window, focus_niri_workspace,
-    open_recent_file, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
+    copy_file, copy_path, open_clip_link, open_recent_file, save_clip_picture, show_in_folder, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
     read_persona, read_quests,
-    read_status, pair_bluetooth, restart_user_service, search_bluetooth, set_bluetooth_connected, set_connection_active,
+    read_status, pair_bluetooth, search_bluetooth, set_bluetooth_connected, set_connection_active,
     open_network_settings, set_default_mic, set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, remove_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
 };
 use p3r_actions::displays::{default_displays_path, Displays};
@@ -235,12 +243,13 @@ fn run_slow(cmd: &CampCommand) -> Result<(), String> {
         CampCommand::SetBluetooth { mac, connect } => set_bluetooth_connected(mac, *connect, &OsRunner),
         CampCommand::SearchBluetooth => search_bluetooth(&OsRunner),
         CampCommand::PairBluetooth(mac) => pair_bluetooth(mac, &OsRunner),
-        CampCommand::RestartUserService(unit) => restart_user_service(unit, &OsRunner),
+        CampCommand::Service { unit, act } => act_on_service(unit, *act, &OsRunner),
         CampCommand::SetWifi(on) => set_wifi(*on, &OsRunner),
         CampCommand::SetWarp(on) => set_warp(*on, Duration::from_millis(500), &OsRunner),
         CampCommand::SetConnectionActive { uuid, up, .. } => set_connection_active(uuid, *up, &OsRunner),
         CampCommand::ConnectWifi(join) => join_wifi(join, &OsRunner),
         CampCommand::Forget { uuid, .. } => forget_connection(uuid, &OsRunner),
+        CampCommand::Window { id, act } => act_on_window(*id, *act, &OsRunner),
         CampCommand::SyncCalendar { asked } => match sync_calendar(&calendar_script(), &OsRunner) {
             Err(e) if *asked => {
                 eprintln!("p3r-daemon: calendar: {e}");
@@ -265,6 +274,11 @@ fn execute_camp_command(
         CampCommand::OpenFile(path) => {
             (open_recent_file(path, &OsRunner).map_err(|e| e.to_string()), true, false)
         }
+        CampCommand::ShowInFolder(path) => (show_in_folder(path).map_err(|e| e.to_string()), true, false),
+        CampCommand::CopyFile(path) => (copy_file(path).map_err(|e| e.to_string()), true, false),
+        CampCommand::CopyPath(path) => (copy_path(path).map_err(|e| e.to_string()), true, false),
+        CampCommand::OpenClipLink(entry) => (open_clip_link(entry).map_err(|e| e.to_string()), true, false),
+        CampCommand::SaveClipPicture(entry) => (save_clip_picture(entry, &default_item_folders()[1]).and_then(|p| show_in_folder(&p.to_string_lossy())).map_err(|e| e.to_string()), true, false),
         CampCommand::SetDefaultSink(id) => {
             (set_default_sink(*id, &OsRunner).map_err(|e| e.to_string()), false, false)
         }
@@ -287,6 +301,7 @@ fn execute_camp_command(
         CampCommand::FocusWindow(id) => {
             (focus_niri_window(*id, &OsRunner).map_err(|e| e.to_string()), true, false)
         }
+        CampCommand::Window { id, act } => (act_on_window(*id, *act, &OsRunner).map_err(|e| e.to_string()), act.leaves_menu(), false),
         CampCommand::FocusWorkspace(idx) => {
             (focus_niri_workspace(*idx, &OsRunner).map_err(|e| e.to_string()), true, false)
         }
@@ -495,6 +510,15 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             None
         }
     };
+    let mut stats_watch = StatsWatch::default();
+    let mut program_watch = ProgramWatch::default();
+    let mut service_watch = ServiceWatch::default();
+    let mut party = Party::new(&cfg.pack);
+    let mut preview = Preview::default();
+    let mut equipped = (0u32, Instant::now());
+    // What the ages of `StatsPage` are counted from: its last move and its last reading.
+    let (mut detail_moved, mut detail_read, mut detail_opened) = ((0u32, Instant::now()), (0u32, Instant::now()), Instant::now());
+    let (mut stats_moved, mut stats_read) = ((0u32, Instant::now()), (0u32, Instant::now()));
     let mut link_watch = LinkWatch::new(|scan| read_links(&OsRunner, scan));
     if Displays::from_env(&OsRunner).night().on {
         keeper.ask(Chore::Night);
@@ -795,6 +819,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     Action::OpenSystem => ctl.open_system(now_show),
                                     Action::OpenConfig(group) => {
                                         ctl.open_config(group, read_desk(&settings_path), now_show);
+                                        ctl.enter_config(group);
                                     }
                                     Action::OpenShortcuts => ctl.open_shortcuts(),
                                     Action::OpenCamp(kind) => {
@@ -850,6 +875,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 }
                 Action::OpenConfig(group) => {
                     ctl.open_config(group, read_desk(&settings_path), Instant::now());
+                    ctl.enter_config(group);
                 }
                 Action::OpenShortcuts => {
                     ctl.open_shortcuts();
@@ -1015,7 +1041,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             }
         }
         // The previews of Config: what is playing, and whether the screens are warm already.
-        let hears = ctl.is_visible() && ctl.config.as_ref().is_some_and(|c| c.selected_group() == Group::Sound);
+        let hears = ctl.is_visible() && ctl.config.as_ref().is_some_and(|c| c.in_detail() && c.selected_group() == Group::Sound);
         if !hears {
             listener_of_sound = None;
         } else if listener_of_sound.is_none() {
@@ -1023,7 +1049,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         }
         if let Some(c) = ctl.config.as_mut() {
             let mut live = c.live.clone();
-            live.warm_now = keeper.is_warm();
+            live.warmed = keeper.warmed();
             if let Some((Some(l), looked)) = listener_of_sound.as_mut().filter(|l| now >= l.1 + HEAR) {
                 live.heard = l.heard();
                 *looked = now;
@@ -1082,6 +1108,102 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 ctl.policy.mark_dirty();
             }
         }
+        let on_stats = ctl.is_visible() && ctl.screen == Screen::Camp(CampScreenKind::Status);
+        let shown = match ctl.camp.as_ref().map(|c| c.snapshot()) {
+            Some(CampSnapshot::Status(s)) if on_stats => Some(s),
+            _ => None,
+        };
+        if let Some(s) = stats_watch.tick(shown, now) {
+            if let Some(camp) = ctl.camp.as_mut() {
+                camp.update_snapshot(CampSnapshot::Status(s));
+                ctl.policy.mark_dirty();
+            }
+        }
+        if let Some(camp) = ctl.camp.as_mut().filter(|_| on_stats) {
+            let chosen = camp.selected();
+            let was_settled = party.is_settled(chosen);
+            party.keep(&wanted(camp.stats(), chosen)).into_iter().for_each(|id| renderer.forget_ui_texture(id));
+            let page = camp.stats_mut();
+            if page.turns() == 0 {
+                stats_moved = (0, screen_entered_at);
+            } else if stats_moved.0 != page.turns() {
+                stats_moved = (page.turns(), now);
+                ctl.policy.animate_until(now + Duration::from_secs_f32(page.moved().seconds()));
+            }
+            if page.readings() == 0 {
+                stats_read.0 = 0;
+            } else if stats_read.0 != page.readings() {
+                stats_read = (page.readings(), now);
+                ctl.policy.animate_until(now + Duration::from_secs_f32(p3r_ui::stats::EASE));
+            }
+            // The grey stays on the glass until the portrait behind it is there.
+            let wait = Duration::from_secs_f32(page.moved().waits_at().unwrap_or(0.0));
+            if page.on_card() && page.moved().waits_at().is_some() && !party.is_settled(chosen) && now.saturating_duration_since(stats_moved.1) > wait {
+                stats_moved.1 = now - wait;
+            } else if !was_settled && page.on_card() {
+                ctl.policy.animate_until(now + Duration::from_secs_f32(page.moved().seconds()));
+            }
+        } else if let Some(camp) = ctl.camp.as_ref().filter(|_| ctl.is_visible() && ctl.screen == Screen::Camp(CampScreenKind::Commu)) {
+            let who = wanted_links(camp);
+            let was_settled = who.first().is_none_or(|w| party.is_settled(*w));
+            party.keep(&who).into_iter().for_each(|id| renderer.forget_ui_texture(id));
+            if !was_settled && party.is_settled(who[0]) {
+                ctl.policy.mark_dirty();
+            }
+        } else {
+            party.keep(&[]).into_iter().for_each(|id| renderer.forget_ui_texture(id));
+        }
+        let large = ctl.camp.as_ref().filter(|c| ctl.is_visible() && c.detail().is_open()).and_then(|c| c.chosen_window()).map(|w| (w.id, w.pid));
+        if let Some(reading) = program_watch.tick(large, now) {
+            if let Some(camp) = ctl.camp.as_mut() {
+                camp.detail_mut().read(reading);
+                ctl.policy.mark_dirty();
+            }
+        }
+        let unit = ctl.camp.as_ref().filter(|_| ctl.is_visible()).and_then(|c| c.shown_thing()).and_then(|t| match t {
+            p3r_ui::thing::Thing::Service(unit) => Some(unit),
+            _ => None,
+        });
+        if let (Some(facts), Some(camp)) = (service_watch.tick(unit.as_deref(), now), ctl.camp.as_mut()) {
+            camp.detail_mut().heard(facts);
+            ctl.policy.mark_dirty();
+        }
+        {
+            let want = ctl.camp.as_ref().filter(|_| ctl.is_visible()).and_then(|c| c.shown_thing());
+            // So many pixels as the screen has for it.
+            let k = present.as_ref().map_or(1.0, |t| fit_viewport(t.extent())[2] / 1920.0);
+            let told = ctl.camp.as_ref().is_some_and(|c| c.detail().look.is_some());
+            let (old, news) = preview.tick(want, told, [(p3r_ui::FRAME[2] * k) as u32, (p3r_ui::FRAME[3] * k) as u32], now);
+            old.into_iter().for_each(|id| renderer.forget_ui_texture(id));
+            if let (Some(n), Some(c)) = (news, ctl.camp.as_mut()) {
+                c.detail_mut().saw(n.look, n.size.map(|s| s.map(|v| v as f32 / k)));
+                ctl.policy.mark_dirty();
+            }
+        }
+        if let Some(n) = ctl.camp.as_ref().map(|c| c.equipped()).filter(|n| *n != equipped.0) {
+            equipped = (n, now);
+            if n > 0 {
+                ctl.policy.animate_until(now + Duration::from_secs_f32(p3r_ui::FLASH_SECONDS));
+            }
+        }
+        if let Some(camp) = ctl.camp.as_mut().filter(|c| matches!(c.kind(), CampScreenKind::Persona | CampScreenKind::Commu | CampScreenKind::Equip | CampScreenKind::Item | CampScreenKind::Quest)) {
+            let arcana = camp.chosen_window().and_then(|w| guests.arcana_of(&w.app_id));
+            let d = camp.detail_mut();
+            d.arcana = arcana;
+            if d.turns() == 0 {
+                (detail_moved, detail_read) = ((0, now), (0, now));
+            } else if detail_moved.0 != d.turns() {
+                detail_moved = (d.turns(), now);
+                if d.moved() == p3r_ui::detail::Move::Open {
+                    detail_opened = now;
+                }
+                ctl.policy.animate_until(now + Duration::from_secs_f32(d.moved().seconds()));
+            }
+            if detail_read.0 != d.readings() {
+                detail_read = (d.readings(), now);
+                ctl.policy.animate_until(now + Duration::from_secs_f32(0.5));
+            }
+        }
         match light_rx.try_recv() {
             Ok(Ok(mut l)) => {
                 backdrop_pass.set_water_light(&l.water).map_err(|e| AppError::Render(e.to_string()))?;
@@ -1129,14 +1251,16 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 if last_drawn > screen_entered_at && slept > Duration::from_millis(400) {
                     screen_entered_at += slept;
                 }
+                let since_last = now.saturating_duration_since(last_drawn).as_secs_f32();
                 last_drawn = now;
                 let hero_elapsed = if ctl.policy.motion_mode() == MotionMode::Reduced {
                     stage.steady_elapsed(ctl.screen)
                 } else {
                     now.saturating_duration_since(screen_entered_at).as_secs_f32()
                 };
-                let (clip, clip_t, hero_cam, hero_look, mask_id, mask_tex) =
+                let (clip, clip_t, mut hero_cam, hero_look, mask_id, mask_tex) =
                     stage.pose_for(ctl.screen, hero_elapsed);
+                let (mut clip, mut clip_t) = (clip, clip_t);
                 let result = loop {
                     let out = t.extent();
                     let vp = fit_viewport(out);
@@ -1157,7 +1281,29 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         if config_moved.0 != c.turns() {
                             config_moved = (c.turns(), now);
                         }
+                        // The first frame after a rest is no long step.
+                        c.slide(if still { p3r_ui::config::AT_REST } else { since_last.min(0.05) });
                         c.age = if still { p3r_ui::config::AT_REST } else { now.duration_since(config_moved.1).as_secs_f32() };
+                    }
+                    if let Some(c) = ctl.camp.as_mut().filter(|_| ctl.screen == Screen::Camp(CampScreenKind::Status)) {
+                        let since = |t: Instant| if still { p3r_ui::stats::AT_REST } else { now.saturating_duration_since(t).as_secs_f32() };
+                        let (age, read_age) = (since(stats_moved.1), since(stats_read.1));
+                        (c.stats_mut().age, c.stats_mut().read_age) = (age, read_age);
+                        hero_cam.face = glass_face(c);
+                    }
+                    if let Some(c) = ctl.camp.as_mut() {
+                        let since = |t: Instant| if still { p3r_ui::detail::AT_REST } else { now.saturating_duration_since(t).as_secs_f32() };
+                        let arcana = link_fronts(c);
+                        c.equipped_age = if c.equipped() == 0 { p3r_ui::detail::AT_REST } else { since(equipped.1) };
+                        let d = c.detail_mut();
+                        (d.age, d.read_age) = (since(detail_moved.1), since(detail_read.1));
+                        d.open_for = (d.is_open() && !still).then(|| since(detail_opened));
+                        if ctl.screen == Screen::Camp(CampScreenKind::Commu) {
+                            if let Some((c, t, card)) = stage.link_pose(d, arcana, since(detail_opened)) {
+                                (clip, clip_t) = (c, t);
+                                hero_cam.card = card.or(hero_cam.card);
+                            }
+                        }
                     }
                     let banner = ctl.banner(now);
                     let still = ctl.policy.motion_mode() == MotionMode::Reduced;
@@ -1255,9 +1401,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         Screen::System | Screen::Config | Screen::Shortcuts | Screen::Camp(_) => {
                             let missing = |what: &str| PresentError::Other(format!("{what} screen without state"));
                             // First, so that the GPU draws him while the page is put together.
+                            let card = ctl.screen == Screen::Camp(CampScreenKind::Status) && ctl.camp.as_ref().is_some_and(|c| c.stats().shows_card());
                             let mut his = Vec::new();
-                            if guests.takes_the_stage() {
-                                guests.draw(&mut hero_pass, &white, out, now, still, &mut his)?;
+                            if card {
+                                // The portrait has his place.
+                            } else if guests.takes_the_stage() {
+                                guests.draw(&mut hero_pass, &white, out, now, still, ctl.camp.as_ref().map_or(0.0, |c| c.detail().nearness()), &mut his)?;
                             } else {
                                 push_m7_hero(
                                     &backdrop_pass,
@@ -1275,7 +1424,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     &mut his,
                                 )?;
                             }
-                            stand_aside(&mut his, ctl.screen, vp);
+                            stand_aside(&mut his, ctl.config.as_ref().filter(|_| ctl.screen == Screen::Config).map_or(0.0, p3r_ui::ConfigState::openness), vp);
                             let l = match ctl.screen {
                                 Screen::System => {
                                     let Some(sys) = ctl.system.as_ref() else { break Err(missing("system")) };
@@ -1290,11 +1439,15 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 Screen::Shortcuts => build_shortcuts_items(&ctl.keys, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?,
                                 _ => {
                                     let Some(camp_state) = ctl.camp.as_ref() else { break Err(missing("camp")) };
-                                    build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, &white, vp)?
+                                    build_camp_items(camp_state, &data.plg, &sheet, &icons.sheet, banner, Some(&party), preview.picture(), &white, vp)?
                                 }
                             };
-                            items.extend(l.under);
-                            items.extend(glass(ShardOn::Shapes));
+                            let mut under = l.under;
+                            put_under_people(&mut under, l.people, &mut his, ctl.screen);
+                            items.extend(under);
+                            if !card {
+                                items.extend(glass(ShardOn::Shapes));
+                            }
                             items.extend(his);
                             items.extend(l.over);
                             Some(l.specs)
@@ -1416,10 +1569,10 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             None
         };
         // Nothing else wakes the loop when the pictures are ready.
-        let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting()).then_some(Duration::from_millis(30));
+        let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting() || party.is_waiting() || preview.is_waiting()).then_some(Duration::from_millis(30));
         let hear_wake = listener_of_sound.as_ref().filter(|l| l.0.is_some()).map(|l| (l.1 + HEAR).saturating_duration_since(now));
         let job_wake = (job.is_some() || keeper.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
-        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(link_watch.wake(now), hear_wake)));
+        let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(opt_min(link_watch.wake(now), opt_min(stats_watch.wake(now), opt_min(program_watch.wake(now), service_watch.wake(now)))), hear_wake)));
         wl.wait(Some(listener.as_raw_fd()), timeout)?;
     }
 }

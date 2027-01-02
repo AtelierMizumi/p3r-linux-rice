@@ -20,6 +20,7 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 rustix = { version = "1", features = ["event", "fs"] }
 memmap2 = "0.9"
 png.workspace = true
+zune-jpeg = "0.5"
 resvg = { version = "0.51", default-features = false }
 
 [dev-dependencies]

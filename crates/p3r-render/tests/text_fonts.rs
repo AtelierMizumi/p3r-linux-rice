@@ -18,7 +18,7 @@ fn fonts() -> Option<FontSet> {
 }
 
 fn spec(text: &str, max: f32, marquee: Option<f32>) -> TextSpec {
-    TextSpec { text: text.into(), x: 100.0, y: 50.0, max_width: max, px: 30.0, color: [255; 4], marquee_t: marquee, align: Default::default(), narrow: false }
+    TextSpec { text: text.into(), x: 100.0, y: 50.0, max_width: max, px: 30.0, color: [255; 4], marquee_t: marquee, align: Default::default(), narrow: false, angle: 0.0 }
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn a_full_atlas_is_cleared_and_the_frame_still_draws() {
     let mut last = start;
     for step in 0..80 {
         let px = 24.0 + step as f32 * 0.75;
-        let (item, _) = f.build(&[TextSpec { text: long.into(), x: 0.0, y: 0.0, max_width: 5000.0, px, color: [255; 4], marquee_t: None, align: Default::default(), narrow: false }]).unwrap_or_else(|e| panic!("step {step} px {px}: {e}"));
+        let (item, _) = f.build(&[TextSpec { text: long.into(), x: 0.0, y: 0.0, max_width: 5000.0, px, color: [255; 4], marquee_t: None, align: Default::default(), narrow: false, angle: 0.0 }]).unwrap_or_else(|e| panic!("step {step} px {px}: {e}"));
         assert!(item.is_some(), "step {step}: nothing drawn");
         let id = f.atlas_texture_id();
         resets_seen |= id < last; // a reset restarts the glyph count, so the version can go back

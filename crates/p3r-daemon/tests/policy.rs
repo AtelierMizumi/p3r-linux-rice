@@ -224,8 +224,19 @@ fn deep_link_commands_show_switch_and_toggle_targets() {
     assert_eq!(c.camp.as_ref().unwrap().tab(), 0);
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Network)), Action::OpenCamp(CampScreenKind::Commu));
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Power)), Action::OpenCamp(CampScreenKind::Status));
+    let stats = || CampState::new(CampScreenKind::Status, CampSnapshot::Status(p3r_actions::camp::StatusSnapshot {
+        cpu_model: String::new(), load_avg: [0.0; 3], cpu_pct: 0, mem_used_mib: 0, mem_total_mib: 0, mem_pct: 0, disks: vec![], battery_pct: None, battery_status: String::new(),
+        temp_c: None, uptime: String::new(), kernel: String::new(), os_name: String::new(), power: Err(String::new()), swap_used_mib: 0, swap_total_mib: 0, net_bytes: None,
+        gpu_mhz: None, machine: Default::default(),
+    }));
+    c.open_camp(stats(), Instant::now());
+    assert_eq!(c.camp.as_ref().map(|s| (s.selected(), s.stats().turns())), Some((p3r_ui::stats::POWER, 0)));
+    c.open_camp(stats(), Instant::now());
+    assert_eq!(c.camp.as_ref().map(|s| s.selected()), Some(0), "only the page that was asked for");
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Input)), Action::OpenConfig(Some(ConfigGroup::Pointer)));
     c.open_config(Some(ConfigGroup::Pointer), Desk::default(), Instant::now());
+    c.enter_config(Some(ConfigGroup::Pointer));
+    assert!(c.config.as_ref().unwrap().in_detail(), "on the page that was asked for, not before it");
     assert_eq!(c.command(Command::ToggleTarget(DeepLinkTarget::Input)), Action::Hide);
     // ShowTarget(Root) returns to Root cleanly.
     assert_eq!(c.command(Command::ShowTarget(DeepLinkTarget::Root)), Action::None);
@@ -588,4 +599,72 @@ fn every_letter_of_a_password_is_a_letter_and_the_mouse_does_not_close_the_field
     c.key_at(Some(Intent::Confirm), t);
     assert_eq!(c.key_at(Some(Intent::Cancel), t), Action::None);
     assert_eq!((c.screen, c.camp.as_ref().unwrap().typing()), (camp, false), "Escape closes the field, not the page");
+}
+
+#[test]
+fn stats_cards_are_opened_turned_and_closed_by_the_pointer_and_each_has_its_sound() {
+    use p3r_data::UiCue;
+    let snap = p3r_actions::camp::StatusSnapshot {
+        cpu_model: String::new(), load_avg: [0.0; 3], cpu_pct: 0, mem_used_mib: 0, mem_total_mib: 0, mem_pct: 0, disks: vec![], battery_pct: None, battery_status: String::new(),
+        temp_c: None, uptime: String::new(), kernel: String::new(), os_name: String::new(), power: Err(String::new()), swap_used_mib: 0, swap_total_mib: 0, net_bytes: None,
+        gpu_mhz: None, machine: Default::default(),
+    };
+    let now = Instant::now();
+    let mut c = Controller::default();
+    c.policy.show();
+    c.open_camp(CampState::new(CampScreenKind::Status, CampSnapshot::Status(snap)), now);
+    c.take_cues();
+    c.hover_camp(Some(CampHit::Row(3)), now);
+    assert_eq!(c.take_cues(), [UiCue::Cursor]);
+    c.policy.after_present(now);
+    assert_eq!(c.click_camp(CampHit::Row(3), now), Action::None);
+    assert!(c.camp.as_ref().unwrap().stats().on_card() && c.policy.wants_frame(now));
+    assert_eq!(c.take_cues(), [UiCue::Confirm]);
+    c.click_camp(CampHit::Turn(true), now);
+    assert_eq!((c.camp.as_ref().unwrap().selected(), c.take_cues()), (4, vec![UiCue::Page]));
+    c.click_camp(CampHit::Turn(false), now);
+    assert_eq!((c.camp.as_ref().unwrap().selected(), c.take_cues()), (3, vec![UiCue::Page]));
+    assert_eq!(c.key(Some(Intent::Cancel)), Action::None);
+    assert!(!c.camp.as_ref().unwrap().stats().on_card() && c.screen == Screen::Camp(CampScreenKind::Status));
+    assert_eq!(c.take_cues(), [UiCue::Cancel]);
+}
+
+#[test]
+fn the_second_layer_of_persona_answers_the_mouse_and_has_its_sounds() {
+    use p3r_actions::camp::{NiriWindow, PersonaSnapshot};
+    use p3r_daemon::pointer::{hit_test_camp, CampHit};
+    use p3r_data::UiCue;
+    use p3r_ui::detail::{WindowAct, ACTS};
+    use p3r_ui::CampCommand;
+    let window = |id| NiriWindow { id, title: "t".into(), app_id: "kitty".into(), workspace_id: Some(1), is_focused: false, place: None, size: (9, 9), pid: None };
+    let now = Instant::now();
+    let mut c = Controller::default();
+    c.policy.show();
+    c.open_camp(CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(PersonaSnapshot { windows: vec![window(1), window(2)], workspaces: vec![] })), now);
+    c.take_cues();
+    let mid = |[x, y, w, h]: [f32; 4]| [x + w / 2.0, y + h / 2.0];
+    let hit = |c: &Controller, at| hit_test_camp(at, c.camp.as_ref().unwrap());
+    let close = ACTS.len() - 1;
+    assert_ne!(hit(&c, mid(p3r_ui::act_rect(close))), Some(CampHit::Act(close)), "only the list is there");
+
+    c.key(Some(Intent::Mute));
+    assert_eq!((c.camp.as_ref().unwrap().detail().is_open(), c.take_cues()), (true, vec![UiCue::Confirm]));
+    c.key(Some(Intent::Right));
+    assert_eq!((c.camp.as_ref().unwrap().selected(), c.take_cues()), (1, vec![UiCue::Page]));
+    for i in 0..ACTS.len() {
+        assert_eq!(hit(&c, mid(p3r_ui::act_rect(i))), Some(CampHit::Act(i)));
+    }
+    // The arrow at the left end of the sheet, and a place of the list that is not to be seen now.
+    assert_eq!(hit(&c, [22.0, 276.0]), Some(CampHit::Turn(false)));
+    assert_eq!(hit(&c, [1700.0, 500.0]), None);
+
+    c.hover_camp(Some(CampHit::Act(close)), now);
+    assert_eq!((c.camp.as_ref().unwrap().detail().act(), c.take_cues()), (close, vec![UiCue::Cursor]));
+    assert_eq!(c.click_camp(CampHit::Act(close), now), Action::None, "it asks first");
+    // The mouse may tremble between the two clicks.
+    c.hover_camp(Some(CampHit::Act(close)), now);
+    assert_eq!(c.click_camp(CampHit::Act(close), now), Action::RunCamp(CampCommand::Window { id: 2, act: WindowAct::Close }));
+    c.take_cues();
+    c.key(Some(Intent::Cancel));
+    assert_eq!((c.camp.as_ref().unwrap().detail().is_open(), c.take_cues()), (false, vec![UiCue::Cancel]));
 }

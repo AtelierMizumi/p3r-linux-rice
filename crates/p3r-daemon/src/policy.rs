@@ -7,6 +7,7 @@ use crate::pointer::{CampHit, ConfigHit, SkillHit, SystemHit};
 use p3r_actions::desk::Desk;
 use p3r_actions::settings::MotionMode;
 use p3r_actions::system::PowerAction;
+use p3r_ui::stats::POWER;
 use p3r_data::UiCue;
 use p3r_ui::{KeysEvent, KeysOutcome, KeysState};
 use p3r_ui::{
@@ -288,6 +289,8 @@ pub struct Controller {
     pending_search: String,
     /// The page of the next Camp screen, for a link that leads to one of them.
     open_tab: usize,
+    /// The next page opens with the cursor on the power profile.
+    open_on_power: bool,
     /// The line of Config whose slider the pointer holds.
     dragging: Option<usize>,
 }
@@ -313,6 +316,7 @@ impl Default for Controller {
             help_from: None,
             pending_search: String::new(),
             open_tab: 0,
+            open_on_power: false,
             dragging: None,
         }
     }
@@ -365,6 +369,7 @@ impl Controller {
 
     pub fn action_for_target(&mut self, target: DeepLinkTarget) -> Action {
         self.open_tab = usize::from(target == DeepLinkTarget::Display);
+        self.open_on_power = target == DeepLinkTarget::Power;
         match target {
             DeepLinkTarget::Root => {
                 self.return_to_root();
@@ -532,6 +537,13 @@ impl Controller {
         self.policy.mark_activity(now);
     }
 
+    /// Whoever asked for one page of Config stands on its first line; Esc leads to the front.
+    pub fn enter_config(&mut self, group: Option<ConfigGroup>) {
+        if let (Some(_), Some(c)) = (group, self.config.as_mut()) {
+            let _ = c.apply(ConfigEvent::Confirm);
+        }
+    }
+
     pub fn open_shortcuts(&mut self) {
         self.help_from = None;
         self.banner = None;
@@ -549,6 +561,9 @@ impl Controller {
         let tab = std::mem::take(&mut self.open_tab);
         if tab > 0 {
             let _ = state.apply(CampEvent::SelectTab(tab));
+        }
+        if std::mem::take(&mut self.open_on_power) && kind == CampScreenKind::Status {
+            state.start_on(POWER);
         }
         self.camp = Some(state);
         self.skill = None;
@@ -782,7 +797,7 @@ impl Controller {
                 SkillEvent::Filter(f)
             }
             Intent::Text(ref t) => SkillEvent::Filter(format!("{}{}", skill.filter(), t)),
-            Intent::QuickSearch | Intent::JumpSlot(_) | Intent::Refresh | Intent::Mute | Intent::Help | Intent::Delete => return Action::None,
+            Intent::QuickSearch | Intent::JumpSlot(_) | Intent::Refresh | Intent::Mute | Intent::Info | Intent::Help | Intent::Delete => return Action::None,
         };
         let clock = self.opened.map_or(0.0, |o| now.saturating_duration_since(o).as_secs_f32());
         let outcome = skill.apply(event, clock);
@@ -858,6 +873,7 @@ impl Controller {
             | Intent::PageDown
             | Intent::Refresh
             | Intent::Mute
+            | Intent::Info
             | Intent::Help
             | Intent::Delete
             | Intent::JumpSlot(_) => return Action::None,
@@ -1095,6 +1111,8 @@ impl Controller {
         let old_sel = camp.selected();
         let old_day = (camp.cal_view_year(), camp.cal_view_month(), camp.cal_selected_day());
         let old_line = camp.cal_line();
+        let old_card = camp.stats().on_card();
+        let old_detail = (camp.detail().is_open(), camp.detail().act(), camp.detail().asks());
         let old_question = camp.asks_to_remove();
         let old_wish = (camp.wished(), camp.chosen_screen().map(|s| s.name.clone()));
         match camp.apply(ev) {
@@ -1123,8 +1141,27 @@ impl Controller {
                 self.pending_cues.push(cue);
                 Action::RunCamp(cmd)
             }
+            CampOutcome::None if camp.stats().on_card() != old_card || (old_card && camp.selected() != old_sel) => {
+                self.pending_cues.push(match (old_card, camp.stats().on_card()) {
+                    (false, _) => UiCue::Confirm,
+                    (_, true) => UiCue::Page,
+                    _ => UiCue::Cancel,
+                });
+                self.policy.mark_dirty();
+                Action::None
+            }
+            CampOutcome::None if camp.detail().is_open() != old_detail.0 || (old_detail.0 && camp.selected() != old_sel) => {
+                self.pending_cues.push(match (old_detail.0, camp.detail().is_open()) {
+                    (false, _) => UiCue::Confirm,
+                    (_, true) => UiCue::Page,
+                    _ => UiCue::Cancel,
+                });
+                self.policy.mark_dirty();
+                Action::None
+            }
             CampOutcome::None => {
                 let changed = camp.tab() != old_tab
+                    || (camp.detail().is_open(), camp.detail().act(), camp.detail().asks()) != old_detail
                     || camp.cal_line() != old_line
                     || old_wish != (camp.wished(), camp.chosen_screen().map(|s| s.name.clone()))
                     || camp.selected() != old_sel
@@ -1181,6 +1218,7 @@ impl Controller {
             Intent::JumpSlot(slot) => CampEvent::JumpSlot(slot),
             Intent::Confirm => CampEvent::Confirm,
             Intent::Mute => CampEvent::Mute,
+            Intent::Info => CampEvent::Info,
             Intent::Cancel => CampEvent::Back,
             Intent::Refresh => CampEvent::Refresh,
             Intent::Delete => CampEvent::Delete,
@@ -1306,7 +1344,7 @@ impl Controller {
             return;
         }
         let Some(cfg) = self.config.as_mut() else { return };
-        // A page is opened by a click: the pointer passes over their names on its way.
+        // Inside, a page is opened by a click only: the pointer passes over their names on its way.
         let event = match hit {
             Some(ConfigHit::Choice(_, v)) => {
                 if cfg.popup().iter().any(|p| p.0 == v && p.2) {
@@ -1315,6 +1353,7 @@ impl Controller {
                 ConfigEvent::Mark(v)
             }
             Some(ConfigHit::Row(i) | ConfigHit::Level(i, _) | ConfigHit::Press(i) | ConfigHit::Pick(i, _)) if !cfg.in_detail() || i != cfg.setting_row() => ConfigEvent::SelectRow(i),
+            Some(ConfigHit::Group(i)) if !cfg.in_detail() && ConfigGroup::ALL.get(i).is_some_and(|g| *g != cfg.selected_group()) => ConfigEvent::SelectGroup(i),
             _ => return,
         };
         let _ = cfg.apply(event);
@@ -1331,7 +1370,7 @@ impl Controller {
         self.policy.mark_activity(now);
         self.policy.mark_dirty();
         let event = match hit {
-            ConfigHit::Group(i) => ConfigEvent::SelectGroup(i),
+            ConfigHit::Group(i) => ConfigEvent::OpenGroup(i),
             ConfigHit::Row(i) => ConfigEvent::SelectRow(i),
             // Beside the open list: it closes, as with Esc.
             ConfigHit::Beside => return self.key_config(Intent::Cancel),
@@ -1408,6 +1447,14 @@ impl Controller {
         let Some(camp) = self.camp.as_mut().filter(|c| !c.typing()) else {
             return;
         };
+        if let Some(CampHit::Act(n)) = hit {
+            if n != camp.detail().act() {
+                let _ = camp.apply(CampEvent::Choose(n));
+                self.pending_cues.push(UiCue::Cursor);
+                self.policy.mark_dirty();
+                self.policy.mark_activity(now);
+            }
+        }
         if let Some(CampHit::Row(r)) = hit {
             if r < camp.row_count() && r != camp.selected() {
                 let _ = camp.apply(CampEvent::SelectRow(r));
@@ -1433,6 +1480,15 @@ impl Controller {
         }
         match hit {
             CampHit::Tab(t) => self.apply_camp_event(CampEvent::SelectTab(t)),
+            CampHit::Beside(n) => self.apply_camp_event(CampEvent::Choose(n)),
+            CampHit::Turn(on) => self.apply_camp_event(if on { CampEvent::Right } else { CampEvent::Left }),
+            CampHit::Act(n) => {
+                // A second click is the answer to the question, so choosing the same one again must not take it back.
+                if self.camp.as_ref().is_some_and(|c| c.detail().act() != n) {
+                    let _ = self.apply_camp_event(CampEvent::Choose(n));
+                }
+                self.apply_camp_event(CampEvent::Confirm)
+            }
             CampHit::Day(d) => self.apply_camp_event(CampEvent::SelectCalendarDay(d)),
             CampHit::Row(r) => {
                 let _ = self.apply_camp_event(CampEvent::SelectRow(r));
