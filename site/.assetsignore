@@ -3,3 +3,4 @@ wrangler.jsonc
 .assetsignore
 .wrangler
 worker.js
+DESIGN.md

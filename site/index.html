@@ -25,79 +25,63 @@
 <a class="skip" href="#install">Skip to install</a>
 
 <div class="stage">
-  <div class="window" aria-hidden="true">
-    <picture>
-      <img id="still" src="media/day.webp" width="1920" height="1080" alt="" fetchpriority="high">
-      <script>if (Hours.part(Hours.now()) !== "day") document.getElementById("still").src = "media/night.webp";</script>
-    </picture>
-    <canvas id="water"></canvas>
+  <div class="screen">
+    <script>document.write(`<img class="still" src="media/${Hours.shape()}-${document.documentElement.dataset.part}.webp" alt="" fetchpriority="high">`.repeat(2).replace('class="still"', 'class="still corner"'));</script>
+    <noscript><picture><source media="(max-aspect-ratio: 11/10)" srcset="media/tall-day.webp"><img class="still" src="media/wide-day.webp" alt="" fetchpriority="high"></picture></noscript>
+    <canvas id="stage" aria-hidden="true"></canvas>
+    <div class="rows" role="group" aria-label="Camp Menu" hidden>
+      <button type="button">Skill</button><button type="button">Item</button><button type="button">Equip</button>
+      <button type="button">Persona</button><button type="button">Stats</button><button type="button">Quest</button>
+      <button type="button">Social Link</button><button type="button">Calendar</button><button type="button">System</button>
+    </div>
+    <p class="tells" aria-hidden="true"></p>
+    <div class="title" aria-hidden="true"><span class="day"></span><span class="time"></span></div>
+    <button type="button" class="any" hidden>Press any button: open the lock screen</button>
+    <header class="hero">
+      <div class="say">
+        <h1 id="top">The Persona 3 Reload menu, running a Linux desktop</h1>
+        <p>A real niri session, recorded.<span class="drive"> Press <kbd>M</kbd><span class="touch">Menu</span> and drive it.</span></p>
+      </div>
+    </header>
   </div>
-
-  <header class="hero">
-    <nav aria-label="Page">
-      <a class="name" href="#top">P3R Linux rice</a>
-      <a href="#menu">Menu</a>
-      <a href="#install">Install</a>
-      <a href="https://github.com/AtelierMizumi/p3r-linux-rice">GitHub</a>
-    </nav>
-    <img id="bar" class="bar" src="media/hud/10.webp" width="620" height="140" alt="">
-
-    <div class="say">
-      <h1 id="top">The Persona 3 Reload menu, running a Linux desktop</h1>
-      <p>Apps, sound, Wi-Fi, windows and workspaces, all opened from the Camp Menu. Built for niri in Rust and Vulkan.</p>
-      <p class="go"><a class="slab" href="#install">Install it</a> <a href="https://p3r-menu.minhthuan.dev/">Play the menu in your browser</a></p>
+  <section class="sea" id="menu" aria-labelledby="h-menu">
+    <div class="words">
+      <h2 id="h-menu">The menu does real work</h2>
+      <p class="does" aria-live="polite"></p>
+      <ul class="all">
+        <li><b>Skill</b> starts apps. Type a few letters of the name.</li>
+        <li><b>Item</b> is the clipboard, recent files and your folders. Look inside before you paste.</li>
+        <li><b>Equip</b> picks speakers, screens and Bluetooth, one device at a time.</li>
+        <li><b>Persona</b> switches windows. Each program has a Persona of its own, and eight things you can do with it.</li>
+        <li><b>Stats</b> shows how the machine is doing. Each part has a card of its own.</li>
+        <li><b>Quest</b> keeps your tasks, services and updates. Each has a page of its own.</li>
+        <li><b>Social Link</b> is Wi-Fi and VPN. Networks are people you know.</li>
+        <li><b>Calendar</b> counts down to the full moon.</li>
+        <li><b>System</b> locks, sleeps and shuts down. It asks first.</li>
+      </ul>
+      <p><a href="https://p3r-menu.minhthuan.dev/">Play the game's own menu in your browser</a></p>
     </div>
+  </section>
 
-    <div class="hours" hidden>
-      <label for="hour">The desktop follows the clock. Drag it to midnight.</label>
-      <output id="told" for="hour"></output>
-      <input id="hour" type="range" min="0" max="23" step="1" value="10">
-      <div class="marks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>17</span><span>23</span></div>
+  <section class="tower" id="tower" aria-labelledby="h-tower">
+    <picture class="pic"><source media="(max-aspect-ratio: 11/10)" srcset="media/tower-tall.webp"><img loading="lazy" width="1920" height="1080" src="media/tower-hd.webp" alt="The workspaces as floors of Tartarus, under a green moon"></picture>
+    <div class="words">
+      <h2 id="h-tower">Workspaces are floors of Tartarus</h2>
+      <p>Super+Tab shows the tower. Pick a floor and it takes you there.</p>
     </div>
-  </header>
-
-  <main id="menu" class="menu">
-    <h2>The menu does real work</h2>
-    <div class="pages">
-      <div class="words" role="tablist" aria-label="Pages of the menu" aria-orientation="vertical" hidden>
-        <button role="tab" id="t-skill" aria-controls="p-skill">Skill</button>
-        <button role="tab" id="t-item" aria-controls="p-item">Item</button>
-        <button role="tab" id="t-equip" aria-controls="p-equip">Equip</button>
-        <button role="tab" id="t-persona" aria-controls="p-persona">Persona</button>
-        <button role="tab" id="t-commu" aria-controls="p-commu">Social Link</button>
-        <button role="tab" id="t-calendar" aria-controls="p-calendar">Calendar</button>
-        <button role="tab" id="t-system" aria-controls="p-system">System</button>
-        <button role="tab" id="t-config" aria-controls="p-config">Config</button>
-      </div>
-      <div class="shown">
-        <figure role="tabpanel" id="p-skill" aria-labelledby="t-skill"><video muted loop playsinline preload="none" width="1280" height="720" poster="media/skill.webp" src="media/skill.mp4" aria-label="The menu opens over the desktop, then the list of apps"></video><figcaption><strong>Skill starts apps.</strong> Open it and type a few letters of the name.</figcaption></figure>
-        <figure role="tabpanel" id="p-item" aria-labelledby="t-item"><video muted loop playsinline preload="none" width="1280" height="720" poster="media/item.webp" src="media/item.mp4" aria-label="Moving through copied texts"></video><figcaption><strong>Item is the clipboard.</strong> Everything you copied, recent files and your folders.</figcaption></figure>
-        <figure role="tabpanel" id="p-equip" aria-labelledby="t-equip"><video muted loop playsinline preload="none" width="1280" height="720" poster="media/equip.webp" src="media/equip.mp4" aria-label="Changing the volume on the Equip page"></video><figcaption><strong>Equip picks the gear.</strong> Speakers and microphones, screens with their refresh rate, scale and brightness, Bluetooth.</figcaption></figure>
-        <figure role="tabpanel" id="p-persona" aria-labelledby="t-persona"><video muted loop playsinline preload="none" width="1280" height="720" poster="media/persona.webp" src="media/persona.mp4" aria-label="Choosing between open windows, each with its own Persona"></video><figcaption><strong>Persona is the window switcher.</strong> Every program you have open gets a Persona of its own.</figcaption></figure>
-        <figure role="tabpanel" id="p-commu" aria-labelledby="t-commu"><video muted loop playsinline preload="none" width="1280" height="720" poster="media/commu.webp" src="media/commu.mp4" aria-label="The list of networks as Social Links"></video><figcaption><strong>Social Link is Wi-Fi.</strong> Networks and VPNs are people you know. New ones ask for a password.</figcaption></figure>
-        <figure role="tabpanel" id="p-calendar" aria-labelledby="t-calendar"><video muted loop playsinline preload="none" width="1280" height="720" poster="media/calendar.webp" src="media/calendar.mp4" aria-label="A month with appointments and the days left until the full moon"></video><figcaption><strong>Calendar counts down to the full moon.</strong> It also shows your appointments.</figcaption></figure>
-        <figure role="tabpanel" id="p-system" aria-labelledby="t-system"><img loading="lazy" width="1280" height="720" src="media/system.webp" alt="The System page with lock, sleep, log out, restart and shut down"><figcaption><strong>System locks, sleeps and shuts down.</strong> It asks before it does anything you can lose work to.</figcaption></figure>
-        <figure role="tabpanel" id="p-config" aria-labelledby="t-config"><video muted loop playsinline preload="none" width="1280" height="720" poster="media/config.webp" src="media/config.mp4" aria-label="Changing the pointer speed on the Config page"></video><figcaption><strong>Config sets the machine.</strong> Pointer, keyboard, sound, displays and power, applied as you move the slider.</figcaption></figure>
-      </div>
+  </section>
+  <section class="lock" id="lock" aria-labelledby="h-lock">
+    <picture class="pic"><source media="(max-aspect-ratio: 11/10)" srcset="media/lock-night-tall.webp"><img loading="lazy" width="1920" height="1080" src="media/lock-night-hd.webp" alt="The lock screen: Press any button, the hero in front of the moon"></picture>
+    <div class="words">
+      <h2 id="h-lock">The lock screen is the title screen</h2>
+      <p>Any key opens the password.</p>
     </div>
-  </main>
+  </section>
 </div>
 
-<section class="around" aria-labelledby="around">
-  <h2 id="around">The rest of the desktop is in on it</h2>
-  <figure class="wide"><video muted loop playsinline preload="none" width="1280" height="720" poster="media/floors.webp" src="media/floors.mp4" aria-label="Travelling from the first to the second floor of the tower"></video>
-    <figcaption><strong>Workspaces are floors of Tartarus.</strong> Press Super+Tab, pick a floor and the view climbs the tower with you.</figcaption></figure>
-  <div class="pair">
-    <figure><video muted loop playsinline preload="none" width="1280" height="720" poster="media/lock.webp" src="media/lock.mp4" aria-label="The lock screen says Press any button, then takes the password"></video>
-      <figcaption><strong>The lock screen is the title screen.</strong> Any key opens the password.</figcaption></figure>
-    <figure><img loading="lazy" width="1280" height="720" src="media/login.webp" alt="The login screen, drawn like the Load screen of the game">
-      <figcaption><strong>Logging in is loading a save.</strong> Each session has its own slot.</figcaption></figure>
-  </div>
-  <figure class="wide late"><video muted loop playsinline preload="none" width="1280" height="720" poster="media/mail.webp" src="media/mail.mp4" aria-label="A message arrives, then the list of messages opens"></video>
-    <figcaption><strong>Notifications come as mail.</strong> Super+N opens the ones you missed.</figcaption></figure>
-</section>
-
-<section class="install" id="install" aria-labelledby="h-install">
+<main>
+<section class="install" id="install" aria-labelledby="h-install" tabindex="-1">
+  <div class="inner">
   <h2 id="h-install">You need your own copy of the game</h2>
   <p class="lead">The repository has no game files in it. The setup is one script; building the assets from your copy is the part that takes time.</p>
   <ol>
@@ -110,6 +94,9 @@ cd p3r-linux-rice</code></pre><button type="button" data-copy="c-get" hidden>Cop
       <div class="code"><pre><code id="c-run">scripts/setup.sh</code></pre><button type="button" data-copy="c-run" hidden>Copy</button><span role="status"></span></div>
       <p>It asks before it starts. Then log out and choose <b>P3R Desktop (Niri)</b>. Your current desktop stays where it is, and <a href="https://github.com/AtelierMizumi/p3r-linux-rice/blob/main/docs/install-session.md">one script removes the session again</a>.</p></li>
   </ol>
+  <div class="side">
+  <figure><img loading="lazy" width="1280" height="720" src="media/login.webp" alt="The login screen, drawn like the Load screen of the game">
+    <figcaption>Logging in is loading a save. Each session has its own slot.</figcaption></figure>
   <table>
     <caption>Where the setup was tried</caption>
     <tbody>
@@ -119,13 +106,33 @@ cd p3r-linux-rice</code></pre><button type="button" data-copy="c-get" hidden>Cop
       <tr><th scope="row">Debian, Ubuntu</th><td>niri is not in their repositories. Install it first.</td></tr>
     </tbody>
   </table>
+  </div>
+  </div>
 </section>
+</main>
 
 <footer>
   <p>An unofficial fan project, not affiliated with ATLUS, SEGA or Microsoft. Persona 3 Reload belongs to its owners. The code is under the MIT license.</p>
   <p><a href="https://github.com/AtelierMizumi/p3r-linux-rice">Source on GitHub</a> <a href="https://github.com/AtelierMizumi/p3r-linux-rice/blob/main/docs/GUIDE.md">User guide</a> <a href="https://github.com/AtelierMizumi/p3r-linux-rice/blob/main/docs/keybindings.md">Keybindings</a></p>
 </footer>
-<script src="water.js"></script>
+<nav class="strip" aria-label="Desktop">
+  <div class="keys" hidden>
+    <button type="button" data-do="menu" class="wake" aria-keyshortcuts="M"><kbd>M</kbd> <span>Menu</span></button>
+    <button type="button" data-do="up" aria-label="Up"><kbd><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2 11 9H1z"/></svg></kbd></button>
+    <button type="button" data-do="down" aria-label="Down"><kbd><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 10 1 3h10z"/></svg></kbd></button>
+    <button type="button" data-do="enter" class="go" aria-keyshortcuts="Enter"><kbd>Enter</kbd> <span>Open</span></button>
+    <button type="button" data-do="close" aria-keyshortcuts="Escape"><kbd>Esc</kbd> <span>Close</span></button>
+  </div>
+  <div class="hours" hidden>
+    <label for="hour">Hour</label>
+    <input id="hour" type="range" min="0" max="23" step="1" value="10">
+    <output id="told" for="hour"></output>
+  </div>
+  <a class="code" href="https://github.com/AtelierMizumi/p3r-linux-rice">GitHub</a>
+  <a class="slab" href="#install">Install</a>
+</nav>
+<script src="hud.js"></script>
+<script src="stage.js"></script>
 <script src="page.js"></script>
 </body>
 </html>
