@@ -25,8 +25,9 @@ pub const CARD_CYAN: Rgba = [105, 255, 255, 255];
 /// Makoto's shadow where it falls on a white plane.
 pub const SHADOW_GREY: Rgba = [154, 163, 182, 255];
 const GUIDE_DARK: Rgba = [16, 18, 28, 235];
-/// Edge and face of the key prompts (`T_UI_Keyhelp_Camp_00`, footage frame 400).
+/// Edge of the key prompts. The game has a paler [74, 88, 112], on which the names cannot be read over its white planes.
 const KEY_EDGE: Rgba = [22, 30, 62, 255];
+/// Their face (`T_UI_Keyhelp_Camp_00`, footage frame 400).
 const KEY_NAVY: Rgba = [6, 8, 84, 255];
 
 /// Something drawn behind Makoto.

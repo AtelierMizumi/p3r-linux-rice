@@ -233,9 +233,9 @@ pub fn key_group_at(p: [f32; 2]) -> Option<usize> {
 /// A keyboard without its number pad: what each key is called, what stands on it, and its place in widths of a key.
 fn board() -> Vec<(&'static str, &'static str, [f32; 3])> {
     const LINES: [&[(&str, &str, f32)]; 6] = [
-        &[("Esc", "Esc", 1.0), ("", "", 0.6), ("F1", "F1", 1.0), ("F2", "F2", 1.0), ("F3", "F3", 1.0), ("F4", "F4", 1.0), ("", "", 0.45), ("F5", "F5", 1.0), ("F6", "F6", 1.0), ("F7", "F7", 1.0), ("F8", "F8", 1.0), ("", "", 0.45), ("F9", "F9", 1.0), ("F10", "F10", 1.0), ("F11", "F11", 1.0), ("F12", "F12", 1.0), ("", "", 0.8), ("Print", "Print", 1.5)],
-        &[("Grave", "`", 1.0), ("1", "1", 1.0), ("2", "2", 1.0), ("3", "3", 1.0), ("4", "4", 1.0), ("5", "5", 1.0), ("6", "6", 1.0), ("7", "7", 1.0), ("8", "8", 1.0), ("9", "9", 1.0), ("0", "0", 1.0), ("Minus", "-", 1.0), ("Equal", "=", 1.0), ("Backspace", "Back", 2.0)],
-        &[("Tab", "Tab", 1.5), ("Q", "Q", 1.0), ("W", "W", 1.0), ("E", "E", 1.0), ("R", "R", 1.0), ("T", "T", 1.0), ("Y", "Y", 1.0), ("U", "U", 1.0), ("I", "I", 1.0), ("O", "O", 1.0), ("P", "P", 1.0), ("BracketLeft", "[", 1.0), ("BracketRight", "]", 1.0), ("Backslash", "\\", 1.5)],
+        &[("Esc", "Esc", 1.0), ("", "", 0.6), ("F1", "F1", 1.0), ("F2", "F2", 1.0), ("F3", "F3", 1.0), ("F4", "F4", 1.0), ("", "", 0.45), ("F5", "F5", 1.0), ("F6", "F6", 1.0), ("F7", "F7", 1.0), ("F8", "F8", 1.0), ("", "", 0.45), ("F9", "F9", 1.0), ("F10", "F10", 1.0), ("F11", "F11", 1.0), ("F12", "F12", 1.0), ("", "", 0.85), ("Print", "Print", 1.5), ("Pause", "Pause", 1.5)],
+        &[("Grave", "`", 1.0), ("1", "1", 1.0), ("2", "2", 1.0), ("3", "3", 1.0), ("4", "4", 1.0), ("5", "5", 1.0), ("6", "6", 1.0), ("7", "7", 1.0), ("8", "8", 1.0), ("9", "9", 1.0), ("0", "0", 1.0), ("Minus", "-", 1.0), ("Equal", "=", 1.0), ("Backspace", "Back", 2.0), ("", "", 0.35), ("Insert", "Ins", 1.0), ("Home", "Home", 1.0), ("Page Up", "PgUp", 1.0)],
+        &[("Tab", "Tab", 1.5), ("Q", "Q", 1.0), ("W", "W", 1.0), ("E", "E", 1.0), ("R", "R", 1.0), ("T", "T", 1.0), ("Y", "Y", 1.0), ("U", "U", 1.0), ("I", "I", 1.0), ("O", "O", 1.0), ("P", "P", 1.0), ("BracketLeft", "[", 1.0), ("BracketRight", "]", 1.0), ("Backslash", "\\", 1.5), ("", "", 0.35), ("Delete", "Del", 1.0), ("End", "End", 1.0), ("Page Down", "PgDn", 1.0)],
         &[("Caps_Lock", "Caps", 1.75), ("A", "A", 1.0), ("S", "S", 1.0), ("D", "D", 1.0), ("F", "F", 1.0), ("G", "G", 1.0), ("H", "H", 1.0), ("J", "J", 1.0), ("K", "K", 1.0), ("L", "L", 1.0), ("Semicolon", ";", 1.0), ("Apostrophe", "'", 1.0), ("Enter", "Enter", 2.25)],
         &[("Shift", "Shift", 2.25), ("Z", "Z", 1.0), ("X", "X", 1.0), ("C", "C", 1.0), ("V", "V", 1.0), ("B", "B", 1.0), ("N", "N", 1.0), ("M", "M", 1.0), ("Comma", ",", 1.0), ("Period", ".", 1.0), ("Slash", "/", 1.0), ("", "Shift", 2.75), ("", "", 1.35), ("Up", "\u{2191}", 1.0)],
         &[("Ctrl", "Ctrl", 1.5), ("Super", "Super", 1.5), ("Alt", "Alt", 1.5), ("Space", "", 6.5), ("", "Alt", 1.25), ("", "Menu", 1.25), ("", "Ctrl", 1.5), ("", "", 0.35), ("Left", "\u{2190}", 1.0), ("Down", "\u{2193}", 1.0), ("Right", "\u{2192}", 1.0)],
@@ -264,6 +264,12 @@ fn named(key: &str) -> Vec<String> {
         k if k.chars().count() == 1 => one(&k.to_uppercase()),
         k => one(k),
     }
+}
+
+/// Whether every key of `keys`, as a row writes them, is on the keyboard under the list.
+pub fn on_the_board(keys: &str) -> bool {
+    let board = board();
+    keys.split('+').flat_map(named).all(|k| board.iter().any(|b| b.0 == k))
 }
 
 /// Every key the row speaks of: which one of its choices it belongs to, and the place in it.

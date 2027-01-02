@@ -2,7 +2,7 @@
 
 [English](GUIDE.md) · [README](../README.vi.md) · [Danh sách phím đầy đủ](keybindings.md)
 
-`Super` là phím có biểu tượng Windows. Quên phím nào cứ bấm **`Super+/`**: trang SHORTCUTS hiện ra ngay trên màn hình. Muốn đổi thì chọn dòng đó, bấm `Enter` (hoặc bấm chuột), rồi bấm tổ hợp mới; `Del` trả về phím cũ. Nếu tổ hợp đang thuộc dòng khác thì hai dòng đổi phím cho nhau.
+`Super` là phím có biểu tượng Windows. Quên phím nào cứ bấm **`Super+/`**: trang SHORTCUTS hiện ra ngay trên màn hình. `Tab` chuyển giữa ba trang (Menu, Windows, Desktop), và bàn phím dưới danh sách sáng lên đúng các phím của dòng đang chọn. Muốn đổi thì chọn dòng đó, bấm `Enter` (hoặc bấm chuột), rồi bấm tổ hợp mới; `Del` trả về phím cũ. Nếu tổ hợp đang thuộc dòng khác thì hai dòng đổi phím cho nhau.
 
 ## 1. Đăng nhập
 

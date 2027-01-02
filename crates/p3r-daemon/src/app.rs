@@ -546,6 +546,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut root_initial_enter = true;
     let mut root_last_selection = ctl.selection;
     let mut root_selected_at = overlay_shown_at;
+    let mut badge_read: Option<std::sync::mpsc::Receiver<p3r_actions::settings::StatusBadgeSnapshot>> = None;
     let mut status_badge = RootStatusText {
         primary: "P3R DESKTOP".into(),
         secondary: "READY".into(),
@@ -1016,12 +1017,10 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         | Screen::System
                         | Screen::Camp(CampScreenKind::Equip | CampScreenKind::Status | CampScreenKind::Commu)
                 ) {
-                    let badge = read_status_badge(Path::new("/sys"), &OsRunner);
-                    sys_params.day = badge.day();
-                    status_badge = RootStatusText {
-                        primary: badge.clock_line,
-                        secondary: badge.telemetry_line,
-                    };
+                    // It asks NetworkManager, which the picture does not wait for.
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || tx.send(read_status_badge(Path::new("/sys"), &OsRunner)));
+                    badge_read = Some(rx);
                 }
                 root_initial_enter = false;
                 root_last_selection = ctl.selection;
@@ -1038,6 +1037,16 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             root_selected_at = now;
         }
         ctl.expire(now);
+        if let Some(read) = badge_read.as_ref().map(|rx| rx.try_recv()) {
+            if read != Err(std::sync::mpsc::TryRecvError::Empty) {
+                badge_read = None;
+            }
+            if let Ok(badge) = read {
+                sys_params.day = badge.day();
+                status_badge = RootStatusText { primary: badge.clock_line, secondary: badge.telemetry_line };
+                ctl.policy.mark_dirty();
+            }
+        }
         while let Some(news) = pages.poll() {
             match news {
                 News::Page(kind, snapshot) => {
@@ -1631,7 +1640,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             None
         };
         // Nothing else wakes the loop when the pictures are ready.
-        let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting() || party.is_waiting() || preview.is_waiting()).then_some(Duration::from_millis(30));
+        let icons_wake = (badge_read.is_some() || icons.is_waiting() || guests.is_waiting() || item_page.is_waiting() || party.is_waiting() || preview.is_waiting()).then_some(Duration::from_millis(30));
         let hear_wake = listener_of_sound.as_ref().filter(|l| l.0.is_some()).map(|l| (l.1 + HEAR).saturating_duration_since(now));
         let job_wake = (job.is_some() || keeper.is_waiting() || mixer.is_waiting() || pages.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
         let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(opt_min(link_watch.wake(now), opt_min(stats_watch.wake(now), opt_min(program_watch.wake(now), service_watch.wake(now)))), hear_wake)));
