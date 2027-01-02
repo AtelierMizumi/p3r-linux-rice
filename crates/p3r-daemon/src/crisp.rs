@@ -29,9 +29,27 @@ fn begins(name: &str) -> bool {
 
 type Corner = ([i64; 2], [u8; 4]);
 
-/// `corners` in steps of `SUB`, three to a triangle, blended in order into premultiplied colour.
+/// `corners` in steps of `SUB`, three to a triangle, blended in order into premultiplied colour. The first word of a page
+/// is wanted within one frame, so bands of it are drawn side by side.
 fn draw(corners: &[Corner], w: usize, h: usize) -> Vec<u8> {
-    let mut px = vec![[0f32; 4]; w * h * 16];
+    let hands = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    draw_in(corners, w, h, if corners.len() < 600 { 1 } else { hands })
+}
+
+fn draw_in(corners: &[Corner], w: usize, h: usize, bands: usize) -> Vec<u8> {
+    let step = h.div_ceil(bands).max(1);
+    if step >= h {
+        return band(corners, w, 0..h);
+    }
+    std::thread::scope(|s| {
+        let parts: Vec<_> = (0..h).step_by(step).map(|y| s.spawn(move || band(corners, w, y..(y + step).min(h)))).collect();
+        parts.into_iter().flat_map(|p| p.join().expect("drawing does not fail")).collect()
+    })
+}
+
+/// The `rows` of the picture.
+fn band(corners: &[Corner], w: usize, rows: std::ops::Range<usize>) -> Vec<u8> {
+    let mut px = vec![[0f32; 4]; w * rows.len() * 16];
     for t in corners.chunks_exact(3) {
         let (a, mut b, mut c) = (t[0].0, t[1].0, t[2].0);
         let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
@@ -50,16 +68,16 @@ fn draw(corners: &[Corner], w: usize, h: usize) -> Vec<u8> {
         let rgba = t[0].1;
         let alpha = rgba[3] as f32 / 255.0;
         let src = [rgba[0] as f32 * alpha, rgba[1] as f32 * alpha, rgba[2] as f32 * alpha, 255.0 * alpha];
-        let span = |k: usize, n: usize| {
+        let span = |k: usize, from: usize, to: usize| {
             let (lo, hi) = (a[k].min(b[k]).min(c[k]).max(0) / SUB, a[k].max(b[k]).max(c[k]).max(0) / SUB);
-            lo as usize..(hi as usize + 1).min(n)
+            (lo as usize).max(from)..(hi as usize + 1).min(to)
         };
-        for y in span(1, h) {
-            for x in span(0, w) {
+        for y in span(1, rows.start, rows.end) {
+            for x in span(0, 0, w) {
                 for (i, s) in SAMPLES.iter().enumerate() {
                     let (sx, sy) = (x as i64 * SUB + s[0] * 16 + 8, y as i64 * SUB + s[1] * 16 + 8);
                     if edges.iter().all(|e| e(sx, sy)) {
-                        let d = &mut px[(y * w + x) * 16 + i];
+                        let d = &mut px[((y - rows.start) * w + x) * 16 + i];
                         for k in 0..4 {
                             d[k] = src[k] + d[k] * (1.0 - alpha);
                         }
@@ -180,6 +198,16 @@ mod tests {
     fn two_triangles_of_a_faint_plane_show_no_seam_and_blend_over_what_is_below() {
         let i = crisp([quad("help_edge", [0.0, 0.0, 9.0, 7.0], [200, 0, 0, 255]), quad("help:a", [0.0, 0.0, 9.0, 7.0], [0, 100, 0, 51])]);
         assert!(i[0].texture.rgba8.chunks(4).all(|p| p == [160, 20, 0, 255]), "{:?}", at(&i[0], 3, 3));
+    }
+
+    #[test]
+    fn a_word_drawn_in_bands_is_the_same_picture() {
+        let corners: Vec<Corner> = (0..900i64).map(|i| ([i * 7919 % (90 * SUB), i * 104_729 % (37 * SUB)], [(i / 3 * 50 % 256) as u8, 90, 200, 120])).collect();
+        let whole = draw_in(&corners, 90, 37, 1);
+        assert!(whole.iter().any(|b| *b > 0));
+        for bands in [2, 5, 8, 40] {
+            assert!(draw_in(&corners, 90, 37, bands) == whole, "{bands} bands");
+        }
     }
 
     #[test]

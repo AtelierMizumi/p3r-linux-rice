@@ -218,7 +218,7 @@ fn shortcuts_screen_returns_to_system_on_escape() {
 
     // Other intents are no-ops on Shortcuts.
     for intent in [Intent::Up, Intent::Down, Intent::Left, Intent::Right, Intent::Confirm] {
-        assert_eq!(c.key_at(Some(intent), t), Action::None);
+        assert_eq!(c.key_at(Some(intent.clone()), t), Action::None);
         assert_eq!(c.screen, Screen::Shortcuts);
     }
 
@@ -430,7 +430,8 @@ fn new_keys_are_taken_as_pressed_and_every_way_out_says_so() {
     c.shown();
     c.open_shortcuts();
     let row = |id, what: &str| KeyRow { id, keys: "Super+D".into(), what: what.into(), changed: false };
-    c.keys.set_rows(vec![row("search", "Search"), row("files", "Files")]);
+    // Both stand under the first tab.
+    c.keys.set_rows(vec![row("search", "Search"), row("clipboard", "Clipboard")]);
     let _ = c.take_cues();
     assert!(!c.waits_for_keys());
     assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
@@ -448,7 +449,7 @@ fn new_keys_are_taken_as_pressed_and_every_way_out_says_so() {
     let _ = c.take_cues();
     assert_eq!(c.take_combo(Ok("Escape".into()), t), Action::None);
     assert!(!c.waits_for_keys() && c.screen == Screen::Shortcuts && !c.take_cues().is_empty());
-    assert_eq!(c.key_at(Some(Intent::Delete), t), Action::SetKey("files", None));
+    assert_eq!(c.key_at(Some(Intent::Delete), t), Action::SetKey("clipboard", None));
     c.key_at(Some(Intent::Confirm), t);
     assert_eq!(c.take_combo(Err(()), t), Action::None);
     assert!(c.banner(t).is_some_and(|b| b.contains("cannot be used")));
@@ -456,4 +457,19 @@ fn new_keys_are_taken_as_pressed_and_every_way_out_says_so() {
     let _ = c.take_cues();
     assert_eq!(c.key_at(Some(Intent::Confirm), t), Action::None);
     assert!(!c.waits_for_keys() && !c.take_cues().is_empty(), "a key that stays is not silent");
+}
+
+#[test]
+fn left_and_right_turn_the_pages_of_the_shortcuts() {
+    let mut c = Controller::default();
+    let t = Instant::now();
+    c.shown();
+    c.open_shortcuts();
+    c.keys.set_rows(vec![]);
+    for (intent, page) in [(Intent::Right, 1), (Intent::NextTab, 2), (Intent::Left, 1), (Intent::PrevTab, 0)] {
+        assert_eq!(c.key_at(Some(intent.clone()), t), Action::None);
+        assert_eq!(c.keys.group(), page, "{intent:?}");
+    }
+    assert_eq!(c.click_key_group(2, t), Action::None);
+    assert_eq!(c.keys.group(), 2);
 }

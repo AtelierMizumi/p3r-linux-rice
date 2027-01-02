@@ -595,6 +595,15 @@ mod tests {
     }
 
     #[test]
+    fn whatever_key_is_chosen_lights_up_on_the_board() {
+        let m = KeyMods { logo: true, shift: true, ..Default::default() };
+        for sym in (0x20..=0x7e).chain(0xffbe..=0xffc9).chain([XK_TAB, XK_RETURN, XK_ESCAPE, XK_BACKSPACE, XK_DELETE, XK_HOME, XK_END, XK_LEFT, XK_RIGHT, XK_UP, XK_DOWN, XK_PAGE_UP, XK_PAGE_DOWN, 0xff63, 0xff61, 0xff13]) {
+            let keys = combo(&KeyPress { keysym: sym, text: None }, m).unwrap().unwrap();
+            assert!(p3r_ui::keys::on_the_board(&p3r_actions::keys::shown(&keys)), "{keys}");
+        }
+    }
+
+    #[test]
     fn maps_navigation_keys_and_nothing_else() {
         assert_eq!(map_key(0xff52), Some(Intent::Up));
         assert_eq!(map_key(0xff54), Some(Intent::Down));

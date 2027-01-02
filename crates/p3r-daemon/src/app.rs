@@ -7,6 +7,7 @@ use crate::item_page::{ItemPage, PATIENCE};
 use crate::link_watch::LinkWatch;
 use crate::keeper::{Chore, Keeper};
 use crate::mixer::Mixer;
+use crate::pages::{News, Pages};
 use crate::ipc::{socket_path, DeepLinkTarget, IpcError, Listener};
 use crate::policy::{Action, Controller, Screen};
 use crate::pointer::{
@@ -63,7 +64,7 @@ use p3r_render::text::FontSet;
 use p3r_render::{BackdropPass, HeroPass, KeptUi, Policy, Renderer, UiItem};
 use p3r_actions::keys::{reset_key, set_key, write_for_niri};
 use crate::input::combo;
-use p3r_ui::key_row_at;
+use p3r_ui::{key_group_at, key_row_at};
 use crate::screens::key_rows;
 use p3r_ui::{
     categories_from, CampCommand, CampScreenKind, CampSnapshot, CampState, ConfigCommand,
@@ -147,9 +148,9 @@ fn read_item_lists() -> ItemSnapshot {
 }
 
 /// A page with its lists. Item alone reads from places that can be slow: it opens without them if it must.
-fn open_camp_page(kind: CampScreenKind, item_page: &mut ItemPage) -> CampState {
+fn open_camp_page(kind: CampScreenKind, item_page: &mut ItemPage, pages: &mut Pages) -> CampState {
     if kind != CampScreenKind::Item {
-        return CampState::new(kind, read_camp_snapshot(kind, false));
+        return CampState::new(kind, pages.open(kind));
     }
     let lists = item_page.open(PATIENCE);
     let loading = lists.is_none();
@@ -239,6 +240,20 @@ fn sync_if_old(ctl: &mut Controller, job: &mut Option<CampCommand>, tx: &std::sy
     }
 }
 
+/// Runs a command after which the page stays open. Called on a thread of its own.
+fn run_staying(cmd: &CampCommand) -> Result<(), String> {
+    match cmd {
+        CampCommand::SetPowerProfile(profile) => set_power_profile(Path::new("/sys"), &OsRunner, profile),
+        CampCommand::ToggleQuestTask(id) if SharedDays::owns(id) => SharedDays::from_env().toggle(id),
+        CampCommand::ToggleQuestTask(id) => toggle_quest_task(&default_quests_path(), id),
+        CampCommand::RemoveQuestTask(id) if SharedDays::owns(id) => SharedDays::from_env().remove(id),
+        CampCommand::RemoveQuestTask(id) => remove_quest_task(&default_quests_path(), id),
+        CampCommand::Window { id, act } => act_on_window(*id, *act, &OsRunner),
+        _ => Ok(()),
+    }
+    .map_err(|e| e.to_string())
+}
+
 fn run_slow(cmd: &CampCommand) -> Result<(), String> {
     match cmd {
         CampCommand::SetBluetooth { mac, connect } => set_bluetooth_connected(mac, *connect, &OsRunner),
@@ -266,7 +281,6 @@ fn run_slow(cmd: &CampCommand) -> Result<(), String> {
 /// Executes a M10 Camp command. Returns `(result, hide_on_ok, rescan_wifi)`.
 fn execute_camp_command(
     cmd: &CampCommand,
-    sysfs_root: &Path,
 ) -> (Result<(), String>, bool, bool) {
     match cmd {
         CampCommand::CopyClipboard(entry) => {
@@ -296,21 +310,6 @@ fn execute_camp_command(
             true,
             false,
         ),
-        CampCommand::SetPowerProfile(profile) => (
-            set_power_profile(sysfs_root, &OsRunner, profile).map_err(|e| e.to_string()),
-            false,
-            false,
-        ),
-        CampCommand::ToggleQuestTask(id) if SharedDays::owns(id) => (SharedDays::from_env().toggle(id).map_err(|e| e.to_string()), false, false),
-        CampCommand::ToggleQuestTask(id) => (
-            toggle_quest_task(&default_quests_path(), id).map_err(|e| e.to_string()),
-            false,
-            false,
-        ),
-        CampCommand::RemoveQuestTask(id) => {
-            let gone = if SharedDays::owns(id) { SharedDays::from_env().remove(id) } else { remove_quest_task(&default_quests_path(), id) };
-            (gone.map_err(|e| e.to_string()), false, false)
-        }
         CampCommand::Refresh { .. } => (Ok(()), false, false),
         // `Mixer::take` has taken these.
         CampCommand::SetDefaultSink(_) | CampCommand::SetDefaultMic(_) | CampCommand::SetSinkVolume { .. } | CampCommand::ToggleSinkMute(_) | CampCommand::SetVolume(_) | CampCommand::ToggleMute => (Ok(()), false, false),
@@ -487,9 +486,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut job: Option<CampCommand> = None;
     let mut keeper = Keeper::start(default_displays_path());
     let mut mixer = Mixer::start();
+    let mut pages = Pages::new(|kind| read_camp_snapshot(kind, false), run_staying);
     let mut item_page = ItemPage::start(read_item_lists);
     // What `ConfigState::age` is counted from.
     let mut config_moved = (0u32, Instant::now());
+    // The same for the Shortcuts page.
+    let mut keys_moved = (0u32, Instant::now());
     let mut listener_of_sound: Option<(Option<crate::listen::Listener>, Instant)> = None;
     let may_listen = std::env::var_os("P3R_NO_AUDIO").is_none_or(|v| v != "1");
     let classroom = match crate::soul::picture(&cfg.pack.with_file_name("hud"), "classroom.png") {
@@ -544,6 +546,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut root_initial_enter = true;
     let mut root_last_selection = ctl.selection;
     let mut root_selected_at = overlay_shown_at;
+    let mut badge_read: Option<std::sync::mpsc::Receiver<p3r_actions::settings::StatusBadgeSnapshot>> = None;
     let mut status_badge = RootStatusText {
         primary: "P3R DESKTOP".into(),
         secondary: "READY".into(),
@@ -706,7 +709,11 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                             .as_ref()
                                             .and_then(|c| hit_test_camp(canvas, c))
                                             .map_or(Action::None, |h| ctl.click_camp(h, now)),
-                                        Screen::Shortcuts => key_row_at(&ctl.keys, canvas).map_or(Action::None, |i| ctl.click_keys(i, now)),
+                                        Screen::Shortcuts => match (key_group_at(canvas), key_row_at(&ctl.keys, canvas)) {
+                                            (Some(g), _) => ctl.click_key_group(g, now),
+                                            (_, Some(i)) => ctl.click_keys(i, now),
+                                            _ => Action::None,
+                                        },
                                     };
                                     if !matches!(act, Action::None) {
                                         actions.push(act);
@@ -794,6 +801,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                 secondary: badge.telemetry_line,
                             };
                             ctl.shown();
+                            pages.look_ahead(now_show);
                             // Before a direct target loads its data.
                             drain_cues(&mut ctl, audio.as_ref());
                             if let Some(dl_target) = target_opt {
@@ -812,7 +820,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                     }
                                     Action::OpenShortcuts => ctl.open_shortcuts(),
                                     Action::OpenCamp(kind) => {
-                                        let mut camp = open_camp_page(kind, &mut item_page);
+                                        let mut camp = open_camp_page(kind, &mut item_page, &mut pages);
                                         camp.set_busy(job.clone());
                                         ctl.open_camp(camp, now_show);
                                         sync_if_old(&mut ctl, &mut job, &job_tx);
@@ -878,7 +886,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     ctl.told_key(said, Instant::now());
                 }
                 Action::OpenCamp(kind) => {
-                    let mut camp = open_camp_page(kind, &mut item_page);
+                    let mut camp = open_camp_page(kind, &mut item_page, &mut pages);
                     camp.set_busy(job.clone());
                     ctl.open_camp(camp, Instant::now());
                     sync_if_old(&mut ctl, &mut job, &job_tx);
@@ -898,11 +906,25 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     }
                     let _ = ctl.finish_action(Ok(()), false, Instant::now());
                 }
+                Action::RunCamp(CampCommand::Refresh { rescan_wifi: false }) => {
+                    match ctl.camp.as_ref().map(|c| c.kind()) {
+                        Some(CampScreenKind::Item) => drop(item_page.open(Duration::ZERO)),
+                        Some(kind) => pages.ask(kind),
+                        None => {}
+                    }
+                    let _ = ctl.finish_action(Ok(()), false, Instant::now());
+                }
+                Action::RunCamp(cmd) if ctl.camp.as_ref().is_some_and(|c| pages.take(c.kind(), &cmd)) => {
+                    if let Some(camp) = ctl.camp.as_mut() {
+                        camp.expect_change(&cmd);
+                    }
+                    let _ = ctl.finish_action(Ok(()), false, Instant::now());
+                }
                 Action::RunCamp(cmd) if keeper_runs(&mut keeper, &cmd, &mut ctl) => {}
                 Action::RunCamp(cmd) => {
                     let kind = ctl.camp.as_ref().map(|c| c.kind());
                     let (res, hide_on_ok, rescan_wifi) =
-                        execute_camp_command(&cmd, Path::new("/sys"));
+                        execute_camp_command(&cmd);
                     if !hide_on_ok {
                         if let (Some(k), Some(camp_state)) = (kind, ctl.camp.as_mut()) {
                             camp_state.update_snapshot(read_camp_snapshot(k, rescan_wifi));
@@ -995,12 +1017,10 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         | Screen::System
                         | Screen::Camp(CampScreenKind::Equip | CampScreenKind::Status | CampScreenKind::Commu)
                 ) {
-                    let badge = read_status_badge(Path::new("/sys"), &OsRunner);
-                    sys_params.day = badge.day();
-                    status_badge = RootStatusText {
-                        primary: badge.clock_line,
-                        secondary: badge.telemetry_line,
-                    };
+                    // It asks NetworkManager, which the picture does not wait for.
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || tx.send(read_status_badge(Path::new("/sys"), &OsRunner)));
+                    badge_read = Some(rx);
                 }
                 root_initial_enter = false;
                 root_last_selection = ctl.selection;
@@ -1017,12 +1037,43 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             root_selected_at = now;
         }
         ctl.expire(now);
+        if let Some(read) = badge_read.as_ref().map(|rx| rx.try_recv()) {
+            if read != Err(std::sync::mpsc::TryRecvError::Empty) {
+                badge_read = None;
+            }
+            if let Ok(badge) = read {
+                sys_params.day = badge.day();
+                status_badge = RootStatusText { primary: badge.clock_line, secondary: badge.telemetry_line };
+                ctl.policy.mark_dirty();
+            }
+        }
+        while let Some(news) = pages.poll() {
+            match news {
+                News::Page(kind, snapshot) => {
+                    // A volume or brightness on its way is newer than what was read.
+                    let newer = kind == CampScreenKind::Equip && (mixer.is_waiting() || keeper.is_waiting());
+                    if let Some(camp) = ctl.camp.as_mut().filter(|c| c.kind() == kind && !newer && *c.snapshot() != snapshot) {
+                        camp.update_live(snapshot);
+                        ctl.policy.mark_dirty();
+                    }
+                }
+                News::Acted(Err(e)) => {
+                    eprintln!("p3r-daemon: {e}");
+                    if ctl.is_visible() {
+                        let _ = ctl.finish_action(Err(e), false, now);
+                        drain_cues(&mut ctl, audio.as_ref());
+                    }
+                }
+                News::Acted(Ok(())) => {}
+            }
+        }
         while let Some((result, sound)) = mixer.poll() {
             if let Err(e) = &result {
                 eprintln!("p3r-daemon: sound: {e}");
             }
             if let (true, Some(camp), Some(sound)) = (ctl.is_visible(), ctl.camp.as_mut(), sound) {
                 camp.set_sound(sound);
+                pages.keep(CampScreenKind::Equip, camp.snapshot(), now);
                 ctl.policy.mark_dirty();
             }
             if result.is_err() && ctl.is_visible() {
@@ -1044,6 +1095,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 // While more is on its way, the page knows better than the screens.
                 if let (Some(d), false, Some(camp)) = (display, keeper.is_waiting(), ctl.camp.as_mut()) {
                     camp.set_display(d);
+                    pages.keep(camp.kind(), camp.snapshot(), now);
                     ctl.policy.mark_dirty();
                 }
                 if result.is_err() {
@@ -1091,6 +1143,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 told = cmd.is_some_and(|c| camp.finish(&c, &done.result));
                 if let (true, Some(snap)) = (Some(camp.kind()) == done.kind, done.snapshot) {
                     camp.update_live(snap);
+                    pages.keep(camp.kind(), camp.snapshot(), now);
                 }
             }
             if ctl.is_visible() {
@@ -1109,6 +1162,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 let searched = !link_watch.is_searching();
                 camp.set_scanning(!searched);
                 camp.update_live(CampSnapshot::Commu(links));
+                pages.keep(CampScreenKind::Commu, camp.snapshot(), now);
                 if *camp.snapshot() != before || searched {
                     ctl.policy.mark_dirty();
                 }
@@ -1289,6 +1343,11 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         &mut items,
                     )?;
                     let still = ctl.policy.motion_mode() == MotionMode::Reduced;
+                    if keys_moved.0 != ctl.keys.turns() {
+                        keys_moved = (ctl.keys.turns(), now);
+                        ctl.policy.animate_until(now + Duration::from_millis(400));
+                    }
+                    ctl.keys.age = if still { p3r_ui::keys::AT_REST } else { now.duration_since(keys_moved.1).as_secs_f32() };
                     if let Some(c) = ctl.config.as_mut() {
                         if config_moved.0 != c.turns() {
                             config_moved = (c.turns(), now);
@@ -1581,9 +1640,9 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             None
         };
         // Nothing else wakes the loop when the pictures are ready.
-        let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting() || party.is_waiting() || preview.is_waiting()).then_some(Duration::from_millis(30));
+        let icons_wake = (badge_read.is_some() || icons.is_waiting() || guests.is_waiting() || item_page.is_waiting() || party.is_waiting() || preview.is_waiting()).then_some(Duration::from_millis(30));
         let hear_wake = listener_of_sound.as_ref().filter(|l| l.0.is_some()).map(|l| (l.1 + HEAR).saturating_duration_since(now));
-        let job_wake = (job.is_some() || keeper.is_waiting() || mixer.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
+        let job_wake = (job.is_some() || keeper.is_waiting() || mixer.is_waiting() || pages.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
         let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(opt_min(link_watch.wake(now), opt_min(stats_watch.wake(now), opt_min(program_watch.wake(now), service_watch.wake(now)))), hear_wake)));
         wl.wait(Some(listener.as_raw_fd()), timeout)?;
     }

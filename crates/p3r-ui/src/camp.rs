@@ -25,7 +25,7 @@ pub mod layout {
         match kind {
             CampScreenKind::Item => 8,
             CampScreenKind::Equip | CampScreenKind::Quest => 7,
-            CampScreenKind::Persona => 9,
+            CampScreenKind::Persona => 6,
             CampScreenKind::Commu => 5,
             CampScreenKind::Status => crate::stats::ROWS,
             CampScreenKind::Calendar => 1,
@@ -492,6 +492,19 @@ impl CampState {
             a.volume_pct = k.volume_pct.unwrap_or(a.volume_pct);
         }
         self.update_snapshot(CampSnapshot::Equip(s));
+    }
+
+    /// Shows a switch as thrown before it is, so that the next press counts from here.
+    pub fn expect_change(&mut self, cmd: &CampCommand) {
+        let mut new = self.snapshot.clone();
+        match (&mut new, cmd) {
+            (CampSnapshot::Status(s), CampCommand::SetPowerProfile(p)) => s.power.iter_mut().for_each(|w| w.profile = Some(p.clone())),
+            (CampSnapshot::Quest(s), CampCommand::ToggleQuestTask(id)) => s.tasks.iter_mut().filter(|t| t.id == *id).for_each(|t| t.done = !t.done),
+            (CampSnapshot::Quest(s), CampCommand::RemoveQuestTask(id)) => s.tasks.retain(|t| t.id != *id),
+            (CampSnapshot::Calendar(s), CampCommand::ToggleQuestTask(id)) => s.notes.iter_mut().filter(|n| n.task.as_ref() == Some(id)).for_each(|n| n.done = !n.done),
+            _ => return,
+        }
+        self.update_snapshot(new);
     }
 
     /// The seconds left to keep the mode being shown; `None` ends the question.

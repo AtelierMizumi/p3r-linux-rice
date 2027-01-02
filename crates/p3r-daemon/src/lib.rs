@@ -30,6 +30,7 @@ pub mod wipe;
 pub mod keeper;
 pub mod listen;
 pub mod mixer;
+pub mod pages;
 
 /// Held by tests that change the environment of the process and by tests that open the GPU: the Vulkan loader reads
 /// `VK_DRIVER_FILES` at that moment.

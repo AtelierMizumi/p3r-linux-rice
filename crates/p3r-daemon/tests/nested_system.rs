@@ -141,7 +141,9 @@ fn root_to_system_and_confirm_lock_invokes_stub_only_after_explicit_confirm() {
     d.wait_for("stub loginctl lock-session", Duration::from_secs(3), |_| {
         std::fs::read_to_string(&f.loginctl_log).is_ok_and(|s| s.contains("lock-session"))
     });
-    assert!(!f.systemctl_log.exists());
+    // The menu reads the list of services for Quest ahead; nothing else may be asked of systemd.
+    let asked = std::fs::read_to_string(&f.systemctl_log).unwrap_or_default();
+    assert!(asked.lines().all(|l| l.starts_with("--user list-units ")), "{asked}");
 }
 
 #[test]

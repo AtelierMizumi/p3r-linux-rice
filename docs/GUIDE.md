@@ -2,7 +2,7 @@
 
 [Tiếng Việt](HUONG-DAN.md) · [README](../README.md) · [Every key](keybindings.md)
 
-`Super` is the key with the Windows sign. Whenever you forget a key, press **`Super+/`**: the SHORTCUTS page opens on the screen. To change one, choose it there, press `Enter` (or click it) and press the new keys; `Del` gives the usual ones back. If the keys belong to another line, the two change places.
+`Super` is the key with the Windows sign. Whenever you forget a key, press **`Super+/`**: the SHORTCUTS page opens on the screen. `Tab` goes through its three pages (Menu, Windows, Desktop), and the keyboard under the list lights the keys of the chosen line. To change one, choose it there, press `Enter` (or click it) and press the new keys; `Del` gives the usual ones back. If the keys belong to another line, the two change places.
 
 ## 1. Log in
 
