@@ -16,7 +16,7 @@ go through one WebGL canvas, so a still, a film, the water and the rings are one
   Scrolling then floods whatever is on the stage.
 - **Keys.** `M` opens the menu. Arrows belong to the page until the visitor has taken the menu (M, click or tap); `Esc`
   gives them back. The wheel and touch scrolling are never taken.
-- **Enter opens the page** under the cursor, with the recorded wipe; arrows take its first two steps, `Esc` goes back. In the
+- **Enter opens the page** under the cursor, with the recorded wipe; arrows take its first two steps, `Enter` again looks closer, `Esc` goes back. In the
   tower arrows climb. On the lock screen any key types the password, and the page goes on to the install card.
 - **Films, not the web menu.** p3r-menu.minhthuan.dev was measured at 19.2 MB in 593 files (60 fps, Iris Xe). It also shows
   the menu of the game, not apps and Wi-Fi of a desktop. It stays a link.
@@ -73,5 +73,6 @@ Main easing `cubic-bezier(.16, 1, .3, 1)`. With reduced motion: stills, no water
 
 First visit, before any input: 1.5 MB at most. Later films load when asked for or about to be seen.
 
-Stats is the one page with a second layer: the list (two stops), three cards, and the list again after a card. Enter opens a
-card, the arrows turn to the next one, Esc goes back to the list and then to the menu, as on the desktop.
+Six pages have a second layer (`LAYERED`): Item, Equip, Persona, Stats, Quest and Social Link. Their film is the list (two stops),
+three cards, and the list again after a card. Enter opens a card, the arrows turn to the next one, Esc goes back to the list and
+then to the menu, as on the desktop.
