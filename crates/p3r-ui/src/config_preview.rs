@@ -13,8 +13,8 @@ const TYPED: usize = 40;
 pub struct Live {
     /// How loud each band is, low notes first, 0 to 1.
     pub heard: [f32; BARS],
-    /// The screens are being warmed right now, this picture with them.
-    pub warm_now: bool,
+    /// The screens are being warmed right now, this picture with them: to so many kelvin.
+    pub warmed: Option<i32>,
     typed: String,
 }
 
@@ -56,6 +56,24 @@ pub fn warm_white(kelvin: i32) -> [f32; 3] {
     c.map(|v| (v / top) as f32)
 }
 
+/// The night light's picture is this tall, and as wide as it may be beside an open list of hours.
+pub(crate) const PICTURE: [f32; 2] = [536.0, 260.0];
+/// A picture drawn against the warm screen is at least this bright: its strongest colour is taken back no further.
+const DIMMEST: f32 = 0.55;
+
+/// What the picture's halves are multiplied by, so that day and the light of `kelvin` are seen on a screen that is itself
+/// warmed to `warmed`. On a very warm screen some of its tint stays in both.
+fn halves(kelvin: i32, warmed: Option<i32>) -> [[f32; 3]; 2] {
+    let day = warmed.map_or([1.0; 3], |k| {
+        let w = warm_white(k);
+        let least = w.iter().copied().fold(1.0, f32::min).max(0.001);
+        let p = if least < DIMMEST { DIMMEST.ln() / least.ln() } else { 1.0 };
+        w.map(|c| (least / c.max(0.001)).powf(p))
+    });
+    let eve = warm_white(kelvin);
+    [day, std::array::from_fn(|i| day[i] * eve[i])]
+}
+
 /// The space under the lines, from `y` down.
 pub(crate) fn preview(a: &mut Art, state: &ConfigState, group: Group, y: f32) {
     let (desk, live) = (state.desk(), &state.live);
@@ -72,12 +90,50 @@ pub(crate) fn preview(a: &mut Art, state: &ConfigState, group: Group, y: f32) {
                 a.shapes.push(slab("band", [x + 28.0 + step * i as f32, y + 112.0 - tall, step - 8.0, tall], 0.0, if *v < 0.02 { FAINT } else { CYAN }));
             }
         }
-        // Without the light there is nothing to compare; while it shines, the whole screen is the picture.
-        Group::Screens if desk.get(Id::NightOn) != 0 && !live.warm_now => {
+        // Always there, also while the light is off or shines already: it is what the temperature is chosen by.
+        Group::Screens => {
             title(a, "Preview");
-            let h = (layout::END_Y - y).min(268.0);
-            let light = warm_white(desk.get(Id::Warmth));
-            a.picture = Some(PictureAt { rect: [x, y, (h * 2.0).min(w), h], lean: 0.0, light });
+            let [pw, h] = PICTURE;
+            let [day, light] = halves(desk.get(Id::Warmth), live.warmed);
+            a.picture = Some(PictureAt { rect: [x, y, pw, h], lean: 0.0, light, day });
+            let now = match (desk.get(Id::NightOn) != 0, live.warmed) {
+                (false, _) => "Off".to_string(),
+                (true, Some(_)) => "On".into(),
+                (true, None) if desk.get(Id::WarmFrom) == desk.get(Id::WarmUntil) => "Turning on".into(),
+                (true, None) => format!("Off until {}", desk.shown(Id::WarmFrom)),
+            };
+            let lines = [("Left", "Without night light".to_string()), ("Right", desk.shown(Id::Warmth)), ("Right now", now)];
+            for (i, (head, words)) in lines.into_iter().enumerate() {
+                let top = y + 88.0 * i as f32;
+                a.text("config_head", head, [x + pw + 28.0, top, 300.0, 30.0], 22.0, LABEL);
+                a.text("preview_words", words, [x + pw + 28.0, top + 30.0, layout::RIGHT - x - pw - 28.0, 38.0], 26.0, WHITE);
+            }
+        }
+        Group::Desktop => {
+            title(a, "Since your last key");
+            // As `AnimationPolicy` in the daemon keeps it.
+            match desk.get(Id::Motion) {
+                0 => strip(a, y, &[("Still, only changes are drawn", FAINT)], &["Now".into()]),
+                1 => strip(a, y, &[("Smooth", CYAN), ("30 a second", BLUE), ("Still", FAINT)], &["Now".into(), "1.5 s".into(), "3 s".into()]),
+                _ => strip(a, y, &[("Always smooth", CYAN)], &["Now".into()]),
+            }
+        }
+        Group::Away => {
+            title(a, "While you are away");
+            let (off, lock) = (desk.get(Id::ScreensOff), desk.get(Id::Lock));
+            let mut at: Vec<i32> = [off, lock].into_iter().filter(|m| *m > 0).collect();
+            at.sort_unstable();
+            at.dedup();
+            let (mut parts, mut marks) = (vec![("On", CYAN)], vec!["Now".to_string()]);
+            for m in at {
+                parts.push(match (off > 0 && off <= m, lock > 0 && lock <= m) {
+                    (true, true) => ("Off and locked", FAINT),
+                    (true, false) => ("Screen off", FAINT),
+                    _ => ("Locked", BLUE),
+                });
+                marks.push(desk.shown_as(Id::Lock, m));
+            }
+            strip(a, y, &parts, &marks);
         }
         Group::Keyboard => {
             title(a, "Try it");
@@ -88,6 +144,22 @@ pub(crate) fn preview(a: &mut Art, state: &ConfigState, group: Group, y: f32) {
             letters(a, desk, y + 88.0);
         }
         _ => {}
+    }
+}
+
+const BLUE: Rgba = [0, 100, 214, 255];
+
+/// What happens one after the other, in leaning pieces of the same length, and when each begins.
+fn strip(a: &mut Art, y: f32, parts: &[(&str, Rgba)], marks: &[String]) {
+    let (x, w) = (layout::BOX_X, layout::BOX_W);
+    a.shapes.push(slab("card", [x, y, w, 158.0], 0.0, CARD));
+    let (left, step) = (x + 40.0, (w - 68.0) / parts.len() as f32);
+    for (i, ((words, c), mark)) in parts.iter().zip(marks).enumerate() {
+        let at = left + step * i as f32;
+        a.shapes.push(slab("strip", [at, y + 28.0, step - 6.0, 62.0], -12.0, *c));
+        a.text("strip_centre", *words, [at, y + 28.0, step - 18.0, 62.0], 27.0, if *c == CYAN { BLACK } else { WHITE });
+        a.shapes.push(slab("strip_tick", [at - 13.0, y + 94.0, 3.0, 14.0], 0.0, LABEL));
+        a.text("strip_mark", mark, [at - 12.0, y + 108.0, step - 18.0, 32.0], 23.0, LABEL);
     }
 }
 

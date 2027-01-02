@@ -209,6 +209,7 @@ impl CampState {
         let to = at.as_ref().and_then(|k| (0..row_total(&new, self.tab())).find(|i| row_key(&new, self.tab(), *i).as_ref() == Some(k)));
         if to.is_none() {
             self.links.left_row();
+            self.shut_detail();
         }
         self.update_snapshot(CampSnapshot::Commu(new));
         if let Some(to) = to {
@@ -386,12 +387,121 @@ impl CampState {
         } else {
             (if i + 1 == row_total(s, 0) { "Open" } else { "Switch" }, (switches(s)..switches(s) + s.connections.len()).contains(&i))
         };
-        let mut keys = vec![("Tab", "Page"), ("Enter", does)];
+        let open = self.detail().is_open();
+        let mut keys = if open { vec![("\u{2190} \u{2192}", "Turn over"), ("Enter", does)] } else { vec![("Tab", "Page"), ("Enter", does)] };
+        if !open && self.has_detail(i) {
+            keys.push(("Space", "Look closer"));
+        }
         if saved {
             keys.push(("Del", "Forget"));
         }
-        keys.extend([("R", "Scan"), ("Esc", "Back")]);
+        keys.extend([("R", "Scan"), ("Esc", if open { "List" } else { "Back" })]);
         keys
+    }
+}
+
+/// One row of Social Link with all there is to tell about it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Link {
+    pub name: String,
+    /// From 0, the Fool.
+    pub arcana: usize,
+    pub kind: String,
+    /// 1 to 10, and of what.
+    pub rank: Option<(usize, &'static str)>,
+    /// Said in place of a rank.
+    pub word: &'static str,
+    pub on: bool,
+    pub facts: Vec<(&'static str, String)>,
+    /// What it is, and what Enter does to it.
+    pub about: String,
+    pub does: String,
+}
+
+/// The first sentence, and the rest.
+fn told(all: &str) -> (String, String) {
+    all.split_once(". ").map_or((all.into(), String::new()), |(a, b)| (format!("{a}."), b.into()))
+}
+
+/// The arcana a row stands under. After the last one they begin again.
+pub(crate) fn arcana_of(row: usize) -> usize {
+    row % 21
+}
+
+fn tenths(pct: u8) -> usize {
+    (pct as usize).div_ceil(10).clamp(1, 10)
+}
+
+impl CampState {
+    pub(crate) fn link(&self, row: usize) -> Option<Link> {
+        let s = self.links_snapshot()?;
+        let arcana = arcana_of(row);
+        let word = |on: bool| if on { "ON" } else { "OFF" };
+        let yes = |b: bool| if b { "Yes" } else { "No" }.to_string();
+        if self.tab() == 1 {
+            let a = s.wifi_aps.get(row)?;
+            let mut facts = vec![("Signal", format!("{}%", a.signal)), ("Security", if a.security.is_empty() || a.security == "--" { "None".into() } else { a.security.clone() })];
+            facts.extend(a.band().map(|b| ("Band", b.to_string())));
+            facts.push(("Saved", yes(a.saved.is_some())));
+            facts.extend(s.address.clone().filter(|_| a.in_use).map(|ip| ("Address", ip)));
+            let about = match (a.in_use, &a.saved, wifi_lock(&a.security)) {
+                (true, ..) if s.portal => "This is the network in use, but it wants you to sign in with the browser first.",
+                (true, ..) => "This is the network in use. Enter disconnects it.",
+                (_, _, WifiLock::Other) if a.saved.is_none() => "It asks for a name and a password, which this menu cannot give. Use the network settings.",
+                (_, Some(_), _) => "You have been here before, so the password is known. Enter connects.",
+                (_, _, WifiLock::Open) => "An open network: anyone can join. Enter connects, but others near can listen.",
+                _ => "You have not been here before. Enter asks for the password and connects.",
+            };
+            return Some(Link { name: a.ssid.clone(), arcana, kind: "Wi-Fi in reach".into(), rank: Some((tenths(a.signal), "SIGNAL")), word: word(a.in_use), on: a.in_use, facts, about: told(about).0, does: told(about).1 });
+        }
+        if row == 0 {
+            let on = s.wifi_enabled == Some(true);
+            let mut facts = vec![("In reach", s.wifi_aps.len().to_string())];
+            facts.extend(s.wifi_aps.iter().find(|a| a.in_use).map(|a| ("In use", a.ssid.clone())));
+            let about = if on { "The radio of this computer. Enter turns it off." } else { "The radio is off, so no network can be found. Enter turns it on." };
+            return Some(Link { name: "Wi-Fi".into(), arcana, kind: "Switch".into(), rank: None, word: word(on), on, facts, about: told(about).0, does: told(about).1 });
+        }
+        if let Some(w) = s.warp.as_ref().filter(|_| row == 1) {
+            let on = w.state == WarpState::On;
+            let about = if on { "Traffic leaves this computer through Cloudflare. Enter turns it off." } else { "A tunnel of Cloudflare for all traffic. Enter turns it on." };
+            return Some(Link { name: WARP.into(), arcana, kind: "Tunnel".into(), rank: None, word: word(on), on, facts: vec![("State", warp_line(w))], about: told(about).0, does: told(about).1 });
+        }
+        let i = row.checked_sub(switches(s))?;
+        if let Some(c) = s.connections.get(i) {
+            let ap = s.wifi_aps.iter().find(|a| a.saved.as_deref() == Some(c.uuid.as_str()));
+            let mut facts = vec![("Kind", crate::camp_art::connection_type(&c.conn_type))];
+            facts.extend((!c.device.is_empty()).then(|| ("Device", c.device.clone())));
+            facts.extend(ap.map(|a| ("Security", a.security.clone())));
+            facts.extend(ap.and_then(|a| a.band()).map(|b| ("Band", b.to_string())));
+            facts.extend(s.address.clone().filter(|_| c.active && ap.is_some()).map(|ip| ("Address", ip)));
+            let wifi = matches!(c.conn_type.as_str(), "802-11-wireless" | "wifi");
+            let about = match (c.active, wifi && ap.is_none()) {
+                (true, _) => "It is connected now. Enter disconnects it, Del forgets it.",
+                (_, true) => "It is saved. At the moment it is not in reach.",
+                _ => "It is saved. Enter connects, Del forgets it.",
+            };
+            return Some(Link { name: c.name.clone(), arcana, kind: "Saved connection".into(), rank: ap.map(|a| (tenths(a.signal), "SIGNAL")), word: word(c.active), on: c.active, facts, about: told(about).0, does: told(about).1 });
+        }
+        let b = s.bluetooth.get(i - s.connections.len())?;
+        let mut facts = vec![("Connected", yes(b.connected)), ("Paired", yes(b.paired))];
+        facts.extend(b.battery.map(|p| ("Battery", format!("{p}%"))));
+        let about = if b.connected { "It is connected now. Enter disconnects it." } else { "It is paired with this computer. Enter connects when it is switched on and near." };
+        Some(Link { name: b.name.clone(), arcana, kind: "Bluetooth device".into(), rank: b.battery.map(|p| (tenths(p), "BATTERY")), word: word(b.connected), on: b.connected, facts, about: told(about).0, does: told(about).1 })
+    }
+
+    /// The arcana whose face stands for this row, when there is more to tell about it.
+    pub fn link_arcana(&self, row: usize) -> Option<usize> {
+        (self.kind() == crate::camp::CampScreenKind::Commu && self.has_detail(row)).then(|| arcana_of(row))
+    }
+
+    /// What is going on with this row, and whether it has failed.
+    pub(crate) fn card_line(&self, row: usize) -> Option<(String, bool)> {
+        let l = self.link(row)?;
+        let s = self.links_snapshot()?;
+        let uuid = if self.tab() == 1 { s.wifi_aps.get(row).and_then(|a| a.saved.clone()) } else { row.checked_sub(switches(s)).and_then(|i| s.connections.get(i)).map(|c| c.uuid.clone()) };
+        let line = self.card_event(&l.name, uuid.as_deref(), true)?;
+        let failed = self.links.ended.as_ref().is_some_and(|e| e.error.as_ref() == Some(&line));
+        Some((line, failed))
     }
 }
 

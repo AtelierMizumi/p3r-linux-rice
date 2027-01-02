@@ -40,6 +40,18 @@ pub enum Piece {
     Sprite(SpriteAt),
     /// A polygon of `PLG_UI_Camp`.
     Plg { name: &'static str, pos: [f32; 2], scale: f32, angle: f32, tint: Rgba },
+    /// A part of a picture, its corners with their places on it in pixels. Nothing is drawn while it is not loaded.
+    Picture(PartyPicture, SceneItem),
+}
+
+/// The large pictures of people. Those of the Stats card go by the number of the member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PartyPicture {
+    Portrait(usize),
+    Shadow(usize),
+    /// Of a social link, by its arcana from 0, and the shade it throws.
+    Bust(usize),
+    BustShadow(usize),
 }
 
 /// A sprite of `SPR_UI_Camp` by index.
@@ -58,6 +70,33 @@ pub struct SpriteAt {
 /// Every sprite a sub-screen draws. The daemon packs exactly these into one small texture.
 pub mod sprite {
     pub const DIGIT0: usize = 970;
+    /// Profiles of the party for a row of the list, black and then white, in the order of `stats_art::MEMBERS`.
+    pub const PROFILES: [usize; 9] = [200, 201, 202, 203, 204, 209, 207, 205, 206];
+    pub const PROFILE_CHOSEN: usize = 20;
+    pub const LINE: usize = 261;
+    pub const LINK_ARROW: usize = 294;
+    pub const LINK_ARROW_EDGE: usize = 295;
+    /// "ARCANA" on the sheet of a Persona and on the page of a link.
+    pub const ARCANA: usize = 321;
+    pub const LINK_ARCANA: usize = 820;
+    /// The names of the arcana, 0..=21, from the Fool on.
+    pub const ARCANA_NAME0: usize = 755;
+    pub const SHEET_ARROW: usize = 351;
+    pub const SHEET_ARROW_EDGE: usize = 352;
+    pub const RANK_EDGE1: usize = 791;
+    pub const STAR: usize = 822;
+    pub const LINK_LIST: usize = 824;
+    /// The card of the protagonist and the spark on it.
+    pub const TAROT: usize = 355;
+    pub const TAROT_SPARK: usize = 356;
+    pub const PAGE_ARROW: usize = 604;
+    pub const PAGE_ARROW_EDGE: usize = 605;
+    pub const PAGE_DOT: usize = 606;
+    pub const TALL_SLASH: usize = 608;
+    /// The marks of the ways to attack: pierce, strike, slash.
+    pub const PIERCE: usize = 668;
+    pub const STRIKE: usize = 669;
+    pub const SLASHING: usize = 670;
     /// The light streaks of the Evoker on Skill: across, to the upper right, and the long one to the lower left.
     pub const STREAK_ACROSS: usize = 171;
     pub const STREAK_UP: usize = 172;
@@ -80,6 +119,15 @@ pub mod sprite {
     pub const COL_NAME: usize = 868;
     pub const COL_STATUS: usize = 870;
     pub const BOX: usize = 923;
+    /// The words of the game for a task, drawn: in progress, done, and the two headings.
+    pub const IN_PROGRESS: usize = 913;
+    pub const DONE: usize = 915;
+    pub const TASK: usize = 939;
+    pub const DETAILS: usize = 945;
+    pub const PROFILE_HEAD: usize = 986;
+    pub const DASHES: usize = 942;
+    pub const BUTTERFLY: usize = 959;
+    pub const BUTTERFLY_CYAN: usize = 962;
     /// Small month numbers 1..=12.
     pub const MONTH1: usize = 1191;
     pub const MOON_FULL: usize = 1205;
@@ -95,12 +143,23 @@ pub mod sprite {
     pub const TODAY: usize = 1246;
     pub const SUNDAY: usize = 1253;
     pub const CALENDAR: usize = 1279;
+    /// The pictures of items have an atlas of their own (`item_icon::USED`): they are counted from here on.
+    pub const ITEM_ICON: usize = 10_000;
+    /// The round mark with an E on what is worn, for the same place as the picture.
+    pub const WORN: usize = 1117;
+    pub const CROSSHAIR: usize = 1069;
 
     pub fn all() -> Vec<usize> {
         let mut v = vec![
             STREAK_ACROSS, STREAK_UP, STREAK_LONG, INFO, SLASH, NEW, DOT, DOT_RING, CARD, CARD_EDGE, RANK, LIST, SOCIAL_LINK, COL_NO,
             COL_QUEST, COL_NAME, COL_STATUS, BOX, MOON_FULL, MOON_NEW, MOON_LAST, MOON_FIRST, TRIANGLE, NOTE_DOT, TODAY, CALENDAR,
         ];
+        v.extend([WORN, CROSSHAIR, LINE, TAROT, TAROT_SPARK, PAGE_ARROW, PAGE_ARROW_EDGE, PAGE_DOT, TALL_SLASH, PIERCE, STRIKE, SLASHING]);
+        v.extend([LINK_ARROW, LINK_ARROW_EDGE, ARCANA, LINK_ARCANA, SHEET_ARROW, SHEET_ARROW_EDGE, STAR, LINK_LIST]);
+        v.extend([IN_PROGRESS, DONE, TASK, DETAILS, PROFILE_HEAD, DASHES, BUTTERFLY, BUTTERFLY_CYAN]);
+        v.extend(ARCANA_NAME0..ARCANA_NAME0 + 22);
+        v.extend(RANK_EDGE1..RANK_EDGE1 + 10);
+        v.extend(PROFILES.iter().flat_map(|p| [*p, *p + PROFILE_CHOSEN]));
         v.extend(DIGIT0..DIGIT0 + 10);
         v.extend(RANK1..RANK1 + 10);
         v.extend(ARCANA0..ARCANA0 + 21);
@@ -132,6 +191,8 @@ pub struct PictureAt {
     pub lean: f32,
     /// What each of its colours is multiplied by, as the screen counts them.
     pub light: [f32; 3],
+    /// The same for its left half, where it has two.
+    pub day: [f32; 3],
 }
 
 /// The picture of an application on top of the shapes; its first letter where there is none.
@@ -518,7 +579,7 @@ fn around(r: f32) -> [[f32; 2]; 6] {
     })
 }
 
-fn mesh<'a>(name: impl Into<String>, polys: impl Iterator<Item = &'a [[f32; 2]]>, rgba: Rgba) -> SceneItem {
+pub(crate) fn mesh<'a>(name: impl Into<String>, polys: impl Iterator<Item = &'a [[f32; 2]]>, rgba: Rgba) -> SceneItem {
     let (mut vertices, mut indices) = (Vec::new(), Vec::new());
     for p in polys.filter(|p| p.len() > 2) {
         let first = vertices.len() as u32;
@@ -528,8 +589,34 @@ fn mesh<'a>(name: impl Into<String>, polys: impl Iterator<Item = &'a [[f32; 2]]>
     SceneItem { name: name.into(), vertices: vertices.into(), indices: indices.into() }
 }
 
+/// The triangles of a plane that may bend inwards, by cutting off its ears.
+pub(crate) fn ears(pts: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
+    let cross = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let turn = (0..pts.len()).map(|i| pts[i][0] * pts[(i + 1) % pts.len()][1] - pts[(i + 1) % pts.len()][0] * pts[i][1]).sum::<f32>().signum();
+    let mut left = pts.to_vec();
+    let mut out = Vec::new();
+    while left.len() > 3 {
+        let n = left.len();
+        let ear = (0..n).find(|&i| {
+            let [a, b, c] = [left[(i + n - 1) % n], left[i], left[(i + 1) % n]];
+            cross(a, b, c) * turn > 0.0
+                && left.iter().filter(|p| ![a, b, c].contains(p)).all(|&p| ![cross(a, b, p), cross(b, c, p), cross(c, a, p)].iter().all(|v| v * turn >= 0.0))
+        });
+        // Corners in one line have no ear: any of them may go.
+        let i = ear.unwrap_or(0);
+        if ear.is_some() {
+            out.push([left[(i + n - 1) % n], left[i], left[(i + 1) % n]]);
+        }
+        left.remove(i);
+    }
+    if let [a, b, c] = left[..] {
+        out.push([a, b, c]);
+    }
+    out
+}
+
 /// `poly` cut to the convex `plane` (Sutherland and Hodgman).
-fn clip(poly: &[[f32; 2]], plane: &[[f32; 2]]) -> Vec<[f32; 2]> {
+pub(crate) fn clip(poly: &[[f32; 2]], plane: &[[f32; 2]]) -> Vec<[f32; 2]> {
     let side = |a: [f32; 2], b: [f32; 2], p: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
     let n = plane.len();
     let turn = (1..n - 1).map(|i| side(plane[0], plane[i], plane[i + 1])).sum::<f32>().signum();
@@ -569,6 +656,49 @@ impl Art {
         self.shapes.push(line.shape(&GUIDE_LETTERS, format!("{role}:{}", line.text), line.strokes(), WHITE));
     }
 
+    /// How much there is of each kind, for [`Self::carry`].
+    pub(crate) fn mark(&self) -> [usize; 6] {
+        [self.under.len(), self.front.len(), self.shapes.len(), self.sprites.len(), self.icons.len(), self.texts.len()]
+    }
+
+    /// Moves what was added since `mark` and lets it fade.
+    pub(crate) fn carry(&mut self, mark: [usize; 6], [dx, dy]: [f32; 2], alpha: f32) {
+        if dx == 0.0 && dy == 0.0 && alpha >= 1.0 {
+            return;
+        }
+        let [under, front, shapes, sprites, icons, texts] = mark;
+        let thin = |c: Rgba| [c[0], c[1], c[2], (c[3] as f32 * alpha.clamp(0.0, 1.0)).round() as u8];
+        let shape = |s: &mut SceneItem| s.vertices = s.vertices.iter().map(|v| SceneVertex { pos: [v.pos[0] + dx, v.pos[1] + dy], rgba: thin(v.rgba), ..*v }).collect::<Vec<_>>().into();
+        let sprite = |s: &mut SpriteAt| (s.pos, s.tint) = ([s.pos[0] + dx, s.pos[1] + dy], thin(s.tint));
+        for p in &mut self.under[under..] {
+            match p {
+                Piece::Plate(s) | Piece::Shape(s) | Piece::OnPlate(s) | Piece::Picture(_, s) => shape(s),
+                Piece::Sprite(s) => sprite(s),
+                Piece::Plg { pos, tint, .. } => (*pos, *tint) = ([pos[0] + dx, pos[1] + dy], thin(*tint)),
+            }
+        }
+        self.front[front..].iter_mut().chain(&mut self.sprites[sprites..]).for_each(sprite);
+        // The guide row is made of pictures that are drawn once and kept. They cannot fade either.
+        let guide = |s: &SceneItem| ["guide", "help", "key"].iter().any(|n| s.name.starts_with(n));
+        let page = self.shapes.split_off(shapes);
+        self.shapes.extend(page.into_iter().filter(|s| alpha >= 0.5 || !guide(s)).map(|mut s| {
+            if !guide(&s) {
+                shape(&mut s);
+            }
+            s
+        }));
+        let text = |t: &mut TextRun| (t.x, t.y, t.color) = (t.x + dx, t.y + dy, thin(t.color));
+        for i in &mut self.icons[icons..] {
+            i.centre = [i.centre[0] + dx, i.centre[1] + dy];
+            text(&mut i.letter);
+        }
+        // The pictures of programs cannot fade: they go half way.
+        if alpha < 0.5 {
+            self.icons.truncate(icons);
+        }
+        self.texts[texts..].iter_mut().for_each(text);
+    }
+
     pub fn sprite(&mut self, id: usize, centre: [f32; 2], scale: f32, tint: Rgba) {
         self.sprites.push(SpriteAt { id, pos: centre, pivot: None, scale: [scale; 2], angle: 0.0, tint });
     }
@@ -591,6 +721,16 @@ impl Art {
     pub fn focus(&mut self, [x, y, w, h]: [f32; 4], lean: f32) {
         self.shapes.push(slab("focus_edge", [x + 5.0, y - 7.0, w, h * 0.7], lean * 0.7, EDGE_RED));
         self.shapes.push(slab("focus", [x, y, w, h], lean, WHITE));
+    }
+
+    /// A picture of the game's items on its slanted plate. The plate is drawn too, for packs without the pictures.
+    pub fn item_icon(&mut self, icon: usize, [x, y]: [f32; 2], scale: f32) {
+        let (w, h, lean) = (76.0 * scale, 21.0 * scale, 8.0 * scale);
+        self.shapes.push(poly("icon", &[[x - w + 2.0 * lean, y - h], [x + w, y - h], [x + w - 2.0 * lean, y + h], [x - w, y + h]], [8, 14, 88, 255]));
+        if icon == crate::item_icon::MOON {
+            self.sprite(sprite::ITEM_ICON + crate::item_icon::PLATE, [x, y], scale, WHITE);
+        }
+        self.sprite(sprite::ITEM_ICON + icon, [x, y], scale, WHITE);
     }
 
     /// Red arrows on both sides of the tabs.
@@ -721,6 +861,16 @@ pub const WEDGES: [Rgba; 5] = [[41, 158, 235, 255], [191, 36, 178, 255], [45, 70
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_plane_that_bends_inwards_is_covered_once() {
+        let arrow = [[0.0, 0.0], [10.0, 0.0], [4.0, 4.0], [0.0, 10.0]];
+        for pts in [arrow.to_vec(), arrow.iter().rev().copied().collect()] {
+            let t = ears(&pts);
+            let area: f32 = t.iter().map(|[a, b, c]| ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0).sum();
+            assert_eq!((t.len(), area), (2, 40.0));
+        }
+    }
+
     fn bounds(s: &SceneItem) -> [f32; 4] {
         s.vertices.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, v| [b[0].min(v.pos[0]), b[1].min(v.pos[1]), b[2].max(v.pos[0]), b[3].max(v.pos[1])])
     }
@@ -810,5 +960,24 @@ mod water_tests {
             let (w, p) = (span(&a, i), span(&plain, i));
             assert!((w.0 - p.0).abs() < 5.0 && (w.1 - p.1).abs() < 5.0, "{w:?} {p:?}");
         }
+    }
+
+    #[test]
+    fn a_page_that_fades_leaves_the_pictures_of_its_keys_alone() {
+        // Each word of the guide row is drawn once and kept: a fading one would be a new picture in every frame.
+        let faded = |alpha: f32| {
+            let mut a = Art::default();
+            let mark = a.mark();
+            a.guide("Which one?", &[("Enter", "Go there")]);
+            a.shapes.push(slab("row", [0.0, 0.0, 9.0, 9.0], 0.0, [255; 4]));
+            a.carry(mark, [0.0, 0.0], alpha);
+            a.shapes
+        };
+        let (whole, most, little) = (faded(1.0), faded(0.7), faded(0.3));
+        assert!(whole.len() > 2 && most.len() == whole.len());
+        for (a, b) in whole.iter().zip(&most).take(whole.len() - 1) {
+            assert_eq!(a.vertices.address(), b.vertices.address(), "{}", a.name);
+        }
+        assert_eq!((most.last().unwrap().vertices[0].rgba[3], little.len(), little[0].name.as_str()), (179, 1, "row"));
     }
 }

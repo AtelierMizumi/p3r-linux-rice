@@ -23,6 +23,7 @@ fn test_plg() -> Plg {
         "Equip".to_string(),
         "PersonaList_PERSONA".to_string(),
         "Status_STATUS".to_string(),
+        "Status_SenterCircle".to_string(),
         "QUEST".to_string(),
         "COMMU".to_string(),
     ];
@@ -49,8 +50,7 @@ fn sample_item() -> ItemSnapshot {
         recent_files: vec![RecentFile {
             name: "notes.md".into(),
             path: "/home/u/Documents/notes.md".into(),
-            folder: "Documents".into(),
-        }],
+            folder: "Documents".into(), size: None }],
         folders: Default::default(),
     }
 }
@@ -68,17 +68,15 @@ fn sample_equip() -> EquipSnapshot {
                 name: "Speakers".into(),
                 volume_pct: Some(60),
                 muted: false,
-                is_default: true,
-            },
+                is_default: true, more: Default::default() },
             AudioSink {
                 id: 61,
                 name: "Headphones".into(),
                 volume_pct: Some(80),
                 muted: false,
-                is_default: false,
-            },
+                is_default: false, more: Default::default() },
         ],
-        mics: vec![AudioSink { id: 79, name: "Laptop microphone".into(), volume_pct: Some(74), muted: false, is_default: false }],
+        mics: vec![AudioSink { id: 79, name: "Laptop microphone".into(), volume_pct: Some(74), muted: false, is_default: false, more: Default::default() }],
         display: Ok(DisplayState {
             brightness_pct: Some(70),
             outputs: vec!["eDP-1 (1920x1080)".into()],
@@ -87,8 +85,7 @@ fn sample_equip() -> EquipSnapshot {
         bluetooth: vec![BluetoothDevice {
             mac: "AA:BB:CC:11:22:33".into(),
             name: "Sony WH-1000XM5".into(),
-            connected: false, paired: true, battery: None
-        }],
+            connected: false, paired: true, battery: None, sort: String::new() }],
     }
 }
 
@@ -101,7 +98,7 @@ fn sample_persona() -> PersonaSnapshot {
             workspace_id: Some(1),
             is_focused: true,
             place: Some((1, 1)),
-            size: (952, 1008),
+            size: (952, 1008), pid: None,
         }],
         workspaces: vec![NiriWorkspace {
             id: 1,
@@ -141,8 +138,7 @@ fn sample_status() -> StatusSnapshot {
             choices: vec!["low-power".into(), "balanced".into(), "performance".into()],
             battery_summary: Some("88% (Charging)".into()),
         }),
-        gpu_note: "Intel Iris Xe (iGPU active · dGPU isolated)".into(),
-                swap_used_mib: 812, swap_total_mib: 8192, net_bytes: Some((9_400_000_000, 1_100_000_000)), gpu_mhz: Some((650, 1300)),
+                swap_used_mib: 812, swap_total_mib: 8192, net_bytes: Some((9_400_000_000, 1_100_000_000)), gpu_mhz: Some((650, 1300)), machine: Default::default(),
     }
 }
 
@@ -162,6 +158,7 @@ fn sample_quest() -> QuestSnapshot {
         }],
         package_count: Some(950),
         last_upgrade: Some("2026-12-08 09:00".into()),
+        upgraded: vec![],
     }
 }
 
@@ -183,7 +180,7 @@ fn sample_commu() -> CommuSnapshot {
             saved: Some("u-home".into()),
             ..Default::default()
         }],
-        bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None }],
+        bluetooth: vec![BluetoothDevice { mac: "AA:BB:CC:11:22:33".into(), name: "Sony WH-1000XM5".into(), connected: false, paired: true, battery: None, sort: String::new() }],
         ..Default::default()
     }
 }
@@ -247,7 +244,7 @@ fn item_and_quest_and_persona_state_transitions_emit_expected_commands() {
     let mut quest = CampState::new(CampScreenKind::Quest, CampSnapshot::Quest(sample_quest()));
     assert_eq!(quest.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::ToggleQuestTask("q1".into())));
     assert_eq!(quest.apply(CampEvent::NextTab), CampOutcome::None);
-    assert_eq!(quest.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::RestartUserService("pipewire.service".into())));
+    assert_eq!(quest.apply(CampEvent::Confirm), CampOutcome::Run(CampCommand::Service { unit: "pipewire.service".into(), act: p3r_actions::service::ServiceAct::Restart }));
 }
 
 #[test]
@@ -271,6 +268,9 @@ fn equip_status_commu_and_calendar_state_transitions() {
     );
 
     let mut status = CampState::new(CampScreenKind::Status, CampSnapshot::Status(sample_status()));
+    // The power profile is the last row; the rows over it have cards instead.
+    assert_eq!(status.apply(CampEvent::Right), CampOutcome::None);
+    status.apply(CampEvent::Last);
     assert_eq!(status.apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetPowerProfile("performance".into())));
     assert_eq!(status.apply(CampEvent::Refresh), CampOutcome::Run(CampCommand::Refresh { rescan_wifi: false }));
 
@@ -369,6 +369,7 @@ fn power_without_profiles_does_nothing() {
     let mut s = sample_status();
     s.power = Ok(p3r_actions::settings::PowerState { profile: None, choices: vec![], battery_summary: None });
     let mut st = CampState::new(CampScreenKind::Status, CampSnapshot::Status(s));
+    st.apply(CampEvent::Last);
     for ev in [CampEvent::Left, CampEvent::Right, CampEvent::Confirm] {
         assert!(!matches!(st.apply(ev), CampOutcome::Run(CampCommand::SetPowerProfile(_))), "{ev:?}");
     }
@@ -500,7 +501,7 @@ fn every_month_fits_above_the_guide_line() {
 }
 
 fn window(id: u64, ws: u64, place: Option<(u16, u16)>) -> NiriWindow {
-    NiriWindow { id, title: format!("Window {id}"), app_id: "firefox".into(), workspace_id: Some(ws), is_focused: id == 1, place, size: (952, 1008) }
+    NiriWindow { id, title: format!("Window {id}"), app_id: "firefox".into(), workspace_id: Some(ws), is_focused: id == 1, place, size: (952, 1008), pid: None }
 }
 
 fn workspace(id: u64) -> NiriWorkspace {
@@ -509,7 +510,7 @@ fn workspace(id: u64) -> NiriWorkspace {
 
 /// The seven screens holding `n` of everything.
 fn filled(n: usize) -> Vec<CampState> {
-    let file = |i: usize| RecentFile { name: format!("a rather long file name number {i}.tar.gz"), path: format!("/home/u/{i}"), folder: "Downloads".into() };
+    let file = |i: usize| RecentFile { name: format!("a rather long file name number {i}.tar.gz"), path: format!("/home/u/{i}"), folder: "Downloads".into(), size: None };
     let files = || (0..n).map(file).collect::<Vec<_>>();
     let mut item = sample_item();
     item.clipboard = (0..n).map(|i| ClipboardEntry { id: i.to_string(), preview: format!("clip {i}") }).collect();
@@ -518,7 +519,7 @@ fn filled(n: usize) -> Vec<CampState> {
     let mut quest = sample_quest();
     quest.tasks = (0..n).map(|i| QuestTask { id: i.to_string(), title: format!("task {i}"), detail: "why ".repeat(80), done: i % 2 == 0 }).collect();
     let mut commu = sample_commu();
-    commu.bluetooth = (0..n).map(|i| BluetoothDevice { mac: format!("{i}"), name: format!("Headset {i}"), connected: false, paired: true, battery: None }).collect();
+    commu.bluetooth = (0..n).map(|i| BluetoothDevice { mac: format!("{i}"), name: format!("Headset {i}"), connected: false, paired: true, battery: None, sort: String::new() }).collect();
     let mut cal = sample_calendar();
     cal.notes = (0..n).map(|i| CalendarNote { date: format!("2026-12-{:02}", 9 + i % 20), title: format!("Appointment {i} with a long name that goes on"), category: "X".into(), ..Default::default() }).collect();
     let persona = PersonaSnapshot { windows: (1..=n as u64).map(|i| window(i, 1 + i % 7, (i % 5 != 0).then_some((i as u16, 1)))).collect(), workspaces: (1..=n as u64).map(workspace).collect() };
@@ -564,7 +565,7 @@ fn every_page_stays_on_the_screen_and_off_the_guide_with_nothing_one_and_twenty(
 #[test]
 fn the_item_screen_opens_the_file_of_the_page_it_shows() {
     let mut s = sample_item();
-    s.folders[2] = vec![RecentFile { name: "shot.png".into(), path: "/shots/shot.png".into(), folder: "Screenshots".into() }];
+    s.folders[2] = vec![RecentFile { name: "shot.png".into(), path: "/shots/shot.png".into(), folder: "Screenshots".into(), size: None }];
     let mut st = CampState::new(CampScreenKind::Item, CampSnapshot::Item(s));
     st.apply(CampEvent::SelectTab(4));
     assert_eq!((st.tabs()[4], st.row_count()), ("Screenshots", 1));
@@ -613,7 +614,7 @@ fn the_calendar_names_the_next_two_notes_and_then_the_moon() {
 
 #[test]
 fn bluetooth_lists_only_the_owners_devices_until_a_search() {
-    let dev = |name: &str, paired, connected| BluetoothDevice { mac: name.into(), name: name.into(), connected, paired, battery: None };
+    let dev = |name: &str, paired, connected| BluetoothDevice { mac: name.into(), name: name.into(), connected, paired, battery: None, sort: String::new() };
     let mut snap = sample_equip();
     snap.bluetooth = vec![dev("Keyboard", true, true), dev("Phone", true, false), dev("Neighbour", false, false)];
     let mut st = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(snap));
@@ -828,4 +829,18 @@ fn a_microphone_is_chosen_muted_and_turned_up_like_an_output() {
     assert_eq!(e.apply(CampEvent::Mute), CampOutcome::Run(CampCommand::ToggleSinkMute(79)));
     assert_eq!(e.apply(CampEvent::Right), CampOutcome::Run(CampCommand::SetSinkVolume { id: 79, pct: 79 }));
     assert_eq!(e.row_count(), 4, "how loud the menu is, is Config's to say");
+}
+
+#[test]
+fn on_the_day_of_the_full_moon_the_calendar_says_so_in_plain_words() {
+    let moon = |day| {
+        let mut cal = sample_calendar();
+        cal.today.day = day;
+        let st = CampState::new(CampScreenKind::Calendar, CampSnapshot::Calendar(cal));
+        let words: Vec<_> = camp_scene(&st, &test_plg()).unwrap().texts.iter().filter(|t| t.role.starts_with("cal_moon") && t.role != "cal_moon_name").map(|t| t.text.clone()).collect();
+        words.join(" ")
+    };
+    assert_eq!(moon(24), "Full moon tonight");
+    assert_eq!(moon(23), "Full moon in day");
+    assert_eq!(moon(20), "Full moon in days");
 }

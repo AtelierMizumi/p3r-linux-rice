@@ -1,6 +1,6 @@
 use p3r_data::{Bone, CampCameraTable, CampCharaLookAdjust, Clip, Pack, SkinnedMesh, Texture};
 use p3r_render::{
-    Blend, HeroAssets, HeroBlitParams, HeroCamera, HeroPass, PersonaLight, PersonaSkin, Policy, RenderError, Renderer,
+    Blend, CardPose, GlassFace, HeroAssets, HeroBlitParams, HeroCamera, HeroPass, PersonaLight, PersonaSkin, Policy, RenderError, Renderer,
     StencilMode, UiItem, UiVertex, HERO_FINAL_UI_ID,
 };
 use std::path::PathBuf;
@@ -243,6 +243,39 @@ fn the_hole_under_his_hand_on_status_shows_his_other_face() {
 }
 
 #[test]
+fn the_face_in_the_glass_goes_into_white_and_comes_out_again() {
+    let Some((pack, r)) = setup() else { return };
+    let assets = HeroAssets::load(&pack).unwrap();
+    assert!(assets.faces >= 1);
+    let cams = CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap()).unwrap();
+    let clip = Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0010_BASE_CampSTATUSLoop.glb").unwrap()).unwrap();
+    let mut pass = HeroPass::new(&r, &assets).unwrap();
+    // How much of a patch inside the glass is white.
+    let mut white = |face: GlassFace| {
+        let cam = HeroCamera { face, ..HeroCamera::from_camp_row(cams.row("Status").unwrap(), "Status") };
+        let ui_id = pass.render(&assets, Some(&clip), 0.0, &cam, None, None, &HeroBlitParams::default(), (1920, 1080)).unwrap();
+        let (vertices, indices) = quad(1920.0, 1080.0);
+        let item = UiItem {
+            vertices,
+            indices,
+            texture_id: Some(ui_id),
+            texture: Arc::new(Texture { width: 1920, height: 1080, srgb: false, rgba8: vec![] }),
+            blend: Blend::Alpha,
+            stencil: StencilMode::None,
+        };
+        let img = r.draw_ui(1920, 1080, [0.0, 0.0, 0.0, 1.0], &[item]).unwrap();
+        (380..430).flat_map(|y| (1180..1400).map(move |x| (x, y))).filter(|&(x, y)| img.rgba[(y * 1920 + x) * 4..][..3].iter().all(|&c| c > 0.97)).count()
+    };
+    let all = 50 * 220;
+    assert!(white(GlassFace::default()) < all / 10);
+    let half = white(GlassFace { who: 0, white: 0.55, shown: 0.0 });
+    assert!(half > all / 10 && half < all * 9 / 10, "it comes from one side: {half}");
+    assert_eq!(white(GlassFace { who: 0, white: 1.0, shown: 0.0 }), all);
+    assert!(white(GlassFace { who: 0, white: 1.0, shown: 1.0 }) < all / 10);
+    assert!(white(GlassFace { who: 999, white: 0.0, shown: 1.0 }) < all / 10, "one the pack lacks is somebody it has");
+}
+
+#[test]
 fn the_face_stays_in_the_glass_while_his_hand_moves() {
     let Some((pack, r)) = setup() else { return };
     let assets = HeroAssets::load(&pack).unwrap();
@@ -292,7 +325,7 @@ fn the_card_is_in_his_hand_only_when_asked_and_a_persona_takes_his_place_until_i
     let Some(card) = soul("card.glb") else { return };
     let clip = |n: &str| Clip::from_glb(&soul(n).unwrap()).unwrap();
     let mut makoto = HeroAssets::load(&pack).unwrap();
-    makoto.add_card(SkinnedMesh::from_glb(&card).unwrap(), soul_picture("card.png").unwrap(), [clip("card-start.glb"), clip("card-loop.glb")]);
+    makoto.add_card(SkinnedMesh::from_glb(&card).unwrap(), soul_picture("card.png").unwrap(), None, vec![clip("card-start.glb"), clip("card-loop.glb")]);
     let table = CampCameraTable::from_json(&pack.read("Xrd777/UI/Camp/Param/DT_CampCameraTable.json").unwrap()).unwrap();
     let pose = Clip::from_glb(&pack.read("Xrd777/Characters/Player/PC0051/AnmUI/A_PC0051_UIA0014_BASE_CommuLoop.glb").unwrap()).unwrap();
     let mut pass = HeroPass::new(&r, &makoto).unwrap();
@@ -306,7 +339,7 @@ fn the_card_is_in_his_hand_only_when_asked_and_a_persona_takes_his_place_until_i
 
     let mut cam = HeroCamera::from_camp_row(table.row("Commu").unwrap(), "Commu");
     let without = shot(&mut pass, &makoto, &pose, &cam);
-    cam.card = Some(3.0);
+    cam.card = Some(CardPose::held(3.0));
     let with = shot(&mut pass, &makoto, &pose, &cam);
     assert!(differ(&without, &with) > 10, "no card");
     cam.card = None;

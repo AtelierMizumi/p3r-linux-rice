@@ -1,5 +1,10 @@
 //! Scene-to-GPU item conversion, viewport mapping, Root missing sprites, and text specs.
 use crate::app::AppError;
+use crate::party::Party;
+use p3r_render::{CardPose, GlassFace};
+use p3r_ui::detail::{Detail, Move as Turned};
+use p3r_ui::stats::Move;
+use p3r_ui::MEMBERS;
 use crate::policy::Screen;
 use crate::snapshot::SnapshotImage;
 use p3r_data::{
@@ -15,7 +20,7 @@ use p3r_render::{
     BackdropParams, BackdropPass, BackdropTextures, Blend, HeroAssets, HeroBlitParams, HeroCamera,
     HeroPass, StencilMode, UiItem, UiVertex, FLAT_U,
 };
-use p3r_ui::art::SHADOW_GREY;
+use p3r_ui::art::{sprite, SHADOW_GREY};
 use p3r_ui::{
     camp_scene, plg_shape, Art, Piece, SpriteAt, config_scene, root_scene, root_vfx_scene, shortcuts_scene, skill_scene,
     system_scene, CampScreenKind, CampState, ColourOrder, ConfigState,
@@ -23,6 +28,7 @@ use p3r_ui::{
     RootStatusText, SceneItem, SkillData, SkillState, SystemData, SystemParams, SystemState,
     TextRun, };
 use std::cell::RefCell;
+use std::f32::consts::TAU;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -90,13 +96,14 @@ pub fn fit_viewport(out: (u32, u32)) -> [f32; 4] {
 }
 
 /// On a screen that is not 16:9 a plane cut off at the rim of the canvas goes on along its own edges to the rim of the
-/// screen. Only plain polygons, whose corners stand in order; everything else keeps its place.
+/// screen. Only plain polygons, whose corners stand in order; everything else keeps its place, and so does what is named
+/// `far:`, which is drawn beyond every rim.
 fn reach_the_rim(shape: &SceneItem, viewport: [f32; 4]) -> Vec<[f32; 2]> {
     let mut pos: Vec<[f32; 2]> = shape.vertices.iter().map(|v| v.pos).collect();
     let n = pos.len();
     let s = viewport[2] / CANVAS[0];
     let fan = (3..=48).contains(&n) && shape.indices.len() == 3 * (n - 2) && shape.indices.chunks_exact(3).enumerate().all(|(i, t)| t == [0, i as u32 + 1, i as u32 + 2]);
-    if s <= 0.0 || n < 3 {
+    if s <= 0.0 || n < 3 || shape.name.starts_with("far:") {
         return pos;
     }
     if !fan {
@@ -663,7 +670,7 @@ fn align_of(role: &str) -> Align {
 
 /// The Config page of the game has heavier, narrower letters than its other lists (footage frame 7950).
 fn is_narrow(role: &str) -> bool {
-    ["config_", "setting", "preview_"].iter().any(|p| role.starts_with(p))
+    ["config_", "front_", "setting", "strip_", "preview_"].iter().any(|p| role.starts_with(p))
 }
 
 pub fn text_specs(
@@ -687,6 +694,8 @@ pub fn text_specs(
                 marquee_t: marquee_clock.filter(|_| t.role == "row" && t.selected),
                 align: align_of(t.role),
                 narrow: is_narrow(t.role),
+                // On the sheet of a Persona the lines lie as the sheet does.
+                angle: if t.role.starts_with("tilt_") { p3r_ui::SHEET_ANGLE } else { 0.0 },
             }
         })
         .collect();
@@ -702,6 +711,7 @@ pub fn text_specs(
             marquee_t: None,
             align: Align::Left,
             narrow: false,
+            angle: 0.0,
         });
     }
     v
@@ -710,6 +720,8 @@ pub fn text_specs(
 /// What a sub-screen draws around Makoto: `under` behind him, `over` and `specs` in front.
 pub struct CampLayers {
     pub under: Vec<UiItem>,
+    /// Where the pictures of people begin in it: his shadow falls on what is before them.
+    pub people: usize,
     pub over: Vec<UiItem>,
     pub specs: Vec<TextSpec>,
 }
@@ -726,19 +738,23 @@ fn camp_layers(
     icons: &IconSheet,
     marquee_clock: Option<f32>,
     banner: Option<&str>,
+    party: Option<&Party>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
     let sprite = |s: &SpriteAt| {
-        let quad = sheet.quad(s).ok_or_else(|| AppError::Render(format!("sprite {} is not in the sheet", s.id)))?;
-        Ok::<_, AppError>(UiItem {
+        // An older pack has no pictures of items.
+        let Some(quad) = sheet.quad(s) else {
+            return if s.id >= sprite::ITEM_ICON { Ok(None) } else { Err(AppError::Render(format!("sprite {} is not in the sheet", s.id))) };
+        };
+        Ok::<_, AppError>(Some(UiItem {
             vertices: quad.map(|(pos, uv)| UiVertex { pos: to_output(pos, viewport), uv, rgba: s.tint }).to_vec(),
             indices: vec![0, 1, 2, 2, 1, 3],
             texture: Arc::clone(&sheet.texture),
             texture_id: Some(SHEET_ID),
             blend: Blend::Alpha,
             stencil: StencilMode::None,
-        })
+        }))
     };
     let mut under = Vec::with_capacity(art.under.len());
     let mut plates = false;
@@ -751,7 +767,21 @@ fn camp_layers(
             // Later planes cover the earlier ones, so they also take the shadow away.
             Piece::Shape(s) => shape_to_item_stencil(s, white, viewport, StencilMode::WriteRef(SHAPE_STENCIL)),
             Piece::OnPlate(s) => shape_to_item_stencil(s, white, viewport, StencilMode::TestEqual(PLATE_STENCIL)),
-            Piece::Sprite(s) => sprite(s)?,
+            Piece::Sprite(s) => match sprite(s)? {
+                Some(i) => i,
+                None => continue,
+            },
+            Piece::Picture(which, s) => {
+                let Some(c) = party.and_then(|p| p.picture(*which)) else { continue };
+                let size = [c.texture.width as f32, c.texture.height as f32];
+                let mut i = shape_to_item_stencil(s, white, viewport, StencilMode::None);
+                // Not the corners `reach_the_rim` may have moved: the picture would be stretched.
+                for (v, from) in i.vertices.iter_mut().zip(s.vertices.iter()) {
+                    *v = UiVertex { pos: to_output(from.pos, viewport), uv: [0, 1].map(|k| (from.uv[k] - c.from[k]) / c.scale / size[k]), rgba: from.rgba };
+                }
+                (i.texture, i.texture_id) = (Arc::clone(&c.texture), Some(c.id));
+                i
+            }
             Piece::Plg { name, pos, scale, angle, tint } => {
                 let s = plg_shape(plg, name, *pos, *scale, *angle, *tint).map_err(|e| AppError::Render(e.to_string()))?;
                 // One that may lie on a plate leaves its mark, so that the shadow still falls on both.
@@ -761,10 +791,10 @@ fn camp_layers(
     }
     // The banner lies where the keys are.
     let covered = |s: &SceneItem| banner.is_some() && ["help", "key", "guide_l"].iter().any(|n| s.name.starts_with(n));
-    let mut over: Vec<UiItem> = art.front.iter().map(sprite).collect::<Result<_, _>>()?;
+    let mut over: Vec<UiItem> = art.front.iter().filter_map(|s| sprite(s).transpose()).collect::<Result<_, _>>()?;
     over.extend(joined(crisp(art.shapes.iter().filter(|s| !covered(s)), viewport, |s| shape_to_item(s, white, viewport)).into_iter()));
     for s in &art.sprites {
-        over.push(sprite(s)?);
+        over.extend(sprite(s)?);
     }
     let mut texts = art.texts;
     let mut quads = Vec::new();
@@ -790,7 +820,8 @@ fn camp_layers(
         });
     }
     maybe_push_banner_bg(&mut over, banner, white, viewport);
-    Ok(CampLayers { under, over, specs: text_specs(&texts, viewport, marquee_clock, banner) })
+    let people = art.under.iter().position(|p| matches!(p, Piece::Picture(..))).unwrap_or(under.len()).min(under.len());
+    Ok(CampLayers { under, people, over, specs: text_specs(&texts, viewport, marquee_clock, banner) })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -807,7 +838,7 @@ pub fn build_skill_items(
 ) -> Result<CampLayers, AppError> {
     let s = skill_scene(state, data, clock).map_err(|e| AppError::Render(e.to_string()))?;
     let art = Art { under: s.under, front: s.front, shapes: s.shapes, sprites: s.sprites, icons: s.icons, texts: s.texts, picture: None };
-    camp_layers(art, plg, sheet, icons, Some(clock), banner, white, viewport)
+    camp_layers(art, plg, sheet, icons, Some(clock), banner, None, white, viewport)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -822,7 +853,7 @@ pub fn build_system_items(
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
     let art = system_scene(state, data, params).map_err(|e| AppError::Render(e.to_string()))?;
-    camp_layers(art, &data.plg, sheet, icons, None, banner, white, viewport)
+    camp_layers(art, &data.plg, sheet, icons, None, banner, None, white, viewport)
 }
 
 /// `classroom`: the picture of the game's brightness setting; without it the light is shown on plain white.
@@ -838,7 +869,7 @@ pub fn build_config_items(
 ) -> Result<CampLayers, AppError> {
     let art = config_scene(state);
     let picture = art.picture;
-    let mut layers = camp_layers(art, plg, sheet, icons, None, banner, white, viewport)?;
+    let mut layers = camp_layers(art, plg, sheet, icons, None, banner, None, white, viewport)?;
     if let Some(p) = picture {
         layers.over.extend(day_and_evening(&p, classroom.unwrap_or(white), viewport));
     }
@@ -861,7 +892,7 @@ fn day_and_evening(p: &p3r_ui::PictureAt, texture: &Arc<Texture>, viewport: [f32
             stencil: StencilMode::None,
         }
     };
-    [part([[0.0, top], [0.0, foot]], [1.0; 3]), part([[top, 1.0], [foot, 1.0]], p.light)]
+    [part([[0.0, top], [0.0, foot]], p.day), part([[top, 1.0], [foot, 1.0]], p.light)]
 }
 
 /// The changeable keys as they are now, for the Shortcuts page.
@@ -879,7 +910,7 @@ pub fn build_shortcuts_items(
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
-    camp_layers(shortcuts_scene(keys), plg, sheet, icons, None, banner, white, viewport)
+    camp_layers(shortcuts_scene(keys), plg, sheet, icons, None, banner, None, white, viewport)
 }
 
 pub fn build_camp_items(
@@ -888,23 +919,61 @@ pub fn build_camp_items(
     sheet: &Sheet,
     icons: &IconSheet,
     banner: Option<&str>,
+    party: Option<&Party>,
+    preview: Option<(&Arc<Texture>, u64)>,
     white: &Arc<Texture>,
     viewport: [f32; 4],
 ) -> Result<CampLayers, AppError> {
     let art = camp_scene(state, plg).map_err(|e| AppError::Render(e.to_string()))?;
-    camp_layers(art, plg, sheet, icons, None, banner, white, viewport)
+    let at = art.picture;
+    let mut l = camp_layers(art, plg, sheet, icons, None, banner, party, white, viewport)?;
+    if let (Some(p), Some((t, id))) = (at, preview) {
+        let [x, y, w, h] = p.rect;
+        // On whole pixels: the picture was made small for just this place.
+        let [x0, y0] = to_output([x, y], viewport).map(f32::round);
+        let k = viewport[2] / CANVAS[0];
+        let (x1, y1) = (x0 + (w * k).round(), y0 + (h * k).round());
+        let c = p.light.map(|c| (c * 255.0) as u8);
+        let v = |pos, uv| UiVertex { pos, uv, rgba: [c[0], c[1], c[2], 255] };
+        l.over.push(UiItem {
+            vertices: vec![v([x0, y0], [0.0, 0.0]), v([x1, y0], [1.0, 0.0]), v([x0, y1], [0.0, 1.0]), v([x1, y1], [1.0, 1.0])],
+            indices: vec![0, 1, 2, 2, 1, 3],
+            texture: Arc::clone(t),
+            texture_id: Some(id),
+            blend: Blend::Alpha,
+            stencil: StencilMode::None,
+        });
+    }
+    Ok(l)
 }
 
 /// The sprite sheet of the sub-screens.
 pub fn load_sheet(pack: &Pack, spr: &Spr) -> Result<Sheet, AppError> {
-    Sheet::build(spr, |name| load_tex(pack, &format!("Xrd777/UI/Camp/Root/Texture/{name}")))
+    const ICONS: &str = "Xrd777/UI/Common/ItemIcon/Platforms/_XSX";
+    let icons = pack.read(&format!("{ICONS}/SPR_UI_ItemIcon_00.json")).ok().and_then(|b| Spr::from_json(&b).ok());
+    Sheet::build(spr, icons.as_ref(), |name| {
+        load_tex(pack, &if name.starts_with("T_UI_ItemIcon") { format!("{ICONS}/{name}") } else { format!("Xrd777/UI/Camp/Root/Texture/{name}") })
+    })
 }
 
-/// On Config he stands further right than in the game: the pages and their controls need the room.
-pub fn stand_aside(his: &mut [UiItem], screen: Screen, viewport: [f32; 4]) {
-    if screen == Screen::Config {
-        let by = 380.0 * viewport[2] / CANVAS[0];
+/// An open page of Config needs the room: he goes further right than he lies in the game. `open` is how far it has come.
+pub fn stand_aside(his: &mut [UiItem], open: f32, viewport: [f32; 4]) {
+    if open > 0.0 {
+        let by = 380.0 * open * viewport[2] / CANVAS[0];
         his.iter_mut().flat_map(|i| i.vertices.iter_mut()).for_each(|v| v.pos[0] += by);
+    }
+}
+
+/// Whose face the glass in his hand shows on Stats: that of the chosen row, which comes out of a white flash.
+pub fn glass_face(state: &CampState) -> GlassFace {
+    let page = state.stats();
+    let f = page.age * 60.0;
+    let ramp = |wait: f32| ((f - wait) / 5.0).clamp(0.0, 1.0);
+    let chosen = MEMBERS[state.selected().min(MEMBERS.len() - 1)] - 1;
+    match page.moved() {
+        Move::Face(from) => GlassFace { who: if f < 9.0 { MEMBERS[from] - 1 } else { chosen }, white: ramp(3.0), shown: ramp(13.0) },
+        Move::Close => GlassFace { who: chosen, white: 1.0, shown: ramp(46.0) },
+        _ => GlassFace { who: chosen, ..Default::default() },
     }
 }
 
@@ -1071,6 +1140,10 @@ pub struct CampStageAssets {
     /// Start and loop of Equip, Stats, Quest, Persona and Social Link. A pack made before 2026-12-23 lacks them: those screens
     /// then borrow the pose of another one.
     own: [Option<(Clip, Clip)>; 5],
+    /// He takes the card back. Absent from packs made before 2027-01-02.
+    link_back: Option<Clip>,
+    /// The card has fronts to show.
+    fronts: bool,
 }
 
 /// Seconds of `A_PC0051_UIA0019_BASE_SYSTEMTOP`: Makoto sinks past the menu, the number in his hand, and is gone.
@@ -1127,6 +1200,8 @@ impl CampStageAssets {
                 own("0015_BASE_CommuListStart", "0016_BASE_CommuListLoop"),
                 own("0013_BASE_CommuStart", "0014_BASE_CommuLoop"),
             ],
+            link_back: load_clip(pack, &format!("{anm}/A_PC0051_UIA0025_BASE_CommuListCancel.glb")).ok(),
+            fronts: false,
             wave_warp_0: load_tex(
                 pack,
                 "Xrd777/UI/Facility/DAY_WAVE/Texture/Wave/T_UI_Field_Day_Wave_Warp_00",
@@ -1161,9 +1236,39 @@ impl CampStageAssets {
 
     /// Puts the tarot card in his hand on Social Link. Before the 3D pass is made.
     pub fn give_card(&mut self, soul: &crate::soul::Soul) -> Result<(), AppError> {
-        let (mesh, picture, clips) = soul.card()?;
-        self.hero.add_card(mesh, picture, clips);
+        let card = soul.card()?;
+        self.fronts = card.fronts.is_some();
+        self.hero.add_card(card.mesh, card.back, card.fronts, card.clips);
         Ok(())
+    }
+
+    /// How he and the card stand on the page of one link: the card leaves his hand and shows its front; on the way back
+    /// he takes it again. `open_for` is how long the page has been open. `None` while only the list has been seen.
+    pub fn link_pose(&self, d: &Detail, arcana: [usize; 2], open_for: f32) -> Option<(&Clip, f32, Option<CardPose>)> {
+        let (own, back) = (self.own[3].as_ref()?, self.link_back.as_ref()?);
+        let along = |start: &Clip, lp: &Clip, t: f32| if t < start.duration { (true, t) } else { (false, lp.looped(t - start.duration)) };
+        let pick = |start, lp, t| {
+            let (first, t) = along(start, lp, t);
+            (if first { start } else { lp }, t)
+        };
+        let [before, now] = arcana;
+        // Footage: some frames after the words have changed it turns once round, and has the new picture when it is back.
+        let spin = match d.moved() {
+            Turned::Turn { on, .. } if before != now => p3r_ui::ease_out(((d.age * 60.0 - 5.0) / 20.0).clamp(0.0, 1.0)) * if on { TAU } else { -TAU },
+            _ => 0.0,
+        };
+        let front = if matches!(d.moved(), Turned::Turn { .. }) && d.age * 60.0 < 9.0 { before } else { now };
+        match d.moved() {
+            Turned::Enter => None,
+            Turned::Open | Turned::Turn { .. } => {
+                let (clip, t) = pick(&own.0, &own.1, open_for);
+                Some((clip, t, self.fronts.then_some(CardPose { clips: [2, 3], t: open_for, front, spin: if spin.abs() < TAU { spin } else { 0.0 } })))
+            }
+            Turned::Close => {
+                let (clip, t) = pick(back, &self.own[4].as_ref()?.1, d.age);
+                Some((clip, t, self.fronts.then_some(CardPose { clips: [4, 1], t: d.age, front: now, spin: 0.0 })))
+            }
+        }
     }
 
     pub fn backdrop_textures(&self) -> BackdropTextures<'_> {
@@ -1275,7 +1380,7 @@ impl CampStageAssets {
             cam.chara_pos.y += PERSONA_STAND[1];
         }
         if screen == Screen::Camp(CampScreenKind::Commu) && self.own_pose(screen).is_some() {
-            cam.card = Some(elapsed_in_screen);
+            cam.card = Some(CardPose::held(elapsed_in_screen));
         }
         (clip, t, cam, look, mask_id, mask_tex)
     }
@@ -1356,7 +1461,7 @@ pub fn water_surface(screen: Screen) -> f32 {
         Screen::Camp(_) => 0.7,
         Screen::Skill | Screen::System | Screen::Shortcuts => 0.2,
         // Dark, as in the game: there the light comes from the player in his hand.
-        Screen::Config => -0.5,
+        Screen::Config => -1.0,
     }
 }
 
@@ -1446,6 +1551,23 @@ pub fn push_m7_hero(
     Ok(())
 }
 
+/// The page of a link has somebody else before the white: Makoto's shadow falls behind them.
+pub fn put_under_people(under: &mut Vec<UiItem>, people: usize, his: &mut Vec<UiItem>, screen: Screen) {
+    if screen == Screen::Camp(CampScreenKind::Commu) && people < under.len() && his.len() > 1 {
+        under.insert(people, his.remove(0));
+    }
+}
+
+/// The fronts of the tarot card before and after the last move of the page, by the arcana of the rows.
+pub fn link_fronts(state: &CampState) -> [usize; 2] {
+    let now = state.link_arcana(state.selected()).unwrap_or(0);
+    let before = match state.detail().moved() {
+        Turned::Turn { from, .. } => state.link_arcana(from).unwrap_or(now),
+        _ => now,
+    };
+    [before, now]
+}
+
 /// Executes `BackdropPass` + `HeroPass` and appends their full-output compositor quads.
 #[allow(clippy::too_many_arguments)]
 pub fn push_m7_backdrop_and_hero(
@@ -1514,6 +1636,9 @@ mod tests {
         // On 16:10 the same plane reaches the lower rim, and its upright side stays at the right one.
         let tall = at(&[[1920.0, 500.0], [1920.0, 1080.0], [1340.0, 1080.0]], (1920, 1200));
         assert_eq!(tall, vec![[1920.0, 560.0], [1920.0, 1200.0], [1280.0, 1200.0]]);
+        // What is named `far:` is drawn beyond every rim already.
+        let far = poly("far:bar", &[[0.0, 0.0], [300.0, 0.0], [0.0, 200.0]], [0; 4]);
+        assert_eq!(reach_the_rim(&far, fit_viewport((1080, 1920))), far.vertices.iter().map(|v| v.pos).collect::<Vec<_>>());
         // A plane in the middle, and any plane on 16:9, stays as it is.
         let inside = [[100.0, 100.0], [300.0, 100.0], [300.0, 200.0]];
         assert_eq!(at(&inside, (2560, 1080))[0], [420.0, 100.0]);

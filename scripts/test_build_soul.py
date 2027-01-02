@@ -31,6 +31,20 @@ class Table(unittest.TestCase):
         for number, _, name, arcana in soul.PERSONAS: self.assertEqual(table[number]["race"], arcana, name)
 
 
+class Card(unittest.TestCase):
+    def test_the_card_comes_from_the_same_store_as_the_rest_when_it_was_grabbed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store, other = pathlib.Path(tmp) / "store", pathlib.Path(tmp) / "other"
+            self.assertEqual(soul.card_folder(store, other)("meshes"), other / "meshes" / soul.CARD)
+            shape = store / "meshes/P3R/Content" / soul.CARD / "Models/SK_Pp2001_000.glb"
+            shape.parent.mkdir(parents=True); shape.touch()
+            self.assertEqual(soul.card_folder(store, other)("anims"), store / "anims/P3R/Content" / soul.CARD)
+
+    def test_a_set_grabs_the_card(self):
+        lines = (pathlib.Path(__file__).parents[1] / "data/asset-sets/card.txt").read_text().splitlines()
+        self.assertIn(f"P3R/Content/{soul.CARD}/**", lines)
+
+
 @unittest.skipUnless(HERE, "the owner's extract is not here")
 class Built(unittest.TestCase):
     @classmethod
@@ -48,6 +62,14 @@ class Built(unittest.TestCase):
     def test_the_card_has_its_shape_its_two_clips_and_its_back(self):
         for n in ("card.glb", "card-start.glb", "card-loop.glb"): self.assertEqual((self.out / n).read_bytes()[:4], b"glTF", n)
         with Image.open(self.out / "card.png") as im: self.assertEqual(im.mode, "RGBA")
+
+    def test_the_card_has_a_front_for_every_arcana_and_the_clips_of_the_second_layer(self):
+        for n in ("list-start", "list-loop", "list-cancel"): self.assertEqual((self.out / f"card-{n}.glb").read_bytes()[:4], b"glTF", n)
+        with Image.open(self.out / "card-fronts.png") as im:
+            w, h = soul.FRONT
+            self.assertEqual((im.size, im.mode), ((w * 7, h * 3), "RGB"))
+            cells = {im.crop((n % 7 * w, n // 7 * h, n % 7 * w + w, n // 7 * h + h)).tobytes() for n in range(21)}
+        self.assertEqual(len(cells), 21)
 
     def test_every_persona_has_shape_clip_skin_words_and_place(self):
         self.assertEqual(len(self.index["personas"]), len(soul.PERSONAS))

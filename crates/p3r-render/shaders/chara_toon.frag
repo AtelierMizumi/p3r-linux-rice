@@ -12,6 +12,7 @@ layout(set = 0, binding = 0) uniform FrameUbo {
     vec4 glass_pieces;
     vec4 glass_page;
     vec4 glass_gradient;
+    vec4 face; // x = which face from the top, y = how many, z = how far white has run over it, w = how far it is out again
 } u_frame;
 
 layout(set = 0, binding = 2) uniform sampler2D u_backdrop_tex;
@@ -28,7 +29,8 @@ layout(set = 1, binding = 2) uniform MaterialUbo {
     vec4 rim_and_bg;    // rgb = RimLightColor, w = has_backdrop (>0.5)
     vec4 grad_a;        // rgb = GradationColorA, w = grad_off (>0.5)
     vec4 grad_b;        // rgb = GradationColorB, w = mode (0=CaBaOp, 1=CaRtOp, 2=CaFiOp, 3=CaEyOp,
-                        // 4 = broken glass, 5 = tarot card, 6 = Persona, which has slots of its own: `persona`)
+                        // 4 = broken glass, 5 = tarot card, 6 = Persona, which has slots of its own: `persona`,
+                        // 7 = front of the tarot card: sphere_color is its place in the sheet)
     vec4 sphere_color;  // rgba = SphereColor
     vec4 sphere_params; // xy = SpherePos, z = SphereRadius, w = SphereHardness
     vec4 extra;         // x = has_color_tex, y = has_shadow_tex, z = cel_step_edge, w = silhouette_bg_luma
@@ -204,13 +206,27 @@ void main() {
         vec2 q = vec2(dot(p, vec3(-4.097, 5.889, 0.387)), dot(p, vec3(10.647, 8.195, 0.513)));
         // The game shows this picture darker than it is stored: its skin (209,217,243) reads (159,175,224) on screen
         // and its grey hair black, which is the stored colour taken to linear light once more.
-        out_color = vec4(srgb_to_linear(texture(u_shadow_tex, clamp(q, 0.0, 1.0)).rgb), 1.0);
+        vec2 half_px = 0.5 / vec2(textureSize(u_shadow_tex, 0).x, float(textureSize(u_shadow_tex, 0).y) / u_frame.face.y);
+        q = clamp(q, half_px, 1.0 - half_px);
+        vec3 face = srgb_to_linear(textureLod(u_shadow_tex, vec2(q.x, (q.y + u_frame.face.x) / u_frame.face.y), 0.0).rgb);
+        // Both edges run from right to left and are soft over a third of the glass.
+        float covered = clamp((q.x - 1.0 + u_frame.face.z * 1.35) / 0.35, 0.0, 1.0);
+        float out_again = clamp((q.x - 1.0 + u_frame.face.w * 1.35) / 0.35, 0.0, 1.0);
+        out_color = vec4(mix(face, vec3(1.0), covered * (1.0 - out_again)), 1.0);
         return;
     }
 
     // 5: the back of the tarot card, as dark as the game shows it (fitted to the footage).
     if (mode > 4.5 && mode < 5.5) {
         out_color = vec4(clamp(pow(tex_sample.rgb, vec3(1.5)) * vec3(1.4, 1.5, 1.6), 0.0, 1.0), 1.0);
+        return;
+    }
+
+    // 7: the front of the card, one picture of a sheet. Its tone is that of the game's own material, as for the back.
+    if (mode > 6.5) {
+        vec2 at = vec2((v_uv.x - u_mat.sphere_params.x) / (u_mat.sphere_params.y - u_mat.sphere_params.x), v_uv.y);
+        vec3 front = texture(u_color_tex, u_mat.sphere_color.xy + clamp(at, 0.004, 0.996) * u_mat.sphere_color.zw).rgb;
+        out_color = vec4(pow(front, vec3(2.0)), 1.0);
         return;
     }
 

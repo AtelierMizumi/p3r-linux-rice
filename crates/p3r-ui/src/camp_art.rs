@@ -1,17 +1,26 @@
 //! How the seven Camp sub-screens look. State and keys are in `camp.rs`.
 
 use crate::art::*;
+use crate::detail::Move;
+use crate::detail_art::layers;
+use crate::item_icon;
+use crate::links::arcana_of;
+use crate::stats_art::{ramp, up2};
+use crate::quest_art;
+use crate::thing_art;
 use crate::camp::{files_of, layout, CampCommand, CampScreenKind, CampSnapshot, CampState, DisplayRow};
 use crate::root::SceneError;
 use crate::links::{warp_line, MORE, WARP};
-use p3r_actions::camp::{days_in_month, AudioSink, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, StatusSnapshot, WarpState};
+use p3r_actions::camp::{days_in_month, AudioSink, BluetoothDevice, moon_phase_for, shift_days, CalendarDate, CalendarSnapshot, NiriWindow, PersonaSnapshot, QuestSnapshot, WarpState};
 use p3r_actions::displays::Mode;
+use p3r_actions::peek::size_words;
 use p3r_data::Plg;
 
 const MUTED: Rgba = [150, 154, 167, 255];
 const INK: Rgba = [4, 10, 40, 255];
 
 /// One entry of a list screen.
+#[derive(Clone)]
 struct Row {
     left: String,
     /// Short value at the right end.
@@ -22,13 +31,22 @@ struct Row {
     active: bool,
     /// What the lower part of the screen says while the row is selected.
     info: String,
+    /// One of the game's pictures of items, on Item and Equip.
+    icon: usize,
 }
 
 fn row(left: impl Into<String>, right: impl Into<String>, tag: impl Into<String>, active: bool, info: impl Into<String>) -> Row {
-    Row { left: left.into(), right: right.into(), tag: tag.into(), active, info: info.into() }
+    Row { left: left.into(), right: right.into(), tag: tag.into(), active, info: info.into(), icon: item_icon::PLATE }
 }
 
-fn bluetooth_row(b: &BluetoothDevice, busy: Option<&CampCommand>) -> Row {
+impl Row {
+    fn icon(self, icon: usize) -> Self {
+        Self { icon, ..self }
+    }
+}
+
+/// `twin` says that another one bears the same name: only then is the address worth showing to everybody who looks on.
+fn bluetooth_row(b: &BluetoothDevice, twin: bool, busy: Option<&CampCommand>) -> Row {
     let doing = match busy {
         Some(CampCommand::SetBluetooth { mac, connect }) if *mac == b.mac => Some(if *connect { "Connecting…" } else { "Disconnecting…" }),
         Some(CampCommand::PairBluetooth(mac)) if *mac == b.mac => Some("Pairing…"),
@@ -41,7 +59,9 @@ fn bluetooth_row(b: &BluetoothDevice, busy: Option<&CampCommand>) -> Row {
     } else {
         ("New".to_string(), "Not one of your devices yet. Enter pairs and connects it.")
     };
-    row(&b.name, doing.map_or(value, str::to_string), if b.connected { "E" } else { "" }, b.connected, format!("{} {}", if doing.is_some() { "You can go on using the menu." } else { info }, b.mac))
+    let info = if doing.is_some() { "You can go on using the menu." } else { info };
+    let info = if twin { format!("{info} {}", b.mac) } else { info.to_string() };
+    row(&b.name, doing.map_or(value, str::to_string), if b.connected { "E" } else { "" }, b.connected, info)
 }
 
 /// 1.25 is written so, 1.5 without a useless nought.
@@ -96,11 +116,17 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
     match (state.snapshot(), state.tab()) {
         (CampSnapshot::Item(_), _) if state.loading() => (Vec::new(), "Looking…"),
         (CampSnapshot::Item(s), 0) => (
-            s.clipboard.iter().enumerate().map(|(i, c)| row(c.preview.split_whitespace().collect::<Vec<_>>().join(" "), "", (i + 1).to_string(), i == 0, c.preview.clone())).collect(),
+            s.clipboard.iter().enumerate().map(|(i, c)| row(item_icon::clip_line(c), "", (i + 1).to_string(), i == 0, item_icon::clip_line(c)).icon(item_icon::of_clip(c).icon)).collect(),
             "Nothing has been copied yet",
         ),
         (CampSnapshot::Item(s), t) => (
-            files_of(s, t).iter().map(|f| row(&f.name, &f.folder, "", false, &f.path)).collect(),
+            files_of(s, t)
+                .iter()
+                .map(|f| {
+                    let size = f.size.map(size_words).unwrap_or_default();
+                    row(&f.name, if t == 1 { f.folder.clone() } else { size }, "", false, &f.path).icon(item_icon::of_file(&f.name).icon)
+                })
+                .collect(),
             if t == 1 { "No recent files" } else { "No files here" },
         ),
         (CampSnapshot::Equip(s), 0) => {
@@ -113,22 +139,32 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
                 Ok(_) => "The output in use. Left and Right change it by 5%, Space mutes it.".to_string(),
                 Err(e) => e.clone(),
             };
-            let mut v = vec![row("Master volume", value, "", on, note)];
+            let mut v = vec![row("Master volume", value, "", on, note).icon(item_icon::SOUND)];
             let level = |k: &AudioSink| match (k.volume_pct, k.muted) {
                 (_, true) => "Muted".to_string(),
                 (Some(p), _) => format!("{p}%"),
                 _ => String::new(),
             };
             let tag = |k: &AudioSink| if k.is_default { "E" } else { "" };
-            v.extend(s.sinks.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Sound comes out here now. Left and Right change it, Space mutes it." } else { "Enter sends the sound here. Left and Right change its own volume." })));
-            v.extend(s.mics.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Programs hear you through this one. Left and Right change it, Space mutes it." } else { "Enter makes this the microphone. A muted one stays muted." })));
+            v.extend(s.sinks.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Sound comes out here now. Left and Right change it, Space mutes it." } else { "Enter sends the sound here. Left and Right change its own volume." }).icon(item_icon::of_sound(k, false).icon)));
+            v.extend(s.mics.iter().map(|k| row(&k.name, level(k), tag(k), k.is_default, if k.is_default { "Programs hear you through this one. Left and Right change it, Space mutes it." } else { "Enter makes this the microphone. A muted one stays muted." }).icon(item_icon::of_sound(k, true).icon)));
             (v, "No sound devices")
         }
-        (CampSnapshot::Equip(s), 1) => (state.display_rows().into_iter().map(|r| display_row(state, s, r)).collect(), "No screens"),
+        (CampSnapshot::Equip(s), 1) => (state.display_rows().into_iter().map(|r| {
+            let icon = match r {
+                DisplayRow::Overall | DisplayRow::Brightness => item_icon::LIGHT,
+                DisplayRow::Screen => item_icon::SCREEN,
+                DisplayRow::Rate => item_icon::RATE,
+                DisplayRow::Size => item_icon::SIZE,
+                DisplayRow::Scale => item_icon::SCALE,
+                DisplayRow::Night => item_icon::MOON,
+            };
+            display_row(state, s, r).icon(icon)
+        }).collect(), "No screens"),
         (CampSnapshot::Equip(_), _) => {
-            let mut v: Vec<Row> = state.bluetooth_rows().iter().map(|b| bluetooth_row(b, state.busy())).collect();
+            let mut v: Vec<Row> = state.bluetooth_rows().iter().map(|b| bluetooth_row(b, state.bluetooth_rows().iter().filter(|o| o.name == b.name).count() > 1, state.busy()).icon(item_icon::of_bluetooth(b).icon)).collect();
             let looking = state.busy() == Some(&CampCommand::SearchBluetooth);
-            v.push(row("Look for new devices", if looking { "Searching…" } else { "" }, "", false, "Put the device in pairing mode, then press Enter. It takes 8 seconds."));
+            v.push(row("Look for new devices", if looking { "Searching…" } else { "" }, "", false, "Put the device in pairing mode, then press Enter. It takes 8 seconds.").icon(item_icon::SEARCH));
             (v, "")
         }
         (CampSnapshot::Persona(s), 0) => (
@@ -149,14 +185,18 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
             "No tasks",
         ),
         (CampSnapshot::Quest(s), 1) => (
-            s.services.iter().map(|u| row(u.unit.trim_end_matches(".service"), "", if u.state == "failed" { "Failed".into() } else { u.sub_state.clone() }, u.state == "failed", format!("{} Enter restarts it.", with_stop(&u.description)))).collect(),
+            s.services.iter().map(|u| row(u.unit.trim_end_matches(".service"), "", quest_art::state_word(u), u.state == "failed", format!("{} {}", with_stop(&u.description), if p3r_actions::service::carries_session(&u.unit) { "Your session runs on it, so it cannot be restarted here." } else { "Enter restarts it." }))).collect(),
             "No services",
         ),
         (CampSnapshot::Quest(s), _) => (
-            vec![
+            [vec![
                 row("Installed packages", s.package_count.map(|n| n.to_string()).unwrap_or_else(|| "n/a".into()), "", true, "Counted by pacman."),
-                row("Last full upgrade", s.last_upgrade.clone().unwrap_or_else(|| "n/a".into()), "", true, "From the pacman log."),
-            ],
+                row("Last full upgrade", s.last_upgrade.clone().unwrap_or_else(|| "n/a".into()), "", true, match s.upgraded.len() {
+                    0 => "From the pacman log.".into(),
+                    1 => "It brought one package. It is below.".into(),
+                    n => format!("It brought {n} packages. They are below."),
+                }),
+            ], s.upgraded.iter().map(|u| row(&u.name, &u.to, "", false, format!("It was {} before.", u.from))).collect()].concat(),
             "",
         ),
         (CampSnapshot::Commu(s), 0) => {
@@ -190,7 +230,7 @@ fn with_stop(s: &str) -> String {
     if s.is_empty() || s.ends_with('.') { s.to_string() } else { format!("{s}.") }
 }
 
-fn connection_type(t: &str) -> String {
+pub(crate) fn connection_type(t: &str) -> String {
     match t {
         "802-11-wireless" | "wifi" => "Wi-Fi".into(),
         "802-3-ethernet" | "ethernet" => "Cable".into(),
@@ -258,7 +298,15 @@ fn item(state: &CampState, a: &mut Art) {
     a.under.push(Piece::Plate(poly("header", &[[0.0, 0.0], [1920.0, 0.0], [1920.0, 203.0], [0.0, 203.0]], WHITE)));
     a.under.push(Piece::Plg { name: "Item", pos: [339.0, 91.0], scale: 1.0, angle: 0.97, tint: TITLE_GREY });
 
-    for (i, label) in state.tabs().iter().enumerate() {
+    // Behind the page of one item the list stays, dimmer, as while an item is given to somebody.
+    let [open, folders] = thing_art::opened(state.detail());
+    if open > 0.0 {
+        let mark = a.mark();
+        thing_art::item_page(state, a);
+        a.carry(mark, [0.0, 0.0], if state.detail().is_open() { 1.0 } else { open });
+    }
+    let mark = a.mark();
+    for (i, label) in state.tabs().iter().enumerate().filter(|_| folders > 0.0) {
         let sel = i == state.tab();
         let y = layout::tab_rect(CampScreenKind::Item, i)[1];
         a.left_row(format!("tab_{i}"), y, WEDGES[i % WEDGES.len()], label, sel, "camp_tab");
@@ -269,6 +317,7 @@ fn item(state: &CampState, a: &mut Art) {
         };
         left_count(a, n, y, sel, if i == 0 { "CLIPS" } else { "FILES" });
     }
+    a.carry(mark, [0.0, 0.0], folders);
     a.chevrons([1048.0, 122.0], [1868.0, 122.0], 0.8);
     a.text("page_centre", state.tabs()[state.tab()], [1150.0, 84.0, 616.0, 50.0], 34.0, BLACK);
     let n = state.tabs().len();
@@ -285,30 +334,37 @@ fn item(state: &CampState, a: &mut Art) {
     }
     for (slot, sel, r) in l.visible() {
         let b = layout::row_rect(CampScreenKind::Item, slot);
-        if sel {
+        let mark = a.mark();
+        if sel && open > 0.5 {
+            a.shapes.push(slab("chosen_edge", [b[0] - 9.0, b[1] - 9.0, 1960.0 - b[0], 20.0], 0.0, [61, 138, 194, 158]));
+            a.shapes.push(slab("chosen", [b[0] - 14.0, b[1] - 5.0, 1960.0 - b[0], b[3] + 11.0], 0.0, [28, 59, 107, 199]));
+        } else if sel {
             a.focus([b[0] - 14.0, b[1] - 5.0, 1960.0 - b[0], b[3] + 11.0], 0.0);
         }
         let x = 1112.0 - 9.0 * slot as f32;
-        a.shapes.push(poly("icon", &[[x + 24.0, b[1] + 10.0], [x + 112.0, b[1] + 10.0], [x + 88.0, b[1] + 46.0], [x, b[1] + 46.0]], [8, 14, 58, 255]));
+        a.item_icon(r.icon, [x + 56.0, b[1] + 28.0], 0.78);
         let folder = !r.right.is_empty();
-        if folder {
-            a.text("icon_centre", r.left.rsplit('.').next().filter(|e| e.len() <= 4 && r.left.contains('.')).unwrap_or("file").to_uppercase(), [x + 4.0, b[1] + 10.0, 104.0, 36.0], 21.0, CYAN);
-        } else {
-            a.digits(r.tag.parse().unwrap_or(0), x + 56.0 + 12.0 * r.tag.len() as f32, b[1] + 9.0, 1.0, if r.active { [255, 230, 46, 255] } else { CYAN });
-        }
         if r.active {
             a.sprite_at(sprite::NEW, [1024.0, b[1] - 8.0], 1.0, WHITE);
         }
         let w = if folder { 390.0 } else { 1836.0 - x - 133.0 };
-        left_text(a, r.left.clone(), [x + 133.0, b[1], w, b[3]], 33.0, if sel { BLACK } else { CYAN }, sel);
+        left_text(a, r.left.clone(), [x + 133.0, b[1], w, b[3]], 33.0, if sel && open > 0.5 { [199, 240, 255, 230] } else if sel { BLACK } else { CYAN }, sel);
         if folder {
             a.shapes.push(pill("folder", [x + 540.0, b[1] + 9.0, 240.0, 40.0], 14.0, BLACK));
             a.text("camp_row_value_centre", &r.right, [x + 552.0, b[1] + 9.0, 216.0, 40.0], 24.0, WHITE);
         }
+        if !sel {
+            a.carry(mark, [0.0, 0.0], 1.0 - 0.48 * open);
+        }
     }
     a.scrollbar([1888.0, 300.0, 14.0, 330.0], -40.0, l.first, l.shown, l.rows.len());
+    if state.detail().is_open() {
+        a.info(&thing_art::item_words(state), [1150.0, 752.0], 540.0, 4, CYAN);
+        a.guide("What do you want to do with it?", &[("\u{2190} \u{2192}", "Next"), ("Enter", "Do it"), ("Esc", "Back")]);
+        return;
+    }
     a.info(l.info(), [1150.0, 752.0], 540.0, 4, CYAN);
-    let keys: &[(&str, &str)] = if state.tab() == 0 { &[("Tab", "Page"), ("Enter", "Copy again"), ("Esc", "Back")] } else { &[("Tab", "Page"), ("Enter", "Open"), ("Esc", "Back")] };
+    let keys: &[(&str, &str)] = if state.tab() == 0 { &[("Tab", "Page"), ("Space", "Look closer"), ("Enter", "Copy again"), ("Esc", "Back")] } else { &[("Tab", "Page"), ("Space", "Look closer"), ("Enter", "Open"), ("Esc", "Back")] };
     a.guide(if state.tab() == 0 { "What do you want to paste?" } else { "Which file do you want to open?" }, keys);
 }
 
@@ -321,13 +377,32 @@ pub(crate) fn left_count(a: &mut Art, n: usize, y: f32, selected: bool, unit: &'
 }
 
 fn equip(state: &CampState, a: &mut Art) {
-    let l = Listing::of(state);
+    let [paper, list, page] = thing_art::sweep(state.detail());
+    equip_board(a);
+    thing_art::paper(paper, a);
+    if list > 0.0 {
+        let mark = a.mark();
+        equip_list(state, a);
+        a.carry(mark, [0.0, 0.0], list);
+    }
+    if page > 0.0 {
+        let mark = a.mark();
+        thing_art::worn_page(state, a);
+        a.carry(mark, [0.0, 0.0], page);
+    }
+    thing_art::flash(state.equipped_age, a);
+}
+
+fn equip_board(a: &mut Art) {
     a.under.push(Piece::Plate(poly("flap", &[[1505.0, 0.0], [1858.0, 0.0], [1840.0, 232.0], [1735.0, 170.0], [1590.0, 70.0]], WHITE)));
     a.under.push(Piece::Plate(poly("strip", &[[850.0, 0.0], [1185.0, 0.0], [1890.0, 705.0], [1890.0, 1040.0]], WHITE)));
     // His head and ribbon throw their shadow on the board too (footage 4d6x1CIgLSc, frames 9000 and 9060).
     a.under.push(Piece::Plate(poly("board", &[[450.0, 0.0], [850.0, 0.0], [1890.0, 1040.0], [1890.0, 1080.0], [0.0, 1080.0], [0.0, 450.0]], [12, 31, 91, 255])));
     a.under.push(Piece::Plg { name: "Equip", pos: [691.0, 937.0], scale: 1.0, angle: 0.0, tint: [0, 0, 0, 77] });
+}
 
+fn equip_list(state: &CampState, a: &mut Art) {
+    let l = Listing::of(state);
     // What is in use now, in the black bar the game shows the worn weapon in.
     let (now, value) = match (state.snapshot(), state.tab()) {
         (CampSnapshot::Equip(s), 0) => match &s.audio {
@@ -362,11 +437,9 @@ fn equip(state: &CampState, a: &mut Art) {
         if sel {
             a.focus([0.0, b[1] - 6.0, b[2], b[3] + 12.0], -8.0);
         }
-        a.shapes.push(poly("icon", &[[178.0, b[1] + 8.0], [276.0, b[1] + 8.0], [252.0, b[1] + 46.0], [154.0, b[1] + 46.0]], [20, 40, 214, 255]));
+        a.item_icon(r.icon, [215.0, b[1] + 27.0], 0.83);
         if r.tag == "E" {
-            a.text("icon_centre", "Now", [154.0, b[1] + 8.0, 122.0, 38.0], 23.0, WHITE);
-        } else {
-            a.digits(l.first + slot + 1, 226.0 + 12.0 * (l.first + slot > 8) as u8 as f32, b[1] + 9.0, 0.9, CYAN);
+            a.sprite(sprite::WORN, [215.0, b[1] + 27.0], 0.83, WHITE);
         }
         left_text(a, r.left.clone(), [292.0, b[1], 560.0, b[3]], 33.0, if sel { BLACK } else { CYAN }, sel);
         let pct = r.right.strip_suffix('%').and_then(|p| p.parse::<f32>().ok());
@@ -379,12 +452,13 @@ fn equip(state: &CampState, a: &mut Art) {
     a.scrollbar([60.0, 356.0, 14.0, 330.0], 0.0, l.first, l.shown, l.rows.len());
     a.info(l.info(), [196.0, 826.0], 480.0, 3, CYAN);
     let keys: &[(&str, &str)] = match state.tab() {
-        0 => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Volume"), ("Space", "Mute"), ("Enter", "Choose"), ("Esc", "Back")],
+        0 if state.has_detail(state.selected()) => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Volume"), ("Space", "Mute"), ("I", "Info"), ("Enter", "Choose"), ("Esc", "Back")],
+        0 => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Volume"), ("Space", "Mute"), ("Esc", "Back")],
         1 if state.trial().is_some() => &[("Enter", "Keep"), ("Esc", "Go back")],
         1 => match state.display_rows().get(state.selected()) {
-            Some(DisplayRow::Rate | DisplayRow::Size | DisplayRow::Scale) => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Enter", "Try"), ("Esc", "Back")],
-            Some(DisplayRow::Night) => &[("Tab", "Page"), ("Enter", "Switch"), ("Esc", "Back")],
-            _ => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("Esc", "Back")],
+            Some(DisplayRow::Rate | DisplayRow::Size | DisplayRow::Scale) => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("I", "Info"), ("Enter", "Try"), ("Esc", "Back")],
+            Some(DisplayRow::Night) => &[("Tab", "Page"), ("I", "Info"), ("Enter", "Switch"), ("Esc", "Back")],
+            _ => &[("Tab", "Page"), ("\u{2190} \u{2192}", "Adjust"), ("I", "Info"), ("Esc", "Back")],
         },
         _ => {
             let rows = state.bluetooth_rows();
@@ -394,7 +468,9 @@ fn equip(state: &CampState, a: &mut Art) {
                 Some(_) => "Pair",
                 None => "Search",
             };
-            a.guide("What will you equip?", &[("Tab", "Page"), ("Enter", does), ("Esc", "Back")]);
+            let info = state.has_detail(state.selected());
+            let all = [("Tab", "Page"), ("I", "Info"), ("Enter", does), ("Esc", "Back")];
+            a.guide("What will you equip?", &all.into_iter().filter(|k| info || k.0 != "I").collect::<Vec<_>>());
             return;
         }
     };
@@ -435,7 +511,11 @@ fn persona(state: &CampState, a: &mut Art) {
     }
     a.scrollbar([28.0, 330.0, 14.0, 420.0], 0.0, l.first, l.shown, l.rows.len());
     a.info(l.info(), [110.0, 868.0], 640.0, 3, CYAN);
-    let keys: &[(&str, &str)] = &[("Tab", "Page"), ("Enter", "Go there"), ("Esc", "Back")];
+    let keys: &[(&str, &str)] = if state.has_detail(l.selected) {
+        &[("Tab", "Page"), ("Enter", "Go there"), ("Space", "Look closer"), ("Esc", "Back")]
+    } else {
+        &[("Tab", "Page"), ("Enter", "Go there"), ("Esc", "Back")]
+    };
     a.guide(if state.tab() == 0 { "Which window do you want to go to?" } else { "Which workspace do you want to go to?" }, keys);
 }
 
@@ -492,65 +572,6 @@ fn workspace_map(a: &mut Art, s: &PersonaSnapshot, window: Option<u64>, workspac
     }
 }
 
-fn status(state: &CampState, s: &StatusSnapshot, a: &mut Art, plg: &Plg) -> Result<(), SceneError> {
-    const C: [f32; 2] = [1411.0, 118.0];
-    a.under.push(Piece::Plate(ring("disc", C, 0.0, 618.0, WHITE)));
-    a.under.push(Piece::Plate(ring("circle", C, 650.0, 811.0, WHITE)));
-    a.under.push(Piece::Shape(plg_shape(plg, "Status_STATUS", C, 1.0, -58.0, TITLE_GREY)?));
-
-    let disk = s.disks.first();
-    // Name, number, unit, fill of the line, in trouble, small print.
-    let gib = |b: u64| b as f32 / (1u64 << 30) as f32;
-    let share = |a: u64, b: u64| if b == 0 { 0.0 } else { a as f32 / b as f32 * 100.0 };
-    let swap = (s.swap_total_mib > 0).then(|| share(s.swap_used_mib, s.swap_total_mib));
-    let vitals: [(&str, Option<f32>, &str, f32, bool, String); 8] = [
-        ("CPU", Some(s.cpu_pct as f32), "%", s.cpu_pct as f32, s.cpu_pct >= 85, format!("load {:.2}", s.load_avg[0])),
-        ("Memory", Some(s.mem_pct as f32), "%", s.mem_pct as f32, s.mem_pct >= 85, format!("{:.1} of {:.1} GiB", s.mem_used_mib as f32 / 1024.0, s.mem_total_mib as f32 / 1024.0)),
-        ("Swap", swap, "%", swap.unwrap_or(0.0), swap.is_some_and(|p| p >= 85.0), if swap.is_some() { format!("{:.1} of {:.1} GiB", s.swap_used_mib as f32 / 1024.0, s.swap_total_mib as f32 / 1024.0) } else { "none set up".into() }),
-        ("Storage", disk.map(|d| d.pct as f32), "%", disk.map(|d| d.pct as f32).unwrap_or(0.0), disk.is_some_and(|d| d.pct >= 85), disk.map(|d| format!("{:.0} of {:.0} GiB", d.used_gib, d.total_gib)).unwrap_or_default()),
-        ("Battery", s.battery_pct.map(f32::from), "%", s.battery_pct.map(f32::from).unwrap_or(0.0), s.battery_pct.is_some_and(|p| p <= 20), s.battery_status.clone()),
-        ("Heat", s.temp_c, "\u{b0}C", s.temp_c.unwrap_or(0.0), s.temp_c.is_some_and(|t| t >= 85.0), "warmest part".into()),
-        ("GPU", s.gpu_mhz.map(|g| g.0 as f32), "MHz", s.gpu_mhz.map_or(0.0, |g| share(g.0 as u64, g.1 as u64)), false, s.gpu_mhz.map(|g| format!("Intel, up to {}", g.1)).unwrap_or_default()),
-        ("Received", s.net_bytes.map(|n| gib(n.0)), "GiB", s.net_bytes.map_or(0.0, |n| share(n.0, n.0 + n.1)), false, s.net_bytes.map(|n| format!("sent {:.1} GiB", gib(n.1))).unwrap_or_default()),
-    ];
-    for (i, (name, n, unit, fill, bad, note)) in vitals.into_iter().enumerate() {
-        let y = LEFT_Y + LEFT_STEP * i as f32;
-        a.left_row(format!("vital_{i}"), y, WEDGES[i % WEDGES.len()], name, false, "status_metric_label");
-        if !note.is_empty() {
-            let t = a.texts.last_mut().expect("the name");
-            t.h = 54.0;
-            a.text("status_note", note, [232.0, y + 46.0, 226.0, 28.0], 20.0, [186, 192, 208, 255]);
-        }
-        let c = if bad { [255, 60, 70, 255] } else if name == "Battery" { [255, 230, 46, 255] } else { CYAN };
-        match n {
-            Some(n) => a.digits(n.round().max(0.0) as usize, 745.0, y + 6.0, 1.3, c),
-            None => a.text("status_metric_val_right", "n/a", [560.0, y + 10.0, 190.0, 44.0], 32.0, MUTED),
-        }
-        if n.is_some() {
-            a.text("status_metric_val", unit, [752.0, y + 26.0, 60.0, 34.0], 23.0, c);
-        }
-        a.shapes.push(slab("vital_track", [520.0, y + 62.0, 284.0, 8.0], -3.0, [58, 62, 76, 255]));
-        a.shapes.push(slab("vital_fill", [520.0, y + 62.0, 284.0 * (fill / 100.0).clamp(0.0, 1.0), 8.0], -3.0, c));
-    }
-
-    let r = layout::power_rect();
-    let profile = s.power.as_ref().ok().and_then(|p| p.profile.clone());
-    a.focus([r[0], r[1], r[2], r[3]], -11.0);
-    a.text("status_pwr_label", "Power", [232.0, r[1], 200.0, r[3]], 33.0, BLACK);
-    a.texts.last_mut().expect("just added").selected = true;
-    a.chevrons([470.0, r[1] + r[3] / 2.0], [800.0, r[1] + r[3] / 2.0], 0.5);
-    a.text("status_pwr_centre", profile.as_deref().unwrap_or("n/a").replace('-', " "), [500.0, r[1], 270.0, r[3]], 33.0, BLACK);
-
-    for (i, (k, v)) in [("System", format!("{}, {}", s.os_name, s.kernel)), ("Running for", s.uptime.clone()), ("Processor", s.cpu_model.clone())].into_iter().enumerate() {
-        let y = 936.0 + 42.0 * i as f32;
-        a.text("status_hw_k", k, [70.0, y, 156.0, 40.0], 26.0, [130, 196, 255, 255]);
-        a.text("status_hw_v", v, [232.0, y, 620.0, 40.0], 27.0, WHITE);
-    }
-    let _ = state;
-    a.guide("How is the machine doing?", &[("\u{2190} \u{2192}", "Power"), ("R", "Refresh"), ("Esc", "Back")]);
-    Ok(())
-}
-
 fn quest(state: &CampState, a: &mut Art) {
     let l = Listing::of(state);
         a.under.push(Piece::Plate(poly("header", &[[0.0, 130.0], [560.0, 0.0], [860.0, 0.0], [770.0, 100.0], [0.0, 190.0]], WHITE)));
@@ -560,29 +581,57 @@ fn quest(state: &CampState, a: &mut Art) {
     a.shapes.push(poly("board_edge", &[[1218.0, -10.0], [1230.0, -10.0], [1464.0, 1090.0], [1452.0, 1090.0]], WHITE));
     a.shapes.push(poly("board", &[[-10.0, 200.0], [1218.0, -10.0], [1452.0, 1090.0], [115.0, 1090.0]], [8, 7, 74, 218]));
     a.shapes.push(poly("board_light", &[[-10.0, 200.0], [60.0, 188.0], [240.0, 1090.0], [115.0, 1090.0]], [60, 64, 170, 110]));
+    quest_art::lattice(a);
     tab_strip(a, state);
+    let seen = layers(state.kind(), state.detail());
+    if seen.detail {
+        quest_art::page(state, a);
+    }
+    if seen.list > 0.0 {
+        let mark = a.mark();
+        quest_list(state, a, &l);
+        a.carry(mark, [-60.0 * (1.0 - seen.list), 0.0], seen.list);
+    }
+    if state.detail().is_open() {
+        quest_art::keys(state, a);
+        return;
+    }
+    let keys: &[(&str, &str)] = match state.tab() {
+        0 if state.asks_to_remove() => &[("Del", "Remove"), ("Esc", "Keep")],
+        0 if !l.rows.is_empty() => &[("Tab", "Page"), ("I", "Info"), ("Enter", "Done"), ("Del", "Remove"), ("Esc", "Back")],
+        0 => &[("Tab", "Page"), ("Esc", "Back")],
+        1 if l.rows.is_empty() => &[("Tab", "Page"), ("R", "Refresh"), ("Esc", "Back")],
+        1 if state.quest_acts().is_empty() => &[("Tab", "Page"), ("I", "Info"), ("Esc", "Back")],
+        1 => &[("Tab", "Page"), ("I", "Info"), ("Enter", "Restart"), ("Esc", "Back")],
+        _ => &[("Tab", "Page"), ("R", "Refresh"), ("Esc", "Back")],
+    };
+    let question = ["What is there to do?", "Which service do you want to restart?", "What is installed?"][state.tab().min(2)];
+    a.guide(if state.asks_to_remove() { "Remove this task for good?" } else { question }, keys);
+}
 
+fn quest_list(state: &CampState, a: &mut Art, l: &Listing) {
     a.sprite(sprite::COL_NO, [130.0, 193.0], 1.0, MUTED);
     a.sprite(if state.tab() == 0 { sprite::COL_QUEST } else { sprite::COL_NAME }, [470.0, 193.0], 1.0, MUTED);
     if state.tab() < 2 {
-        a.sprite(sprite::COL_STATUS, [1215.0, 193.0], 1.0, MUTED);
+        a.sprite(sprite::COL_STATUS, [1146.0, 193.0], 1.0, MUTED);
     }
     if l.rows.is_empty() {
         empty(a, l.empty, layout::row_rect(CampScreenKind::Quest, 0));
     }
-    for (slot, sel, r) in l.visible() {
+    // While the page opens or closes, the chosen row is its bar.
+    let taken = layers(state.kind(), state.detail()).detail;
+    for (slot, sel, r) in l.visible().filter(|v| !(v.1 && taken)) {
         let b = layout::row_rect(CampScreenKind::Quest, slot);
         if sel {
             a.focus(b, 0.0);
         }
         let c = if sel { BLACK } else if r.active { [117, 205, 247, 255] } else { MUTED };
         a.digits(l.first + slot + 1, 172.0, b[1] + 12.0, 1.0, c);
-        left_text(a, r.left.clone(), [218.0, b[1], if r.right.is_empty() { 840.0 } else { 560.0 }, b[3]], 33.0, c, sel);
-        a.text("camp_row_value_right", &r.right, [790.0, b[1], 520.0, b[3]], 32.0, c);
+        left_text(a, r.left.clone(), [218.0, b[1], if r.right.is_empty() { 800.0 } else { 520.0 }, b[3]], 33.0, c, sel);
+        a.text("camp_row_value_right", &r.right, [730.0, b[1], 510.0, b[3]], 32.0, c);
         if !r.tag.is_empty() {
             let c = if r.tag == "Failed" { [255, 60, 90, 255] } else { c };
-            a.sprite(sprite::BOX, [1215.0, b[1] + b[3] / 2.0], 0.9, c);
-            a.text("status_centre", &r.tag, [1128.0, b[1], 174.0, b[3]], 27.0, c);
+            quest_art::status(a, &r.tag, [1146.0, b[1] + b[3] / 2.0], 0.9, c);
         }
     }
     // The rest of the form stays ruled, as the game shows its unknown requests.
@@ -593,30 +642,31 @@ fn quest(state: &CampState, a: &mut Art) {
             for k in 0..9 {
                 a.shapes.push(slab("quest_blank", [222.0 + 30.0 * k as f32, b[1] + 32.0, 20.0, 3.0], 0.0, [150, 154, 167, 90]));
             }
-            a.sprite(sprite::BOX, [1215.0, b[1] + b[3] / 2.0], 0.9, [150, 154, 167, 70]);
+            a.sprite(sprite::BOX, [1146.0, b[1] + b[3] / 2.0], 0.9, [150, 154, 167, 70]);
         }
     }
     a.scrollbar([38.0, 330.0, 13.0, 330.0], 0.0, l.first, l.shown, l.rows.len());
-    a.info(l.info(), [218.0, 712.0], 860.0, 2, [35, 206, 248, 255]);
+    let head = [35, 206, 248, 255];
+    if state.tab() == 0 && !l.info().is_empty() {
+        // The game's heading and its dot, with the lines beside it.
+        a.sprite_at(sprite::TASK, [226.0, 690.0], 0.92, head);
+        a.sprite(sprite::DOT, [267.0, 779.0], 0.8, head);
+        for (i, line) in wrap(l.info(), 29.0, 860.0, 2).into_iter().enumerate() {
+            a.text("camp_info", line, [296.0, 758.0 + 42.0 * i as f32, 900.0, 42.0], 29.0, WHITE);
+        }
+    } else {
+        a.info(l.info(), [218.0, 712.0], 860.0, 2, head);
+    }
     if let CampSnapshot::Quest(s) = state.snapshot() {
         quest_summary(a, s);
     }
-    let keys: &[(&str, &str)] = match state.tab() {
-        0 if state.asks_to_remove() => &[("Del", "Remove"), ("Esc", "Keep")],
-        0 if !l.rows.is_empty() => &[("Tab", "Page"), ("Enter", "Done"), ("Del", "Remove"), ("Esc", "Back")],
-        0 => &[("Tab", "Page"), ("Esc", "Back")],
-        1 => &[("Tab", "Page"), ("Enter", "Restart"), ("Esc", "Back")],
-        _ => &[("Tab", "Page"), ("R", "Refresh"), ("Esc", "Back")],
-    };
-    let question = ["What is there to do?", "Which service do you want to restart?", "What is installed?"][state.tab().min(2)];
-    a.guide(if state.asks_to_remove() { "Remove this task for good?" } else { question }, keys);
 }
 
 /// One dot for each task on a line, like the trail under "Last Sighted" in the game, and what the other pages hold.
 fn quest_summary(a: &mut Art, s: &QuestSnapshot) {
     const HEAD: Rgba = [35, 206, 248, 255];
     let done = s.tasks.iter().filter(|t| t.done).count();
-    let y = 850.0;
+    let y = 872.0;
     a.text("quest_done", format!("{done} of {} done", s.tasks.len()), [218.0, y - 24.0, 240.0, 48.0], 32.0, HEAD);
     let n = s.tasks.len().clamp(1, 20);
     let step = (560.0 / n as f32).min(90.0);
@@ -634,9 +684,9 @@ fn quest_summary(a: &mut Art, s: &QuestSnapshot) {
     ];
     for (i, (name, value, bad)) in facts.into_iter().enumerate() {
         let x = 218.0 + 330.0 * i as f32;
-        a.shapes.push(slab("quest_fact", [x, 916.0, 300.0, 4.0], 0.0, if bad { [255, 60, 90, 255] } else { [60, 64, 170, 255] }));
-        a.text("quest_fact_name", name, [x, 926.0, 300.0, 32.0], 24.0, MUTED);
-        a.text("quest_fact_value", value, [x, 958.0, 300.0, 44.0], 32.0, if bad { [255, 120, 140, 255] } else { WHITE });
+        a.shapes.push(slab("quest_fact", [x, 930.0, 300.0, 4.0], 0.0, if bad { [255, 60, 90, 255] } else { [60, 64, 170, 255] }));
+        a.text("quest_fact_name", name, [x, 940.0, 300.0, 32.0], 24.0, MUTED);
+        a.text("quest_fact_value", value, [x, 972.0, 300.0, 44.0], 32.0, if bad { [255, 120, 140, 255] } else { WHITE });
     }
 }
 
@@ -657,6 +707,9 @@ fn commu(state: &CampState, a: &mut Art) {
     }
     for (slot, sel, r) in l.visible() {
         let [x, y, w, h] = layout::row_rect(CampScreenKind::Commu, slot);
+        // After the second layer they come back one after another.
+        let back = if state.detail().moved() == Move::Close { ramp(state.detail().frame(), 1.0 + 3.0 * slot as f32, 4.0) } else { 1.0 };
+        let mark = a.mark();
         if sel {
             a.shapes.push(slab("focus_edge", [x + 13.0, y - 5.0, w, h], 23.0, EDGE_RED));
         }
@@ -666,10 +719,7 @@ fn commu(state: &CampState, a: &mut Art) {
         let on_card = if sel { WHITE } else { CARD_CYAN };
         a.sprite(sprite::CARD_EDGE, [x + 52.0, y + 46.0], 1.0, on_card);
         a.sprite(sprite::CARD, [x + 52.0, y + 46.0], 1.0, if sel { BLACK } else { CARD_NAVY });
-        match l.first + slot {
-            n @ 0..=20 => a.sprite(sprite::ARCANA0 + n, [x + 52.0, y + 47.0], 1.0, on_card),
-            _ => a.text("card_centre", r.left.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), [x + 22.0, y + 22.0, 60.0, 46.0], 34.0, on_card),
-        }
+        a.sprite(sprite::ARCANA0 + arcana_of(l.first + slot), [x + 52.0, y + 47.0], 1.0, on_card);
         left_text(a, r.left.clone(), [x + 104.0, y + 12.0, 270.0, 64.0], 38.0, c, sel);
         a.text("card_sub_centre", &r.right, [x + 46.0, y + 82.0, 510.0, 46.0], 29.0, if sel { WHITE } else { INK });
         match r.tag.parse::<usize>() {
@@ -679,6 +729,7 @@ fn commu(state: &CampState, a: &mut Art) {
             }
             Err(_) => a.text("card_unit_right", &r.tag, [x + 420.0, y + 14.0, 136.0, 62.0], 42.0, c),
         }
+        a.carry(mark, [-60.0 * (1.0 - up2(back)), 0.0], back);
     }
     a.scrollbar([20.0, 420.0, 16.0, 380.0], 30.0, l.first, l.shown, l.rows.len());
     a.guide("Who do you want to connect with?", &state.link_keys());
@@ -795,10 +846,10 @@ fn calendar(state: &CampState, cal: &CalendarSnapshot, a: &mut Art, plg: &Plg) -
 
     // The game counts part-time jobs here; this desktop counts down to the full moon.
     let moon = moon_phase_for(sel);
-    a.text("cal_moon_right", "Full moon in", [1370.0, 60.0, 250.0, 50.0], 32.0, NAVY);
+    a.text("cal_moon_right", if moon.days_to_full_moon == 0 { "Full moon" } else { "Full moon in" }, [1370.0, 60.0, 250.0, 50.0], 32.0, NAVY);
     let left = moon.days_to_full_moon.to_string();
     if moon.days_to_full_moon == 0 {
-        a.text("cal_moon_right", "tonight", [1650.0, 56.0, 220.0, 50.0], 40.0, NAVY);
+        a.text("cal_moon", "tonight", [1634.0, 60.0, 220.0, 50.0], 32.0, NAVY);
     } else {
         for (i, c) in left.chars().enumerate() {
             a.shapes.push(plg_shape(plg, &format!("Top_Num_{c}"), [1642.0 + 94.0 * i as f32, 24.0], 0.40, -90.0, NAVY)?);
@@ -898,10 +949,21 @@ pub(crate) fn scene(state: &CampState, plg: &Plg) -> Result<Art, SceneError> {
     match (state.kind(), state.snapshot()) {
         (CampScreenKind::Item, _) => item(state, &mut a),
         (CampScreenKind::Equip, _) => equip(state, &mut a),
-        (CampScreenKind::Persona, _) => persona(state, &mut a),
+        (CampScreenKind::Persona, CampSnapshot::Persona(s)) => {
+            let l = layers(state.kind(), state.detail());
+            if l.detail {
+                crate::detail_art::window(state, s, &mut a);
+            }
+            if l.list > 0.0 {
+                let mark = a.mark();
+                persona(state, &mut a);
+                a.carry(mark, [0.0, 0.0], l.list);
+            }
+        }
         (CampScreenKind::Quest, _) => quest(state, &mut a),
+        (CampScreenKind::Commu, _) if layers(state.kind(), state.detail()).detail => crate::detail_art::link(state, &mut a, plg)?,
         (CampScreenKind::Commu, _) => commu(state, &mut a),
-        (_, CampSnapshot::Status(s)) => status(state, s, &mut a, plg)?,
+        (_, CampSnapshot::Status(s)) => crate::stats_art::status(state, s, &mut a, plg)?,
         (_, CampSnapshot::Calendar(c)) => calendar(state, c, &mut a, plg)?,
         _ => {}
     }

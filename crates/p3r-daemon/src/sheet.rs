@@ -23,8 +23,9 @@ impl Sheet {
         Self { texture: Arc::new(Texture { width: 1, height: 1, srgb: false, rgba8: vec![0; 4] }), cells: HashMap::new() }
     }
 
-    /// `load` reads one texture of the atlas by its name (`T_UI_Camp_02_texture`).
-    pub fn build(spr: &Spr, mut load: impl FnMut(&str) -> Result<Texture, AppError>) -> Result<Self, AppError> {
+    /// `load` reads one texture of an atlas by its name (`T_UI_Camp_02_texture`). `icons` are the pictures of items; a pack
+    /// made before the menu used them has none, and the rows then show their plates alone.
+    pub fn build(spr: &Spr, icons: Option<&Spr>, mut load: impl FnMut(&str) -> Result<Texture, AppError>) -> Result<Self, AppError> {
         let missing = |id: usize| AppError::Pack(format!("SPR_UI_Camp has no usable sprite {id}"));
         // Group by texture so only one large picture is in memory at a time; tall cells first pack tighter.
         let mut wanted = Vec::new();
@@ -32,6 +33,11 @@ impl Sheet {
             let s = spr.sprite(id).ok_or_else(|| missing(id))?;
             let tex = s.texture.clone().ok_or_else(|| missing(id))?;
             wanted.push((tex, id, s.clone()));
+        }
+        for n in p3r_ui::item_icon::USED {
+            if let Some((s, tex)) = icons.and_then(|i| i.sprite(n)).and_then(|s| Some((s, s.texture.clone()?))) {
+                wanted.push((tex, sprite::ITEM_ICON + n, s.clone()));
+            }
         }
         wanted.sort_by(|a, b| a.0.cmp(&b.0).then(b.2.height.total_cmp(&a.2.height)));
 
@@ -118,7 +124,7 @@ mod tests {
     fn every_sprite_keeps_its_own_pixels_and_the_sheet_reads_each_texture_once() {
         let (spr, tex) = fixture();
         let mut reads = 0;
-        let sheet = Sheet::build(&spr, |_| { reads += 1; Ok(tex.clone()) }).unwrap();
+        let sheet = Sheet::build(&spr, None, |_| { reads += 1; Ok(tex.clone()) }).unwrap();
         assert_eq!(reads, 1);
         let t = &sheet.texture;
         for id in sprite::all() {
@@ -128,5 +134,17 @@ mod tests {
             let at = (y * t.width as usize + x) * 4;
             assert_eq!(t.rgba8[at..at + 3], [(id % 251) as u8, (id / 251) as u8, 9], "sprite {id}");
         }
+    }
+
+    #[test]
+    fn the_pictures_of_items_are_a_bonus_of_newer_packs() {
+        let (spr, tex) = fixture();
+        let quad = |s: &Sheet, n: usize| s.quad(&SpriteAt { id: sprite::ITEM_ICON + n, pos: [0.0; 2], pivot: None, scale: [1.0; 2], angle: 0.0, tint: [255; 4] });
+        let old = Sheet::build(&spr, None, |_| Ok(tex.clone())).unwrap();
+        assert!(quad(&old, 7).is_none());
+        let new = Sheet::build(&spr, Some(&spr), |_| Ok(tex.clone())).unwrap();
+        let (t, q) = (&new.texture, quad(&new, 7).unwrap());
+        let at = ((q[0].1[1] * t.height as f32).round() as usize * t.width as usize + (q[0].1[0] * t.width as f32).round() as usize) * 4;
+        assert_eq!(t.rgba8[at], 7, "its own pixels, not those of the page's sprite 7");
     }
 }
