@@ -53,7 +53,7 @@ fn bluetooth_row(b: &BluetoothDevice, twin: bool, busy: Option<&CampCommand>) ->
         _ => None,
     };
     let (value, info) = if b.connected {
-        (b.battery.map_or("Connected".to_string(), |p| format!("Battery {p}")), "In use. Enter disconnects it.")
+        (b.battery.map_or("Connected".to_string(), |p| format!("Battery {p}%")), "In use. Enter disconnects it.")
     } else if b.paired {
         ("Not connected".to_string(), "One of your devices. Enter connects it; it must be on and near.")
     } else {
@@ -175,8 +175,7 @@ fn rows_of(state: &CampState) -> (Vec<Row>, &'static str) {
             let mut v = vec![row("Show all workspaces", "", "Overview", false, "Every workspace side by side.")];
             v.extend(s.workspaces.iter().map(|w| {
                 let n = if w.window_count == 1 { "1 window".to_string() } else { format!("{} windows", w.window_count) };
-                let name = w.name.clone().unwrap_or_else(|| "Workspace".into());
-                row(format!("{name}, {n}"), "", format!("No {}", w.idx), w.is_focused, w.output.as_deref().map(|o| format!("On screen {o}")).unwrap_or_default())
+                row(w.name.as_ref().map_or(n.clone(), |name| format!("{name}, {n}")), "", format!("No {}", w.idx), w.is_focused, w.output.as_deref().map(|o| format!("On screen {o}")).unwrap_or_default())
             }));
             (v, "No workspaces")
         }
@@ -499,7 +498,19 @@ fn persona(state: &CampState, a: &mut Art) {
         }
         a.text("app_centre", r.tag.rsplit('.').find(|p| !p.trim().is_empty()).unwrap_or("window").trim(), [plate[0] + 10.0 + icon, plate[1], plate[2] - 20.0 - icon, plate[3]], 28.0, if sel { INK } else { CARD_CYAN });
         a.sprite(sprite::DOT, [376.0, b[1] + b[3] / 2.0], if r.active { 0.9 } else { 0.5 }, if r.active { [255, 77, 148, 255] } else if sel { BLACK } else { CYAN });
-        left_text(a, r.left.clone(), [400.0, b[1], b[0] + b[2] - 420.0, b[3]], 33.0, if sel { BLACK } else { CYAN }, sel);
+        // The programs of a workspace stand at the end of its row.
+        let mut room = b[0] + b[2] - 420.0;
+        if let (CampSnapshot::Persona(p), 1, Some(i)) = (state.snapshot(), state.tab(), (l.first + slot).checked_sub(1)) {
+            let mut here: Vec<_> = p.workspaces.get(i).map(|ws| p.windows.iter().filter(|w| w.workspace_id == Some(ws.id)).collect()).unwrap_or_default();
+            // In the order they stand in on the map.
+            here.sort_by_key(|w| w.place.unwrap_or((u16::MAX, 0)));
+            here.truncate(ROW_ICONS);
+            for (k, w) in here.iter().rev().enumerate() {
+                a.app_icon(&w.app_id, w.app_id.rsplit('.').next().unwrap_or(""), [b[0] + b[2] - 44.0 - 46.0 * k as f32, b[1] + b[3] / 2.0], if sel { INK } else { CARD_CYAN });
+            }
+            room -= 46.0 * here.len() as f32 + 12.0;
+        }
+        left_text(a, r.left.clone(), [400.0, b[1], room, b[3]], 33.0, if sel { BLACK } else { CYAN }, sel);
     }
     if let CampSnapshot::Persona(s) = state.snapshot() {
         let (window, workspace) = match (state.tab(), l.selected) {
@@ -509,8 +520,7 @@ fn persona(state: &CampState, a: &mut Art) {
         };
         workspace_map(a, s, window, workspace);
     }
-    a.scrollbar([28.0, 330.0, 14.0, 420.0], 0.0, l.first, l.shown, l.rows.len());
-    a.info(l.info(), [110.0, 868.0], 640.0, 3, CYAN);
+    a.scrollbar([28.0, 318.0, 14.0, 336.0], 0.0, l.first, l.shown, l.rows.len());
     let keys: &[(&str, &str)] = if state.has_detail(l.selected) {
         &[("Tab", "Page"), ("Enter", "Go there"), ("Space", "Look closer"), ("Esc", "Back")]
     } else {
@@ -519,56 +529,75 @@ fn persona(state: &CampState, a: &mut Art) {
     a.guide(if state.tab() == 0 { "Which window do you want to go to?" } else { "Which workspace do you want to go to?" }, keys);
 }
 
-/// Rows of the workspace map, and the band they stand in to the right of Makoto.
-/// Those around the chosen one: the words of the Persona begin below the third.
-const MAP_ROWS: usize = 3;
-const MAP: [f32; 3] = [1572.0, 262.0, 300.0];
+/// Programs shown in the row of a workspace.
+const ROW_ICONS: usize = 4;
 
-/// Every workspace as niri lays it out: columns side by side, windows of a column below each other. The chosen window
-/// is white.
+/// Below the list: the workspace of the chosen row at a size where its windows can be told apart, and those around it.
+// Left of the words of the Persona.
+const MAP: [f32; 4] = [110.0, 704.0, 446.0, 226.0];
+const MAP_SMALL: [f32; 4] = [574.0, 704.0, 252.0, 70.0];
+const MAP_SMALL_ROWS: usize = 3;
+
 fn workspace_map(a: &mut Art, s: &PersonaSnapshot, window: Option<u64>, workspace: Option<u64>) {
-    const H: f32 = 62.0;
-    const STEP: f32 = 102.0;
-    let [x0, y0, width] = MAP;
     let focus = s.workspaces.iter().position(|w| Some(w.id) == workspace || (workspace.is_none() && w.is_focused)).unwrap_or(0);
-    let first = focus.saturating_sub(MAP_ROWS / 2).min(s.workspaces.len().saturating_sub(MAP_ROWS));
-    for (i, ws) in s.workspaces.iter().skip(first).take(MAP_ROWS).enumerate() {
-        let y = y0 + STEP * i as f32;
-        let current = first + i == focus;
-        let c = if current { WHITE } else { CARD_CYAN };
-        let name = ws.name.clone().unwrap_or_else(|| "Workspace".into());
-        // Behind the name as well: a white Persona may stand there.
-        a.shapes.push(slab("map_floor", [x0, y, width, H + 30.0], 12.0, [4, 8, 62, if current { 235 } else { 200 }]));
-        a.text("map_name", format!("{} {name}", ws.idx), [x0 + 14.0, y, width - 14.0, 28.0], 22.0, c);
-        let y = y + 30.0;
-        // Column number, then the windows in it from top to bottom. Floating ones stand at the end, each on its own.
-        let mut columns: std::collections::BTreeMap<(u32, u64), Vec<&NiriWindow>> = Default::default();
-        for w in s.windows.iter().filter(|w| w.workspace_id == Some(ws.id)) {
-            columns.entry(w.place.map_or((u32::MAX, w.id), |p| (p.0 as u32, 0))).or_default().push(w);
+    let Some(chosen) = s.workspaces.get(focus) else { return };
+    workspace_box(a, s, chosen, window, MAP, true);
+    let others = s.workspaces.len() - 1;
+    let first = focus.saturating_sub(1).min(others.saturating_sub(MAP_SMALL_ROWS));
+    for (i, ws) in s.workspaces.iter().filter(|w| w.id != chosen.id).skip(first).take(MAP_SMALL_ROWS).enumerate() {
+        let [x, y, w, h] = MAP_SMALL;
+        workspace_box(a, s, ws, None, [x, y + (h + 8.0) * i as f32, w, h], false);
+    }
+}
+
+/// One workspace as niri lays it out: columns side by side, windows of a column below each other. The chosen window is
+/// white.
+fn workspace_box(a: &mut Art, s: &PersonaSnapshot, ws: &p3r_actions::camp::NiriWorkspace, window: Option<u64>, [x0, y0, width, height]: [f32; 4], large: bool) {
+    let (head, pad) = if large { (40.0, 8.0) } else { (26.0, 4.0) };
+    let name = ws.name.clone().unwrap_or_else(|| "Workspace".into());
+    a.shapes.push(slab("map_floor", [x0, y0, width, height], 12.0, [4, 8, 62, if large { 235 } else { 200 }]));
+    a.text("map_name", format!("{} {name}", ws.idx), [x0 + 18.0, y0, width * 0.6, head], if large { 27.0 } else { 20.0 }, if large { WHITE } else { CARD_CYAN });
+    if large {
+        if let Some(o) = &ws.output {
+            a.text("camp_row_value_right", o, [x0 + width * 0.6, y0, width * 0.4 - 18.0, head], 22.0, CARD_CYAN);
         }
-        let wide = |ws: &[&NiriWindow]| ws.iter().map(|w| w.size.0).max().unwrap_or(0).max(320) as f32;
-        let total: f32 = columns.values().map(|c| wide(c)).sum();
-        let gaps = 4.0 * columns.len() as f32 + 4.0;
-        // A full-width window takes the half of the band, so that a lonely one does not look like many.
-        let k = ((width - gaps).max(10.0) / total.max(1.0)).min(width * 0.5 / 1920.0);
-        let mut x = x0 + 4.0;
-        for column in columns.values_mut() {
-            column.sort_by_key(|w| w.place.map_or(0, |p| p.1));
-            let w = wide(column) * k;
-            let h = (H - 8.0 - 3.0 * (column.len() as f32 - 1.0)).max(4.0) / column.len() as f32;
-            for (j, win) in column.iter().enumerate() {
-                let y = y + 4.0 + (h + 3.0) * j as f32;
-                let sel = Some(win.id) == window;
-                if sel {
-                    a.shapes.push(slab("map_edge", [x, y - 3.0, w, h], 6.0, EDGE_RED));
-                }
-                a.shapes.push(slab("map_window", [x, y, w, h], 6.0, if sel { WHITE } else if current { CARD_CYAN } else { [38, 120, 214, 255] }));
-                if w >= 46.0 && h >= 46.0 {
-                    a.app_icon(&win.app_id, win.app_id.rsplit('.').next().unwrap_or(""), [x + w / 2.0 + 3.0, y + h / 2.0], INK);
+    }
+    // Column number, then the windows in it from top to bottom. Floating ones stand at the end, each on its own.
+    let mut columns: std::collections::BTreeMap<(u32, u64), Vec<&NiriWindow>> = Default::default();
+    for w in s.windows.iter().filter(|w| w.workspace_id == Some(ws.id)) {
+        columns.entry(w.place.map_or((u32::MAX, w.id), |p| (p.0 as u32, 0))).or_default().push(w);
+    }
+    if columns.is_empty() {
+        a.text("map_empty_centre", "Empty", [x0, y0 + head, width, height - head], if large { 27.0 } else { 20.0 }, [96, 130, 200, 255]);
+    }
+    let wide = |ws: &[&NiriWindow]| ws.iter().map(|w| w.size.0).max().unwrap_or(0).max(320) as f32;
+    let total: f32 = columns.values().map(|c| wide(c)).sum();
+    let gaps = pad * (columns.len() as f32 + 1.0) + 12.0;
+    // A full-width window takes the half of the band, so that a lonely one does not look like many.
+    let k = ((width - gaps).max(10.0) / total.max(1.0)).min(width * 0.5 / 1920.0);
+    let room = height - head - pad;
+    let mut x = x0 + pad;
+    for column in columns.values_mut() {
+        column.sort_by_key(|w| w.place.map_or(0, |p| p.1));
+        let w = wide(column) * k;
+        let h = (room - pad * (column.len() as f32 - 1.0)).max(4.0) / column.len() as f32;
+        for (j, win) in column.iter().enumerate() {
+            let y = y0 + head + (h + pad) * j as f32;
+            let sel = Some(win.id) == window;
+            if sel {
+                a.shapes.push(slab("map_edge", [x, y - 4.0, w, h], 6.0, EDGE_RED));
+            }
+            a.shapes.push(slab("map_window", [x, y, w, h], 6.0, if sel { WHITE } else if large { CARD_CYAN } else { [38, 120, 214, 255] }));
+            if w >= 46.0 && h >= 38.0 {
+                // With room for it, the title stands under the picture.
+                let titled = large && w >= 130.0 && h >= 96.0;
+                a.app_icon(&win.app_id, win.app_id.rsplit('.').next().unwrap_or(""), [x + w / 2.0 + 3.0, y + h / 2.0 - if titled { 16.0 } else { 0.0 }], INK);
+                if titled {
+                    a.text("map_title_centre", &win.title, [x + 12.0, y + h / 2.0 + 14.0, w - 24.0, 30.0], 21.0, INK);
                 }
             }
-            x += w + 4.0;
         }
+        x += w + pad;
     }
 }
 
@@ -625,7 +654,7 @@ fn quest_list(state: &CampState, a: &mut Art, l: &Listing) {
         if sel {
             a.focus(b, 0.0);
         }
-        let c = if sel { BLACK } else if r.active { [117, 205, 247, 255] } else { MUTED };
+        let c = if sel { BLACK } else if r.active || matches!(r.tag.as_str(), "Running" | "Finished") { [117, 205, 247, 255] } else { MUTED };
         a.digits(l.first + slot + 1, 172.0, b[1] + 12.0, 1.0, c);
         left_text(a, r.left.clone(), [218.0, b[1], if r.right.is_empty() { 800.0 } else { 520.0 }, b[3]], 33.0, c, sel);
         a.text("camp_row_value_right", &r.right, [730.0, b[1], 510.0, b[3]], 32.0, c);
@@ -658,22 +687,25 @@ fn quest_list(state: &CampState, a: &mut Art, l: &Listing) {
         a.info(l.info(), [218.0, 712.0], 860.0, 2, head);
     }
     if let CampSnapshot::Quest(s) = state.snapshot() {
-        quest_summary(a, s);
+        quest_summary(a, s, state.tab() == 0);
     }
 }
 
 /// One dot for each task on a line, like the trail under "Last Sighted" in the game, and what the other pages hold.
-fn quest_summary(a: &mut Art, s: &QuestSnapshot) {
+fn quest_summary(a: &mut Art, s: &QuestSnapshot, trail: bool) {
     const HEAD: Rgba = [35, 206, 248, 255];
-    let done = s.tasks.iter().filter(|t| t.done).count();
-    let y = 872.0;
-    a.text("quest_done", format!("{done} of {} done", s.tasks.len()), [218.0, y - 24.0, 240.0, 48.0], 32.0, HEAD);
-    let n = s.tasks.len().clamp(1, 20);
-    let step = (560.0 / n as f32).min(90.0);
-    a.shapes.push(slab("quest_line", [480.0, y - 1.5, step * (n as f32 - 1.0), 3.0], 0.0, [120, 130, 190, 255]));
-    for (i, t) in s.tasks.iter().take(20).enumerate() {
-        let at = [480.0 + step * i as f32, y];
-        a.sprite(sprite::DOT, at, if t.done { 1.7 } else { 1.0 }, if t.done { CYAN } else { MUTED });
+    // The trail is about the tasks, and stands only with them.
+    if trail {
+        let done = s.tasks.iter().filter(|t| t.done).count();
+        let y = 872.0;
+        a.text("quest_done", format!("{done} of {} done", s.tasks.len()), [218.0, y - 24.0, 240.0, 48.0], 32.0, HEAD);
+        let n = s.tasks.len().clamp(1, 20);
+        let step = (560.0 / n as f32).min(90.0);
+        a.shapes.push(slab("quest_line", [480.0, y - 1.5, step * (n as f32 - 1.0), 3.0], 0.0, [120, 130, 190, 255]));
+        for (i, t) in s.tasks.iter().take(20).enumerate() {
+            let at = [480.0 + step * i as f32, y];
+            a.sprite(sprite::DOT, at, if t.done { 1.7 } else { 1.0 }, if t.done { CYAN } else { MUTED });
+        }
     }
     let failed = s.services.iter().filter(|u| u.state == "failed").count();
     let running = s.services.iter().filter(|u| u.state == "active").count();

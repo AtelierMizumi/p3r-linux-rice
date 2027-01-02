@@ -25,7 +25,7 @@ pub mod layout {
         match kind {
             CampScreenKind::Item => 8,
             CampScreenKind::Equip | CampScreenKind::Quest => 7,
-            CampScreenKind::Persona => 9,
+            CampScreenKind::Persona => 6,
             CampScreenKind::Commu => 5,
             CampScreenKind::Status => crate::stats::ROWS,
             CampScreenKind::Calendar => 1,

@@ -23,7 +23,7 @@ pub use system::{system_scene, ConfirmChoice, PendingConfirm, SystemData, System
 pub mod config;
 mod config_front;
 pub mod config_preview;
-pub use keys::{key_row_at, shortcuts_scene, KeyRow, KeysEvent, KeysOutcome, KeysState};
+pub use keys::{key_group_at, key_row_at, shortcuts_scene, KeyRow, KeysEvent, KeysOutcome, KeysState};
 pub use config_preview::{warm_white, Live, BARS};
 pub use config::{config_scene, ConfigCommand, ConfigEvent, ConfigGroup, ConfigOutcome, ConfigState};
 pub mod camp;

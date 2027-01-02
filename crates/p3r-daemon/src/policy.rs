@@ -1054,6 +1054,18 @@ impl Controller {
         }
     }
 
+    /// A tab of the Shortcuts page was clicked.
+    pub fn click_key_group(&mut self, group: usize, now: Instant) -> Action {
+        self.policy.mark_activity(now);
+        self.policy.mark_dirty();
+        match self.keys.apply(KeysEvent::Group(group)) {
+            KeysOutcome::Moved => self.pending_cues.push(UiCue::Cursor),
+            KeysOutcome::Stopped => self.pending_cues.push(UiCue::Cancel),
+            _ => {}
+        }
+        Action::None
+    }
+
     pub fn click_keys(&mut self, row: usize, now: Instant) -> Action {
         self.policy.mark_activity(now);
         self.banner = None;
@@ -1068,8 +1080,10 @@ impl Controller {
 
     fn key_shortcuts(&mut self, intent: Intent) -> Action {
         let event = match intent {
-            Intent::Up | Intent::PrevTab => KeysEvent::Up,
-            Intent::Down | Intent::NextTab => KeysEvent::Down,
+            Intent::Up => KeysEvent::Up,
+            Intent::Down => KeysEvent::Down,
+            Intent::Left | Intent::PrevTab => KeysEvent::PrevGroup,
+            Intent::Right | Intent::NextTab => KeysEvent::NextGroup,
             Intent::PageUp => KeysEvent::PageUp,
             Intent::PageDown => KeysEvent::PageDown,
             Intent::First => KeysEvent::First,

@@ -64,7 +64,7 @@ use p3r_render::text::FontSet;
 use p3r_render::{BackdropPass, HeroPass, KeptUi, Policy, Renderer, UiItem};
 use p3r_actions::keys::{reset_key, set_key, write_for_niri};
 use crate::input::combo;
-use p3r_ui::key_row_at;
+use p3r_ui::{key_group_at, key_row_at};
 use crate::screens::key_rows;
 use p3r_ui::{
     categories_from, CampCommand, CampScreenKind, CampSnapshot, CampState, ConfigCommand,
@@ -490,6 +490,8 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let mut item_page = ItemPage::start(read_item_lists);
     // What `ConfigState::age` is counted from.
     let mut config_moved = (0u32, Instant::now());
+    // The same for the Shortcuts page.
+    let mut keys_moved = (0u32, Instant::now());
     let mut listener_of_sound: Option<(Option<crate::listen::Listener>, Instant)> = None;
     let may_listen = std::env::var_os("P3R_NO_AUDIO").is_none_or(|v| v != "1");
     let classroom = match crate::soul::picture(&cfg.pack.with_file_name("hud"), "classroom.png") {
@@ -706,7 +708,11 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                                             .as_ref()
                                             .and_then(|c| hit_test_camp(canvas, c))
                                             .map_or(Action::None, |h| ctl.click_camp(h, now)),
-                                        Screen::Shortcuts => key_row_at(&ctl.keys, canvas).map_or(Action::None, |i| ctl.click_keys(i, now)),
+                                        Screen::Shortcuts => match (key_group_at(canvas), key_row_at(&ctl.keys, canvas)) {
+                                            (Some(g), _) => ctl.click_key_group(g, now),
+                                            (_, Some(i)) => ctl.click_keys(i, now),
+                                            _ => Action::None,
+                                        },
                                     };
                                     if !matches!(act, Action::None) {
                                         actions.push(act);
@@ -1328,6 +1334,11 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                         &mut items,
                     )?;
                     let still = ctl.policy.motion_mode() == MotionMode::Reduced;
+                    if keys_moved.0 != ctl.keys.turns() {
+                        keys_moved = (ctl.keys.turns(), now);
+                        ctl.policy.animate_until(now + Duration::from_millis(400));
+                    }
+                    ctl.keys.age = if still { p3r_ui::keys::AT_REST } else { now.duration_since(keys_moved.1).as_secs_f32() };
                     if let Some(c) = ctl.config.as_mut() {
                         if config_moved.0 != c.turns() {
                             config_moved = (c.turns(), now);

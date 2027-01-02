@@ -26,7 +26,7 @@ pub const CARD_CYAN: Rgba = [105, 255, 255, 255];
 pub const SHADOW_GREY: Rgba = [154, 163, 182, 255];
 const GUIDE_DARK: Rgba = [16, 18, 28, 235];
 /// Edge and face of the key prompts (`T_UI_Keyhelp_Camp_00`, footage frame 400).
-const KEY_EDGE: Rgba = [74, 88, 112, 255];
+const KEY_EDGE: Rgba = [22, 30, 62, 255];
 const KEY_NAVY: Rgba = [6, 8, 84, 255];
 
 /// Something drawn behind Makoto.
@@ -648,10 +648,11 @@ impl Art {
     /// around the question; the names of the keys have a plain one.
     pub fn guide_line(&mut self, role: &str, line: GuideLine, edge: Rgba, width: f32, glow: bool) {
         if glow {
-            self.shapes.push(line.shape(&GUIDE_HALO, format!("{role}_glow"), &around(width * 2.2), [edge[0], edge[1], edge[2], 42]));
+            self.shapes.push(line.shape(&GUIDE_HALO, format!("{role}_glow"), &around(width * 1.5), [edge[0], edge[1], edge[2], 42]));
         }
         // The six copies lie on each other, so a faint colour is dense at the letter and thin outside.
-        let edge = if glow { [edge[0], edge[1], edge[2], 100] } else { edge };
+        // Dense enough for the white planes: there the edge alone carries the letters.
+        let edge = if glow { [edge[0], edge[1], edge[2], 190] } else { edge };
         self.shapes.push(line.shape(&GUIDE_HALO, format!("{role}_edge"), &around(width), edge));
         self.shapes.push(line.shape(&GUIDE_LETTERS, format!("{role}:{}", line.text), line.strokes(), WHITE));
     }
@@ -814,7 +815,7 @@ impl Art {
         if !question.is_empty() {
             // Every word and key begins on a whole pixel: the same word is then the same picture on every page, and sharp.
             let left = (RIGHT - GuideLine::width(question, 30.0)).round();
-            self.guide_line("guide", GuideLine { text: question, left, base: 973.0, cap: 30.0, upright: false }, GUIDE_DARK, 1.8, true);
+            self.guide_line("guide", GuideLine { text: question, left, base: 973.0, cap: 30.0, upright: false }, GUIDE_DARK, 2.6, true);
             let line = left + GuideLine::upright_width(label, 12.0) + 3.0;
             self.shapes.push(slab("guide_line", [line, 984.0, 1920.0 - line, 6.0], 0.0, [GUIDE_DARK[0], GUIDE_DARK[1], GUIDE_DARK[2], 120]));
             self.shapes.push(slab("guide_line", [line, 986.0, 1920.0 - line, 2.0], 0.0, WHITE));

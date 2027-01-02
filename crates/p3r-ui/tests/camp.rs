@@ -871,3 +871,28 @@ fn a_volume_counts_from_what_was_asked_for_and_not_from_what_was_read_last() {
     assert_eq!(sinks.iter().filter(|k| k.is_default).count(), 1);
     assert_eq!(equip.equipped(), before + 1);
 }
+
+#[test]
+fn a_workspace_shows_its_programs_in_its_row_and_stands_large_below_the_list() {
+    let s = PersonaSnapshot { windows: vec![window(1, 1, Some((1, 1))), window(2, 1, Some((2, 1))), window(3, 2, None)], workspaces: vec![workspace(1), workspace(2)] };
+    let mut st = CampState::new(CampScreenKind::Persona, CampSnapshot::Persona(s));
+    st.apply(CampEvent::SelectTab(1));
+    st.apply(CampEvent::SelectRow(1));
+    let sc = camp_scene(&st, &test_plg()).unwrap();
+    let row = p3r_ui::camp::layout::row_rect(CampScreenKind::Persona, 1);
+    let in_row = sc.icons.iter().filter(|i| i.centre[1] > row[1] && i.centre[1] < row[1] + row[3]).count();
+    assert_eq!(in_row, 2, "the two programs of the first workspace");
+    let list_end = p3r_ui::camp::layout::row_rect(CampScreenKind::Persona, p3r_ui::camp::layout::visible_rows(CampScreenKind::Persona) - 1);
+    let floors: Vec<_> = sc.shapes.iter().filter(|s| s.name == "map_floor").map(|s| s.vertices.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min)).collect();
+    assert_eq!(floors.len(), 2);
+    assert!(floors.iter().all(|y| *y >= list_end[1] + list_end[3]), "the map never lies over the list");
+}
+
+#[test]
+fn the_trail_of_tasks_stands_only_with_the_tasks() {
+    let mut st = CampState::new(CampScreenKind::Quest, CampSnapshot::Quest(sample_quest()));
+    let trail = |st: &CampState| camp_scene(st, &test_plg()).unwrap().texts.iter().any(|t| t.role == "quest_done");
+    assert!(trail(&st));
+    st.apply(CampEvent::SelectTab(1));
+    assert!(!trail(&st));
+}
