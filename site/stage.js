@@ -32,10 +32,10 @@ const Stage = (() => {
     });
     return { stops, out: at };
   }
-  const PAGE = blocks([1.9, 1.1, 1.1]), SYSTEM = blocks([5.4, 1.1, 1.1]), DEEP = blocks([1.9, 1.1, 1.5, 1.3, 1.3, 1.5]), TOWER = blocks([0.3, 1.5, 1.5, 1.5]);
+  const PAGE = blocks([1.9, 1.1, 1.1]), SYSTEM = blocks([5.4, 1.1, 1.5, 1.3, 1.3, 1.5]), DEEP = blocks([1.9, 1.1, 1.5, 1.3, 1.3, 1.5]), TOWER = blocks([0.3, 1.5, 1.5, 1.5]);
   const NAMES = ["skill", "item", "equip", "persona", "stats", "quest", "link", "calendar", "system"];
-  // Six pages have a second layer. Their film is a list (stops 0 and 1, and 5 after a card) and three cards of things on it
-  // (2 to 4): Enter opens one, Esc goes back to the list.
+  // Six pages have a second layer, and System opens Shortcuts. Their film is a list (stops 0 and 1, and 5 after a card) and three
+  // cards of things on it, or the three tabs of Shortcuts (2 to 4): Enter opens one, Esc goes back to the list.
   const LAYERED = ["item", "equip", "persona", "stats", "quest", "link"];
   const CARDS = [2, 4], BACK = 5;
   // Both moves were recorded on one card. From any other place they begin where no portrait and no number is on the glass.
@@ -290,8 +290,8 @@ void main() {
   const GREEN = { deep: [0.016, 0.098, 0.059], body: [0.059, 0.639, 0.212], hi: [0.643, 1, 0.675] };
 
   const rest = () => { const f = load("rows"); if (f.ready) cut(menu, f, restAt(row) + (calm.matches ? 1 : 0), sway(row)); };
-  const plan = () => NAMES[row] === "system" ? SYSTEM : LAYERED.includes(NAMES[row]) ? DEEP : PAGE;
-  const onCard = () => state === "page" && plan() === DEEP && stop >= CARDS[0] && stop <= CARDS[1];
+  const plan = () => NAMES[row] === "system" ? SYSTEM : LAYERED.includes(NAMES[row]) ? DEEP : PAGE, layered = () => plan() !== PAGE;
+  const onCard = () => state === "page" && layered() && stop >= CARDS[0] && stop <= CARDS[1];
   const go = (next, move, skip) => { stop = next; stopAt(menu, menu.live, plan().stops[stop], move, skip); tell(); wake(); };
   function direct(step) { // what the films do next
     if (menu.live && !menu.waiting) {
@@ -385,7 +385,7 @@ void main() {
       const second = clamp((stop ? 1 : 0) || (t - 1.3) / 0.6);
       let to = LOOK[row][0] + (LOOK[row][1] - LOOK[row][0]) * (calm.matches ? 1 : ease(second));
       // A card has what matters somewhere else than its list.
-      if (plan() === DEEP) { face = calm.matches ? +onCard() : clamp(face + (onCard() ? step : -step) / 0.5); to += (FACE[row] - to) * ease(face); }
+      if (layered()) { face = calm.matches ? +onCard() : clamp(face + (onCard() ? step : -step) / 0.5); to += (FACE[row] - to) * ease(face); }
       if (shape === "tall") cam = mix4(b, camera(to), ease(look));
     } else look = face = 0;
     gl.uniform2f(u.size, canvas.width, canvas.height); gl.uniform1f(u.aspect, dw / dh); gl.uniform1f(u.filmAspect, S.w / S.h);
@@ -447,9 +447,13 @@ void main() {
     whenReady(f, () => { if (state !== "desk" && state !== "closing" || films.open !== f) return; halt(f); menu.on = false; cut(menu, f, 0, null, true); state = "menu"; tell(); wake(); });
   }
   // The page of the chosen row, opened as the recording opens it.
-  let wanted = 0;
+  let wanted = 0, climbing = 0;
   function enter() {
-    if (state === "page" && plan() === DEEP && !onCard()) { if (stop === BACK) go(CARDS[1], true, TURNED); else go(CARDS[0], true); return; }
+    if (state === "page" && layered() && !onCard()) {
+      // The second line of System is Config; the recording opens Shortcuts, so the cursor goes back up to it first.
+      if (plan() === SYSTEM && stop === 1) { go(0); clearTimeout(climbing); climbing = setTimeout(() => { if (state === "page" && plan() === SYSTEM && stop === 0) enter(); }, 300); return; }
+      if (stop === BACK && plan() === DEEP) go(CARDS[1], true, TURNED); else go(CARDS[0], true); return;
+    }
     if (state === "page" || state === "midnight" || state === "closing" || state === "desk" && flood < 0.6) return;
     const want = ++wanted, chosen = row, f = load(NAMES[row]);
     touring = false; root.classList.toggle("loading", !f.ready);
@@ -477,8 +481,8 @@ void main() {
   function choose(next, step) {
     touring = false; wanted++; root.classList.remove("loading");
     if (state === "page") { // the steps inside a page
-      const [first, last] = plan() !== DEEP ? [0, plan().stops.length - 1] : onCard() ? CARDS : [0, 1], n = last - first + 1;
-      const next = stop > last ? first : first + (stop - first + (step || 1) + n) % n;
+      const [first, last] = !layered() ? [0, plan().stops.length - 1] : onCard() ? CARDS : [0, 1], n = last - first + 1;
+      const next = stop > last ? plan() === SYSTEM ? last : first : first + (stop - first + (step || 1) + n) % n;
       go(next, step > 0 && next === stop + 1); return;
     }
     row = (next + ROWS) % ROWS; leaving = false;

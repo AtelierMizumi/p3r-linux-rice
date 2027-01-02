@@ -57,7 +57,7 @@ Around the menu, <kbd>Super</kbd>+<kbd>Tab</kbd> shows your workspaces as floors
 | **Your current desktop** | Stays. This is one more session on the login screen; Plasma and `~/.config/niri` are not changed. The login screen does get the P3R theme, unless you say `--no-login-theme` |
 | **Graphics** | A card with Vulkan. Used daily on Intel Iris Xe, where the menu draws 60 frames a second on a 60 Hz screen. [How far AMD and NVIDIA were tried](docs/GUIDE.md#10-graphics-cards) |
 | **Laptops with two cards** | The menu uses the Intel or AMD card and lets the NVIDIA one sleep |
-| **Memory** | The menu process holds about 340 to 375 MB. Closed, it draws nothing |
+| **Memory** | The menu process starts at about 290 MB and holds 420 to 510 MB once you have opened every page. Closed, it draws nothing |
 | **Disk** | About 900 MB for the assets, once built |
 | **The work** | Building the assets is the long part: you need the game's files, .NET and Blender. After that, other machines of yours only need the finished file |
 
