@@ -717,18 +717,31 @@ fn parse_battery(info: &str) -> Option<u8> {
     line.split(['(', ')']).nth(1)?.parse().ok()
 }
 
-pub fn read_equip(runner: &dyn CmdRunner) -> EquipSnapshot {
+/// The sound of Equip alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sound {
+    pub audio: Result<AudioState, String>,
+    pub sinks: Vec<AudioSink>,
+    pub mics: Vec<AudioSink>,
+}
+
+pub fn read_sound(runner: &dyn CmdRunner) -> Sound {
     let mut audio = read_audio(runner).map_err(|e| e.to_string());
     let sinks = read_sinks(runner);
     if let (Ok(a), Some(k)) = (audio.as_mut(), sinks.iter().find(|k| k.is_default)) {
         a.sink_name = k.name.clone();
     }
+    Sound { audio, sinks, mics: read_pactl("source", runner) }
+}
+
+pub fn read_equip(runner: &dyn CmdRunner) -> EquipSnapshot {
+    let Sound { audio, sinks, mics } = read_sound(runner);
     let display = read_display(runner).map_err(|e| e.to_string());
     let bluetooth = read_bluetooth(runner);
     EquipSnapshot {
         audio,
         sinks,
-        mics: read_pactl("source", runner),
+        mics,
         display,
         bluetooth,
     }
