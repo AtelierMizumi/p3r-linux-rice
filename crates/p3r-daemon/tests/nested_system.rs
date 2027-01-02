@@ -159,7 +159,7 @@ fn system_to_config_keeps_a_choice_and_reports_one_that_cannot_be_kept() {
     d.wait_stat("system_selected", json!("CONFIG"));
     kb.tap(key::ENTER);
     d.wait_stat("screen", json!("config"));
-    d.wait_stat("config_group", json!("Desktop"));
+    d.wait_stat("config_group", json!("Menu"));
     d.wait_stat("config_detail", json!(false));
 
     kb.tap(key::ENTER);
