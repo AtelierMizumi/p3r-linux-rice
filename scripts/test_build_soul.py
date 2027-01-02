@@ -31,6 +31,20 @@ class Table(unittest.TestCase):
         for number, _, name, arcana in soul.PERSONAS: self.assertEqual(table[number]["race"], arcana, name)
 
 
+class Card(unittest.TestCase):
+    def test_the_card_comes_from_the_same_store_as_the_rest_when_it_was_grabbed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store, other = pathlib.Path(tmp) / "store", pathlib.Path(tmp) / "other"
+            self.assertEqual(soul.card_folder(store, other)("meshes"), other / "meshes" / soul.CARD)
+            shape = store / "meshes/P3R/Content" / soul.CARD / "Models/SK_Pp2001_000.glb"
+            shape.parent.mkdir(parents=True); shape.touch()
+            self.assertEqual(soul.card_folder(store, other)("anims"), store / "anims/P3R/Content" / soul.CARD)
+
+    def test_a_set_grabs_the_card(self):
+        lines = (pathlib.Path(__file__).parents[1] / "data/asset-sets/card.txt").read_text().splitlines()
+        self.assertIn(f"P3R/Content/{soul.CARD}/**", lines)
+
+
 @unittest.skipUnless(HERE, "the owner's extract is not here")
 class Built(unittest.TestCase):
     @classmethod

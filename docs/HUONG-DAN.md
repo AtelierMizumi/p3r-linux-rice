@@ -37,14 +37,14 @@ Trong menu: phím mũi tên để đi, `Enter` để chọn, `Tab` để sang tr
 | **Equip** | Âm lượng, loa/tai nghe, micro, màn hình, Bluetooth | `Super+S` |
 | **Persona** | Các cửa sổ và workspace đang mở | `Enter` để tới đó, `Space` để xem kỹ một cửa sổ |
 | **Stats** | CPU, RAM, nhiệt độ, đồ họa, ổ đĩa, mạng, pin, swap; chế độ nguồn ở dòng cuối | `Enter` mở thẻ chi tiết của dòng đang chọn, mũi tên sang thẻ kế, `Esc` về danh sách |
-| **Quest** | Việc cần làm, dịch vụ, gói cập nhật | `Enter` đánh dấu xong, `Del` hai lần để xoá |
+| **Quest** | Việc cần làm, dịch vụ, gói cập nhật | `Enter` đánh dấu xong, `Del` hai lần để xoá, `I` để xem kỹ |
 | **Social Link** | Wi-Fi, WARP, VPN và Bluetooth (`Super+W`): thanh trên cùng cho biết đang nối, đã nối hay nối lỗi | `Enter` để nối; trên mạng đang dùng, `Enter` hai lần để ngắt. `Del` hai lần để quên mạng đã lưu, `R` để quét, `Space` để xem kỹ. Mạng mới sẽ hỏi mật khẩu (`Tab` để hiện) |
 | **Calendar** | Lịch, việc trong ngày, pha trăng | |
 | **System** | Khóa, ngủ, đăng xuất, khởi động lại, tắt máy | |
 | **Config** | Những thứ đặt một lần rồi giữ: chuyển động, tiếng, ánh sáng ấm, touchpad, chuột, bàn phím, lúc rời máy | `Super+Alt+S` |
 
-Trong **Config**, `←` `→` đổi giá trị và có tác dụng ngay, `Del` đưa về mặc định, `Tab` sang nhóm kế. `Enter` bật tắt, hoặc mở danh sách giá trị. `Esc` về danh mục bên trái.
-Trang Sound cho thấy tiếng đang phát, ảnh lớp học cho thấy ánh sáng ấm, còn Keyboard có ô để thử giữ phím và hình bố cục bàn phím.
+**Config** mở ra với sáu nhóm và giá trị đang đặt của từng nhóm; `Enter` để vào một nhóm. Trong nhóm, `←` `→` đổi giá trị và có tác dụng ngay, `Del` đưa về mặc định, `Tab` sang nhóm kế. `Enter` bật tắt, hoặc mở danh sách giá trị. `Esc` về danh mục bên trái.
+Trang Sound cho thấy tiếng đang phát, ảnh lớp học cho thấy ánh sáng ấm (nửa trái là lúc tắt, nửa phải là lúc bật, kể cả khi bạn đang tắt nó), còn Keyboard có ô để thử giữ phím và hình bố cục bàn phím.
 "Set in niri.kdl" nghĩa là file riêng của bạn đang quyết định mục đó.
 Thứ hay chỉnh thì ở trang khác: âm lượng và độ sáng ở **Equip**, Wi-Fi ở **Social Link**, chế độ nguồn ở **Stats**.
 **Social Link › Wi-Fi › More** mở cửa sổ cho mạng ẩn, mạng trường/công ty cần tài khoản, DNS và VPN.
@@ -66,6 +66,10 @@ workspace riêng, đóng (có hỏi lại). `Space` ở **Social Link** mở tra
 `Space` ở **Item** cho xem bên trong một mục clipboard hoặc một file: ảnh (PNG và JPEG), những dòng đầu của văn bản, màu. Sau đó
 `Enter` để chép lại, mở link, lưu ảnh vào thư mục Pictures, mở file, hiện trong thư mục, chép file hoặc đường dẫn; `←` `→` sang mục
 kế tiếp.
+
+`i` ở **Quest** mở trang riêng của một việc hoặc một dịch vụ. Việc thì đánh dấu xong, mở lại hoặc xoá. Dịch vụ thì cho biết chạy bao
+lâu, dùng bao nhiêu, và vì sao dừng nếu bị lỗi; `↑` `↓` rồi `Enter` để bật, dừng hoặc khởi động lại, dừng thì có hỏi lại. Những dịch vụ giữ cho phiên
+chạy, như niri, không dừng được ở đây. Tab **Packages** liệt kê những gói mà lần nâng cấp toàn bộ gần nhất đã đổi (Arch).
 
 ## 4. Cửa sổ và workspace
 

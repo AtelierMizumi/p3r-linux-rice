@@ -16,7 +16,7 @@ shell/p3r-shell/ Quickshell wallpaper, top P3R HUD bar, OSD overlay, and PAM WlS
 limine/          Limine 12 boot menu config template
 session/         Isolated niri/mako/kitty configs, P3R Desktop login entry, SDDM drop-in
 data/            Measured footage values (data/measured/) and explicit open unknowns (data/unknown.json)
-docs/            Guides (install-*.md), SHOWCASE.md, screenshots/, videos/, milestone reports, specs & ADRs
+docs/            Guides (install-*.md), SHOWCASE.md, screenshots/, milestone reports, specs & ADRs
 scripts/         Installers/uninstallers, nested-niri test harness, wallpaper & showcase builders
 site/            Showcase page, plain files
 fonts/           Open fonts of the interface, installed with the session

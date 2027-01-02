@@ -50,9 +50,17 @@ def card_fronts(art):
     return sheet
 
 
+def card_folder(store, card_store):
+    """Where the card's files of one kind are: in the store when the set `card` was grabbed, else in a store of its own."""
+    inside = pathlib.Path("P3R/Content") / CARD
+    if (store / "meshes" / inside / "Models/SK_Pp2001_000.glb").exists(): return lambda kind: store / kind / inside
+    return lambda kind: card_store / kind / CARD
+
+
 def build(store, card_store, out):
     """The new folder replaces the old one only when everything in it is made."""
     places = json.loads((store / PLACES).read_text())
+    card = card_folder(store, card_store)
     table = (places[0] if isinstance(places, list) else places)["Properties"]
     places = table["Data"]
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -62,14 +70,14 @@ def build(store, card_store, out):
         def picture(source, name, mode):
             with Image.open(source) as im: im.convert(mode).save(new / name, compress_level=4)
 
-        shutil.copyfile(card_store / "meshes" / CARD / "Models/SK_Pp2001_000.glb", new / "card.glb")
+        shutil.copyfile(card("meshes") / "Models/SK_Pp2001_000.glb", new / "card.glb")
         for clip, name in (("UIA0023_BASE_CommuStart", "card-start"), ("UIA0024_BASE_CommuLoop", "card-loop")):
-            shutil.copyfile(card_store / "anims" / CARD / f"AnmUI/A_Pp2001_{clip}.glb", new / f"{name}.glb")
+            shutil.copyfile(card("anims") / f"AnmUI/A_Pp2001_{clip}.glb", new / f"{name}.glb")
         for clip, name in (("UIA0025_BASE_CommuListStart", "list-start"), ("UIA0026_BASE_CommuListLoop", "list-loop"),
                            ("UIA0027_BASE_CommuListCancel", "list-cancel")):
-            shutil.copyfile(card_store / "anims" / CARD / f"AnmUI/A_Pp2001_{clip}.glb", new / f"card-{name}.glb")
-        picture(card_store / "textures" / CARD / "Models/T_Pp2001_Backside_00.png", "card.png", "RGBA")
-        card_fronts(card_store / "textures" / CARD / "Models").save(new / "card-fronts.png", compress_level=4)
+            shutil.copyfile(card("anims") / f"AnmUI/A_Pp2001_{clip}.glb", new / f"card-{name}.glb")
+        picture(card("textures") / "Models/T_Pp2001_Backside_00.png", "card.png", "RGBA")
+        card_fronts(card("textures") / "Models").save(new / "card-fronts.png", compress_level=4)
 
         index = []
         for number, model, name, arcana in PERSONAS:
