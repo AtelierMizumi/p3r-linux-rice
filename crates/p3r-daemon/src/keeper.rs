@@ -3,7 +3,7 @@
 use p3r_actions::displays::{minute_now, show_night, Displays, Mode, Night};
 use p3r_actions::prefs::{load_prefs, save_prefs, tell_niri, Prefs};
 use p3r_actions::runner::{CmdRunner, OsRunner};
-use p3r_actions::settings::set_brightness;
+use p3r_actions::settings::{read_display, set_brightness, DisplayState};
 use p3r_ui::CampCommand;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -19,16 +19,21 @@ const SETTLES: Duration = Duration::from_millis(250);
 /// How often the hours of the night light are looked at.
 const MINUTE: Duration = Duration::from_secs(60);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Chore {
-    /// Send the wanted brightness.
-    Lights,
+    /// All screens together to this brightness, in percent.
+    Overall(u8),
+    /// The screen with this id to this brightness.
+    One(String, u8),
     Night,
     /// Touchpad, mouse and keyboard were changed: niri is to read them.
     Input,
     /// A screen was connected: give it the mode kept for it and ask for its brightness.
     Look,
 }
+
+/// How a chore went, and after the last of several what the screens are like now.
+pub type Answer = (Result<(), String>, Option<Result<DisplayState, String>>);
 
 struct Trial {
     name: String,
@@ -41,7 +46,7 @@ struct Trial {
 pub struct Keeper {
     path: PathBuf,
     tx: Sender<Chore>,
-    rx: Receiver<Result<(), String>>,
+    rx: Receiver<Answer>,
     pending: usize,
     trial: Option<Trial>,
     /// How many kelvin the screens are warmed to, 0 when they are not.
@@ -66,7 +71,26 @@ fn is_warm(night: Night, runner: &dyn CmdRunner) -> bool {
     night.on && (night.from == night.until || minute_now(runner).is_none_or(|m| night.warm_at(m)))
 }
 
-fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Result<(), String>>, warm: Arc<AtomicU32>) {
+/// Writes down the brightness asked for; `None` when none was. A later one for all screens makes an earlier one needless.
+fn want_lights(d: &Displays, all: &[Chore], runner: &dyn CmdRunner) -> Option<Result<(), String>> {
+    let mut result = None;
+    for (i, c) in all.iter().enumerate() {
+        let done = match c {
+            Chore::Overall(_) if matches!(all.get(i + 1), Some(Chore::Overall(_))) => continue,
+            Chore::Overall(pct) => d.want_overall(|_| *pct).and_then(|there| match there {
+                Some(_) => Ok(()),
+                // No screen of ours can be dimmed; there may still be a backlight.
+                None => set_brightness(*pct, runner).map_err(|e| e.to_string()),
+            }),
+            Chore::One(id, pct) => d.want_one(id, *pct),
+            _ => continue,
+        };
+        result = Some(result.unwrap_or(Ok(())).and(done));
+    }
+    result
+}
+
+fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Answer>, warm: Arc<AtomicU32>) {
     let settings = path.with_file_name("settings.json");
     let mut good = load_prefs(&settings);
     let mut night = Night::default();
@@ -93,8 +117,9 @@ fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Result<(), String>>
                 Err(_) => return,
             }
         };
+        let settles = matches!(first, Chore::Night | Chore::Input);
         let mut all = vec![first];
-        if matches!(first, Chore::Night | Chore::Input) {
+        if settles {
             while let Ok(c) = chores.recv_timeout(SETTLES) {
                 all.push(c);
             }
@@ -111,8 +136,8 @@ fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Result<(), String>>
             keep(d.restore());
             keep(d.probe());
         }
-        if all.contains(&Chore::Lights) {
-            keep(d.send_lights());
+        if let Some(lights) = want_lights(&d, &all, &OsRunner) {
+            keep(lights.and_then(|()| d.send_lights()));
         }
         if all.contains(&Chore::Night) {
             night = d.night();
@@ -126,9 +151,11 @@ fn work(path: PathBuf, chores: Receiver<Chore>, done: Sender<Result<(), String>>
         }
         // One answer for each question, so that the loop knows when none is left.
         for _ in 1..all.len() {
-            let _ = done.send(Ok(()));
+            let _ = done.send((Ok(()), None));
         }
-        if done.send(result).is_err() {
+        // Reading takes longer than a frame too.
+        let now = all.iter().any(|c| *c != Chore::Input).then(|| read_display(&OsRunner).map_err(|e| e.to_string()));
+        if done.send((result, now)).is_err() {
             return;
         }
     }
@@ -159,7 +186,7 @@ impl Keeper {
         self.pending > 0
     }
 
-    pub fn poll(&mut self) -> Option<Result<(), String>> {
+    pub fn poll(&mut self) -> Option<Answer> {
         let r = self.rx.try_recv().ok()?;
         self.pending = self.pending.saturating_sub(1);
         Some(r)
@@ -169,16 +196,14 @@ impl Keeper {
     pub fn run(&mut self, cmd: &CampCommand, runner: &dyn CmdRunner, now: Instant) -> Option<Result<(), String>> {
         let d = Displays::new(self.path.clone(), runner);
         Some(match cmd {
-            CampCommand::SetBrightness(pct) => match d.want_overall(|_| *pct) {
-                Ok(Some(_)) => {
-                    self.ask(Chore::Lights);
-                    Ok(())
-                }
-                // No screen of ours can be dimmed; there may still be a backlight.
-                Ok(None) => set_brightness(*pct, runner).map_err(|e| e.to_string()),
-                Err(e) => Err(e),
-            },
-            CampCommand::SetScreenBrightness { id, pct } => d.want_one(id, *pct).map(|()| self.ask(Chore::Lights)),
+            CampCommand::SetBrightness(pct) => {
+                self.ask(Chore::Overall(*pct));
+                Ok(())
+            }
+            CampCommand::SetScreenBrightness { id, pct } => {
+                self.ask(Chore::One(id.clone(), *pct));
+                Ok(())
+            }
             CampCommand::SetNight(night) => d.keep_night(*night).map(|()| self.ask(Chore::Night)),
             CampCommand::TryScreen { name, id, mode, scale } => {
                 let was = match d.screens().map(|s| s.into_iter().find(|s| s.name == *name)) {
@@ -276,6 +301,29 @@ mod tests {
         assert!(!is_warm(night(true, 0, 6), &Late(false)), "begins after midnight");
         assert!(is_warm(night(true, 5, 5), &Late(false)), "all day");
         assert!(!is_warm(night(false, 22, 6), &Late(false)));
+    }
+
+    /// A laptop without screens of its own that can be dimmed, only a backlight.
+    struct Backlight(Mutex<Vec<String>>);
+
+    impl CmdRunner for Backlight {
+        fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, ActionError> {
+            if let ("brightnessctl", ["set", to]) = (program, args) {
+                self.0.lock().unwrap().push((*to).into());
+            }
+            let stdout = if program == "niri" { "{}" } else { "50" };
+            Ok(CmdOutput { status: Some(0), stdout: stdout.into(), stderr: String::new() })
+        }
+    }
+
+    #[test]
+    fn of_brightness_asked_for_in_a_row_only_the_last_is_set() {
+        let t = tempfile::tempdir().unwrap();
+        let light = Backlight(Mutex::default());
+        let d = Displays::new(t.path().join("displays.json"), &light);
+        assert!(want_lights(&d, &[Chore::Night, Chore::Look], &light).is_none());
+        want_lights(&d, &[Chore::Overall(45), Chore::Overall(40), Chore::Night, Chore::Overall(35)], &light).unwrap().unwrap();
+        assert_eq!(*light.0.lock().unwrap(), ["40%", "35%"]);
     }
 
     fn try_fast(k: &mut Keeper, desk: &Desk, now: Instant) {

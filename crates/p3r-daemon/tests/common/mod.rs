@@ -35,6 +35,7 @@ pub mod key {
     pub const DELETE: u32 = 111;
     pub const BACKSPACE: u32 = 14;
     pub const ENTER: u32 = 28;
+    pub const TAB: u32 = 15;
     pub const A: u32 = 30;
     pub const B: u32 = 48;
     pub const E: u32 = 18;

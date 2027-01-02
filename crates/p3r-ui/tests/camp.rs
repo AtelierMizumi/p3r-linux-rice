@@ -844,3 +844,30 @@ fn on_the_day_of_the_full_moon_the_calendar_says_so_in_plain_words() {
     assert_eq!(moon(23), "Full moon in day");
     assert_eq!(moon(20), "Full moon in days");
 }
+
+#[test]
+fn a_volume_counts_from_what_was_asked_for_and_not_from_what_was_read_last() {
+    let mut equip = CampState::new(CampScreenKind::Equip, CampSnapshot::Equip(sample_equip()));
+    for pct in [65, 70, 75] {
+        let CampOutcome::Run(cmd) = equip.apply(CampEvent::Right) else { panic!("no command") };
+        assert_eq!(cmd, CampCommand::SetVolume(pct));
+        equip.expect_sound(&cmd);
+    }
+    let sound = |e: &CampState| match e.snapshot() {
+        CampSnapshot::Equip(s) => (s.audio.clone().unwrap(), s.sinks.clone()),
+        _ => unreachable!(),
+    };
+    let (master, sinks) = sound(&equip);
+    assert_eq!(sinks.iter().find(|k| k.is_default).unwrap().volume_pct, Some(75), "one output, one volume");
+    assert!(!master.muted);
+    equip.expect_sound(&CampCommand::ToggleMute);
+    assert!(sound(&equip).0.muted && sound(&equip).1.iter().find(|k| k.is_default).unwrap().muted);
+
+    // Another output: its own volume is the master one now, and the page says that something was put on.
+    let (before, other) = (equip.equipped(), sinks.iter().find(|k| !k.is_default).unwrap().clone());
+    equip.expect_sound(&CampCommand::SetDefaultSink(other.id));
+    let (master, sinks) = sound(&equip);
+    assert_eq!((master.sink_name, Some(master.volume_pct), master.muted), (other.name, other.volume_pct, false));
+    assert_eq!(sinks.iter().filter(|k| k.is_default).count(), 1);
+    assert_eq!(equip.equipped(), before + 1);
+}

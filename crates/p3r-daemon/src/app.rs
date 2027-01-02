@@ -6,6 +6,7 @@ use crate::input::{KeyMap, KeyMapError};
 use crate::item_page::{ItemPage, PATIENCE};
 use crate::link_watch::LinkWatch;
 use crate::keeper::{Chore, Keeper};
+use crate::mixer::Mixer;
 use crate::ipc::{socket_path, DeepLinkTarget, IpcError, Listener};
 use crate::policy::{Action, Controller, Screen};
 use crate::pointer::{
@@ -42,7 +43,7 @@ use p3r_actions::camp::{
     copy_file, copy_path, open_clip_link, open_recent_file, save_clip_picture, show_in_folder, read_calendar, read_commu, read_links, read_equip, read_items, read_niri_windows,
     read_persona, read_quests,
     read_status, pair_bluetooth, search_bluetooth, set_bluetooth_connected, set_connection_active,
-    open_network_settings, set_default_mic, set_default_sink, set_sink_volume, toggle_sink_mute, toggle_quest_task, remove_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
+    open_network_settings, toggle_quest_task, remove_quest_task, add_shared_tasks, sync_calendar, SharedDays, PersonaSnapshot,
 };
 use p3r_actions::displays::{default_displays_path, Displays};
 use p3r_actions::desktop::{scan, xdg_app_dirs, App};
@@ -51,7 +52,7 @@ use p3r_actions::runner::{CmdRunner, OsRunner};
 use p3r_actions::desk::{Desk, Group, Id};
 use p3r_actions::settings::{
     default_settings_path, load_menu_backdrop, load_menu_sound, MenuBackdrop, load_motion_mode, read_status_badge,
-    read_display, set_power_profile, set_volume, set_wifi, toggle_mute, MotionMode,
+    read_display, set_power_profile, set_wifi, MotionMode,
 };
 use p3r_actions::system::run_power_action;
 use p3r_data::{
@@ -279,24 +280,6 @@ fn execute_camp_command(
         CampCommand::CopyPath(path) => (copy_path(path).map_err(|e| e.to_string()), true, false),
         CampCommand::OpenClipLink(entry) => (open_clip_link(entry).map_err(|e| e.to_string()), true, false),
         CampCommand::SaveClipPicture(entry) => (save_clip_picture(entry, &default_item_folders()[1]).and_then(|p| show_in_folder(&p.to_string_lossy())).map_err(|e| e.to_string()), true, false),
-        CampCommand::SetDefaultSink(id) => {
-            (set_default_sink(*id, &OsRunner).map_err(|e| e.to_string()), false, false)
-        }
-        CampCommand::SetDefaultMic(id) => {
-            (set_default_mic(*id, &OsRunner).map_err(|e| e.to_string()), false, false)
-        }
-        CampCommand::SetSinkVolume { id, pct } => {
-            (set_sink_volume(*id, *pct, &OsRunner).map_err(|e| e.to_string()), false, false)
-        }
-        CampCommand::ToggleSinkMute(id) => {
-            (toggle_sink_mute(*id, &OsRunner).map_err(|e| e.to_string()), false, false)
-        }
-        CampCommand::SetVolume(pct) => {
-            (set_volume(*pct, &OsRunner).map_err(|e| e.to_string()), false, false)
-        }
-        CampCommand::ToggleMute => {
-            (toggle_mute(&OsRunner).map_err(|e| e.to_string()), false, false)
-        }
         CampCommand::OpenNetworkSettings => (open_network_settings().map_err(|e| e.to_string()), true, false),
         CampCommand::FocusWindow(id) => {
             (focus_niri_window(*id, &OsRunner).map_err(|e| e.to_string()), true, false)
@@ -329,6 +312,8 @@ fn execute_camp_command(
             (gone.map_err(|e| e.to_string()), false, false)
         }
         CampCommand::Refresh { .. } => (Ok(()), false, false),
+        // `Mixer::take` has taken these.
+        CampCommand::SetDefaultSink(_) | CampCommand::SetDefaultMic(_) | CampCommand::SetSinkVolume { .. } | CampCommand::ToggleSinkMute(_) | CampCommand::SetVolume(_) | CampCommand::ToggleMute => (Ok(()), false, false),
         // `Keeper::run` has taken these.
         CampCommand::SetBrightness(_) | CampCommand::SetScreenBrightness { .. } | CampCommand::SetNight(_) | CampCommand::TryScreen { .. } | CampCommand::KeepScreen | CampCommand::TakeBackScreen => (Ok(()), false, false),
         slow => (run_slow(slow), false, false),
@@ -346,7 +331,10 @@ fn refresh_displays(ctl: &mut Controller) {
 /// Runs a command about screens; false when it is about something else.
 fn keeper_runs(keeper: &mut Keeper, cmd: &CampCommand, ctl: &mut Controller) -> bool {
     let Some(result) = keeper.run(cmd, &OsRunner, Instant::now()) else { return false };
-    refresh_displays(ctl);
+    // Those the page shows at once; the keeper reads them back, unless it was never asked.
+    if result.is_err() || !matches!(cmd, CampCommand::SetBrightness(_) | CampCommand::SetScreenBrightness { .. } | CampCommand::SetNight(_)) {
+        refresh_displays(ctl);
+    }
     let _ = ctl.finish_action(result, false, Instant::now());
     true
 }
@@ -498,6 +486,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
     let (job_tx, job_rx) = std::sync::mpsc::channel::<Done>();
     let mut job: Option<CampCommand> = None;
     let mut keeper = Keeper::start(default_displays_path());
+    let mut mixer = Mixer::start();
     let mut item_page = ItemPage::start(read_item_lists);
     // What `ConfigState::age` is counted from.
     let mut config_moved = (0u32, Instant::now());
@@ -903,6 +892,12 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                     ctl.policy.mark_dirty();
                 }
                 Action::RunCamp(cmd) if cmd.is_slow() => start_job(cmd, &mut ctl, &mut job, &job_tx),
+                Action::RunCamp(cmd) if mixer.take(&cmd) => {
+                    if let Some(camp) = ctl.camp.as_mut() {
+                        camp.expect_sound(&cmd);
+                    }
+                    let _ = ctl.finish_action(Ok(()), false, Instant::now());
+                }
                 Action::RunCamp(cmd) if keeper_runs(&mut keeper, &cmd, &mut ctl) => {}
                 Action::RunCamp(cmd) => {
                     let kind = ctl.camp.as_ref().map(|c| c.kind());
@@ -1022,7 +1017,20 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
             root_selected_at = now;
         }
         ctl.expire(now);
-        while let Some(result) = keeper.poll() {
+        while let Some((result, sound)) = mixer.poll() {
+            if let Err(e) = &result {
+                eprintln!("p3r-daemon: sound: {e}");
+            }
+            if let (true, Some(camp), Some(sound)) = (ctl.is_visible(), ctl.camp.as_mut(), sound) {
+                camp.set_sound(sound);
+                ctl.policy.mark_dirty();
+            }
+            if result.is_err() && ctl.is_visible() {
+                let _ = ctl.finish_action(result, false, now);
+                drain_cues(&mut ctl, audio.as_ref());
+            }
+        }
+        while let Some((result, display)) = keeper.poll() {
             if let Err(e) = &result {
                 eprintln!("p3r-daemon: screens: {e}");
             }
@@ -1033,7 +1041,11 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
                 let _ = ctl.finish_action(Err(e.clone()), false, now);
                 drain_cues(&mut ctl, audio.as_ref());
             } else if ctl.is_visible() && ctl.camp.is_some() {
-                refresh_displays(&mut ctl);
+                // While more is on its way, the page knows better than the screens.
+                if let (Some(d), false, Some(camp)) = (display, keeper.is_waiting(), ctl.camp.as_mut()) {
+                    camp.set_display(d);
+                    ctl.policy.mark_dirty();
+                }
                 if result.is_err() {
                     let _ = ctl.finish_action(result, false, now);
                     drain_cues(&mut ctl, audio.as_ref());
@@ -1571,7 +1583,7 @@ pub fn run(cfg: Config) -> Result<(), AppError> {
         // Nothing else wakes the loop when the pictures are ready.
         let icons_wake = (icons.is_waiting() || guests.is_waiting() || item_page.is_waiting() || party.is_waiting() || preview.is_waiting()).then_some(Duration::from_millis(30));
         let hear_wake = listener_of_sound.as_ref().filter(|l| l.0.is_some()).map(|l| (l.1 + HEAR).saturating_duration_since(now));
-        let job_wake = (job.is_some() || keeper.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
+        let job_wake = (job.is_some() || keeper.is_waiting() || mixer.is_waiting() || keeper.seconds_left(now).is_some()).then_some(Duration::from_millis(100));
         let timeout = opt_min(opt_min(ctl.policy.next_wake(now), opt_min(repeat_wake, closing_wake)), opt_min(opt_min(icons_wake, job_wake), opt_min(opt_min(link_watch.wake(now), opt_min(stats_watch.wake(now), opt_min(program_watch.wake(now), service_watch.wake(now)))), hear_wake)));
         wl.wait(Some(listener.as_raw_fd()), timeout)?;
     }

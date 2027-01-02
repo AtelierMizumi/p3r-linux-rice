@@ -7,7 +7,7 @@ use p3r_actions::camp::WifiJoin;
 use crate::root::{RootEntry, SceneError};
 use p3r_actions::camp::{
     days_in_month, shift_days, shift_month, CalendarDate,
-    CalendarSnapshot, ClipboardEntry, CommuSnapshot, EquipSnapshot, ItemSnapshot, PersonaSnapshot,
+    CalendarSnapshot, ClipboardEntry, CommuSnapshot, EquipSnapshot, ItemSnapshot, PersonaSnapshot, Sound,
     QuestSnapshot, RecentFile, StatusSnapshot,
 };
 use p3r_actions::displays::{percent, scale_levels, Mode, Night, Screen};
@@ -446,6 +446,52 @@ impl CampState {
             self.clamp_cursor();
             self.find_again(shown);
         }
+    }
+
+    /// What the programs say about the sound.
+    pub fn set_sound(&mut self, sound: Sound) {
+        if let CampSnapshot::Equip(s) = &self.snapshot {
+            let Sound { audio, sinks, mics } = sound;
+            let (display, bluetooth) = (s.display.clone(), s.bluetooth.clone());
+            self.update_snapshot(CampSnapshot::Equip(EquipSnapshot { audio, sinks, mics, display, bluetooth }));
+        }
+    }
+
+    /// Shows a command about sound as done before it is: the next key press counts from here.
+    pub fn expect_sound(&mut self, cmd: &CampCommand) {
+        let CampSnapshot::Equip(s) = &self.snapshot else { return };
+        let mut s = s.clone();
+        let wear = |list: &mut [p3r_actions::camp::AudioSink], id: u32| {
+            if list.iter().any(|k| k.id == id) {
+                list.iter_mut().for_each(|k| k.is_default = k.id == id);
+            }
+        };
+        // The master volume is that of the output in use.
+        match cmd {
+            CampCommand::SetVolume(pct) => {
+                s.audio.iter_mut().for_each(|a| a.volume_pct = *pct);
+                s.sinks.iter_mut().filter(|k| k.is_default).for_each(|k| k.volume_pct = Some(*pct));
+            }
+            CampCommand::ToggleMute => {
+                let Ok(a) = s.audio.as_mut() else { return };
+                a.muted = !a.muted;
+                let muted = a.muted;
+                s.sinks.iter_mut().filter(|k| k.is_default).for_each(|k| k.muted = muted);
+            }
+            CampCommand::SetSinkVolume { id, pct } => s.sinks.iter_mut().chain(&mut s.mics).filter(|k| k.id == *id).for_each(|k| k.volume_pct = Some(*pct)),
+            CampCommand::ToggleSinkMute(id) => s.sinks.iter_mut().chain(&mut s.mics).filter(|k| k.id == *id).for_each(|k| k.muted = !k.muted),
+            CampCommand::SetDefaultSink(id) => {
+                wear(&mut s.sinks, *id);
+                s.sinks.iter_mut().filter(|k| k.id == *id).for_each(|k| k.muted = false);
+            }
+            CampCommand::SetDefaultMic(id) => wear(&mut s.mics, *id),
+            _ => return,
+        }
+        if let (Ok(a), Some(k)) = (s.audio.as_mut(), s.sinks.iter().find(|k| k.is_default)) {
+            (a.muted, a.sink_name) = (k.muted, k.name.clone());
+            a.volume_pct = k.volume_pct.unwrap_or(a.volume_pct);
+        }
+        self.update_snapshot(CampSnapshot::Equip(s));
     }
 
     /// The seconds left to keep the mode being shown; `None` ends the question.
