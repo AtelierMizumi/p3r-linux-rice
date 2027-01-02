@@ -57,7 +57,7 @@ Ngoài menu: <kbd>Super</kbd>+<kbd>Tab</kbd> hiện các workspace thành tầng
 | **Desktop hiện tại** | Giữ nguyên. Đây là thêm một phiên ở màn đăng nhập; Plasma và `~/.config/niri` không bị đổi. Riêng màn đăng nhập sẽ mang giao diện P3R, trừ khi bạn dùng `--no-login-theme` |
 | **Đồ hoạ** | Card có Vulkan. Dùng hằng ngày trên Intel Iris Xe, menu vẽ 60 khung hình/giây trên màn 60 Hz. [AMD và NVIDIA đã thử tới đâu](docs/GUIDE.md#10-graphics-cards) |
 | **Laptop hai card** | Menu dùng card Intel hoặc AMD, để card NVIDIA ngủ |
-| **Bộ nhớ** | Tiến trình menu giữ khoảng 340 đến 375 MB. Khi đóng, nó không vẽ gì |
+| **Bộ nhớ** | Tiến trình menu bắt đầu ở khoảng 290 MB và giữ 420 đến 510 MB sau khi đã mở hết các trang. Khi đóng, nó không vẽ gì |
 | **Ổ đĩa** | Khoảng 900 MB cho asset sau khi dựng xong |
 | **Công sức** | Lâu nhất là dựng asset: cần file game, .NET và Blender. Sau đó các máy khác của bạn chỉ cần file đã dựng |
 

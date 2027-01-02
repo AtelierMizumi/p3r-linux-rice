@@ -76,3 +76,5 @@ First visit, before any input: 1.5 MB at most. Later films load when asked for o
 Six pages have a second layer (`LAYERED`): Item, Equip, Persona, Stats, Quest and Social Link. Their film is the list (two stops),
 three cards, and the list again after a card. Enter opens a card, the arrows turn to the next one, Esc goes back to the list and
 then to the menu, as on the desktop.
+System is cut the same way: its three cards are the tabs of Shortcuts. Config, its second line, has no film, so Enter there takes
+the cursor up to Shortcuts first.

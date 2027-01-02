@@ -31,6 +31,8 @@ Everything on this page is the running desktop, recorded in a nested session wit
 | **Calendar.** Appointments and the moon | **System.** Lock, sleep, log out, restart, shut down |
 | ![Config](screenshots/2027-01-config.jpg) | ![The night light in Config](screenshots/2027-01-config-displays.jpg) |
 | **Config.** Six groups of settings | **Config, Displays.** The night light, off on the left and on on the right |
+| ![Shortcuts, with a keyboard under the list](screenshots/2027-01-shortcuts.jpg) | ![The workspaces in Persona](screenshots/2027-01-persona-workspaces.jpg) |
+| **Shortcuts.** The keyboard presses what the chosen line says; `Enter` changes it | **Persona, Workspaces.** What is open on each, drawn as a map |
 
 ## Pages with a second layer
 
